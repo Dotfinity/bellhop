@@ -232,4 +232,136 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-12-03).
+
+### Decisions and trade-offs
+
+- **The store contract.** IJobStore gains CreateApiKeyAsync, FindApiKeyAsync, GetApiKeysAsync, RevokeApiKeyAsync and ExpireApiKeysAsync, appended at its end, with NewApiKey, ApiKeyInfo, ApiKeyScope (View=0, Operate=1), ApiKeyState (Active=0, Revoked=1, Expired=2) and ApiKeyRevocationOutcome (Revoked=0, NotActive=1, NotFound=2), pinned in EnumValuesTests. Every store implements them, and so does every test double.
+  - It is on IJobStore, not on an optional interface. The existing optional interfaces (IResetRecordingStore, IServerStore) are internal and Redis-only, while every store must keep keys, INV-308 must hold on every node, and nodes share state only through the store.
+  - Keys are per namespace, like jobs and nodes, not shared like queue pauses: a key minted for one application's dashboard does not authenticate on another's.
+  - A name and a key hash are each held by one key of the namespace, in every state. Keys are never removed, so `apikey:<name>` names one key for good, on launches too (REQ-323).
+  - Create is one atomic insert-if-neither-taken: PostgreSQL and SQLite use `ON CONFLICT DO NOTHING`, SQL Server range locks plus a catch of 2601/2627, Redis one script. Revoke moves only an active key, and expire marks the active keys past the caller's time, each in one step. Revoked and expired are final.
+  - Times come from the calling node's TimeProvider, not the store's clock, because whether a key authenticates is judged by the node's clock at request time (REQ-339's notes, F-4).
+- **Migrations.** PostgreSQL 0017, SQL Server 0002 and SQLite 0002 add `api_keys`. Each store's minimum schema version rises to that version, because a dashboard that accepts keys reads them on every keyed request. With AutoMigrate off, a node of this release refuses an older schema; docs/production.md says so for all three. SQLite's migrations after the first now check the version they apply to, as its story notes required. Redis layout version 1 is extended in place with `api-keys`, `api-key-names` and `api-keys:expiring` and three scripts, documented in docs/redis-key-layout.md.
+- **Open question 1: presenting a key and the endpoints.**
+  - A script sends the request header `Bellhop-Api-Key: <key>`. It is not `Authorization: Bearer`: the host's own bearer or JWT handler would try to parse the key and could log it (with ShowPII on), and a dedicated header can never be taken for the host's credentials.
+  - The endpoints are `GET {path}/api/keys` (view), `POST {path}/api/keys/create` (operate) and `POST {path}/api/keys/revoke` (operate), named with action verbs like `/queues/pause`. openapi.json documents them, an `apiKey` security scheme and the `Unauthorized` response. `/api/access` gains `apiKeys` and `byApiKey`.
+- **Open question 2: the key's text form and "show it once".**
+  - The text is `bellhop_` followed by 64 lowercase hex digits of 32 CSPRNG bytes, 72 characters in all. The prefix tells a Bellhop key apart in configuration and secret scanners and adds no entropy. Hex survives every header, environment variable and shell.
+  - The create answer is the only response that ever holds the key. The UI shows it once in a panel with a copy button, kept only in component state.
+- **Open question 3: the stored record.**
+  - The record is name, scope, the SHA-256 hash of the key's text as 64 lowercase hex digits, createdBy (the request's principal name, as launches use it), createdAt, expiresAt (null for never), state, and the dashboard path (see the security review below).
+  - Plain SHA-256 is used, with no salt and no slow KDF, because the input holds 256 random bits. It also lets the store look a key up by an index.
+- **Open question 4: ApiKeyDefaultExpiry is a constant, 90 days, not an option.** REQ-340 fixes it, and an operator can give each key any expiry or none. No options type was added, so docs/options.md is unchanged.
+- **Open question 5: create's refusals.**
+  - Name: 1 to 64 of `a-z 0-9 . _ -`, starting with a letter or digit. Lowercase-only rules out case confusables in audit lines and principal names.
+  - A missing or invalid name, a scope other than `view`/`operate`, or an expiry that is not `null`, `"never"` or an ISO instant later than now: 400.
+  - A name any key of the namespace holds, also a revoked or expired one: 409. Names are never reused, so `apikey:<name>` stays unambiguous.
+  - The expiry is an instant, not a duration; the UI turns its presets (30 days, 90 days, 1 year, never, custom) into an instant.
+  - Create is refused with 409 when RequireApiKey() is off.
+- **Open question 6: a revoke that changes nothing.** A revoked or expired key answers 200 `{changed:false}`, as pausing a paused queue does. An unknown name, or another dashboard's key, answers 404. Revoke works with RequireApiKey() off, so old keys can be revoked.
+- **Open question 7: marking expired keys.** Keys are marked when the key list is read and before a revoke, by whichever node serves that request. There is no background duty, so a deployment without a worker still marks them (hosting REQ-40 would confine a duty to workers). Authentication never depends on the mark. Trade-off: GET /api/keys writes, a bookkeeping write on a view request, also on a ReadOnly dashboard.
+- **Open question 8: a key where RequireApiKey() is off is answered 401.** INV-308 has no where-clause, and a script that means to use a key fails loudly instead of running as anonymous with operate in Development. A dedicated header makes this safe, since no host credential uses it.
+- **RequireApiKey() and the host's authorization middleware.**
+  - With `.RequireAuthorization(...)`, the host's middleware would challenge a cookie-less script before the dashboard runs. So with keys on, each endpoint gets an internal IAllowAnonymous marker. It is added after the endpoint's protection is read, so the access rules never see it, and the guard is the one check.
+  - The guard already evaluated the requirement itself for every request (ST-031 open question 6), so keyless requests are judged as before. Review found and fixed two ordering differences on ReadOnly dashboards; see Review changes.
+  - The cost: a host middleware of its own that skips IAllowAnonymous endpoints skips the dashboard too. RequireApiKey()'s remarks say so.
+- **The key guard.**
+  - For a request that presents a key: the format check, then one indexed store read by hash, never cached. Then the constant-time compare, the dashboard, the state, and the expiry by the node's clock; any of these refuses with 401 and the same detail. The key's scope is the permission and the principal is `apikey:<name>`.
+  - ReadOnly, then scope, then the cross-site check follow. The requirement, the anonymous grant and the loopback rule do not apply: RequireApiKey() closes nothing (REQ-305), and a key works through a basic-auth lockout (SCN-310).
+  - Failures are never counted and keys are never locked out (INV-308, the owner's decision). A store failure answers 503 through the JSON API's read streak (events 3008 to 3010).
+- **INV-307** is checked first in create and revoke, from the server-side `ByApiKey` flag, before the body is read. It answers 403 and is audited as 3013. In open Development, a valid key is still refused while a keyless anonymous request can create.
+- **Startup.** REQ-301's failure message adds "API keys (RequireApiKey()) authenticate scripts but do not protect the pages, so the dashboard still needs one of these." when keys are on, and the summary says "API keys accepted". REQ-300's grant and notice and REQ-342 are unchanged (Chk_ApiKeyNotBypassed). No new log event was needed.
+
+### Secret handling
+
+- **Generator.** `RandomNumberGenerator.Fill` fills 32 bytes, the OS CSPRNG through .NET. All 256 bits reach the text, because keys are never locked out and failed keys are never counted (INV-308, the owner's decision), so the key's entropy alone makes guessing infeasible (NFR-62). The byte buffer is a stack span, zeroed after use. The key string itself cannot be zeroed in .NET; it lives only for the create request.
+- **Text form.** `bellhop_` followed by 64 lowercase hex digits, 72 characters. Hex rather than base64url, because it is safe unquoted in every header, environment variable, shell and URL, and has no case or padding variants. The fixed prefix lets secret scanners and readers recognise a Bellhop key, and it adds no entropy. A presented value not of exactly this form gets 401 without reaching the store.
+- **Hash.** SHA-256 of the full ASCII text, as 64 lowercase hex digits, is the only form any store keeps. No salt and no slow KDF are used: those defend low-entropy passwords against dictionary and brute-force attacks, which do not reach a 256-bit random value, and a deterministic hash is what allows the indexed lookup on every request. No pepper (a server-side secret) either: nodes share nothing but the store, so a pepper would be one more secret for every node to configure, and it adds nothing against a 256-bit input.
+- **Constant-time compare.** The key is looked up by its hash in an exactly compared column: PostgreSQL `COLLATE "C"`, SQL Server `BIN2`, SQLite BINARY, a Redis hash field. The guard then compares the returned hash with the computed one through `CryptographicOperations.FixedTimeEquals` over the decoded bytes. The lookup's own timing can reveal at most where a SHA-256 output sits in an index, which gives no way back to a key. The second compare keeps a store that matched loosely from letting another key in.
+- **Show once.** The create answer is the only response that ever holds the key, with `Cache-Control: no-store`. The list, every read and the audit log never hold the key or its hash. The audit entry says only the scope and expiry.
+  - The UI keeps the key in component state only: never in storage, the URL or logs. It clears the key on dismiss or when the page is left, and hides the form while a key is shown.
+  - Logs and exceptions never quote a key or a hash. The Debug refusal reason names a key only by its name, and every refusal answers the same detail, whatever the reason.
+  - Tests register every generated key and its hash with the dashboard tests' secret scan, so any other response, or any log line, holding one fails the run (NFR-41).
+- **No caching, no lockout.** Every keyed request reads the store, so a revocation or an expiry holds for every request that starts after it, on every node. Event streams opened with a key end at the key's expiry, and at the next reconnect after a revoke, within the 5-minute stream limit.
+
+### Binding a key to its dashboard (decision)
+
+- **The specs do not decide it.**
+  - The ApiKey entity (name, scope, hash, createdBy, expiresAt) has no dashboard.
+  - REQ-337 and REQ-338 speak of creating and revoking a key "in the dashboard", and REQ-305 of the JSON API.
+  - INV-308's notes and hosting REQ-51's notes put the records in the store so that every node of the dashboard sees them.
+- **The reading taken.** "The dashboard" in REQ-337 is the one the operator used: its operators chose to trust the key, and another dashboard's operators did not. This is the reading that fails closed.
+- **The alternative, rejected.** Per-store keys would let an operate key minted on a support team's dashboard operate an admins' dashboard over the same store (the coordinator's MEDIUM finding).
+- **Scope of the binding.** The binding is the dashboard's path. Every node maps the same path, so the key works on the dashboard's other nodes, as INV-308's "on another node" requires. Within the dashboard, ReadOnly() still caps every key.
+
+### Inspection records
+
+- **NFR-62:** `src/Bellhop.Dashboard/ApiKeyText.cs:27-39` (`Generate`). Line 29 takes a 32-byte buffer, line 32 fills it with `RandomNumberGenerator.Fill` (the CSPRNG), and line 33 returns `bellhop_` plus `Convert.ToHexStringLower` of all 32 bytes, nothing truncated. The buffer is zeroed in `finally`. Its one caller is `DashboardApiKeys.cs:184`. Result: 256 bits from a CSPRNG per key, and the fixed prefix adds to the text, not in place of random bits.
+- **REQ-337, the one-way hash:**
+  - The record is built at `src/Bellhop.Dashboard/DashboardApiKeys.cs:184-195`: `KeyHash = ApiKeyText.Hash(key)` at line 189, which is SHA-256 of the full text at `ApiKeyText.cs:77`.
+  - NewApiKey and ApiKeyInfo have no field for the key, and every store keeps only `key_hash`.
+  - The presented key is hashed at `MappedDashboard.cs:439`, looked up at `:447` and compared in constant time at `:499`, through `ApiKeyText.HashesMatch` and `CryptographicOperations.FixedTimeEquals` (`ApiKeyText.cs:96`).
+
+### Review changes
+
+- **Coordinator's security finding (MEDIUM, privilege escalation across dashboards).** A key was given its scope on any dashboard over the same store.
+  - The specs do not say whether a key belongs to a dashboard or to the store; the fail-closed reading is taken. NewApiKey and ApiKeyInfo gain `Dashboard` (the path as DashboardPath.Display gives it), kept by every store; the unreleased migrations gained the column in place.
+  - Another dashboard answers the key 401 with the same detail as an unknown key, does not list it, and answers its revoke 404. ReadOnly() of the serving dashboard always wins over a key's scope.
+  - Names stay unique per namespace across dashboards. A dashboard of the same path on another application of the same namespace accepts the key (see For the owner).
+  - Commit "fix: bind each API key to the dashboard that created it". Test: `DashboardApiKeyBindingTests`, which maps two dashboards, one variant ReadOnly, and fails without the guard's check.
+- **Test writer's bug: keyless anonymous operate on a ReadOnly dashboard with keys on got 403 "read-only" instead of the challenge.** The marker skipped the middleware's challenge. The read-only refusal now follows the requirement where the middleware would have judged it.
+  - Commit "fix: judge the requirement before the read-only refusal when keys are accepted".
+  - Tests: `DashboardApiKeyAuthenticationTests.OnAReadOnlyDashboard_AnAnonymousActionWithoutAKey_IsStillChallenged_AsWithoutApiKeys` and the INV-301 run's read-only rows with keys on.
+- **Code review (dotnet-code-reviewer), all fixed in their own commits, each behaviour fix with a test that failed without it:**
+  - M1: an event stream opened with a key outlived the key's expiry by up to 5 minutes. DashboardAccess carries the key's ExpiresAt, and the stream ends at it. A revoke ends a stream at its next reconnect, within the 5-minute MaxLifetime, as sign-out does; the docs say so. Test: `StreamLifetimeTests.AStreamOpenedWithAnApiKeyThatExpiresSooner_EndsWhenTheKeyExpires`.
+  - M2: the first fix also challenged a keyless request that the requirement passes without signing in (a policy on the client's address). The deferral now applies only where the requirement refuses. Test: `OnAReadOnlyDashboard_AnAnonymousActionWithoutAKey_ThatTheRequirementPasses_IsRefusedAsReadOnly_AsWithoutApiKeys`.
+  - M3: the page re-read GET /api/keys, a marking write, on every overview change. It now reads on entry and after an action. Browser test in `ApiKeysPageBrowserTests`.
+  - M4: these Notes.
+  - L1: a 409 for revoke that cannot happen was removed from openapi.json.
+  - L3: one "unnamed" constant.
+  - L4: `byApiKey` on /api/access, used by the UI instead of the name prefix.
+  - L5 and L6: docs on moving a dashboard and on the marker.
+  - L2: spec ids taken out of test comments.
+  - L7: formatting.
+- **Security review (/security-review on main...HEAD): no HIGH or MEDIUM finding.** Its one Low is listed under For the owner.
+
+### What was verified
+
+- **The gate** ran on story/st-066 rebased onto main bf14ce69, at tip bfddb4f5 (`artifacts/gate-final.log` in the worktree). Audit, build, pack and the package checks passed. Of 11920 tests, 11015 passed, 46 were skipped (the opt-in measurements and topology-bound cases) and 859 failed:
+  - **858 in Bellhop.RedisNotifications.Tests, outside this branch.** Its SQL Server assembly fixture failed: "The SQL Server container for the tests stopped while it was starting", with a core dump. This is the known "SQL Server 2025 test container crashes while starting" entry in bugs-to-fix.md, and every test of the project fails at 0 ms. By the coordinator's rule it was reported, not re-gated. Its two ApiKeyConformance classes had passed in filtered runs before (13 and 13).
+  - **1 in this branch:** `NamespaceUpgradeTests.Migration13_...` lists every table's `namespace` column, and migration 17 adds one. Fixed in 2942cc8e ("test: expect migration 17's API key namespace column in the upgrade test"); the class then passed 5/5 in Release, filtered. Bellhop.PostgreSql.Tests' other tests all passed in the gate.
+  - Every other project passed, Bellhop.Dashboard.Tests, Bellhop.Docs.Tests, Packaging and StaticState included.
+- **Per-commit build:** `git rebase main --exec "dotnet build Bellhop.slnx -c Release -m:4"` built all 17 commits with 0 errors, at tip 2942cc8e.
+
+- **Every store**, filtered and one store at a time, with containers removed after: ApiKeyConformance, the migration tests and the two-node dashboard check.
+  - PostgreSQL: 106 conformance and migration tests, later 90 after the binding change.
+  - SQL Server: 70, later 15.
+  - SQLite: 19.
+  - Redis: 544 with the layout, script and server-time checks, later 292.
+  - PostgreSQL and SQL Server with Redis notifications: 13 each.
+  - In memory: 13, plus coverage and the mutation run.
+- **ConformanceCoverageTests:** the suite calls every IJobStore member. **ConformanceMutationTests:** a revoke that ignores the state fails ApiKeyConformance.
+- **Dashboard.Tests:** the key text and NFR-62's supporting test (2000 distinct keys of 32 random bytes); create, revoke, expiry, SCN-306, SCN-307, INV-307 and INV-308 (11 refused key kinds, with no lockout after 200 refusals); REQ-305 behind a requirement, with twin apps showing keyless requests unchanged; startup and REQ-301; a seeded lifecycle property run (8 runs of 40 steps); a revoke race; two dashboards; the browser page; and the secret scan with every generated key and hash.
+- **Docs:** `DashboardApiKeysTests` runs the page's snippets, and OptionReference, snippet sync and the event-id catalogue pass.
+
+### For the owner
+
+- **Spec answers to write with refiner-requirements**, which this story does not do: open questions 1 to 8 as decided above, and the decision that binds a key to its dashboard.
+- **Redis REQ-523:** the reset ERROR does not mention API keys (open question 3).
+  - A flush removes every key, which fails closed.
+  - A rollback to an older copy brings back keys revoked after the copy was taken, and they authenticate again until revoked again.
+  - Suggest adding dashboard API keys to REQ-523's list, with "revoke them again or rotate". The same holds for any database restore; docs/production.md says it.
+- **Same path, same namespace, other applications.** A key works on every dashboard mapped at its path in its namespace, the same dashboard's other nodes by design, but also another application's dashboard at the same path in the same namespace. Applications that share a namespace already share its jobs.
+- **Security review, Low:** GET /api/keys needs view, so on an AllowAnonymous() dashboard anonymous viewers see key names and `createdBy`, an operator's principal name, possibly an e-mail. Decide whether the list needs operate, or whether createdBy should be hidden below operate.
+- **Audit ambiguity:** a host user whose name literally starts with `apikey:` reads like a key in the audit log, and on launches in ST-068. The server tells them apart (`ByApiKey`); the log line does not.
+- **Name existence leaks across dashboards:** create answers 409 for a name another dashboard holds.
+- **Minimum schema versions rose** (PostgreSQL 17, SQL Server 2, SQLite 2): with AutoMigrate off, older schemas are refused at start.
+- **401s for keys carry no WWW-Authenticate header** (RFC 9110 asks for one). `Bellhop-Api-Key` is not an HTTP authentication scheme; adding `WWW-Authenticate: Bellhop-Api-Key` is one line if wanted.
+
+### Where to look hardest
+
+- `MappedDashboard.GuardAsync`, the keyless path with `readOnlyAfterRequirement` and `requirementRefused`, and `GuardByApiKeyAsync` / `FindKeyRefusal`.
+- `DashboardEndpointDataSource.Build`: the IAllowAnonymous marker is added after EndpointProtection, and it makes the dashboard's guard the only authorization check on its endpoints.
+- `DashboardApiKeys`: INV-307 before the body, the expiry parsing, and the binding checks on list and revoke.
+- The SQL Server create statement (range locks with the 2601/2627 catch), and Redis `create-api-key.lua` / `expire-api-keys.lua`. The expire script has no LIMIT, an exception to the layout's "Short" rule.
