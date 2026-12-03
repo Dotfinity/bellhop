@@ -34,7 +34,7 @@ public static class ResultFormat
         text.Append(Invariant($"### {result.MeasureId}: {result.Title}\n\n"));
         text.Append(Invariant(
             $"**{result.Verdict}** on {(machine.ReferenceMachine ? "the reference machine" : "an indicative machine, not a result")}: ") +
-            Invariant($"{result.Statistic} {Number(result.Value)} {result.Unit}, bound {result.Bound.Text}.\n\n"));
+            Invariant($"{result.Statistic} {Judged(result.Value, result.Bound)} {result.Unit}, bound {result.Bound.Text}.\n\n"));
         text.Append("| | |\n|---|---|\n");
         Row(text, "Requirement", result.Requirement);
         Row(text, "Mode", result.Mode);
@@ -70,7 +70,7 @@ public static class ResultFormat
         ArgumentNullException.ThrowIfNull(result);
         var jobs = result.Jobs;
         var measured = Invariant(
-            $"{result.Statistic} {Number(result.Value)} {result.Unit}, bound {result.Bound.Text}; ") +
+            $"{result.Statistic} {Judged(result.Value, result.Bound)} {result.Unit}, bound {result.Bound.Text}; ") +
             Invariant($"{jobs.Executed} of {jobs.Enqueued} enqueued jobs executed, {jobs.Duplicates} duplicates");
         return result.Verdict switch
         {
@@ -86,6 +86,19 @@ public static class ResultFormat
     private static string Cell(string text) => text.Replace("|", "\\|", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);
 
     private static string Number(double? value) => value is { } v ? v.ToString("0.###", CultureInfo.InvariantCulture) : "n/a";
+
+    /// <summary>
+    /// The judged value, rounded like the other numbers unless rounding makes it read as the bound's limit, where the
+    /// text would contradict the verdict (1.9996, a pass against "&lt; 2", would read 2): then it is written in full.
+    /// </summary>
+    public static string Judged(double? value, Bound bound)
+    {
+        ArgumentNullException.ThrowIfNull(bound);
+        var rounded = Number(value);
+        return value is { } v && v != bound.Limit && rounded == Number(bound.Limit)
+            ? v.ToString("R", CultureInfo.InvariantCulture)
+            : rounded;
+    }
 
     private static string Value(object value) => value switch
     {
