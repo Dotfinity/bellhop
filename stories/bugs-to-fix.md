@@ -23,6 +23,16 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ## To watch
 
+### SQL Server: `JobLogConformanceTests.SetJobProgress_StoresTheFractionMessageAttemptAndTheStoresTime_EachReportReplacingTheLast_AndRefusesInvalidValues`
+
+- **Seen:** once, in ST-100's gate on 2026-12-03 (`story/st-100`, tip 9f321fc7). The log is `.claude/worktrees/st-100/artifacts/gate-final.log`.
+- **Failure:** "Expected second.ReportedAt to be after <2026-12-03 18:14:20.6419476 +0h> because each report is stored with the store's time when it is made, but it was <2026-12-03 18:14:20.6419476 +0h>."
+- **Known:**
+  - ST-100 does not touch job progress or this check; its only SQL Server store change is the promotion batch.
+  - Not rerun: the coordinator ruled out another SQL Server run for it.
+  - Likely cause, unverified: SQL Server keeps a real clock (`PassTimeAsync` does not move it), and two progress reports in a row can read the same `SYSUTCDATETIME()`, whose resolution is coarser than the gap between the calls. The check requires strictly later times, so it may be the check's assumption rather than the store.
+- **Next step:** investigate the check's ordering rule against `TimeResolution`.
+
 ### Test support: `JobNode` declares an hourly recurring job by default
 
 - **Seen:** on 2026-12-03, as the cause of `TransactionalEnqueueNodeTests` finding one job more than committed in ST-073's gate 1. The same flake was then shown, by injection, in `BulkEnqueueTests`, `RecurringWriteStoreTests` and `ThrottleNodeTests`. All four are fixed.
