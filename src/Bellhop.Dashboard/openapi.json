@@ -3945,7 +3945,7 @@
         }
       },
       "ActionUnavailable": {
-        "description": "The Bellhop node has not finished starting or is not running; it registers neither the client nor the worker (AddClient() or AddWorker()), which every action but a notification test and a store reset acknowledgement needs; the registered IRecurringJobManager is not Bellhop's own, so a schedule cannot be edited through it; the host is stopping; or the store failed, in which case the action may or may not have been made. The detail says which, and never carries the store's error.",
+        "description": "The Bellhop node has not finished starting or is not running; the registered IRecurringJobManager is not Bellhop's own, so a schedule cannot be edited through it; the host is stopping; or the store failed, in which case the action may or may not have been made. The detail says which, and never carries the store's error.",
         "content": {
           "application/problem+json": {
             "schema": {

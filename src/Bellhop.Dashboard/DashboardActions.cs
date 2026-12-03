@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Bellhop.Jobs;
+using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Serialization;
 using Bellhop.Storage;
@@ -15,16 +17,18 @@ namespace Bellhop.Dashboard;
 /// with what it did or why not, and writes the audit log entry, which never holds a payload.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Actions go through the client and managers the node registers, else through Bellhop's own, which write through the
+/// store, so a node that registers neither the client nor the worker acts as well.
+/// </para>
+/// <para>
 /// Only the dashboard's own texts and the core's rejections reach the client. A store's exception, which can name the
 /// database, its host or a query, goes only to the log, so the failure answer says just that the action may or may not
 /// have been made.
+/// </para>
 /// </remarks>
 internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node, IServiceProvider services, ILogger logger)
 {
-    public const string NeedsClient =
-        "This node registers neither the client nor the worker, so the dashboard cannot perform actions here; call " +
-        "AddClient() or AddWorker() in AddBellhop.";
-
     public const string Failed = "The action failed; it may or may not have been made. See the server's log.";
 
     public const string NotSupported = "The store does not support this action, so nothing was changed.";
@@ -36,11 +40,32 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
 
     private const string BodyUnreadable = "The request's body could not be read.";
 
-    /// <summary>The service the action needs, which only the client or the worker registers.</summary>
-    /// <exception cref="DashboardActionRefusedException">It is not registered: 503.</exception>
-    public T Require<T>()
-        where T : notnull =>
-        services.GetService<T>() ?? throw new DashboardActionRefusedException(StatusCodes.Status503ServiceUnavailable, "NoClient", NeedsClient);
+    // Created on first use, from services AddBellhop itself registers, so a node that only maps the dashboard can act.
+    private readonly Lazy<JobClient> _ownClient = new(() => ActivatorUtilities.CreateInstance<JobClient>(services));
+    private readonly Lazy<QueueManager> _ownQueues = new(() => ActivatorUtilities.CreateInstance<QueueManager>(services));
+    private readonly Lazy<RecurringJobManager> _ownRecurringJobs = new(() => ActivatorUtilities.CreateInstance<RecurringJobManager>(services));
+
+    /// <summary>The registered client, which the application may have replaced, else Bellhop's own.</summary>
+    public IJobClient Client => services.GetService<IJobClient>() ?? _ownClient.Value;
+
+    /// <summary>The registered queue manager, which the application may have replaced, else Bellhop's own.</summary>
+    public IQueueManager Queues => services.GetService<IQueueManager>() ?? _ownQueues.Value;
+
+    /// <summary>The registered recurring job manager, which the application may have replaced, else Bellhop's own.</summary>
+    public IRecurringJobManager RecurringJobs => services.GetService<IRecurringJobManager>() ?? _ownRecurringJobs.Value;
+
+    /// <summary>
+    /// Bellhop's own client, for what is not on <see cref="IJobClient"/>: the registered one when it is Bellhop's, else
+    /// the dashboard's own, even where the application replaced the registered one.
+    /// </summary>
+    public JobClient BellhopClient => services.GetService<IJobClient>() as JobClient ?? _ownClient.Value;
+
+    /// <summary>
+    /// Bellhop's own recurring job manager, for what is not on <see cref="IRecurringJobManager"/>: the registered one
+    /// when it is Bellhop's, else the dashboard's own, even where the application replaced the registered one.
+    /// </summary>
+    public RecurringJobManager BellhopRecurringJobs =>
+        services.GetService<IRecurringJobManager>() as RecurringJobManager ?? _ownRecurringJobs.Value;
 
     /// <summary>A value for the audit log's target, quoted and escaped, since a tag may hold control characters.</summary>
     public static string Quote(string value) => $"\"{JsonEncodedText.Encode(value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping)}\"";

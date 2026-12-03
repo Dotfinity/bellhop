@@ -7,8 +7,8 @@ using Microsoft.AspNetCore.Http;
 namespace Bellhop.Dashboard;
 
 /// <summary>
-/// The JSON API's bulk requeue of dead-lettered jobs, through the registered <see cref="IJobClient"/>. The list itself
-/// is the jobs list filtered by state.
+/// The JSON API's bulk requeue of dead-lettered jobs, through the registered <see cref="IJobClient"/>, else Bellhop's
+/// own. The list itself is the jobs list filtered by state.
 /// </summary>
 internal sealed class DashboardDeadLetters(DashboardActions actions)
 {
@@ -28,7 +28,7 @@ internal sealed class DashboardDeadLetters(DashboardActions actions)
                 : new DashboardAction(Target(filter, after), async (_, ct) =>
                 {
                     // A replaced client has only the unbounded call, which leaves nothing to go on with.
-                    var client = actions.Require<IJobClient>();
+                    var client = actions.Client;
                     var (result, next) = client is JobClient bounded
                         ? await bounded.RequeueDeadLetteredAsync(filter, MaxJobsPerRequest, after, ct).ConfigureAwait(false)
                         : new DeadLetterRequeueBatch(await client.RequeueDeadLetteredAsync(filter, ct).ConfigureAwait(false), Next: null);

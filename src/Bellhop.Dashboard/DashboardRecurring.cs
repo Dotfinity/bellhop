@@ -9,7 +9,8 @@ namespace Bellhop.Dashboard;
 
 /// <summary>
 /// The JSON API's recurring jobs: the list, read from the store as <see cref="DashboardStoreReads"/> says, and the
-/// trigger, pause, resume and schedule edit actions, through the registered <see cref="IRecurringJobManager"/>.
+/// trigger, pause, resume and schedule edit actions, through the registered <see cref="IRecurringJobManager"/>, else
+/// Bellhop's own.
 /// </summary>
 internal sealed class DashboardRecurring(
     string path, DashboardStoreReads reads, DashboardActions actions, DeclaredRecurringJobs code, JobRegistry jobs, ILogger logger)
@@ -62,7 +63,7 @@ internal sealed class DashboardRecurring(
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(name), async (store, ct) =>
                 {
-                    var manager = actions.Require<IRecurringJobManager>();
+                    var manager = actions.RecurringJobs;
                     if (manager is RecurringJobManager)
                     {
                         await RequireTriggerableAsync(store, name, ct).ConfigureAwait(false);
@@ -81,7 +82,7 @@ internal sealed class DashboardRecurring(
             FindNameProblem(values, out var name) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(name), async (_, ct) => DashboardActionResult.Changed(
-                    await actions.Require<IRecurringJobManager>().PauseAsync(name, ct).ConfigureAwait(false), "paused", "already paused")));
+                    await actions.RecurringJobs.PauseAsync(name, ct).ConfigureAwait(false), "paused", "already paused")));
 
     /// <summary><c>POST {path}/api/recurring/resume</c>.</summary>
     public Task ResumeAsync(HttpContext context) =>
@@ -89,7 +90,7 @@ internal sealed class DashboardRecurring(
             FindNameProblem(values, out var name) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(name), async (_, ct) => DashboardActionResult.Changed(
-                    await actions.Require<IRecurringJobManager>().ResumeAsync(name, ct).ConfigureAwait(false), "resumed", "already active")));
+                    await actions.RecurringJobs.ResumeAsync(name, ct).ConfigureAwait(false), "resumed", "already active")));
 
     /// <summary><c>POST {path}/api/recurring/edit</c>: a new schedule, time mode and zone; payload and policies stay as stored.</summary>
     public Task EditAsync(HttpContext context) =>
@@ -99,7 +100,7 @@ internal sealed class DashboardRecurring(
                 : new DashboardAction(Target(name), async (_, ct) =>
                 {
                     // The edit is not on the public interface, so a replaced manager cannot make it.
-                    if (actions.Require<IRecurringJobManager>() is not RecurringJobManager manager)
+                    if (actions.RecurringJobs is not RecurringJobManager manager)
                     {
                         throw new DashboardActionRefusedException(StatusCodes.Status503ServiceUnavailable, "ManagerReplaced", ManagerReplaced);
                     }

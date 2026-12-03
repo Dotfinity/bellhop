@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Bellhop.Jobs;
+using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
@@ -17,15 +18,13 @@ namespace Bellhop.Dashboard.Tests;
 /// <summary>
 /// What every operate action of the recurring, dead letters and queues pages passes before and after it acts, over the
 /// in-memory store: the request must come from the dashboard's own site with a JSON body of at most 16 KiB and of
-/// exactly the action's properties; a node that cannot act, a store that fails and a host that stops answer 503 without
-/// the store's error; and every action is audited without a payload.
+/// exactly the action's properties; a node with neither the client nor the worker still acts; a node that is not
+/// running, a store that fails and a host that stops answer 503 without the store's error; and every action is audited
+/// without a payload.
 /// </summary>
 public sealed class DashboardActionsTests
 {
     private const string Failed = "The action failed; it may or may not have been made. See the server's log.";
-    private const string NeedsClient =
-        "This node registers neither the client nor the worker, so the dashboard cannot perform actions here; call " +
-        "AddClient() or AddWorker() in AddBellhop.";
 
     /// <summary>Recognisable in a payload, so a test can show it reaches no log entry.</summary>
     private const string PayloadCanary = "payload-canary-7f3";
@@ -257,40 +256,37 @@ public sealed class DashboardActionsTests
         await snapshot.ShouldBeUnchangedAsync(app.Memory, $"{refused} changes nothing");
     }
 
-    // ---- A node that cannot act, a store that fails, a host that stops ----
+    // ---- A node without the client or the worker, a node that is not running, a store that fails, a host that stops ----
 
     [Fact]
-    [Trait("Req", "REQ-310")]
-    [Trait("Req", "REQ-311")]
-    [Trait("Req", "REQ-312")]
-    public async Task OnANodeWithNeitherTheClientNorTheWorker_EveryActionIs503SayingSo_WhileTheReadsAnswer200()
+    [Trait("Req", "INV-309")]
+    public async Task OnANodeWithNeitherTheClientNorTheWorker_EveryActionIsPerformedThroughTheStore_AndTheReadsAnswer200()
     {
-        await using var app = await StartAsync(b => ResetRecordingStore.Decorate(b));
-
-        // A notification test, a store reset's acknowledgement and a key's revocation need only the store, so they are served here.
-        var all = await DashboardAccessTests.SampleBodiesAsync(app.App);
-        var bodies = all
-            .Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)
-                && !b.Key.EndsWith(DashboardAccessTests.StoreResetAcknowledge, StringComparison.Ordinal)
-                && !b.Key.EndsWith(DashboardAccessTests.KeyRevoke, StringComparison.Ordinal))
-            .ToList();
-        var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
+        // The recurring job's type is registered, as a trigger needs it, but neither AddClient nor AddWorker is called.
+        await using var app = await StartAsync(b => ResetRecordingStore.Decorate(b.AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>()));
+        app.App.App.Services.GetService<IJobClient>().Should().BeNull("the node registers no client");
+        app.App.App.Services.GetService<IQueueManager>().Should().BeNull();
+        app.App.App.Services.GetService<IRecurringJobManager>().Should().BeNull();
+        var bodies = await DashboardAccessTests.SampleBodiesAsync(app.App);
+        var letter = (await app.Memory.QueryJobsAsync(new JobQuery(state: JobState.DeadLettered), new JobIndexPage(10), Ct)).Should().ContainSingle().Subject.Id;
 
         foreach (var (path, body) in bodies)
         {
-            (await PostAsync(app, path, JsonBody(body), Operator)).Should().Be((HttpStatusCode.ServiceUnavailable, NeedsClient), path);
+            (await PostAsync(app, path, JsonBody(body), Operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
         }
 
-        await snapshot.ShouldBeUnchangedAsync(app.Memory, "nothing was acted on");
-        var acknowledge = Path + DashboardAccessTests.StoreResetAcknowledge;
-        (await PostAsync(app, acknowledge, JsonBody(all[acknowledge]), Operator)).Status.Should().Be(HttpStatusCode.OK, "it needs only the store");
-        ResetRecordingStore.Of(app.App).Reset!.Acknowledged.Should().BeTrue();
+        (await app.Memory.GetJobAsync(letter, Ct))!.State.Should().Be(JobState.Enqueued, "the dead letter was requeued");
+        var recurring = (await app.Memory.GetRecurringJobsAsync(Ct)).Should().ContainSingle(j => j.Name == "sample-recurring").Subject;
+        (recurring.Schedule, recurring.State).Should().Be(("0 4 * * *", RecurringJobState.Active), "it was paused, resumed and its schedule edited");
+        (await app.Memory.GetOccurrencesAsync("sample-recurring", Ct)).Should().ContainSingle("the trigger created an occurrence");
+        (await app.Memory.GetProcessingControlsAsync(Ct)).Queues.Should().NotContain(q => q.Name == "sample-queue" && q.IsPaused, "it was paused and resumed");
         foreach (var read in new[] { "recurring", "queues", "jobs?state=deadLettered" })
         {
             (await GetAsync(app, read)).Status.Should().Be(HttpStatusCode.OK, read);
         }
 
-        app.App.Logged("DashboardActionRejected").Should().HaveCount(bodies.Count).And.OnlyContain(e => Equals(e.Value("Rejection"), "NoClient"));
+        app.App.Logged("DashboardActionPerformed").Should().HaveCount(bodies.Count);
+        app.App.Logged("DashboardActionRejected").Should().BeEmpty();
     }
 
     [Fact]

@@ -7,7 +7,7 @@ namespace Bellhop.Dashboard;
 
 /// <summary>
 /// The JSON API's queues: each with its depth and settings, read from the store as <see cref="DashboardStoreReads"/>
-/// says, and the pause and resume actions, through the registered <see cref="IQueueManager"/>.
+/// says, and the pause and resume actions, through the registered <see cref="IQueueManager"/>, else Bellhop's own.
 /// </summary>
 internal sealed class DashboardQueues(DashboardStoreReads reads, DashboardActions actions)
 {
@@ -74,7 +74,7 @@ internal sealed class DashboardQueues(DashboardStoreReads reads, DashboardAction
             FindQueueProblem(values, out var queue) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(queue), async (_, ct) => DashboardActionResult.Changed(
-                    await actions.Require<IQueueManager>().PauseAsync(queue, ct).ConfigureAwait(false), "paused", "already paused")));
+                    await actions.Queues.PauseAsync(queue, ct).ConfigureAwait(false), "paused", "already paused")));
 
     /// <summary><c>POST {path}/api/queues/resume</c>.</summary>
     public Task ResumeAsync(HttpContext context) =>
@@ -82,7 +82,7 @@ internal sealed class DashboardQueues(DashboardStoreReads reads, DashboardAction
             FindQueueProblem(values, out var queue) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(queue), async (_, ct) => DashboardActionResult.Changed(
-                    await actions.Require<IQueueManager>().ResumeAsync(queue, ct).ConfigureAwait(false), "resumed", "already active")));
+                    await actions.Queues.ResumeAsync(queue, ct).ConfigureAwait(false), "resumed", "already active")));
 
     private static string Target(string queue) => $"queue {DashboardActions.Quote(queue)}";
 
