@@ -23,13 +23,6 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ## To watch
 
-### PostgreSQL: `TransactionalEnqueueNodeTests.WithTwoWorkersClaiming_OverManyTransactionsThatCommitOrRollBackAtRandom_ExactlyTheCommittedJobsAreClaimed_EachOnce`, one job more than committed (investigate first)
-
-- **Seen:** once, in ST-073's gate 1, on 2026-12-03 (`story/st-073`, tip 98e9881a, over main e52def27). The log is `.claude/worktrees/st-073/artifacts/gate-final-1.log`.
-- **Failure:** "Expected (nodes.Db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")) to be 78L because a rolled-back job is never stored, but found 79L (difference of 1)" (`tests/Bellhop.PostgreSql.Tests/TransactionalEnqueueNodeTests.cs:102`).
-- **Known:** not investigated. ST-073 changes nothing under src/ or tests/Bellhop.PostgreSql.Tests. The same gate hit the client port exhaustion above. An unverified guess: under port exhaustion, a commit whose reply was lost could be counted by the test as a rollback, so the test expects one job fewer than the database holds.
-- **Investigate first:** if it is not the test's counting, a rolled-back enqueue was stored, which breaks INV-101. Check how the test decides commit or rollback when the commit call throws, and whether a failed commit is recorded as a rollback.
-
 ### Redis: `NotificationWaitTests.AWait_EndsOnTheWakeupAnotherNodesWritePublished_RoundAfterRound`
 
 - **Seen:** once, in ST-062's gate on 2026-12-03 (`story/st-062`, tip a76d02f3). The log is `.claude/worktrees/st-062/artifacts/gate-final.log`.

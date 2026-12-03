@@ -127,6 +127,10 @@ public sealed class TransactionalEnqueueNodeTests(PostgresServer server)
     /// A client node, and worker nodes each on a store of their own, on one database; the workers record what they
     /// claim and complete, and a further store reads what they wrote.
     /// </summary>
+    /// <remarks>
+    /// The nodes declare no recurring job: the tests count every row of bellhop.jobs, and a worker would add one for the
+    /// hourly job when the store's clock passes the hour during a test.
+    /// </remarks>
     private sealed class Nodes : IAsyncDisposable
     {
         private readonly List<PostgreSqlJobStore> _stores = [];
@@ -172,10 +176,10 @@ public sealed class TransactionalEnqueueNodeTests(PostgresServer server)
                         nodes._completed.Enqueue(id);
                     }
                 };
-                nodes._workers.Add(await JobNode.StartAsync(observed, worker: true, client: false, clock: now));
+                nodes._workers.Add(await JobNode.StartAsync(observed, worker: true, client: false, clock: now, attributedJob: false));
             }
 
-            nodes.Client = await JobNode.StartAsync(nodes.NewStore(), clock: now);
+            nodes.Client = await JobNode.StartAsync(nodes.NewStore(), clock: now, attributedJob: false);
             return nodes;
         }
 
