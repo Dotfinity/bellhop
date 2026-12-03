@@ -21,6 +21,11 @@ namespace Bellhop.Nodes;
 /// The node's clock only paces it; whether a job is due is the store's decision.
 /// </para>
 /// <para>
+/// The waiting occurrences are paced apart, as due times do not concern them: they are started on the first pass, on a
+/// pass after a whole PollInterval's wait, once a PollInterval has passed since they were last started, and again at
+/// once after a full batch. An idle node so makes one call of each per PollInterval.
+/// </para>
+/// <para>
 /// The two steps fail apart: a failing promotion does not hold back waiting occurrences, nor the other way round, and
 /// only promotion is reported to <see cref="HealthSignals"/>. While the store keeps failing, only the first failure of
 /// each and then one a minute are warnings, so an outage does not flood the log.
@@ -96,6 +101,9 @@ internal sealed class PromotionDuty(
         var floor = interval < MinimumWait ? interval : MinimumWait;
         var failures = new FailureStreak(time);
         var occurrenceFailures = new FailureStreak(time);
+        TimeSpan? waited = null;
+        var occurrencesStartedAt = 0L;
+        var occurrencesFull = false;
         while (!stopping.IsCancellationRequested)
         {
             var fullBatch = false;
@@ -128,39 +136,51 @@ internal sealed class PromotionDuty(
                 }
             }
 
-            try
+            // A whole PollInterval's wait is enough on its own: an idle node's timer may fire a little before the
+            // clock shows a PollInterval since the last start.
+            if (waited is not { } previousWait || previousWait >= interval || occurrencesFull
+                || time.GetElapsedTime(occurrencesStartedAt) >= interval)
             {
-                fullBatch |= await occurrences.StartWaitingAsync(store, stopping).ConfigureAwait(false) >= RecurringOccurrences.BatchSize;
-                if (occurrenceFailures.Succeeded() is > 0 and var failedPasses)
+                // A failed step counts as run, so a failing store is called no more often than a working one.
+                occurrencesStartedAt = time.GetTimestamp();
+                occurrencesFull = false;
+                try
                 {
-                    BellhopLog.WaitingOccurrencesRecovered(logger, failedPasses);
+                    occurrencesFull = await occurrences.StartWaitingAsync(store, stopping).ConfigureAwait(false) >= RecurringOccurrences.BatchSize;
+                    fullBatch |= occurrencesFull;
+                    if (occurrenceFailures.Succeeded() is > 0 and var failedPasses)
+                    {
+                        BellhopLog.WaitingOccurrencesRecovered(logger, failedPasses);
+                    }
                 }
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception exception)
-            {
-                if (occurrenceFailures.Failed())
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
                 {
-                    BellhopLog.WaitingOccurrencesStartFailed(logger, occurrenceFailures.Count, interval, exception);
+                    return;
                 }
-                else
+                catch (Exception exception)
                 {
-                    BellhopLog.WaitingOccurrencesStillFailing(logger, occurrenceFailures.Count, interval, exception);
+                    if (occurrenceFailures.Failed())
+                    {
+                        BellhopLog.WaitingOccurrencesStartFailed(logger, occurrenceFailures.Count, interval, exception);
+                    }
+                    else
+                    {
+                        BellhopLog.WaitingOccurrencesStillFailing(logger, occurrenceFailures.Count, interval, exception);
+                    }
                 }
             }
 
             if (fullBatch)
             {
+                waited = TimeSpan.Zero;
                 continue;
             }
 
             try
             {
                 var wait = DueWait.For(nextDueIn, interval);
-                await Task.Delay(wait < floor ? floor : wait, time, stopping).ConfigureAwait(false);
+                waited = wait < floor ? floor : wait;
+                await Task.Delay(waited.Value, time, stopping).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
