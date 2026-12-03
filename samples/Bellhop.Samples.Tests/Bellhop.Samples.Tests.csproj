@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The samples' jobs tested with Bellhop.Testing's harness: an in-memory store and a fake clock, so the tests need no
+       database and run in milliseconds. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <!-- Tests are named Method_State_Expected. -->
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AwesomeAssertions" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Bellhop.Testing\Bellhop.Testing.csproj" />
+    <ProjectReference Include="..\Bellhop.Samples.Jobs\Bellhop.Samples.Jobs.csproj" />
+    <ProjectReference Include="..\Bellhop.Samples.MultiTenancy\Bellhop.Samples.MultiTenancy.csproj" />
+    <ProjectReference Include="..\Bellhop.Samples.WebApp\Bellhop.Samples.WebApp.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="AwesomeAssertions" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

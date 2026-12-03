@@ -19,6 +19,7 @@
   <Folder Name="/samples/">
     <Project Path="samples/Bellhop.Samples.Jobs/Bellhop.Samples.Jobs.csproj" />
     <Project Path="samples/Bellhop.Samples.MultiTenancy/Bellhop.Samples.MultiTenancy.csproj" />
+    <Project Path="samples/Bellhop.Samples.Tests/Bellhop.Samples.Tests.csproj" />
     <Project Path="samples/Bellhop.Samples.TransactionalEnqueue/Bellhop.Samples.TransactionalEnqueue.csproj" />
     <Project Path="samples/Bellhop.Samples.WebApp/Bellhop.Samples.WebApp.csproj" />
     <Project Path="samples/Bellhop.Samples.Worker/Bellhop.Samples.Worker.csproj" />
