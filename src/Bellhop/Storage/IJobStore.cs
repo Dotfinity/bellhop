@@ -2267,8 +2267,8 @@ public interface IJobStore : IJobIndex
     /// in the store's own order, the same for every page and strict, so no two tags compare equal in it; stores need not
     /// agree with each other, as for <see cref="IJobIndex.QueryAsync"/>. A store reads each tag's counts from one
     /// consistent state where it can; one that reads them in several steps, so a job that changes state meanwhile may be
-    /// counted by its state before or after, says so in its documentation. While a caller pages through, a tag in use the whole time is returned exactly once; one that comes into or
-    /// goes out of use meanwhile may or may not be.
+    /// counted by its state before or after, says so in its documentation. While a caller pages through, a tag in use the
+    /// whole time is returned exactly once; one that comes into or goes out of use meanwhile may or may not be.
     /// </para>
     /// </remarks>
     /// <param name="page">Which page to read: the first, or the one after the <see cref="TagSummaryList.Next"/> of the page before.</param>
@@ -2298,7 +2298,9 @@ public interface IJobStore : IJobIndex
     /// </para>
     /// <para>
     /// A store reads each key from one consistent state where it can; one that reads it in several steps says so in its
-    /// documentation. While a caller pages through, passing the last key of each page as
+    /// documentation. A store that passes over the jobs other sessions lock at that moment, so that a key held only by
+    /// such a job can be missing from one read and <see cref="ThrottleKeyState.Running"/> can count fewer jobs than hold
+    /// the key, says so in its documentation. While a caller pages through, passing the last key of each page as
     /// <paramref name="after"/>, a key listed the whole time is returned exactly once; one that comes or goes meanwhile
     /// may or may not be. A store may count <see cref="ThrottleKeyState.Waiting"/> and find
     /// <see cref="ThrottleKeyState.WaitingSince"/> among only the namespace's 10,000 longest-waiting enqueued jobs; one
