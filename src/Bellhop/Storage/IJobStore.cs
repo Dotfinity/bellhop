@@ -233,7 +233,8 @@ public interface IJobStore : IJobIndex
     /// time and not later than that time plus <paramref name="lookAhead"/>. The caller can wait that long without
     /// comparing its own clock with the store's. The look-ahead bounds how far the store reads: its indexes of due times
     /// do not lead with the namespace, so an unbounded read could pass every other namespace's future jobs. The time
-    /// plus <paramref name="lookAhead"/> is capped at the latest time the store represents.
+    /// plus <paramref name="lookAhead"/> is capped at the latest time the store represents. It is a hint for pacing: a
+    /// job another call is writing at the same moment may be missed, and the caller's next call finds it.
     /// </para>
     /// </remarks>
     /// <param name="maxCount">The most jobs to move, at least 1.</param>
