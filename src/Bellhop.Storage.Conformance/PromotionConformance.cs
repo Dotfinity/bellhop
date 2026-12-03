@@ -66,6 +66,18 @@ public abstract class PromotionConformance : StoreConformance
         FrozenCheckAsync(AFullBatch_LeavesJobsDue_AndEachCallStillReportsTheEarliestNotYetDueAsync);
 
     /// <summary>
+    /// Jobs due exactly at the store's time are due: each call promotes one, and reports the job ten minutes ahead as the
+    /// next due, never one of those it left.
+    /// </summary>
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "INV-105")]
+    [Trait("Req", "TECH-31")]
+    public Task JobsDueExactlyAtTheStoresTime_ArePromoted_AndThoseAFullBatchLeaves_AreNeverTheNextDue() =>
+        FrozenCheckAsync(JobsDueExactlyAtTheStoresTime_ArePromoted_AndThoseAFullBatchLeaves_AreNeverTheNextDueAsync);
+
+    /// <summary>
     /// The look-ahead reaches a job due exactly at its end, and none beyond it: a job further ahead is not reported, nor
     /// one a resolution step beyond its end while the store's time stands still.
     /// </summary>

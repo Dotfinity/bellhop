@@ -110,6 +110,41 @@ public sealed class InMemoryJobStoreTests
         (await a.GetUtcNowAsync(Ct)).Should().Be(Start);
     }
 
+    // The store orders equal due times by job id, so the seek for the next due time must take in every id at each end.
+    [Fact]
+    [Trait("Req", "TECH-43")]
+    [Trait("Req", "REQ-122")]
+    public async Task NextDueTime_PassesEveryIdDueNow_AndReachesEveryIdATickLater_AndAtTheLookAheadsEnd()
+    {
+        var clock = new ManualClock(Start);
+        var store = new InMemoryJobStore(clock);
+        var lookAhead = TimeSpan.FromSeconds(10);
+        var dueNow = Enumerable.Range(0, 3).Select(_ => store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Scheduled, scheduledAt: Start)).ToList();
+        var tickLater = new[]
+        {
+            store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Scheduled, scheduledAt: Start.AddTicks(1)),
+            store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Failed, retryAt: Start.AddTicks(1)),
+        };
+        var atTheEnd = Start.AddTicks(1) + lookAhead;
+        store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Failed, retryAt: atTheEnd);
+        store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Scheduled, scheduledAt: atTheEnd);
+
+        var first = await store.PromoteDueJobsAsync(1, lookAhead, "test-node", Ct);
+        var rest = await store.PromoteDueJobsAsync(100, lookAhead, "test-node", Ct);
+
+        first.Promoted.Should().Equal(dueNow[0]);
+        first.NextDueIn.Should().Be(TimeSpan.FromTicks(1), "the jobs due now that the full batch left are due, not next");
+        rest.Promoted.Should().Equal(dueNow.Skip(1));
+        rest.NextDueIn.Should().Be(TimeSpan.FromTicks(1));
+
+        clock.Now = Start.AddTicks(1);
+        var later = await store.PromoteDueJobsAsync(100, lookAhead, "test-node", Ct);
+        later.Promoted.Should().Equal(tickLater);
+        later.NextDueIn.Should().Be(lookAhead, "both jobs due at the look-ahead's end are within it");
+        (await store.PromoteDueJobsAsync(100, lookAhead - TimeSpan.FromTicks(1), "test-node", Ct)).NextDueIn
+            .Should().BeNull("both are a tick beyond a look-ahead a tick shorter");
+    }
+
     [Fact]
     [Trait("Req", "TECH-43")]
     public void InMemoryStore_ShipsInTheCorePackage() =>

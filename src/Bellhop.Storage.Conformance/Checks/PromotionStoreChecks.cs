@@ -124,6 +124,34 @@ internal static class PromotionStoreChecks
         (await store.PromoteDueJobsAsync(1, TimeSpan.FromHours(1), Promoter, Ct)).Promoted.Should().BeEmpty();
     }
 
+    public static async Task JobsDueExactlyAtTheStoresTime_ArePromoted_AndThoseAFullBatchLeaves_AreNeverTheNextDueAsync(ConformanceStore s)
+    {
+        var store = s.Store;
+        var due = new List<JobId>
+        {
+            (await ScheduledAsync(store, TimeSpan.FromMinutes(1))).Id,
+            (await FailedAsync(store, TimeSpan.FromMinutes(1))).Id,
+            (await ScheduledAsync(store, TimeSpan.FromMinutes(1))).Id,
+        };
+        var (next, _) = await ScheduledAsync(store, TimeSpan.FromMinutes(10));
+
+        // On a frozen clock the three fall due at the store's time exactly; on one that moves, a moment before it.
+        await s.PassTimeAsync(TimeSpan.FromMinutes(1), Ct);
+        var nextDueAt = await DueAtAsync(store, next);
+
+        var moved = new List<JobId>();
+        for (var call = 1; call <= due.Count; call++)
+        {
+            var (promotion, before, after) = await TimedPromotionAsync(store, TimeSpan.FromHours(1), maxCount: 1);
+            promotion.Promoted.Should().HaveCount(1, "call {0} moves one of the jobs due at the store's time", call);
+            moved.AddRange(promotion.Promoted);
+            ShouldFallDueAt(promotion.NextDueIn, nextDueAt, before, after, "a job due at the store's time is due, not next, call {0}", call);
+        }
+
+        moved.Should().BeEquivalentTo(due);
+        (await store.GetJobAsync(next, Ct))!.State.Should().Be(JobState.Scheduled);
+    }
+
     public static async Task TheLookAhead_ReachesAJobDueAtItsEndExactly_AndNoneBeyondItAsync(ConformanceStore s, bool retry)
     {
         var store = s.Store;
