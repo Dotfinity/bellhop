@@ -35,6 +35,7 @@ public sealed class ApiKeyMigrationTests(SqlServerServer server)
         var before = await db.SnapshotAsync();
         before.Should().Contain(l => l.StartsWith("column api_keys.name #2 nvarchar", StringComparison.Ordinal) && l.Contains("collation=Latin1_General_100_BIN2", StringComparison.Ordinal))
             .And.Contain(l => l.StartsWith("column api_keys.key_hash #4 nvarchar", StringComparison.Ordinal) && l.Contains("collation=Latin1_General_100_BIN2", StringComparison.Ordinal))
+            .And.Contain(l => l.StartsWith($"column api_keys.dashboard #6 nvarchar({NewApiKey.MaxDashboardLength * 2},", StringComparison.Ordinal) && l.Contains("nullable=0", StringComparison.Ordinal))
             .And.Contain(l => l.StartsWith("index api_keys.api_keys_pkey CLUSTERED unique=1 primary-key=1", StringComparison.Ordinal) && l.Contains("keys=namespace,name ", StringComparison.Ordinal))
             .And.Contain(l => l.StartsWith("index api_keys.api_keys_namespace_key_hash_key NONCLUSTERED unique=1", StringComparison.Ordinal) && l.Contains("keys=namespace,key_hash ", StringComparison.Ordinal));
 
@@ -44,7 +45,9 @@ public sealed class ApiKeyMigrationTests(SqlServerServer server)
         SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migration 2 applied again leaves the schema unchanged");
 
         (await store.CreateApiKeyAsync(Key("deploy", 'a'), Ct)).Should().BeTrue();
-        (await store.FindApiKeyAsync(Hash('a'), Ct))!.Name.Should().Be("deploy");
+        var found = (await store.FindApiKeyAsync(Hash('a'), Ct))!;
+        found.Name.Should().Be("deploy");
+        found.Dashboard.Should().Be("/jobs", "the migration adds the column the key's dashboard is kept in");
         (await store.ForNamespace("billing").GetApiKeysAsync(Ct)).Should().BeEmpty("another namespace holds none of the default's keys");
         (await store.ForNamespace("billing").CreateApiKeyAsync(Key("deploy", 'a'), Ct))
             .Should().BeTrue("a name and a hash are held per namespace");
@@ -59,6 +62,7 @@ public sealed class ApiKeyMigrationTests(SqlServerServer server)
         Scope = ApiKeyScope.Operate,
         KeyHash = Hash(hashDigit),
         CreatedBy = "operator",
+        Dashboard = "/jobs",
         CreatedAt = CreatedAt,
         ExpiresAt = CreatedAt.AddDays(90),
     };

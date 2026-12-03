@@ -492,6 +492,7 @@ public sealed class DashboardAccessTests
                 Scope = ApiKeyScope.View,
                 KeyHash = ApiKeyText.Hash(ApiKeyText.Generate()),
                 CreatedBy = "sample-operator",
+                Dashboard = DashboardPath.Display(path),
                 CreatedAt = now,
             },
             ct)).Should().BeTrue();

@@ -15,6 +15,12 @@ public sealed class ApiKeyInfo
     /// <summary>Gets the principal name of the operator who created the key.</summary>
     public required string CreatedBy { get; init; }
 
+    /// <summary>
+    /// Gets the path of the dashboard the key was created on, the only dashboard it authenticates on, exactly as
+    /// <see cref="NewApiKey.Dashboard"/> gave it.
+    /// </summary>
+    public required string Dashboard { get; init; }
+
     /// <summary>Gets when the key was created, as <see cref="NewApiKey.CreatedAt"/> gave it, at the store's time resolution.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 

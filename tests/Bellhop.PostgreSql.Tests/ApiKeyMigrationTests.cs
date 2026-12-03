@@ -42,7 +42,9 @@ public sealed class ApiKeyMigrationTests(PostgresServer server)
         SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migration 17 applied again leaves the schema unchanged");
 
         (await store.CreateApiKeyAsync(Key("deploy", 'a'), Ct)).Should().BeTrue();
-        (await store.FindApiKeyAsync(Hash('a'), Ct))!.Name.Should().Be("deploy");
+        var found = (await store.FindApiKeyAsync(Hash('a'), Ct))!;
+        found.Name.Should().Be("deploy");
+        found.Dashboard.Should().Be("/jobs", "the migration adds the column the key's dashboard is kept in");
         (await store.ForNamespace("billing").GetApiKeysAsync(Ct)).Should().BeEmpty("another namespace holds none of the default's keys");
         (await store.ForNamespace("billing").CreateApiKeyAsync(Key("deploy", 'a'), Ct))
             .Should().BeTrue("a name and a hash are held per namespace");
@@ -55,6 +57,7 @@ public sealed class ApiKeyMigrationTests(PostgresServer server)
         Scope = ApiKeyScope.Operate,
         KeyHash = Hash(hashDigit),
         CreatedBy = "operator",
+        Dashboard = "/jobs",
         CreatedAt = CreatedAt,
         ExpiresAt = CreatedAt.AddDays(90),
     };

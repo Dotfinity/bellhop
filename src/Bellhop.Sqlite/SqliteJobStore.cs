@@ -1766,6 +1766,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             Add(command.Parameters, "scope", SqliteType.Integer, (int)key.Scope);
             Add(command.Parameters, "key_hash", SqliteType.Text, key.KeyHash);
             Add(command.Parameters, "created_by", SqliteType.Text, key.CreatedBy);
+            Add(command.Parameters, "dashboard", SqliteType.Text, key.Dashboard);
             AddTime(command.Parameters, "created_at", key.CreatedAt);
             AddTime(command.Parameters, "expires_at", key.ExpiresAt);
             return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
@@ -2734,6 +2735,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         CreatedAt = ReadTime(reader, 4),
         ExpiresAt = ReadOptionalTime(reader, 5),
         State = (ApiKeyState)reader.GetInt32(6),
+        Dashboard = reader.GetString(7),
     };
 
     /// <summary>

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using Bellhop.Storage;
@@ -7,8 +8,9 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// <summary>
 /// Dashboard API key records checked the same way on every store: each store's tests call these with a store of its own,
 /// empty and with its schema in place. A name and a hash are each held by one key of the namespace, whatever its state;
-/// revoke and expire move only an active key, each in one atomic step; a revoked or expired key stays so; and a record
-/// reads back exactly as created, its times at the store's resolution.
+/// revoke and expire move only an active key, each in one atomic step; a revoked or expired key stays so; a record reads
+/// back exactly as created, its times at the store's resolution; and the dashboard a key was created on is kept exactly
+/// and is no part of either uniqueness.
 /// </summary>
 /// <remarks>
 /// The times a check gives are whole seconds, or whole steps of the store's time resolution, after
@@ -23,12 +25,18 @@ internal static class ApiKeyStoreChecks
     /// <summary>The creator of a check's keys unless it names another.</summary>
     public const string Creator = "operator:grace";
 
+    /// <summary>The dashboard of a check's keys unless it names another.</summary>
+    public const string Dashboard = "/jobs";
+
     /// <summary>The moves of the random run, each of which it must make often enough to test it.</summary>
     public static readonly IReadOnlyList<string> Moves =
     [
         "create stored", "create refused", "revoke revoked", "revoke not active", "revoke not found", "expire marked",
         "expire marked none", "find found", "find nothing",
     ];
+
+    /// <summary>The dashboards the random run creates keys on.</summary>
+    private static readonly ImmutableArray<string> Dashboards = ["/", "/jobs", "/ops:eu"];
 
     /// <summary>When a check's keys are created unless it says otherwise.</summary>
     private static readonly DateTimeOffset At = ConformanceTime.Start;
@@ -44,12 +52,14 @@ internal static class ApiKeyStoreChecks
         ApiKeyScope scope = ApiKeyScope.View,
         DateTimeOffset? createdAt = null,
         DateTimeOffset? expiresAt = null,
-        string createdBy = Creator) => new()
+        string createdBy = Creator,
+        string dashboard = Dashboard) => new()
         {
             Name = name,
             Scope = scope,
             KeyHash = hash ?? Hash(name),
             CreatedBy = createdBy,
+            Dashboard = dashboard,
             CreatedAt = createdAt ?? At,
             ExpiresAt = expiresAt,
         };
@@ -57,13 +67,16 @@ internal static class ApiKeyStoreChecks
     public static async Task ACreatedKey_IsStoredExactly_AndFoundByItsExactHashAloneAsync(IJobStore store, TimeSpan resolution)
     {
         // Times off every resolution a store may have, in offsets other than UTC: each reads back as the same instant.
+        // Dashboards with colons, percent signs, case, edge white space and a character outside the BMP read back exactly.
         var createdAt = At.AddTicks(1_234_567).ToOffset(TimeSpan.FromHours(2));
         NewApiKey[] keys =
         [
-            Key("billing-export", scope: ApiKeyScope.Operate, createdAt: createdAt, expiresAt: createdAt.AddDays(90).AddTicks(7).ToOffset(TimeSpan.FromHours(-5))),
-            Key("0", createdBy: "  Grace Hopper 😀  ", createdAt: createdAt),
+            Key("billing-export", scope: ApiKeyScope.Operate, createdAt: createdAt, expiresAt: createdAt.AddDays(90).AddTicks(7).ToOffset(TimeSpan.FromHours(-5)),
+                dashboard: "/ops:eu/50%25 ü"),
+            Key("0", createdBy: "  Grace Hopper 😀  ", createdAt: createdAt, dashboard: " /Jobs  "),
             Key(new string('k', NewApiKey.MaxNameLength - 5) + "-._09", scope: ApiKeyScope.Operate, createdBy: new string('c', NewApiKey.MaxCreatedByLength),
-                expiresAt: At.AddSeconds(1)),
+                expiresAt: At.AddSeconds(1), dashboard: "/" + new string('d', NewApiKey.MaxDashboardLength - 3) + "😀"),
+            Key("root", dashboard: "/"),
         ];
 
         (await store.GetApiKeysAsync(Ct)).Should().BeEmpty("a new store holds no key");
@@ -143,6 +156,8 @@ internal static class ApiKeyStoreChecks
                 ("its name with a new hash", Key(holder.Name, Hash($"new {holder.Name}"), ApiKeyScope.Operate, later, createdBy: "intruder")),
                 ("its hash under a new name", Key($"new-{holder.Name}", holder.KeyHash, ApiKeyScope.Operate, later, createdBy: "intruder")),
                 ("its name and its hash", Key(holder.Name, holder.KeyHash, ApiKeyScope.Operate, later, later.AddDays(1), "intruder")),
+                ("its name with a new hash, on another dashboard", Key(holder.Name, Hash($"new {holder.Name}"), createdAt: later, dashboard: "/support")),
+                ("its hash under a new name, on another dashboard", Key($"new-{holder.Name}", holder.KeyHash, createdAt: later, dashboard: "/support")),
             };
             foreach (var (what, key) in attempts)
             {
@@ -418,7 +433,8 @@ internal static class ApiKeyStoreChecks
                         random.Chance() ? ApiKeyScope.View : ApiKeyScope.Operate,
                         now,
                         random.Chance() ? null : now.AddMinutes(random.Next(1, 360)),
-                        $"operator-{random.Next(3)}");
+                        $"operator-{random.Next(3)}",
+                        random.Pick(Dashboards));
                     var free = !model.ContainsKey(key.Name) && !model.Values.Any(k => k.KeyHash == key.KeyHash);
                     (await store.CreateApiKeyAsync(key, Ct)).Should().Be(free, "step {0}: a create of {1} is stored exactly when neither its name nor its hash is held", step, key.Name);
                     if (free)
@@ -494,6 +510,7 @@ internal static class ApiKeyStoreChecks
         Scope = key.Scope,
         KeyHash = key.KeyHash,
         CreatedBy = key.CreatedBy,
+        Dashboard = key.Dashboard,
         CreatedAt = key.CreatedAt,
         ExpiresAt = key.ExpiresAt,
         State = state,
@@ -505,6 +522,7 @@ internal static class ApiKeyStoreChecks
         Scope = key.Scope,
         KeyHash = key.KeyHash,
         CreatedBy = key.CreatedBy,
+        Dashboard = key.Dashboard,
         CreatedAt = key.CreatedAt,
         ExpiresAt = key.ExpiresAt,
         State = state,
@@ -514,8 +532,8 @@ internal static class ApiKeyStoreChecks
     private static void ShouldMatch(ApiKeyInfo? read, ApiKeyInfo expected, TimeSpan resolution, string what)
     {
         read.Should().NotBeNull("{0} is stored", what);
-        (read!.Name, read.Scope, read.KeyHash, read.CreatedBy, read.State).Should()
-            .Be((expected.Name, expected.Scope, expected.KeyHash, expected.CreatedBy, expected.State), "{0} reads back as stored", what);
+        (read!.Name, read.Scope, read.KeyHash, read.CreatedBy, read.Dashboard, read.State).Should()
+            .Be((expected.Name, expected.Scope, expected.KeyHash, expected.CreatedBy, expected.Dashboard, expected.State), "{0} reads back as stored", what);
         read.CreatedAt.Should().BeCloseTo(expected.CreatedAt, resolution, "{0} keeps its creation time", what);
         if (expected.ExpiresAt is { } expiresAt)
         {
@@ -553,12 +571,15 @@ internal static class ApiKeyStoreChecks
     /// <summary>Keys no store can keep, each named by what is wrong with it and what it is refused with; the text a message must not hold.</summary>
     private static IReadOnlyList<(string Kind, NewApiKey? Key, Type Thrown, string? Quoted)> InvalidKeys()
     {
-        NewApiKey With(string kind, string? name = null, string? hash = null, ApiKeyScope scope = ApiKeyScope.View, DateTimeOffset? expiresAt = null, string? createdBy = null) => new()
+        NewApiKey With(
+            string kind, string? name = null, string? hash = null, ApiKeyScope scope = ApiKeyScope.View, DateTimeOffset? expiresAt = null, string? createdBy = null,
+            string? dashboard = null) => new()
         {
             Name = name ?? "refused",
             Scope = scope,
             KeyHash = hash ?? Hash(kind),
             CreatedBy = createdBy ?? Creator,
+            Dashboard = dashboard ?? Dashboard,
             CreatedAt = At,
             ExpiresAt = expiresAt,
         };
@@ -567,9 +588,10 @@ internal static class ApiKeyStoreChecks
         return
         [
             ("no key", null, typeof(ArgumentNullException), null),
-            ("a null name", new NewApiKey { Name = null!, Scope = ApiKeyScope.View, KeyHash = Hash("a null name"), CreatedBy = Creator, CreatedAt = At }, typeof(ArgumentNullException), null),
-            ("a null key hash", new NewApiKey { Name = "refused", Scope = ApiKeyScope.View, KeyHash = null!, CreatedBy = Creator, CreatedAt = At }, typeof(ArgumentNullException), null),
-            ("a null creator", new NewApiKey { Name = "refused", Scope = ApiKeyScope.View, KeyHash = Hash("a null creator"), CreatedBy = null!, CreatedAt = At }, typeof(ArgumentNullException), null),
+            ("a null name", new NewApiKey { Name = null!, Scope = ApiKeyScope.View, KeyHash = Hash("a null name"), CreatedBy = Creator, Dashboard = Dashboard, CreatedAt = At }, typeof(ArgumentNullException), null),
+            ("a null key hash", new NewApiKey { Name = "refused", Scope = ApiKeyScope.View, KeyHash = null!, CreatedBy = Creator, Dashboard = Dashboard, CreatedAt = At }, typeof(ArgumentNullException), null),
+            ("a null creator", new NewApiKey { Name = "refused", Scope = ApiKeyScope.View, KeyHash = Hash("a null creator"), CreatedBy = null!, Dashboard = Dashboard, CreatedAt = At }, typeof(ArgumentNullException), null),
+            ("a null dashboard", new NewApiKey { Name = "refused", Scope = ApiKeyScope.View, KeyHash = Hash("a null dashboard"), CreatedBy = Creator, Dashboard = null!, CreatedAt = At }, typeof(ArgumentNullException), null),
             .. InvalidNames().Where(n => n.Name is not null).Select(n => ($"a name of {n.Kind}", (NewApiKey?)With(n.Kind, name: n.Name), typeof(ArgumentException), (string?)Marker)),
             .. hashes.Select(h => (h.Kind, (NewApiKey?)With(h.Kind, hash: h.Hash), typeof(ArgumentException), (string?)(h.Hash.Length > 16 ? h.Hash[..16] : null))),
             ("scope 2", With("scope 2", scope: (ApiKeyScope)2), typeof(ArgumentOutOfRangeException), null),
@@ -580,6 +602,11 @@ internal static class ApiKeyStoreChecks
             ("a creator too long", With("a creator too long", createdBy: Marker + new string('c', NewApiKey.MaxCreatedByLength + 1 - Marker.Length)), typeof(ArgumentException), Marker),
             ("a creator with a NUL character", With("a creator with a NUL character", createdBy: Marker + (char)0 + "x"), typeof(ArgumentException), Marker),
             ("a creator with an unpaired surrogate", With("a creator with an unpaired surrogate", createdBy: Marker + (char)0xD800), typeof(ArgumentException), Marker),
+            ("an empty dashboard", With("an empty dashboard", dashboard: string.Empty), typeof(ArgumentException), null),
+            ("a white-space dashboard", With("a white-space dashboard", dashboard: " \t "), typeof(ArgumentException), null),
+            ("a dashboard too long", With("a dashboard too long", dashboard: "/" + Marker + new string('d', NewApiKey.MaxDashboardLength - Marker.Length)), typeof(ArgumentException), Marker),
+            ("a dashboard with a NUL character", With("a dashboard with a NUL character", dashboard: "/" + Marker + (char)0 + "x"), typeof(ArgumentException), Marker),
+            ("a dashboard with an unpaired surrogate", With("a dashboard with an unpaired surrogate", dashboard: "/" + Marker + (char)0xDC00), typeof(ArgumentException), Marker),
         ];
     }
 

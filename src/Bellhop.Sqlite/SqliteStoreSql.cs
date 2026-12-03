@@ -1001,12 +1001,12 @@ internal sealed class SqliteStoreSql
         // The primary key (namespace, name) and the unique (namespace, key_hash) decide together: a key whose name or
         // hash is held is not inserted, and the statement changes no row. A NOT NULL failure still fails it.
         InsertApiKey = $"""
-            INSERT INTO {ApiKeys} (namespace, name, scope, key_hash, created_by, created_at, expires_at, state)
-            VALUES (@namespace, @name, @scope, @key_hash, @created_by, @created_at, @expires_at, {keyActive})
+            INSERT INTO {ApiKeys} (namespace, name, scope, key_hash, created_by, dashboard, created_at, expires_at, state)
+            VALUES (@namespace, @name, @scope, @key_hash, @created_by, @dashboard, @created_at, @expires_at, {keyActive})
             ON CONFLICT DO NOTHING
             """;
 
-        const string ApiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state";
+        const string ApiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state, dashboard";
         FindApiKey = $"SELECT {ApiKeyColumns} FROM {ApiKeys} WHERE namespace = @namespace AND key_hash = @key_hash";
 
         // BINARY order is byte order over UTF-8, which is ordinal order for the ASCII names keys have.

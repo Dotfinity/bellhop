@@ -37,7 +37,8 @@ internal sealed class MappedDashboard : IMappedDashboard
         "The request's Bellhop-Api-Key header does not hold one API key in the form the dashboard creates: bellhop_ " +
         "followed by 64 lowercase hexadecimal digits.";
 
-    // One text for every refused key, so an answer never tells which keys exist; the Debug log says why.
+    // One text for every refused key, so an answer never tells which keys exist, or on which dashboard; the Debug log
+    // says why.
     public const string ApiKeyNotValid = "The API key is not valid: it is unknown, revoked or expired.";
 
     private const string ApiKeyPrincipalPrefix = "apikey:";
@@ -93,9 +94,18 @@ internal sealed class MappedDashboard : IMappedDashboard
 
     public void SetReadOnly() => Configure(() => _readOnly = true);
 
-    // Calling it again changes nothing.
+    // Calling it again changes nothing. A key's record keeps the path of the dashboard it is created on, so a path no store
+    // can keep is refused here rather than at every create.
     public void AcceptApiKeys() => Configure(() =>
     {
+        var display = DashboardPath.Display(Path);
+        if (NewApiKey.FindDashboardProblem(display) is { } problem)
+        {
+            throw new InvalidOperationException(
+                $"The Bellhop dashboard at {display} cannot accept API keys: a key keeps the path of the dashboard it is created " +
+                $"on, at most {NewApiKey.MaxDashboardLength} characters with no NUL character or unpaired surrogate. {problem}");
+        }
+
         Endpoints.AcceptApiKeys();
         _apiKeys = true;
     });
@@ -443,7 +453,7 @@ internal sealed class MappedDashboard : IMappedDashboard
             return;
         }
 
-        if (FindKeyRefusal(record, hash, _time.GetUtcNow(), out var permission) is { } refusal)
+        if (FindKeyRefusal(record, hash, DashboardPath.Display(Path), _time.GetUtcNow(), out var permission) is { } refusal)
         {
             await RefuseUnauthenticatedAsync(context, ApiKeyNotValid, refusal).ConfigureAwait(false);
             return;
@@ -471,16 +481,24 @@ internal sealed class MappedDashboard : IMappedDashboard
     }
 
     /// <summary>
-    /// Why the key whose record the store returned does not authenticate, for the Debug log only; null when it does,
-    /// with its scope as <paramref name="permission"/>. A revoked or expired key is named: names are not secret.
+    /// Why the key whose record the store returned does not authenticate on the dashboard at <paramref name="dashboard"/>,
+    /// for the Debug log only; null when it does, with its scope as <paramref name="permission"/>. A refused key is named:
+    /// names are not secret.
     /// </summary>
-    private static string? FindKeyRefusal(ApiKeyInfo record, string hash, DateTimeOffset now, out DashboardPermission permission)
+    private static string? FindKeyRefusal(ApiKeyInfo record, string hash, string dashboard, DateTimeOffset now, out DashboardPermission permission)
     {
         permission = DashboardPermission.None;
         var name = DashboardActions.Quote(record.Name);
         if (!ApiKeyText.HashesMatch(record.KeyHash, hash))
         {
             return $"the store returned the API key {name}, whose hash is not the presented key's";
+        }
+
+        // A key belongs to the dashboard it was created on: the operators of another dashboard over the same store never
+        // chose to trust it.
+        if (!string.Equals(record.Dashboard, dashboard, StringComparison.Ordinal))
+        {
+            return $"the API key {name} was created on another dashboard";
         }
 
         if (record.State != ApiKeyState.Active)

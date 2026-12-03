@@ -9,7 +9,8 @@ namespace Bellhop.Dashboard;
 /// <summary>
 /// The JSON API's dashboard API keys: the list, read from the store as <see cref="DashboardStoreReads"/> says, and the
 /// create and revoke actions. The create answer is the only one that ever holds a key; the store keeps only its hash,
-/// and no answer or log entry holds that either.
+/// and no answer or log entry holds that either. A key belongs to the dashboard it was created on: the list and the
+/// revocation see only this dashboard's keys, as a key authenticates only here.
 /// </summary>
 internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStoreReads reads, DashboardActions actions, TimeProvider time)
 {
@@ -43,8 +44,8 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
     private static readonly ImmutableArray<string> NameOnly = ["name"];
 
     /// <summary>
-    /// <c>GET {path}/api/keys</c>: every key in every state, ordered by name, without its hash. Listed also where the
-    /// dashboard does not accept keys, so old ones can still be revoked.
+    /// <c>GET {path}/api/keys</c>: every key created on this dashboard, in every state, ordered by name, without its
+    /// hash. Listed also where the dashboard does not accept keys, so old ones can still be revoked.
     /// </summary>
     public Task WriteListAsync(HttpContext context) =>
         reads.ServeAsync(context, async (store, ct) =>
@@ -62,7 +63,7 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
                 writer.WriteStartObject();
                 writer.WriteBoolean("apiKeys", dashboard.AcceptsApiKeys);
                 writer.WriteStartArray("keys");
-                foreach (var key in keys)
+                foreach (var key in keys.Where(IsThisDashboards))
                 {
                     writer.WriteStartObject();
                     WriteRecord(writer, key.Name, key.Scope, key.State, key.CreatedBy, key.CreatedAt, key.ExpiresAt);
@@ -100,7 +101,8 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
 
     /// <summary>
     /// <c>POST {path}/api/keys/revoke</c>: marks the named key revoked. A revoked or expired key stays so, and the answer
-    /// says nothing changed, so the request is safe to send twice.
+    /// says nothing changed, so the request is safe to send twice. A key created on another dashboard answers as an
+    /// unknown one and is left as it is.
     /// </summary>
     public Task RevokeAsync(HttpContext context)
     {
@@ -117,6 +119,14 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
                     Target(name),
                     async (store, ct) =>
                     {
+                        // Read before the revocation: a key's dashboard never changes, so nothing can move it here between.
+                        var keys = await store.GetApiKeysAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                            $"The store {store.GetType().FullName} returned nothing from GetApiKeysAsync.");
+                        if (!keys.Any(k => string.Equals(k.Name, name, StringComparison.Ordinal) && IsThisDashboards(k)))
+                        {
+                            throw new DashboardActionRefusedException(StatusCodes.Status404NotFound, "NotFound", UnknownKey);
+                        }
+
                         // Marked first, so a key already past its expiry is recorded as expired, not as revoked.
                         await store.ExpireApiKeysAsync(time.GetUtcNow(), ct).ConfigureAwait(false);
                         var changed = await store.RevokeApiKeyAsync(name, ct).ConfigureAwait(false) switch
@@ -178,6 +188,7 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
                 Scope = scope,
                 KeyHash = ApiKeyText.Hash(key),
                 CreatedBy = createdBy,
+                Dashboard = DashboardPath.Display(dashboard.Path),
                 CreatedAt = now,
                 ExpiresAt = expiresAt,
             };
@@ -198,6 +209,9 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
             });
         });
     }
+
+    private bool IsThisDashboards(ApiKeyInfo key) =>
+        string.Equals(key.Dashboard, DashboardPath.Display(dashboard.Path), StringComparison.Ordinal);
 
     private static string Target(string name) => $"API key {DashboardActions.Quote(name)}";
 

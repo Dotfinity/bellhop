@@ -74,21 +74,33 @@ public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuild
     }
 
     /// <summary>
-    /// Lets scripts and the CLI authenticate with API keys that an operator creates on the dashboard, sent in the
+    /// Lets scripts and the CLI authenticate with API keys that an operator creates on this dashboard, sent in the
     /// <c>Bellhop-Api-Key</c> request header. A request with an active key whose expiry has not passed has the key's
     /// scope, view or operate, as the principal "apikey:" followed by the key's name; any other key is refused with 401,
     /// and refused keys are never counted or locked out. A key never creates or revokes a key. Calling it again changes
     /// nothing.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// It adds a way in and closes nothing: it is not an authorization requirement, so it does not protect the pages.
     /// Requests without a key keep what the dashboard grants them, and outside Development the host still does not start
     /// without an authorization requirement or AllowAnonymous(). Without this call, a request that presents a key is
     /// refused with 401.
+    /// </para>
+    /// <para>
+    /// A key authenticates only on the dashboard it was created on, identified by its path: another dashboard over the
+    /// same store refuses it with 401, and neither lists nor revokes it, so each dashboard's operators decide which keys
+    /// they trust. A key's name is still unique across every dashboard of the store's namespace. A read-only dashboard
+    /// refuses every operate action, whatever a key's scope.
+    /// </para>
     /// </remarks>
     /// <example><c>app.MapBellhopDashboard("/jobs").RequireAuthorization("Operators").RequireApiKey()</c></example>
     /// <returns>This builder.</returns>
-    /// <exception cref="InvalidOperationException">The host has started.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The host has started, or the dashboard's path cannot be kept with a key: longer than
+    /// <see cref="Bellhop.Storage.NewApiKey.MaxDashboardLength"/> characters, or holding a NUL character or an unpaired
+    /// surrogate.
+    /// </exception>
     public BellhopDashboardConventionBuilder RequireApiKey()
     {
         Dashboard.AcceptApiKeys();

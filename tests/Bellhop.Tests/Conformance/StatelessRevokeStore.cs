@@ -37,6 +37,7 @@ internal sealed class StatelessRevokeStore(IJobStore inner) : ForwardingJobStore
         Scope = key.Scope,
         KeyHash = key.KeyHash,
         CreatedBy = key.CreatedBy,
+        Dashboard = key.Dashboard,
         CreatedAt = key.CreatedAt,
         ExpiresAt = key.ExpiresAt,
         State = ApiKeyState.Revoked,

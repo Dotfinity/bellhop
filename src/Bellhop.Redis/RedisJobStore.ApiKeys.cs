@@ -9,8 +9,9 @@ internal sealed partial class RedisJobStore
     // A record starts with its state, the decimal value of ApiKeyState, which the scripts read and replace there.
     private const string ActiveRecordState = "0";
 
-    // State, scope, creation, expiry, name and creator: the creator comes last, as it may hold colons.
-    private const int ApiKeyRecordParts = 6;
+    // State, scope, creation, expiry, name, dashboard and creator. The dashboard's path may hold colons, so it is kept
+    // percent-encoded (RFC 3986), which holds none; the creator comes last, as it may hold colons too.
+    private const int ApiKeyRecordParts = 7;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -30,6 +31,7 @@ internal sealed partial class RedisJobStore
             RedisText.Integer(RedisText.Microseconds(key.CreatedAt)),
             expires,
             key.Name,
+            Uri.EscapeDataString(key.Dashboard),
             key.CreatedBy);
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
@@ -114,7 +116,8 @@ internal sealed partial class RedisJobStore
             Name = parts[4],
             Scope = scope,
             KeyHash = keyHash,
-            CreatedBy = parts[5],
+            Dashboard = Uri.UnescapeDataString(parts[5]),
+            CreatedBy = parts[6],
             CreatedAt = RedisText.Time(RedisText.ParseInteger(parts[2])),
             ExpiresAt = parts[3].Length == 0 ? null : RedisText.Time(RedisText.ParseInteger(parts[3])),
             State = state,

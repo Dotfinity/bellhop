@@ -15,6 +15,9 @@ public sealed class NewApiKey
     /// <summary>The longest <see cref="CreatedBy"/> every store keeps, in UTF-16 characters.</summary>
     public const int MaxCreatedByLength = 1000;
 
+    /// <summary>The longest <see cref="Dashboard"/> every store keeps, in UTF-16 characters.</summary>
+    public const int MaxDashboardLength = 256;
+
     /// <summary>
     /// Gets the key's name, unique in the store's namespace among keys in every state: 1 to <see cref="MaxNameLength"/>
     /// lowercase ASCII letters, digits, '.', '_' and '-', starting with a letter or a digit. The requests the key
@@ -36,6 +39,14 @@ public sealed class NewApiKey
     /// characters, with no NUL character or unpaired surrogate.
     /// </summary>
     public required string CreatedBy { get; init; }
+
+    /// <summary>
+    /// Gets the path of the dashboard the key is created on, the only dashboard it authenticates on, as the dashboard
+    /// shows it: "/jobs", or "/" at the root. Not blank, at most <see cref="MaxDashboardLength"/> characters, with no NUL
+    /// character or unpaired surrogate. Stores keep it exactly; it is no part of a key's uniqueness, so a name and a hash
+    /// stay unique in the namespace across every dashboard.
+    /// </summary>
+    public required string Dashboard { get; init; }
 
     /// <summary>Gets when the key is created, by the creating node's clock.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
@@ -67,6 +78,10 @@ public sealed class NewApiKey
         return null;
     }
 
+    /// <summary>Why <paramref name="dashboard"/> cannot be kept as a key's dashboard; null when it can. It never quotes it.</summary>
+    internal static string? FindDashboardProblem(string dashboard) =>
+        StoreText.FindProblem(dashboard, MaxDashboardLength, allowBlank: false);
+
     /// <exception cref="ArgumentException"><paramref name="name"/> is not a key name; the message never quotes it.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     internal static void RequireName(string name, string parameterName)
@@ -92,7 +107,7 @@ public sealed class NewApiKey
     /// <exception cref="ArgumentNullException"><paramref name="key"/> or one of its texts is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The scope is not view or operate.</exception>
     /// <exception cref="ArgumentException">
-    /// The name, the hash or the creator is not valid, or the expiry is not later than the creation time.
+    /// The name, the hash, the creator or the dashboard is not valid, or the expiry is not later than the creation time.
     /// </exception>
     internal static void Validate(NewApiKey key, string parameterName)
     {
@@ -108,6 +123,12 @@ public sealed class NewApiKey
         if (StoreText.FindProblem(key.CreatedBy, MaxCreatedByLength, allowBlank: true) is { } problem)
         {
             throw new ArgumentException($"The key's creator is not valid. {problem}", parameterName);
+        }
+
+        ArgumentNullException.ThrowIfNull(key.Dashboard, parameterName);
+        if (FindDashboardProblem(key.Dashboard) is { } dashboardProblem)
+        {
+            throw new ArgumentException($"The key's dashboard is not valid. {dashboardProblem}", parameterName);
         }
 
         if (key.ExpiresAt is { } expiresAt && expiresAt <= key.CreatedAt)

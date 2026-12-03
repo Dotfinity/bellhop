@@ -111,7 +111,7 @@ public sealed class ApiKeyMigrationTests
 
     private static Task InsertAsync(SqliteTestDatabase db, string namespaceName, string name, string hash) => db.ExecuteAsync(
         $"""
-        INSERT INTO "bellhop_api_keys" (namespace, name, scope, key_hash, created_by, created_at, expires_at, state)
-        VALUES ('{namespaceName}', '{name}', {(int)ApiKeyScope.View}, '{hash}', 'ops', 0, NULL, {(int)ApiKeyState.Active})
+        INSERT INTO "bellhop_api_keys" (namespace, name, scope, key_hash, created_by, dashboard, created_at, expires_at, state)
+        VALUES ('{namespaceName}', '{name}', {(int)ApiKeyScope.View}, '{hash}', 'ops', '/jobs', 0, NULL, {(int)ApiKeyState.Active})
         """);
 }

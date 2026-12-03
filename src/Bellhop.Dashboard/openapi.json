@@ -3,7 +3,7 @@
   "info": {
     "title": "Bellhop dashboard API",
     "version": "set when served",
-    "description": "The JSON API the Bellhop dashboard's UI is built on, and the supported way to build a custom UI or script against the dashboard. It follows the package's semantic versioning: no breaking change in a minor or patch release. Every operation needs view permission, and operate actions need operate permission; a request without it is answered 403, or with the authentication scheme's challenge where signing in could grant it. Where the dashboard calls RequireApiKey(), a script authenticates with an API key that an operator created on the dashboard, sent in the Bellhop-Api-Key header: the request then has the key's scope, view or operate, as the principal \"apikey:\" followed by the key's name, whatever the dashboard grants requests without a key.",
+    "description": "The JSON API the Bellhop dashboard's UI is built on, and the supported way to build a custom UI or script against the dashboard. It follows the package's semantic versioning: no breaking change in a minor or patch release. Every operation needs view permission, and operate actions need operate permission; a request without it is answered 403, or with the authentication scheme's challenge where signing in could grant it. Where the dashboard calls RequireApiKey(), a script authenticates with an API key that an operator created on the dashboard, sent in the Bellhop-Api-Key header: the request then has the key's scope, view or operate, as the principal \"apikey:\" followed by the key's name, whatever the dashboard grants requests without a key. A key authenticates only on the dashboard it was created on.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -1071,7 +1071,7 @@
       "get": {
         "operationId": "listApiKeys",
         "summary": "Every API key, in every state, without its hash or its key",
-        "description": "Every dashboard API key the store keeps, active, revoked or expired, ordered by name; keys are never removed, and neither the key nor its hash is ever listed. Before reading, it marks expired every active key whose expiry has passed, by the serving node's clock, so the list shows them expired; a key stops authenticating at its expiry whether or not it is marked yet. The keys are listed also where the dashboard does not accept API keys, so they can still be revoked. The store is read for each request.",
+        "description": "Every API key created on this dashboard that the store keeps, active, revoked or expired, ordered by name; keys created on another dashboard of the store are not listed; keys are never removed, and neither the key nor its hash is ever listed. Before reading, it marks expired every active key whose expiry has passed, by the serving node's clock, so the list shows them expired; a key stops authenticating at its expiry whether or not it is marked yet. The keys are listed also where the dashboard does not accept API keys, so they can still be revoked. The store is read for each request.",
         "responses": {
           "200": {
             "description": "Whether the dashboard accepts API keys, and the keys; empty when there are none.",
@@ -1102,7 +1102,7 @@
       "post": {
         "operationId": "createApiKey",
         "summary": "Create an API key",
-        "description": "Generates a new key, 256 bits from a cryptographically secure random source, and stores its SHA-256 hash with the name, the scope, the request's principal name as its creator and the expiry. The answer is the only place the key is ever shown: store it at once. A request authenticated by an API key is refused, whatever its scope, so a key cannot create more keys. It needs only the store: the serving node needs neither the client nor the worker.",
+        "description": "Generates a new key, 256 bits from a cryptographically secure random source, and stores its SHA-256 hash with the name, the scope, the request's principal name as its creator, the expiry and this dashboard's path: a key authenticates only on the dashboard it was created on. The answer is the only place the key is ever shown: store it at once. A request authenticated by an API key is refused, whatever its scope, so a key cannot create more keys. It needs only the store: the serving node needs neither the client nor the worker.",
         "requestBody": {
           "required": true,
           "description": "The new key's name, scope and expiry.",
@@ -1142,7 +1142,7 @@
             }
           },
           "409": {
-            "description": "The dashboard does not accept API keys (RequireApiKey()), so none was created; or a key with this name exists or existed: names are never reused, so the principal \"apikey:\" and a name always mean one key; or the store does not support API keys. Nothing was changed.",
+            "description": "The dashboard does not accept API keys (RequireApiKey()), so none was created; or a key with this name exists or existed, on this dashboard or another one of the store: names are never reused, so the principal \"apikey:\" and a name always mean one key; or the store does not support API keys. Nothing was changed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1167,7 +1167,7 @@
       "post": {
         "operationId": "revokeApiKey",
         "summary": "Revoke an API key",
-        "description": "Marks the named key revoked, so every request that presents it from then on, on any node, is answered 401. It first marks expired every active key whose expiry has passed, so a key past its expiry stays expired. A revoked or expired key stays as it is, and the answer says nothing changed, so the request is safe to send twice. It works whether or not the dashboard accepts API keys. A request authenticated by an API key is refused, whatever key it names, its own included. It needs only the store: the serving node needs neither the client nor the worker.",
+        "description": "Marks the named key revoked, so every request that presents it from then on, on any node, is answered 401. It first marks expired every active key whose expiry has passed, so a key past its expiry stays expired. A revoked or expired key stays as it is, and the answer says nothing changed, so the request is safe to send twice. It works whether or not the dashboard accepts API keys, for keys created on this dashboard only: a key created on another dashboard is not found here. A request authenticated by an API key is refused, whatever key it names, its own included. It needs only the store: the serving node needs neither the client nor the worker.",
         "requestBody": {
           "required": true,
           "description": "The key to revoke.",
@@ -1207,7 +1207,7 @@
             }
           },
           "404": {
-            "description": "No API key with this name is stored, so nothing was changed. The detail never quotes the name.",
+            "description": "No API key with this name was created on this dashboard, so nothing was changed. The detail never quotes the name.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3361,7 +3361,7 @@
           },
           "keys": {
             "type": "array",
-            "description": "Every key in every state, ordered by name.",
+            "description": "Every key created on this dashboard, in every state, ordered by name.",
             "items": {
               "$ref": "#/components/schemas/ApiKey"
             }
@@ -3569,7 +3569,7 @@
         }
       },
       "Unauthorized": {
-        "description": "The request is not authenticated. Either the dashboard has an authorization requirement and the request is not signed in: the response is then the authentication scheme's challenge. Or the request presents a Bellhop-Api-Key header that is refused, with a problem: the dashboard does not accept API keys (RequireApiKey()), the header does not hold one key in the form the dashboard creates, or the key is unknown, revoked or past its expiry. The detail never says which of the last three, and refused keys are never counted or locked out.",
+        "description": "The request is not authenticated. Either the dashboard has an authorization requirement and the request is not signed in: the response is then the authentication scheme's challenge. Or the request presents a Bellhop-Api-Key header that is refused, with a problem: the dashboard does not accept API keys (RequireApiKey()), the header does not hold one key in the form the dashboard creates, or the key is unknown, revoked, past its expiry or created on another dashboard. The detail never says which of the last four, and refused keys are never counted or locked out.",
         "content": {
           "application/problem+json": {
             "schema": {

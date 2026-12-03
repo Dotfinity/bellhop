@@ -2063,11 +2063,12 @@ public interface IJobStore : IJobIndex
 
     /// <summary>
     /// Stores a dashboard API key's record, <see cref="ApiKeyState.Active"/>, in the store's namespace: its name, scope,
-    /// key hash, creator, creation time and expiry exactly as given. The key itself never reaches the store.
+    /// key hash, creator, dashboard, creation time and expiry exactly as given. The key itself never reaches the store.
     /// </summary>
     /// <remarks>
-    /// A name and a key hash are each held by one key of the namespace, whatever its state: a revoked or expired key keeps
-    /// both, so "apikey:" and a name always mean the one key. The check and the write are one atomic step against every
+    /// A name and a key hash are each held by one key of the namespace, whatever its state and whichever dashboard it was
+    /// created on: a revoked or expired key keeps both, so "apikey:" and a name always mean the one key. The dashboard is
+    /// kept, not checked against other keys; the dashboard decides from it where the key authenticates. The check and the write are one atomic step against every
     /// other call, so of several calls with one name or one hash, from any nodes, exactly one stores its key. Keys are
     /// never removed, also not by retention.
     /// </remarks>
@@ -2077,8 +2078,8 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentNullException"><paramref name="key"/> or one of its texts is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The scope is not view or operate.</exception>
     /// <exception cref="ArgumentException">
-    /// The name, the key hash or the creator is not valid (<see cref="NewApiKey"/>), or the expiry is not later than the
-    /// creation time. The message never quotes them.
+    /// The name, the key hash, the creator or the dashboard is not valid (<see cref="NewApiKey"/>), or the expiry is not
+    /// later than the creation time. The message never quotes them.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct);

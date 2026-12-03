@@ -1877,7 +1877,7 @@ internal sealed class StoreSql
         RecordNodeStopped = $"UPDATE {s}.nodes SET stopped_at = SYSUTCDATETIME() WHERE node = @node";
 
         var activeKey = Number(ApiKeyState.Active);
-        var apiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state";
+        var apiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state, dashboard";
 
         // The two reads hold key-range update locks to the statement's end, so of creates racing for one name or one hash
         // the first stores its key and the others then find it. The unique constraints turn away anything still getting
@@ -1885,8 +1885,8 @@ internal sealed class StoreSql
         CreateApiKey = $"""
             DECLARE @stored int = 0;
             BEGIN TRY
-                INSERT INTO {s}.api_keys (namespace, name, scope, key_hash, created_by, created_at, expires_at, state)
-                SELECT @namespace, @name, @scope, @key_hash, @created_by, @created_at, @expires_at, {activeKey}
+                INSERT INTO {s}.api_keys (namespace, name, scope, key_hash, created_by, dashboard, created_at, expires_at, state)
+                SELECT @namespace, @name, @scope, @key_hash, @created_by, @dashboard, @created_at, @expires_at, {activeKey}
                 WHERE NOT EXISTS (SELECT 1 FROM {s}.api_keys WITH (UPDLOCK, HOLDLOCK) WHERE namespace = @namespace AND name = @name)
                     AND NOT EXISTS (SELECT 1 FROM {s}.api_keys WITH (UPDLOCK, HOLDLOCK) WHERE namespace = @namespace AND key_hash = @key_hash);
                 SET @stored = @@ROWCOUNT;

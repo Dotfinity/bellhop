@@ -55,7 +55,7 @@ internal sealed class StoreSql
     private const string ThrottledSetting = "bellhop.throttled";
 
     /// <summary>The API key columns in the order <see cref="PostgreSqlJobStore"/> reads them.</summary>
-    private const string ApiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state";
+    private const string ApiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state, dashboard";
 
     /// <summary>
     /// The clock the throttle rules judge by, a CTE named clock: the statement's time, and the same in microseconds since
@@ -1700,8 +1700,8 @@ internal sealed class StoreSql
         // key) or the hash (the unique constraint), and waits for a concurrent insert of either to commit before it
         // decides, so of several creates exactly one stores its key.
         CreateApiKey = $"""
-            INSERT INTO {s}.api_keys (namespace, name, key_hash, scope, created_by, created_at, expires_at, state)
-            VALUES (@namespace, @name, @key_hash, @scope, @created_by, @created_at, @expires_at, {activeKey})
+            INSERT INTO {s}.api_keys (namespace, name, key_hash, scope, created_by, dashboard, created_at, expires_at, state)
+            VALUES (@namespace, @name, @key_hash, @scope, @created_by, @dashboard, @created_at, @expires_at, {activeKey})
             ON CONFLICT DO NOTHING
             """;
 

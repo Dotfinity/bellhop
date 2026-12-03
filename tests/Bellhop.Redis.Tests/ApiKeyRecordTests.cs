@@ -7,7 +7,7 @@ namespace Bellhop.Redis.Tests;
 
 /// <summary>
 /// The dashboard API keys as docs/redis-key-layout.md lays them out: a record under its key hash, with the calling node's
-/// times in whole microseconds and the creator last; a name held once; and a sorted set of the Active keys that expire,
+/// times in whole microseconds, the dashboard percent-encoded and the creator last; a name held once; and a sorted set of the Active keys that expire,
 /// which the expiry pass reads instead of every key. A lookup is one HGET and the list one HGETALL, with no TIME.
 /// </summary>
 public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
@@ -18,17 +18,17 @@ public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
     [Fact]
     [Trait("Req", "REQ-337")]
     [Trait("Req", "TECH-56")]
-    public async Task CreatedKey_IsTheDocumentedRecordUnderItsHash_WithTheCallersTimesInWholeMicroseconds_AndTheCreatorLast()
+    public async Task CreatedKey_IsTheDocumentedRecordUnderItsHash_WithTheCallersTimesInWholeMicroseconds_TheDashboardEncoded_AndTheCreatorLast()
     {
         var store = Scope.CreateStore();
         var expiresAt = CreatedAt.AddDays(90);
 
-        (await store.CreateApiKeyAsync(Key("ci", 1, expiresAt, createdBy: "basic:ops"), Ct)).Should().BeTrue();
+        (await store.CreateApiKeyAsync(Key("ci", 1, expiresAt, createdBy: "basic:ops", dashboard: "/ops:eu/50%"), Ct)).Should().BeTrue();
 
         var admin = Server.AdminDatabase;
         var created = Microseconds(CreatedAt);
         var expires = Microseconds(expiresAt);
-        ((string?)await admin.HashGetAsync(store.Keys.ApiKeys, Hash(1))).Should().Be($"0:1:{created}:{expires}:ci:basic:ops");
+        ((string?)await admin.HashGetAsync(store.Keys.ApiKeys, Hash(1))).Should().Be($"0:1:{created}:{expires}:ci:%2Fops%3Aeu%2F50%25:basic:ops");
         ((string?)await admin.HashGetAsync(store.Keys.ApiKeyNames, "ci")).Should().Be(Hash(1));
         (await admin.SortedSetScoreAsync(store.Keys.ExpiringApiKeys, Hash(1))).Should().Be(expires);
 
@@ -37,6 +37,7 @@ public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
         found.CreatedAt.Offset.Should().Be(TimeSpan.Zero);
         found.ExpiresAt.Should().Be(expiresAt.AddTicks(-7));
         found.CreatedBy.Should().Be("basic:ops", "the creator is the rest of the record, colons included");
+        found.Dashboard.Should().Be("/ops:eu/50%", "the dashboard is decoded exactly as it was given");
         (found.Name, found.Scope, found.State).Should().Be(("ci", ApiKeyScope.Operate, ApiKeyState.Active));
     }
 
@@ -92,12 +93,13 @@ public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
         list[0].Arguments[1].Should().Be(store.Keys.ApiKeys.ToString());
     }
 
-    private static NewApiKey Key(string name, int hash, DateTimeOffset? expiresAt, string createdBy = "operator") => new()
+    private static NewApiKey Key(string name, int hash, DateTimeOffset? expiresAt, string createdBy = "operator", string dashboard = "/jobs") => new()
     {
         Name = name,
         Scope = ApiKeyScope.Operate,
         KeyHash = Hash(hash),
         CreatedBy = createdBy,
+        Dashboard = dashboard,
         CreatedAt = CreatedAt,
         ExpiresAt = expiresAt,
     };

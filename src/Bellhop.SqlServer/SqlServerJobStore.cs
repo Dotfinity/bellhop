@@ -2107,6 +2107,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 Add(command.Parameters, "scope", SqlDbType.Int, (int)key.Scope);
                 Add(command.Parameters, "key_hash", SqlDbType.NVarChar, key.KeyHash, NewApiKey.KeyHashLength);
                 Add(command.Parameters, "created_by", SqlDbType.NVarChar, key.CreatedBy, NewApiKey.MaxCreatedByLength);
+                Add(command.Parameters, "dashboard", SqlDbType.NVarChar, key.Dashboard, NewApiKey.MaxDashboardLength);
                 AddTime(command.Parameters, "created_at", key.CreatedAt);
                 AddTime(command.Parameters, "expires_at", key.ExpiresAt);
                 return await command.ExecuteScalarOrCancelAsync(ct).ConfigureAwait(false) is int stored ? stored == 1 : throw NoRow();
@@ -3618,6 +3619,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         CreatedAt = ReadTime(reader, 4),
         ExpiresAt = ReadOptionalTime(reader, 5),
         State = (ApiKeyState)reader.GetInt32(6),
+        Dashboard = reader.GetString(7),
     };
 
     /// <summary>A time as a datetime2(7) parameter in UTC, every tick kept; null for none.</summary>

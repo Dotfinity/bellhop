@@ -390,19 +390,19 @@ public sealed class DashboardApiKeyAuthenticationTests
 
         app.Store.ChangeApiKey = r => new ApiKeyInfo
         {
-            Name = r.Name, Scope = r.Scope, KeyHash = other, CreatedBy = r.CreatedBy, CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, State = r.State,
+            Name = r.Name, Scope = r.Scope, KeyHash = other, CreatedBy = r.CreatedBy, Dashboard = r.Dashboard, CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, State = r.State,
         };
         (await app.GetAsync("/api/access", key: key)).Status.Should().Be(HttpStatusCode.Unauthorized, "the record's hash is another key's");
 
         app.Store.ChangeApiKey = r => new ApiKeyInfo
         {
-            Name = r.Name, Scope = (ApiKeyScope)7, KeyHash = r.KeyHash, CreatedBy = r.CreatedBy, CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, State = r.State,
+            Name = r.Name, Scope = (ApiKeyScope)7, KeyHash = r.KeyHash, CreatedBy = r.CreatedBy, Dashboard = r.Dashboard, CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, State = r.State,
         };
         (await app.GetAsync("/api/access", key: key)).Status.Should().Be(HttpStatusCode.Unauthorized, "a scope from a newer version grants nothing");
 
         app.Store.ChangeApiKey = r => new ApiKeyInfo
         {
-            Name = r.Name, Scope = r.Scope, KeyHash = r.KeyHash, CreatedBy = r.CreatedBy, CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, State = (ApiKeyState)9,
+            Name = r.Name, Scope = r.Scope, KeyHash = r.KeyHash, CreatedBy = r.CreatedBy, Dashboard = r.Dashboard, CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, State = (ApiKeyState)9,
         };
         (await app.GetAsync("/api/access", key: key)).Status.Should().Be(HttpStatusCode.Unauthorized, "a state from a newer version is not active");
 

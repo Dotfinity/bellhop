@@ -140,8 +140,11 @@ internal sealed class ApiKeyApp : IAsyncDisposable
     /// <summary>The key records as the store holds them, read past the observer.</summary>
     public Task<IReadOnlyList<ApiKeyInfo>> StoredAsync() => Memory.GetApiKeysAsync(Ct);
 
-    /// <summary>Stores a key directly, as one created earlier, where the dashboard may not create one, and returns it.</summary>
-    public async Task<string> SeedKeyAsync(string name, ApiKeyScope scope, DateTimeOffset? expiresAt = null)
+    /// <summary>
+    /// Stores a key directly, as one created earlier, where the dashboard may not create one, and returns it; created on
+    /// this app's dashboard unless <paramref name="dashboard"/> names another.
+    /// </summary>
+    public async Task<string> SeedKeyAsync(string name, ApiKeyScope scope, DateTimeOffset? expiresAt = null, string dashboard = Path)
     {
         var key = ApiKeyText.Generate();
         ApiKeySecrets.Add(key);
@@ -152,6 +155,7 @@ internal sealed class ApiKeyApp : IAsyncDisposable
                 Scope = scope,
                 KeyHash = ApiKeySecrets.Hash(key),
                 CreatedBy = "seed",
+                Dashboard = dashboard,
                 CreatedAt = Clock.GetUtcNow(),
                 ExpiresAt = expiresAt,
             },

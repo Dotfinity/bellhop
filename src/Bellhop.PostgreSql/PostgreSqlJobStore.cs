@@ -1820,6 +1820,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "key_hash", NpgsqlDbType.Text, key.KeyHash);
         Add(p, "scope", NpgsqlDbType.Integer, (int)key.Scope);
         Add(p, "created_by", NpgsqlDbType.Text, key.CreatedBy);
+        Add(p, "dashboard", NpgsqlDbType.Text, key.Dashboard);
         Add(p, "created_at", NpgsqlDbType.TimestampTz, key.CreatedAt.ToUniversalTime());
         Add(p, "expires_at", NpgsqlDbType.TimestampTz, key.ExpiresAt?.ToUniversalTime());
         return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
@@ -3058,6 +3059,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         CreatedAt = reader.GetFieldValue<DateTimeOffset>(4),
         ExpiresAt = ReadTime(reader, 5),
         State = (ApiKeyState)reader.GetInt32(6),
+        Dashboard = reader.GetString(7),
     };
 
     private static IReadOnlyDictionary<string, string> ReadParameters(string json)
