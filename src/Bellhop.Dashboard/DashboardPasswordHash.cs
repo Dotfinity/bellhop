@@ -27,7 +27,8 @@ public static class DashboardPasswordHash
     /// The iteration count <see cref="Create"/> uses, and the fewest the dashboard accepts: OWASP's recommendation for
     /// PBKDF2-HMAC-SHA256.
     /// </summary>
-    public const int Iterations = 600_000;
+    /// <remarks>A property, not a constant, so a release that raises it raises it for callers built against an older one.</remarks>
+    public static int Iterations { get; } = 600_000;
 
     /// <summary>The most bytes of a Basic sign-in's decoded user name, colon and password the dashboard reads.</summary>
     internal const int MaxCredentialBytes = 1024;
