@@ -4,8 +4,9 @@ using StackExchange.Redis;
 namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>
-/// A database of <see cref="HookedMultiplexer"/>: runs its hooks before each single-field HGET and each script call, then
-/// forwards them, its hooks after each script call that completed, and its rewrite of each ExecuteAsync reply.
+/// A database of <see cref="HookedMultiplexer"/>: runs its hooks before each single-field HGET, each several-field HMGET
+/// and each script call, then forwards them, its hooks after each script call that completed, and its rewrite of each
+/// ExecuteAsync reply.
 /// </summary>
 #pragma warning disable CA1852 // DispatchProxy derives the proxy type from it at run time.
 internal class HookedDatabase : DispatchProxy
@@ -13,6 +14,7 @@ internal class HookedDatabase : DispatchProxy
 {
     private IDatabase _target = null!;
     private Func<RedisKey, Task>? _beforeHashGet;
+    private Func<RedisKey, Task>? _beforeHashFieldsGet;
     private Func<RedisKey[], Task>? _beforeScript;
     private Func<RedisKey[], Task>? _afterScript;
     private Func<RedisKey[], RedisResult, Task>? _afterReply;
@@ -24,7 +26,8 @@ internal class HookedDatabase : DispatchProxy
         Func<RedisKey[], Task>? beforeScript,
         Func<RedisKey[], Task>? afterScript = null,
         Func<string, IReadOnlyList<object>, RedisResult, RedisResult>? rewrite = null,
-        Func<RedisKey[], RedisResult, Task>? afterReply = null)
+        Func<RedisKey[], RedisResult, Task>? afterReply = null,
+        Func<RedisKey, Task>? beforeHashFieldsGet = null)
     {
         var proxy = Create<IDatabase, HookedDatabase>();
         var hooked = (HookedDatabase)(object)proxy;
@@ -34,6 +37,7 @@ internal class HookedDatabase : DispatchProxy
         hooked._afterScript = afterScript;
         hooked._rewrite = rewrite;
         hooked._afterReply = afterReply;
+        hooked._beforeHashFieldsGet = beforeHashFieldsGet;
         return proxy;
     }
 
@@ -43,6 +47,11 @@ internal class HookedDatabase : DispatchProxy
         if (method.Name == nameof(IDatabaseAsync.HashGetAsync) && method.ReturnType == typeof(Task<RedisValue>))
         {
             return HashGetAsync(method, args!);
+        }
+
+        if (_beforeHashFieldsGet is not null && method.Name == nameof(IDatabaseAsync.HashGetAsync) && method.ReturnType == typeof(Task<RedisValue[]>))
+        {
+            return HashFieldsGetAsync(method, args!);
         }
 
         if (method.Name == nameof(IDatabaseAsync.ScriptEvaluateAsync) && method.ReturnType == typeof(Task<RedisResult>))
@@ -73,6 +82,12 @@ internal class HookedDatabase : DispatchProxy
         }
 
         return await (Task<RedisValue>)HookedMultiplexer.Forward(_target, method, args)!;
+    }
+
+    private async Task<RedisValue[]> HashFieldsGetAsync(MethodInfo method, object?[] args)
+    {
+        await _beforeHashFieldsGet!((RedisKey)args[0]!);
+        return await (Task<RedisValue[]>)HookedMultiplexer.Forward(_target, method, args)!;
     }
 
     private async Task<RedisResult> ScriptEvaluateAsync(MethodInfo method, object?[] args)

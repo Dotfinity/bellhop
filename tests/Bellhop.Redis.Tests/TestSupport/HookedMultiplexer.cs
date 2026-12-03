@@ -7,7 +7,8 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// <summary>
 /// The application's multiplexer, as a store borrows it, with hooks the test runs before every single-field HGET (the
 /// read of the layout version a migration makes after it took the lock and before it records the version, the one point
-/// where a test can change what the store finds next), before every script call and after every script call that
+/// where a test can change what the store finds next), before every several-field HMGET (as a read that pages a set
+/// makes of each entry's job), before every script call and after every script call that
 /// completed; a rewrite of the replies of commands sent with ExecuteAsync, as a server of another name would answer;
 /// and, when asked, a <see cref="DeafSubscriber"/> for its subscriber. Everything else goes to the real multiplexer.
 /// </summary>
@@ -18,6 +19,7 @@ internal class HookedMultiplexer : DispatchProxy
 {
     private IConnectionMultiplexer _target = null!;
     private Func<RedisKey, Task>? _beforeHashGet;
+    private Func<RedisKey, Task>? _beforeHashFieldsGet;
     private Func<RedisKey[], Task>? _beforeScript;
     private Func<RedisKey[], Task>? _afterScript;
     private Func<RedisKey[], RedisResult, Task>? _afterReply;
@@ -32,6 +34,7 @@ internal class HookedMultiplexer : DispatchProxy
     /// <paramref name="rewrite"/> gets the command, its arguments and the reply of every ExecuteAsync that completed, on a
     /// database or a server, and gives the reply the caller sees. <paramref name="afterReply"/> gets the KEYS and the reply
     /// of every script call that completed, after <paramref name="afterScript"/>, and holds the reply back while it runs.
+    /// <paramref name="beforeHashFieldsGet"/> gets the hash's key of every HMGET of several fields, before it is sent.
     /// </summary>
     public static IConnectionMultiplexer Wrap(
         IConnectionMultiplexer target,
@@ -40,7 +43,8 @@ internal class HookedMultiplexer : DispatchProxy
         Func<RedisKey[], Task>? afterScript = null,
         bool deaf = false,
         Func<string, IReadOnlyList<object>, RedisResult, RedisResult>? rewrite = null,
-        Func<RedisKey[], RedisResult, Task>? afterReply = null)
+        Func<RedisKey[], RedisResult, Task>? afterReply = null,
+        Func<RedisKey, Task>? beforeHashFieldsGet = null)
     {
         var proxy = Create<IConnectionMultiplexer, HookedMultiplexer>();
         var hooked = (HookedMultiplexer)(object)proxy;
@@ -51,6 +55,7 @@ internal class HookedMultiplexer : DispatchProxy
         hooked._deaf = deaf;
         hooked._rewrite = rewrite;
         hooked._afterReply = afterReply;
+        hooked._beforeHashFieldsGet = beforeHashFieldsGet;
         return proxy;
     }
 
@@ -73,7 +78,7 @@ internal class HookedMultiplexer : DispatchProxy
         var result = Forward(_target, targetMethod!, args);
         return targetMethod!.Name switch
         {
-            nameof(IConnectionMultiplexer.GetDatabase) => HookedDatabase.Wrap((IDatabase)result!, _beforeHashGet, _beforeScript, _afterScript, _rewrite, _afterReply),
+            nameof(IConnectionMultiplexer.GetDatabase) => HookedDatabase.Wrap((IDatabase)result!, _beforeHashGet, _beforeScript, _afterScript, _rewrite, _afterReply, _beforeHashFieldsGet),
             nameof(IConnectionMultiplexer.GetSubscriber) when _deaf => DeafSubscriber.Wrap((ISubscriber)result!),
             nameof(IConnectionMultiplexer.GetServer) when _rewrite is not null => HookedServer.Wrap((IServer)result!, _rewrite),
             nameof(IConnectionMultiplexer.GetServers) when _rewrite is not null => ((IServer[])result!).Select(s => HookedServer.Wrap(s, _rewrite)).ToArray(),

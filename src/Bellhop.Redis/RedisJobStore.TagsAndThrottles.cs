@@ -236,29 +236,51 @@ internal sealed partial class RedisJobStore
     /// and its key; at most <paramref name="most"/> jobs are read. A job that left the state since the set was read is
     /// passed over.
     /// </summary>
+    /// <remarks>
+    /// Each step starts after the score of the step before's last entry, not at an offset, so a job that leaves the set
+    /// between steps does not shift the rest past the read. Entries that share the last score, as enqueued jobs of the
+    /// same millisecond do, are passed over by their number within the score, as <see cref="CountOutcomesAsync"/> does.
+    /// </remarks>
     private static async IAsyncEnumerable<(string Item, string Key)> ConcurrencyKeysAsync(
         IDatabase database, RedisKeys keys, JobState state, int most, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         var set = state == JobState.Enqueued ? keys.Enqueued : keys.State(state);
         var wanted = RedisText.Integer((int)state);
-        for (var skip = 0; skip < most; skip += ThrottleReadStep)
+        var min = "-inf";
+        long? minScore = null;
+        var skip = 0;
+        for (var read = 0; read < most;)
         {
             ct.ThrowIfCancellationRequested();
-            var take = Math.Min(ThrottleReadStep, most - skip);
-            var entries = await database.SortedSetRangeByScoreWithScoresAsync(set, skip: skip, take: take).ConfigureAwait(false);
-            var reads = entries.Select(e => database.HashGetAsync(keys.Job((string)e.Element!), [RedisJobFields.State, RedisJobFields.ConcurrencyKey])).ToList();
-            for (var i = 0; i < entries.Length; i++)
+            var take = Math.Min(ThrottleReadStep, most - read);
+            var entries = await RangeByScoreAsync(database, set, min, skip, take).ConfigureAwait(false);
+            read += entries.Count;
+            var reads = entries.Select(e => database.HashGetAsync(keys.Job(e.Member), [RedisJobFields.State, RedisJobFields.ConcurrencyKey])).ToList();
+            for (var i = 0; i < entries.Count; i++)
             {
                 var fields = await reads[i].ConfigureAwait(false);
                 if (fields[0] == wanted && !fields[1].IsNull)
                 {
-                    yield return (state == JobState.Enqueued ? RedisText.Integer((long)entries[i].Score) : (string)entries[i].Element!, (string)fields[1]!);
+                    yield return (state == JobState.Enqueued ? RedisText.Integer(entries[i].Score) : entries[i].Member, (string)fields[1]!);
                 }
             }
 
-            if (entries.Length < take)
+            if (entries.Count < take)
             {
                 yield break;
+            }
+
+            var last = entries[^1].Score;
+            var tied = entries.Count(e => e.Score == last);
+            if (minScore == last)
+            {
+                skip += tied;
+            }
+            else
+            {
+                minScore = last;
+                min = RedisText.Integer(last);
+                skip = tied;
             }
         }
     }
