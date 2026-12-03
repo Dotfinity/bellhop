@@ -58,6 +58,9 @@
          above the versions with a high-severity advisory that Hangfire.Core's lowest bound allows. -->
     <PackageVersion Include="Hangfire.Core" Version="1.8.25" />
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
+    <!-- Samples only: the integration-test sample starts PostgreSQL and SQL Server with Testcontainers (MIT). -->
+    <PackageVersion Include="Testcontainers.MsSql" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
   </ItemGroup>
 
 </Project>

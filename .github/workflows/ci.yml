@@ -120,6 +120,29 @@ jobs:
           BELLHOP_SQLSERVER_IMAGE: mcr.microsoft.com/mssql/server:${{ matrix.sqlserver }}-latest
         run: dotnet test --project tests/Bellhop.SqlServer.Tests -c "$CONFIGURATION"
 
+  # The integration-test sample: Bellhop on PostgreSQL and on SQL Server, each started by Testcontainers through Docker on
+  # the runner. The build job builds it but leaves its tests out (samples/Directory.Build.targets) unless
+  # BELLHOP_SAMPLES_CONTAINERS is 1.
+  samples:
+    name: Testcontainers sample tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: TECH-106 Testcontainers sample on PostgreSQL and SQL Server
+        env:
+          BELLHOP_SAMPLES_CONTAINERS: "1"
+        run: dotnet test --project samples/Bellhop.Samples.IntegrationTests -c "$CONFIGURATION"
+
   # The Redis store's tests on Redis 7.2 and Valkey 8.1 with no module loaded. The build job runs them on Redis 7.2, the
   # default of tests/Bellhop.Redis.Tests; Docker on the runner starts each server, and the Lua 5.1 and 5.4 compilers.
   redis:

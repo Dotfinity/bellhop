@@ -1,0 +1,11 @@
+<Project>
+
+  <!-- The integration-test sample starts Docker containers, too heavy for every `dotnet test` of the solution: it builds
+       there, but runs only where BELLHOP_SAMPLES_CONTAINERS is 1, as in CI's samples job. Here, after the project and
+       xUnit's package props, so it wins over both; `dotnet test` runs a project that either property marks. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Bellhop.Samples.IntegrationTests' And '$(BELLHOP_SAMPLES_CONTAINERS)' != '1'">
+    <IsTestProject>false</IsTestProject>
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+  </PropertyGroup>
+
+</Project>

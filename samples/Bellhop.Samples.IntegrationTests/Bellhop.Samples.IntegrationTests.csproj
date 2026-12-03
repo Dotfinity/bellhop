@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Bellhop against real PostgreSQL and SQL Server servers, each started in Docker by Testcontainers for the test run
+       and removed after it. Needs a running Docker engine. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <!-- Tests are named Method_State_Expected. -->
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AwesomeAssertions" />
+    <PackageReference Include="Testcontainers.MsSql" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Bellhop.SqlServer\Bellhop.SqlServer.csproj" />
+    <ProjectReference Include="..\Bellhop.Samples.Jobs\Bellhop.Samples.Jobs.csproj" />
+    <!-- Its OrdersDbContext, ShipOrder job and the PostgreSQL store. -->
+    <ProjectReference Include="..\Bellhop.Samples.TransactionalEnqueue\Bellhop.Samples.TransactionalEnqueue.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="AwesomeAssertions" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

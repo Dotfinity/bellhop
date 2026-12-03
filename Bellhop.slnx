@@ -17,6 +17,7 @@
     <Project Path="docs/snippets/Bellhop.Docs.Snippets/Bellhop.Docs.Snippets.csproj" />
   </Folder>
   <Folder Name="/samples/">
+    <Project Path="samples/Bellhop.Samples.IntegrationTests/Bellhop.Samples.IntegrationTests.csproj" />
     <Project Path="samples/Bellhop.Samples.Jobs/Bellhop.Samples.Jobs.csproj" />
     <Project Path="samples/Bellhop.Samples.MultiTenancy/Bellhop.Samples.MultiTenancy.csproj" />
     <Project Path="samples/Bellhop.Samples.Tests/Bellhop.Samples.Tests.csproj" />
