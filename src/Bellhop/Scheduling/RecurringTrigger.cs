@@ -171,7 +171,7 @@ internal sealed class RecurringTrigger(
                 : Scheduling.Schedule.NextOccurrence(schedule, nextRunAt.AddTicks(-1), zone);
             if (firstInWindow is not { } start || start > now)
             {
-                return new TriggerPlan(RecurringJobWrite.Trigger(stored, firstInWindow, landsBefore: null, [], missed: null), [], threshold, null, false);
+                return new TriggerPlan(RecurringJobWrite.Trigger(stored, firstInWindow, landsBefore: null, [], missed: null), [], now, threshold, null, false);
             }
 
             var due = DueInstants.Scan(schedule, zone, start, now, threshold, maxRunAll);
@@ -193,7 +193,7 @@ internal sealed class RecurringTrigger(
             }
 
             var write = RecurringJobWrite.Trigger(stored, due.NextAfterNow, due.TriggerLandsBefore(threshold), created, Missed(stored, due, instants));
-            return new TriggerPlan(write, instants, threshold, lastDropped, due.Partial);
+            return new TriggerPlan(write, instants, now, threshold, lastDropped, due.Partial);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -248,15 +248,17 @@ internal sealed class RecurringTrigger(
     private void LogMiss(RecurringJobRecord stored, TriggerPlan plan, MissedInstants missed, RecurringJobWriteResult result)
     {
         var (instants, threshold) = (plan.Instants, plan.Threshold);
+        // The least late of the missed instants, by the store time the trigger judged them at.
+        var lateBy = plan.Now - missed.Last;
         var next = plan.Write.Replacement?.NextRunAt;
         switch (stored.MisfirePolicy)
         {
             case MisfirePolicy.Skip:
-                BellhopLog.RecurringMissDropped(logger, missed.Count, stored.Name, missed.First, missed.Last, threshold, instants.Count, next);
+                BellhopLog.RecurringMissDropped(logger, missed.Count, stored.Name, missed.First, missed.Last, lateBy, threshold, instants.Count, next);
                 break;
             case MisfirePolicy.RunAll when missed.Dropped == 0:
                 BellhopLog.RecurringMissRunAll(
-                    logger, missed.Count, stored.Name, missed.First, missed.Last, threshold, instants.Count, instants[0], instants[^1], next);
+                    logger, missed.Count, stored.Name, missed.First, missed.Last, lateBy, threshold, instants.Count, instants[0], instants[^1], next);
                 break;
             case MisfirePolicy.RunAll:
                 BellhopLog.RecurringMissRunAllDropped(
@@ -265,6 +267,7 @@ internal sealed class RecurringTrigger(
                     stored.Name,
                     missed.First,
                     missed.Last,
+                    lateBy,
                     threshold,
                     stored.MaxRunAllOccurrences,
                     instants.Count,
@@ -279,12 +282,17 @@ internal sealed class RecurringTrigger(
                 // A store whose answer broke the contract may have returned no occurrence; the miss is still logged.
                 var occurrence = result.Occurrences.Count > 0 ? result.Occurrences[0].Occurrence : null;
                 BellhopLog.RecurringMissCaughtUp(
-                    logger, missed.Count, stored.Name, missed.First, missed.Last, threshold, occurrence?.Id, instants[0], occurrence?.State, next);
+                    logger, missed.Count, stored.Name, missed.First, missed.Last, lateBy, threshold, occurrence?.Id, instants[0], occurrence?.State, next);
                 break;
         }
     }
 
     // MoreDue: the write covers only some of the due instants, and leaves its next run on the first it did not.
     private sealed record TriggerPlan(
-        RecurringJobWrite Write, IReadOnlyList<DateTimeOffset> Instants, TimeSpan Threshold, DateTimeOffset? LastDropped, bool MoreDue);
+        RecurringJobWrite Write,
+        IReadOnlyList<DateTimeOffset> Instants,
+        DateTimeOffset Now,
+        TimeSpan Threshold,
+        DateTimeOffset? LastDropped,
+        bool MoreDue);
 }

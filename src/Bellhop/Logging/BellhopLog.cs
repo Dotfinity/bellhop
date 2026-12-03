@@ -966,15 +966,16 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2127, EventName = "RecurringMissCaughtUp", Level = LogLevel.Warning,
         Message = "{MissedCount} due instants of the recurring job \"{RecurringJobName}\", from {FirstMissed:O} to {LastMissed:O}, " +
-            "were missed: its trigger ran more than MisfireThreshold ({MisfireThreshold}) after them. Its misfire policy RunOnce " +
-            "caught them up with one occurrence, {OccurrenceId} for {ScheduledFor:O}, which the overlap policy left {OccurrenceState}. " +
-            "It next runs at {NextRunAt:O}, by the store's clock.")]
+            "were missed: its trigger ran {LateBy} after the last of them, more than MisfireThreshold ({MisfireThreshold}). " +
+            "Its misfire policy RunOnce caught them up with one occurrence, {OccurrenceId} for {ScheduledFor:O}, which the overlap " +
+            "policy left {OccurrenceState}. It next runs at {NextRunAt:O}, by the store's clock.")]
     public static partial void RecurringMissCaughtUp(
         ILogger logger,
         long missedCount,
         string recurringJobName,
         DateTimeOffset firstMissed,
         DateTimeOffset lastMissed,
+        TimeSpan lateBy,
         TimeSpan misfireThreshold,
         long? occurrenceId,
         DateTimeOffset scheduledFor,
@@ -983,29 +984,32 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2128, EventName = "RecurringMissDropped", Level = LogLevel.Warning,
         Message = "{MissedCount} due instants of the recurring job \"{RecurringJobName}\", from {FirstMissed:O} to {LastMissed:O}, " +
-            "were missed: its trigger ran more than MisfireThreshold ({MisfireThreshold}) after them. Its misfire policy Skip " +
-            "dropped them with no occurrence; {OnTimeCount} on-time instants got theirs. It next runs at {NextRunAt:O}, by the store's clock.")]
+            "were missed: its trigger ran {LateBy} after the last of them, more than MisfireThreshold ({MisfireThreshold}). " +
+            "Its misfire policy Skip dropped them with no occurrence; {OnTimeCount} on-time instants got theirs. It next runs at " +
+            "{NextRunAt:O}, by the store's clock.")]
     public static partial void RecurringMissDropped(
         ILogger logger,
         long missedCount,
         string recurringJobName,
         DateTimeOffset firstMissed,
         DateTimeOffset lastMissed,
+        TimeSpan lateBy,
         TimeSpan misfireThreshold,
         int onTimeCount,
         DateTimeOffset? nextRunAt);
 
     [LoggerMessage(EventId = 2129, EventName = "RecurringMissRunAll", Level = LogLevel.Warning,
         Message = "{MissedCount} due instants of the recurring job \"{RecurringJobName}\", from {FirstMissed:O} to {LastMissed:O}, " +
-            "were missed: its trigger ran more than MisfireThreshold ({MisfireThreshold}) after them. Its misfire policy RunAll " +
-            "created one occurrence for each, {CreatedCount} in all with the on-time ones, for the instants from {FirstCreated:O} " +
-            "to {LastCreated:O}, and dropped none. It next runs at {NextRunAt:O}, by the store's clock.")]
+            "were missed: its trigger ran {LateBy} after the last of them, more than MisfireThreshold ({MisfireThreshold}). " +
+            "Its misfire policy RunAll created one occurrence for each, {CreatedCount} in all with the on-time ones, for the instants " +
+            "from {FirstCreated:O} to {LastCreated:O}, and dropped none. It next runs at {NextRunAt:O}, by the store's clock.")]
     public static partial void RecurringMissRunAll(
         ILogger logger,
         long missedCount,
         string recurringJobName,
         DateTimeOffset firstMissed,
         DateTimeOffset lastMissed,
+        TimeSpan lateBy,
         TimeSpan misfireThreshold,
         int createdCount,
         DateTimeOffset firstCreated,
@@ -1014,16 +1018,17 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2130, EventName = "RecurringMissRunAllDropped", Level = LogLevel.Warning,
         Message = "{MissedCount} due instants of the recurring job \"{RecurringJobName}\", from {FirstMissed:O} to {LastMissed:O}, " +
-            "were missed: its trigger ran more than MisfireThreshold ({MisfireThreshold}) after them. Its misfire policy RunAll " +
-            "keeps at most {MaxRunAllOccurrences}, so it created {CreatedCount} occurrences, for the most recent instants from " +
-            "{FirstCreated:O} to {LastCreated:O}, and dropped the {DroppedCount} older ones, from {FirstDropped:O} to " +
-            "{LastDropped:O}. It next runs at {NextRunAt:O}, by the store's clock.")]
+            "were missed: its trigger ran {LateBy} after the last of them, more than MisfireThreshold ({MisfireThreshold}). " +
+            "Its misfire policy RunAll keeps at most {MaxRunAllOccurrences} with the on-time ones, which always run, so it created " +
+            "{CreatedCount} occurrences, for the most recent instants from {FirstCreated:O} to {LastCreated:O}, and dropped the " +
+            "{DroppedCount} older ones, from {FirstDropped:O} to {LastDropped:O}. It next runs at {NextRunAt:O}, by the store's clock.")]
     public static partial void RecurringMissRunAllDropped(
         ILogger logger,
         long missedCount,
         string recurringJobName,
         DateTimeOffset firstMissed,
         DateTimeOffset lastMissed,
+        TimeSpan lateBy,
         TimeSpan misfireThreshold,
         int maxRunAllOccurrences,
         int createdCount,

@@ -118,6 +118,7 @@ public sealed class MisfireTests
         (log.Level, log.EventId.Id).Should().Be((LogLevel.Warning, 2127));
         (log.Value("MissedCount"), log.Value("FirstMissed"), log.Value("LastMissed"), log.Value("OccurrenceId"), log.Value("OccurrenceState"))
             .Should().Be((4L, Two, At(2026, 11, 10, 5), occurrence.Id, RecurringOccurrenceState.Started));
+        log.Value("LateBy").Should().Be(TimeSpan.FromMinutes(10), "the trigger ran at 05:10, 10 minutes after the last missed instant");
         log.Message.Should().Contain("more than MisfireThreshold (00:01:00)");
 
         var miss = (await scheduler.MissesAsync(Job)).Should().ContainSingle("one record per trigger, not one per instant").Subject;
@@ -126,6 +127,22 @@ public sealed class MisfireTests
         miss.Occurrences.Should().Equal(occurrence);
         var raised = scheduler.MissedOf(Job).Should().ContainSingle().Subject;
         (raised.RecurringJobName, raised.Miss, raised.Node).Should().Be((Job, miss, scheduler.Node.Id));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-220")]
+    [Trait("Req", "NFR-51")]
+    public async Task TheCaughtUpWarning_StatesHowLateTheTriggerRanAfterTheLastMissedInstant()
+    {
+        await using var scheduler = await Schedulers.StartAsync(Two.AddMinutes(-1));
+        await scheduler.AddAsync(Job, Hourly, Two, MisfirePolicy.RunOnce);
+
+        await scheduler.PollAtAsync(Two.AddMinutes(3));
+
+        var log = scheduler.Logged("RecurringMissCaughtUp", Job).Should().ContainSingle().Subject;
+        (log.EventId.Id, log.Value("LastMissed"), log.Value("LateBy"), log.Value("MisfireThreshold"))
+            .Should().Be((2127, Two, TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(60)));
+        log.Message.Should().Contain("ran 00:03:00 after the last of them, more than MisfireThreshold (00:01:00)");
     }
 
     [Fact]
@@ -173,7 +190,7 @@ public sealed class MisfireTests
         (await scheduler.OccurrencesAsync(Job)).Should().BeEmpty();
         (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(At(2026, 11, 10, 6));
         var log = scheduler.Logged("RecurringMissDropped", Job).Should().ContainSingle().Subject;
-        (log.EventId.Id, log.Value("MissedCount"), log.Value("OnTimeCount")).Should().Be((2128, 4L, 0));
+        (log.EventId.Id, log.Value("MissedCount"), log.Value("OnTimeCount"), log.Value("LateBy")).Should().Be((2128, 4L, 0, TimeSpan.FromMinutes(10)));
         log.Message.Should().Contain("misfire policy Skip dropped them");
         var miss = (await scheduler.MissesAsync(Job)).Should().ContainSingle().Subject;
         (miss.MissedCount, miss.DroppedCount, miss.DroppedBy, miss.Occurrences.Count).Should().Be((4L, 4L, (RecurringMissDropReason?)RecurringMissDropReason.MisfirePolicy, 0));
@@ -217,6 +234,7 @@ public sealed class MisfireTests
         var log = scheduler.Logged("RecurringMissRunAllDropped", Job).Should().ContainSingle().Subject;
         (log.EventId.Id, log.Value("CreatedCount"), log.Value("DroppedCount"), log.Value("FirstDropped"), log.Value("LastDropped"))
             .Should().Be((2130, 2, 2L, Two, At(2026, 11, 10, 3)));
+        log.Value("LateBy").Should().Be(TimeSpan.FromMinutes(10), "05:00, the last missed instant, is kept, and the trigger ran at 05:10");
         var miss = (await scheduler.MissesAsync(Job)).Should().ContainSingle().Subject;
         (miss.MissedCount, miss.DroppedCount, miss.DroppedBy).Should().Be((4L, 2L, (RecurringMissDropReason?)RecurringMissDropReason.MisfirePolicy));
         miss.Occurrences.Should().Equal(occurrences, "the record says one started and the other was skipped by the overlap policy");
@@ -238,6 +256,7 @@ public sealed class MisfireTests
             (At(2026, 11, 10, 5), RecurringOccurrenceState.Started));
         var log = scheduler.Logged("RecurringMissRunAllDropped", Job).Should().ContainSingle().Subject;
         (log.Value("DroppedCount"), log.Value("FirstDropped"), log.Value("LastDropped")).Should().Be((1L, Two, Two));
+        log.Value("LateBy").Should().Be(new TimeSpan(1, 0, 30), "04:00 is the last missed instant, and the on-time 05:00 does not count");
         var miss = (await scheduler.MissesAsync(Job)).Should().ContainSingle().Subject;
         (miss.MissedCount, miss.DroppedCount, miss.Occurrences.Select(o => o.ScheduledFor)).Should().BeEquivalentTo(
             (3L, 1L, new[] { At(2026, 11, 10, 3), At(2026, 11, 10, 4) }), o => o.WithStrictOrdering());
@@ -255,7 +274,8 @@ public sealed class MisfireTests
         (await scheduler.OccurrencesAsync(Job)).Select(o => o.ScheduledFor).Should().Equal(
             Two, At(2026, 11, 10, 3), At(2026, 11, 10, 4), At(2026, 11, 10, 5));
         scheduler.Logged("RecurringMissRunAllDropped", Job).Should().BeEmpty("nothing was dropped");
-        scheduler.Logged("RecurringMissRunAll", Job).Should().ContainSingle().Which.EventId.Id.Should().Be(2129);
+        var log = scheduler.Logged("RecurringMissRunAll", Job).Should().ContainSingle().Subject;
+        (log.EventId.Id, log.Value("LateBy")).Should().Be((2129, TimeSpan.FromMinutes(10)));
         var miss = (await scheduler.MissesAsync(Job)).Should().ContainSingle().Subject;
         (miss.DroppedCount, miss.DroppedBy, miss.Occurrences.Count).Should().Be((0L, (RecurringMissDropReason?)null, 4));
     }
@@ -440,6 +460,7 @@ public sealed class MisfireTests
         MissLogs.Should().AllSatisfy(name => scheduler.Logged(name, Job).Should().HaveCount(name == logged ? 1 : 0, $"{policy}({max}) logs {logged}"));
         var log = scheduler.Logged(logged, Job)[0];
         (log.Value("MissedCount"), log.Value("FirstMissed"), log.Value("LastMissed")).Should().Be((3L, Two, Two.AddSeconds(2)));
+        log.Value("LateBy").Should().Be(TimeSpan.FromSeconds(5.5), "the trigger ran at 02:00:07.5, 5.5 s after the last missed instant");
         switch (logged)
         {
             case "RecurringMissCaughtUp":
