@@ -1071,10 +1071,10 @@
       "get": {
         "operationId": "listNodes",
         "summary": "Every node with its heartbeat, its latest metrics sample and its last 24 hours of samples",
-        "description": "Every node of the dashboard's namespace that the store has a heartbeat record of, alive, lost or stopped, or a metrics sample of taken in the last 24 hours, ordered by id. Only nodes with the worker send heartbeats; every running node, with or without the worker, takes a sample of itself every NodeSampleInterval. The history is in five-minute steps, each the mean of the step's samples. The 24 hours are judged by the serving node's clock, heartbeats by the store's. The store is read for each request.",
+        "description": "Every node of the dashboard's namespace that sent a heartbeat, by the store's clock, or took a metrics sample, by the serving node's, in the last 24 hours, ordered by id; a node that has done neither for longer is no longer listed. Only nodes with the worker send heartbeats; every running node, with or without the worker, takes a sample of itself every NodeSampleInterval. The history is in five-minute steps, each the mean of the step's samples. The 24 hours are judged by the serving node's clock, heartbeats by the store's. The store is read for each request.",
         "responses": {
           "200": {
-            "description": "The nodes; empty when no node has a heartbeat record or a recent sample.",
+            "description": "The nodes; empty when no node sent a heartbeat or took a sample in the last 24 hours.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1398,7 +1398,7 @@
           },
           "worker": {
             "type": "boolean",
-            "description": "Whether the node has the worker: only nodes with the worker send heartbeats, so a node with a heartbeat record has it."
+            "description": "Whether the node has the worker: only nodes with the worker send heartbeats, and only their samples give a concurrency."
           },
           "heartbeat": {
             "description": "The node's latest heartbeat; null for a node without the worker.",

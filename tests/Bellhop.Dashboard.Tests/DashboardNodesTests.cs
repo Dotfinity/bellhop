@@ -126,6 +126,34 @@ public sealed class DashboardNodesTests
 
     [Fact]
     [Trait("Req", "REQ-313")]
+    public async Task ANodeThatNeitherSentAHeartbeatNorTookASampleInTheLast24Hours_IsNoLongerListed()
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("stopped-node", []), Ct);
+        await app.Memory.RecordNodeStoppedAsync("stopped-node", Ct);
+        await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("sampling-worker", []), Ct);
+        await WriteAsync(app, Sample("client-node", Now, cpu: 0.1, workingSet: 1, gcHeap: 1, queue: 0, inFlight: 0, concurrency: null, utilisation: null));
+
+        // A day on, the worker still samples itself but sends no heartbeat in the window; the others are silent.
+        app.Clock.Advance(NodesJson.History);
+        var atTheEdge = await GetAsync(app);
+        app.Clock.Advance(TimeSpan.FromTicks(1));
+        await WriteAsync(app, Sample("sampling-worker", app.Clock.GetUtcNow(), cpu: 0.1, workingSet: 1, gcHeap: 1, queue: 0, inFlight: 0, concurrency: 2, utilisation: 0));
+        var after = await GetAsync(app);
+
+        // The dashboard's own node samples itself meanwhile, and is listed for that; it is left out here.
+        var own = app.App.App.Services.GetRequiredService<NodeIdentity>().Id;
+        Ids(atTheEdge).Where(id => id != own).Should().Equal(
+            ["client-node", "sampling-worker", "stopped-node"], "a heartbeat or a sample exactly 24 hours old is still in the window");
+        Ids(after).Where(id => id != own).Should().Equal(
+            ["sampling-worker"], "a node id is new at each start, so a node silent for longer is gone for good");
+        var worker = Node(after, "sampling-worker");
+        worker.GetProperty("heartbeat").ValueKind.Should().Be(JsonValueKind.Null);
+        worker.GetProperty("worker").GetBoolean().Should().BeTrue("its samples give the worker's concurrency");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-313")]
     [Trait("Req", "REQ-314")]
     public async Task ADashboardOnlyNode_WritesItsOwnSamples_AndListsItselfAsANodeWithoutTheWorker()
     {
@@ -229,6 +257,8 @@ public sealed class DashboardNodesTests
 
     private static JsonElement Node(JsonElement list, string id) =>
         list.GetProperty("nodes").EnumerateArray().Should().ContainSingle(n => n.GetProperty("node").GetString() == id, "node {0} is listed", id).Subject;
+
+    private static List<string?> Ids(JsonElement list) => [.. list.GetProperty("nodes").EnumerateArray().Select(n => n.GetProperty("node").GetString())];
 
     private static List<(string?, string?)> States(JsonElement list) =>
         [.. list.GetProperty("nodes").EnumerateArray()

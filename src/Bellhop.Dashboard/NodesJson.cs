@@ -4,14 +4,14 @@ using Bellhop.Nodes;
 namespace Bellhop.Dashboard;
 
 /// <summary>
-/// The nodes page's JSON: every node that has a heartbeat record or a sample in the last 24 hours, ordered by id, with
+/// The nodes page's JSON: every node that sent a heartbeat or took a sample in the last 24 hours, ordered by id, with
 /// its heartbeat, its latest sample and its history in five-minute steps.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Only nodes with the worker send heartbeats, so a node with a record is a worker node, shown alive, lost (past
-/// NodeLostAfter) or stopped; a client-only or dashboard-only node is listed from its samples alone, with no heartbeat,
-/// concurrency or utilisation, since it runs no job.
+/// Only nodes with the worker send heartbeats, so a node with a record, or whose samples give a concurrency, is a worker
+/// node, its heartbeat shown alive, lost (past NodeLostAfter) or stopped; a client-only or dashboard-only node is listed
+/// from its samples alone, with no heartbeat, concurrency or utilisation, since it runs no job.
 /// </para>
 /// <para>
 /// The history holds one point per five-minute step that has samples: the mean of each figure over the step's samples,
@@ -44,7 +44,9 @@ internal static class NodesJson
         TimeSpan sampleInterval)
     {
         var byNode = new SortedDictionary<string, (NodeRecord? Record, List<NodeSample> Samples)>(StringComparer.Ordinal);
-        foreach (var record in records)
+        // Node ids are new at each start and records are kept, so only a heartbeat within the window, by the store's
+        // clock, lists a record: otherwise every node that ever ran would stay on the page.
+        foreach (var record in records.Where(record => record.LastHeartbeatAt >= storeNow - History))
         {
             byNode[record.Node] = (record, []);
         }
@@ -70,9 +72,10 @@ internal static class NodesJson
         {
             writer.WriteStartObject();
             writer.WriteString("node", id);
-            writer.WriteBoolean("worker", record is not null);
+            var latest = nodeSamples.Count == 0 ? null : nodeSamples.MaxBy(sample => sample.TakenAt);
+            writer.WriteBoolean("worker", record is not null || latest?.Concurrency is not null);
             WriteHeartbeat(writer, record, storeNow, nodeLostAfter);
-            WriteLatest(writer, nodeSamples.Count == 0 ? null : nodeSamples.MaxBy(sample => sample.TakenAt));
+            WriteLatest(writer, latest);
             WriteHistory(writer, nodeSamples);
             writer.WriteEndObject();
         }

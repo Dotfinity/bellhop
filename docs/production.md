@@ -160,7 +160,7 @@ Proved by `JobEventsTests.ALineAHandlerWritesOnAWorkerNode_ReachesADashboardOnly
 
 ## The nodes page
 
-The nodes page lists every node of the application's namespace that has a heartbeat record, or a metrics sample taken in the last 24 hours, with its latest figures and a chart of each over those 24 hours, in five-minute steps.
+The nodes page lists every node of the application's namespace that sent a heartbeat or took a metrics sample in the last 24 hours, with its latest figures and a chart of each over those 24 hours, in five-minute steps. A node id is new at each start, so a node that stopped drops off the page a day later.
 
 - **Samples.** Every running node, with or without the worker, takes a sample of itself every `NodeSampleInterval` (15 seconds by default) and writes it in one store write: the share of the machine's processor time its process used over the interval, its working set, its GC heap after the latest collection and the thread pool's queue length; on a node with the worker also its jobs in flight, its concurrency, and its utilisation, the share of its slots that held a job over the interval. A node writes samples whether or not anyone views the dashboard, and whether or not it maps one, from when it is running until it starts to stop. A sample whose write fails is dropped and logged (`NodeSampleWriteFailed`, 1149); the chart shows the gap.
 - **Heartbeats.** Only nodes with the worker send heartbeats, so a node with a heartbeat is shown alive, lost (no heartbeat for `NodeLostAfter`) or stopped, with its concurrency and utilisation. A client-only or dashboard-only node is listed from its samples alone, as "No worker".
