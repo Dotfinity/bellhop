@@ -323,20 +323,21 @@ internal static class NamespaceStoreChecks
 
     public static async Task TheNextDueTime_OfA_NeverReportsBsJobs_ThoughTheyFallDueSoonerAsync(IJobStore a, IJobStore b, CancellationToken ct)
     {
-        var lookAhead = TimeSpan.FromMinutes(1);
-        await CreateAsync(b, "b", 1, ct, delay: TimeSpan.FromSeconds(10));
-        await FailedAsync(b, "b", 2, TimeSpan.FromSeconds(10), ct);
-        await CreateAsync(b, "b", 3, ct, delay: TimeSpan.FromSeconds(30));
+        // Minutes apart, so a store on a wall clock that stalls for a while between calls still has none of them due.
+        var lookAhead = TimeSpan.FromHours(1);
+        await CreateAsync(b, "b", 1, ct, delay: TimeSpan.FromMinutes(10));
+        await FailedAsync(b, "b", 2, TimeSpan.FromMinutes(10), ct);
+        await CreateAsync(b, "b", 3, ct, delay: TimeSpan.FromMinutes(30));
 
         (await a.PromoteDueJobsAsync(100, lookAhead, "sweeper-a", ct)).NextDueIn.Should().BeNull("every job ahead is b's");
 
-        await CreateAsync(a, "a", 1, ct, delay: TimeSpan.FromSeconds(50));
+        await CreateAsync(a, "a", 1, ct, delay: TimeSpan.FromMinutes(50));
         var aNext = (await a.PromoteDueJobsAsync(100, lookAhead, "sweeper-a", ct)).NextDueIn;
         var bNext = (await b.PromoteDueJobsAsync(100, lookAhead, "sweeper-b", ct)).NextDueIn;
 
-        aNext.Should().BeGreaterThan(TimeSpan.FromSeconds(40), "a's own job is 50 s ahead, and b's sooner ones are b's")
-            .And.BeLessThanOrEqualTo(TimeSpan.FromSeconds(50));
-        bNext.Should().BeGreaterThan(TimeSpan.Zero).And.BeLessThanOrEqualTo(TimeSpan.FromSeconds(10), "b's own job and retry are 10 s ahead");
+        aNext.Should().BeGreaterThan(TimeSpan.FromMinutes(40), "a's own job is 50 min ahead, and b's sooner ones are b's")
+            .And.BeLessThanOrEqualTo(TimeSpan.FromMinutes(50));
+        bNext.Should().BeGreaterThan(TimeSpan.Zero).And.BeLessThanOrEqualTo(TimeSpan.FromMinutes(10), "b's own job and retry are 10 min ahead");
     }
 
     public static async Task NodesAndUnroutable_AreJudgedByTheNamespacesOwnNodes_AndNeitherSweepNorReturnTouchesTheOtherAsync(
