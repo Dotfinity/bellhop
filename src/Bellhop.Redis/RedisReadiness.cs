@@ -357,7 +357,7 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (generation != _generation)
+            if (Overtaken(multiplexer, generation, clustered))
             {
                 return null;
             }
@@ -382,7 +382,7 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (generation != _generation)
+            if (Overtaken(multiplexer, generation, clustered))
             {
                 _candidate = new Candidate(connection, server, logged);
                 return null;
@@ -437,7 +437,7 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (generation != _generation)
+            if (Overtaken(multiplexer, generation, clustered))
             {
                 _candidate = new Candidate(connection, server, Logged: true);
                 return null;
@@ -451,6 +451,28 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
         }
 
         return connection;
+    }
+
+    /// <summary>
+    /// Whether a change overtook the check of <paramref name="generation"/>, under the lock: another generation, or the
+    /// client now reports the servers as a Cluster's, or no longer, which chooses another server to check. A check that
+    /// starts before the client's handshake has set the server type takes the type it then gives, so that change starts
+    /// the next generation here, for the call to check again.
+    /// </summary>
+    private bool Overtaken(IConnectionMultiplexer multiplexer, long generation, bool clustered)
+    {
+        if (generation != _generation)
+        {
+            return true;
+        }
+
+        if (IsCluster(multiplexer) == clustered)
+        {
+            return false;
+        }
+
+        NextGeneration();
+        return true;
     }
 
     /// <summary>
