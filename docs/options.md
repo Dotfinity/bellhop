@@ -143,7 +143,7 @@ Package Bellhop. Given with one `EnqueueAsync` or `ScheduleAsync` call; a value 
 
 ## A recurring job: `RecurringJobOptions`
 
-Package Bellhop, namespace Bellhop.Scheduling. Given to `AddRecurring`; `[Recurring]` has the same settings.
+Package Bellhop, namespace Bellhop.Scheduling. Given to `AddRecurring`; `[Recurring]` has the same settings but the validity window, `ActiveFrom` and `ActiveUntil`.
 
 | Option | Default | When to change it |
 |---|---|---|
