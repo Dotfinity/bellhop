@@ -60,13 +60,31 @@ public sealed class ServerHealthTests(RedisServer server) : RedisTest(server)
     [InlineData(null, null, "unknown")]
     public async Task Reading_GivesThePersistenceMode_FromInfoOrElseConfigGetAppendonly(string? aofEnabled, string? appendonly, string mode)
     {
-        var store = await StoreAsync(
-            aofEnabled is null ? new Dictionary<string, string> { ["aof_enabled"] = "" } : new Dictionary<string, string> { ["aof_enabled"] = aofEnabled },
-            config: appendonly);
+        // A server whose INFO lacks aof_enabled is the one the store's documented ACL user is granted CONFIG GET on.
+        var user = aofEnabled is null && Server.Target.Acl ? Scope.Stem + "-config-get" : null;
+        if (user is not null)
+        {
+            await Server.SetUserAsync(user, SecretScan.CanaryPassword, [.. RedisAclGrants.DataServerRules(Server.Target.Topology), "+config|get"]);
+        }
 
-        var reading = await store.ReadServerAsync(Ct);
+        try
+        {
+            var store = await StoreAsync(
+                aofEnabled is null ? new Dictionary<string, string> { ["aof_enabled"] = "" } : new Dictionary<string, string> { ["aof_enabled"] = aofEnabled },
+                config: appendonly,
+                user: user);
 
-        reading.Data[RedisJobStore.PersistenceKey].Should().Be(mode);
+            var reading = await store.ReadServerAsync(Ct);
+
+            reading.Data[RedisJobStore.PersistenceKey].Should().Be(mode);
+        }
+        finally
+        {
+            if (user is not null)
+            {
+                await Server.DeleteUserAsync(user);
+            }
+        }
     }
 
     [Fact]
@@ -155,9 +173,9 @@ public sealed class ServerHealthTests(RedisServer server) : RedisTest(server)
     /// A store over the application's multiplexer whose INFO replies carry <paramref name="fields"/> in place of the
     /// server's (an empty value removes the field), and whose CONFIG GET appendonly answers <paramref name="config"/>.
     /// </summary>
-    private async Task<RedisJobStore> StoreAsync(IReadOnlyDictionary<string, string> fields, double? share = null, string? config = null)
+    private async Task<RedisJobStore> StoreAsync(IReadOnlyDictionary<string, string> fields, double? share = null, string? config = null, string? user = null)
     {
-        var application = await Scope.ConnectAsync("allowAdmin=true");
+        var application = await Scope.ConnectAsync("allowAdmin=true" + (user is null ? "" : ",user=" + user));
         var hooked = HookedMultiplexer.Wrap(application, rewrite: (command, arguments, reply) =>
             ServerDetectionTests.IsInfo(command, arguments) ? RedisResult.Create((RedisValue)Rewrite((string)reply!, fields))
             : command.Equals("CONFIG", StringComparison.OrdinalIgnoreCase) && arguments.Count == 2 && Equals(arguments[1], "appendonly")
