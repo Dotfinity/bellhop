@@ -597,9 +597,10 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     private static Task Lock(IDatabase admin, string prefix, string token) =>
         admin.ExecuteAsync("SET", prefix + "{_shared}:migration-lock", token, "PX", "30000");
 
+    // On a Cluster the TIME goes to the owner of the store's slot, as the store's does, where the scripts run.
     private static async Task<long> TimeAsync(IConnectionMultiplexer multiplexer)
     {
-        var parts = (RedisResult[])(await multiplexer.GetServer(multiplexer.GetEndPoints()[0]).ExecuteAsync("TIME"))!;
+        var parts = (RedisResult[])(await multiplexer.GetServer((RedisKey)"{_shared}", flags: CommandFlags.DemandMaster).ExecuteAsync("TIME"))!;
         return (long.Parse((string)parts[0]!, CultureInfo.InvariantCulture) * 1_000_000) + long.Parse((string)parts[1]!, CultureInfo.InvariantCulture);
     }
 
