@@ -212,6 +212,19 @@ public sealed class DashboardEndpointTests
         // A node record, so the nested node objects are checked too.
         await app.App.Services.GetRequiredService<IJobStore>().RecordHeartbeatAsync(new NodeHeartbeat("worker-1", []), TestContext.Current.CancellationToken);
 
+        // A worker node's sample and a client node's, so the nodes' latest figures and history are checked with and without the worker.
+        var now = app.App.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+        foreach (var (node, concurrency, utilisation) in new[] { ("worker-1", (int?)4, (double?)0.5), ("client-1", null, null) })
+        {
+            await app.App.Services.GetRequiredService<IJobStore>().WriteNodeSampleAsync(
+                new NodeSample
+                {
+                    Node = node, TakenAt = now, Cpu = 0.25, WorkingSet = 1 << 20, GcHeap = 1 << 19, ThreadPoolQueue = 1, InFlight = concurrency is null ? 0 : 2,
+                    Concurrency = concurrency, WorkerUtilisation = utilisation,
+                },
+                TestContext.Current.CancellationToken);
+        }
+
         // A job with a failed attempt and a child, whose detail fills every nested object.
         var routeValues = await DashboardAccessTests.SampleRouteValuesAsync(app);
 
@@ -235,9 +248,12 @@ public sealed class DashboardEndpointTests
             {
                 // Each event's data answers with the properties of its name's schema: the overview stream's first event is
                 // an overview, a job stream's a job and then a log.
-                (string Event, string Schema)[] first = path.Name == "/events"
-                    ? [("overview", "Overview")]
-                    : [("job", "JobStreamDetail"), ("log", "JobLogUpdate")];
+                (string Event, string Schema)[] first = path.Name switch
+                {
+                    "/events" => [("overview", "Overview")],
+                    "/nodes/events" => [("nodes", "NodeList")],
+                    _ => [("job", "JobStreamDetail"), ("log", "JobLogUpdate")],
+                };
                 await using var stream = await app.OpenStreamAsync("/jobs/api" + requestPath);
                 foreach (var (name, schema) in first)
                 {

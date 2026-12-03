@@ -397,6 +397,55 @@ export function fetchNotifications(url: string, signal: AbortSignal): Promise<No
   return fetchJson<Notifications>(url, signal, false);
 }
 
+// A metrics sample a node took of itself; the worker's figures are null on a node without the worker.
+export interface NodeSample {
+  takenAt: string;
+  cpu: number;
+  workingSet: number;
+  gcHeap: number;
+  threadPoolQueue: number;
+  inFlight: number;
+  concurrency: number | null;
+  workerUtilisation: number | null;
+}
+
+// One step of a node's history: the mean of each figure over the step's samples, at the last of them.
+export interface NodeHistoryPoint {
+  at: string;
+  cpu: number;
+  workingSet: number;
+  gcHeap: number;
+  threadPoolQueue: number;
+  inFlight: number;
+  workerUtilisation: number | null;
+}
+
+export type NodeHeartbeatState = "alive" | "lost" | "stopped";
+
+export interface NodeStatus {
+  node: string;
+  worker: boolean;
+  // Null for a node without the worker: only worker nodes send heartbeats.
+  heartbeat: { lastAt: string; state: NodeHeartbeatState } | null;
+  latest: NodeSample | null;
+  history: NodeHistoryPoint[];
+}
+
+export interface NodeList {
+  at: string;
+  sampleIntervalSeconds: number;
+  historySeconds: number;
+  stepSeconds: number;
+  nodes: NodeStatus[];
+}
+
+export const nodesUrl = "api/nodes";
+export const nodeEventsUrl = "api/nodes/events";
+
+export function fetchNodes(signal?: AbortSignal): Promise<NodeList> {
+  return fetchJson<NodeList>(nodesUrl, signal, false);
+}
+
 export type Permission = "none" | "view" | "operate";
 
 export interface Access {

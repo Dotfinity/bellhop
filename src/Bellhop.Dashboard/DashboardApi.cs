@@ -57,6 +57,7 @@ internal static class DashboardApi
         var notifications = new DashboardNotifications(reads, actions, services.GetRequiredService<NodeIdentity>().Id);
         var storeReset = new DashboardStoreReset(reads, actions);
         var apiKeys = new DashboardApiKeys(dashboard, reads, actions, time);
+        var nodes = new DashboardNodes(reads, streams, services.GetRequiredService<IOptions<BellhopOptions>>(), time);
         endpoints.Map(HttpMethods.Get, Prefix + "/overview", DashboardPermission.View, overview.WriteAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/events", DashboardPermission.View, events.StreamAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/jobs", DashboardPermission.View, jobs.WriteListAsync);
@@ -75,6 +76,8 @@ internal static class DashboardApi
         endpoints.Map(HttpMethods.Post, Prefix + "/notifications/test", DashboardPermission.Operate, notifications.TestAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/store/reset", DashboardPermission.View, storeReset.WriteAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/store/reset/acknowledge", DashboardPermission.Operate, storeReset.AcknowledgeAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/nodes", DashboardPermission.View, nodes.WriteListAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/nodes/events", DashboardPermission.View, nodes.StreamAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/keys", DashboardPermission.View, apiKeys.WriteListAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/keys/create", DashboardPermission.Operate, apiKeys.CreateAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/keys/revoke", DashboardPermission.Operate, apiKeys.RevokeAsync);

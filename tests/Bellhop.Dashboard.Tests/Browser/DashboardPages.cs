@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Bellhop.Jobs;
+using Bellhop.Nodes;
 using Bellhop.Notifications;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
@@ -22,7 +23,7 @@ internal static partial class DashboardPages
     private const string Ready =
         "[data-state=enqueued] [data-count], [data-testid=job-detail], [data-testid=recurring-list], [data-testid=recurring-empty], " +
         "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty], " +
-        "[data-testid=notification-rules], [data-testid=notification-rules-empty]";
+        "[data-testid=notification-rules], [data-testid=notification-rules-empty], [data-testid=nodes-table], [data-testid=nodes-empty]";
 
     public static LocatorAssertionsToBeVisibleOptions Visible { get; } = new() { Timeout = Timeout };
 
@@ -89,7 +90,8 @@ internal static partial class DashboardPages
     /// dead-lettered, which its list and count show; on the recurring page a recurring job is added and a job enqueued,
     /// since the page re-reads when the overview changes and a recurring job alone does not change it; on the
     /// notifications page a rule is published, which it lists, and a job enqueued, so the stream carries an update too;
-    /// on any other page a job is enqueued, which its counts show (on the queues page, the total of the depths).
+    /// on the nodes page a node writes a sample with jobs in flight, which its row shows; on any other page a job is
+    /// enqueued, which its counts show (on the queues page, the total of the depths).
     /// </summary>
     public static async Task<Func<Task>> ChangeAsync(IPage page, BrowserHost host)
     {
@@ -124,6 +126,15 @@ internal static partial class DashboardPages
             return () => Expect(page.Locator($"[data-rule='{rule.Name}']")).ToBeVisibleAsync(Visible);
         }
 
+        if (await Nodes(page).CountAsync() > 0)
+        {
+            var node = $"live-{Guid.NewGuid():N}";
+            await host.Store.WriteNodeSampleAsync(
+                new NodeSample { Node = node, TakenAt = host.Clock.GetUtcNow(), Cpu = 0.5, WorkingSet = 1 << 20, GcHeap = 1 << 19, ThreadPoolQueue = 0, InFlight = 3 },
+                TestContext.Current.CancellationToken);
+            return () => Expect(Figure(page, node, "in-flight")).ToHaveAttributeAsync("data-value", "3", Attribute);
+        }
+
         if (await Detail(page).CountAsync() > 0)
         {
             var id = new JobId((await Detail(page).GetAttributeAsync("data-job-id"))!);
@@ -155,14 +166,20 @@ internal static partial class DashboardPages
     public static ILocator NotificationRules(IPage page) =>
         page.Locator("[data-testid=notification-rules], [data-testid=notification-rules-empty]");
 
+    /// <summary>The nodes page's table, or its note that no node is listed.</summary>
+    public static ILocator Nodes(IPage page) => page.Locator("[data-testid=nodes-table], [data-testid=nodes-empty]");
+
+    /// <summary>A latest figure of a node's row on the nodes page, its value in data-value.</summary>
+    public static ILocator Figure(IPage page, string node, string figure) => page.Locator($"tr[data-node='{node}'] [data-figure={figure}]");
+
     /// <summary>The recurring page's list of jobs, or its note that none is stored.</summary>
     public static ILocator RecurringJobs(IPage page) => page.Locator("[data-testid=recurring-list], [data-testid=recurring-empty]");
 
     /// <summary>
     /// Waits until the shell reports <paramref name="transport"/> and the page's own data has rendered: the enqueued
     /// count of the overview, the jobs list and the queues page, a job's detail, the recurring jobs (or the note that
-    /// there are none), the dead letters' table (or the note that none matches), or the notification rules (or the note
-    /// that none is published).
+    /// there are none), the dead letters' table (or the note that none matches), the notification rules (or the note
+    /// that none is published), or the nodes (or the note that none is listed).
     /// </summary>
     public static async Task LoadedAsync(IPage page, string transport)
     {
@@ -191,11 +208,17 @@ internal static partial class DashboardPages
     /// <summary>Whether a URL is a job's event stream, under any prefix.</summary>
     public static bool IsJobEvents(string url) => JobEventsUrl().IsMatch(url);
 
+    /// <summary>Whether a URL is the nodes page's event stream, under any prefix.</summary>
+    public static bool IsNodeEvents(string url) => NodeEventsUrl().IsMatch(url);
+
     [GeneratedRegex(@"/api/events(\?|$)")]
     private static partial Regex EventsUrl();
 
     [GeneratedRegex(@"/api/jobs/[^/?]+/events(\?|$)")]
     private static partial Regex JobEventsUrl();
+
+    [GeneratedRegex(@"/api/nodes/events(\?|$)")]
+    private static partial Regex NodeEventsUrl();
 
     [GeneratedRegex(@"/api/overview(\?|$)")]
     private static partial Regex OverviewUrl();

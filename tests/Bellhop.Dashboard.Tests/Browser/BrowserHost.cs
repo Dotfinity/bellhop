@@ -34,6 +34,12 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// <summary>Short, so a change in the store reaches an open stream within a fraction of a second of real time.</summary>
     public static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
 
+    /// <summary>
+    /// The shortest allowed, so the nodes page's stream sends a new sample, and the node takes one of itself, within a
+    /// browser wait rather than the 15-second default.
+    /// </summary>
+    public static readonly TimeSpan NodeSampleInterval = TimeSpan.FromSeconds(1);
+
     public const string FamilyPayload = "{\"To\":\"ana@example.com\",\"Lines\":[1,2]}";
 
     public const string FamilyTraceId = "0af7651916cd43dd8448eb211c80319c";
@@ -153,6 +159,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Bellhop:PollInterval"] = PollInterval.ToString("c", CultureInfo.InvariantCulture),
+            ["Bellhop:NodeSampleInterval"] = NodeSampleInterval.ToString("c", CultureInfo.InvariantCulture),
         });
         builder.Logging.AddProvider(new SecretScanningLoggerProvider(findings));
         builder.Logging.AddFilter<SecretScanningLoggerProvider>(null, LogLevel.Trace);

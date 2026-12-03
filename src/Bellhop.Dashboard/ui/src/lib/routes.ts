@@ -9,6 +9,7 @@ export type Route =
   | { page: "recurring" }
   | { page: "deadLetters"; filters: DeadLetterFilters }
   | { page: "queues" }
+  | { page: "nodes" }
   | { page: "notifications" }
   | { page: "apiKeys" }
   | { page: "notFound" };
@@ -47,6 +48,8 @@ export function parseRoute(hash: string): Route {
         return { page: "deadLetters", filters: readFilters(query, deadLetterFilterKeys) };
       case "queues":
         return { page: "queues" };
+      case "nodes":
+        return { page: "nodes" };
       case "notifications":
         return { page: "notifications" };
       case "api-keys":
@@ -107,6 +110,8 @@ export function navHref(route: Route): string | null {
       return "#/dead-letters";
     case "queues":
       return "#/queues";
+    case "nodes":
+      return "#/nodes";
     case "notifications":
       return "#/notifications";
     case "apiKeys":

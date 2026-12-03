@@ -174,7 +174,7 @@ internal sealed class TestApp : IAsyncDisposable
     /// <summary>
     /// What a GET of <paramref name="path"/> shows, which must answer 200, for a scan: its body; or, for an event stream,
     /// the data of its first events, which hold everything it shows until something changes: the overview stream's
-    /// overview, a job stream's job and log events. The stream is closed once they are read.
+    /// overview, the nodes stream's nodes, a job stream's job and log events. The stream is closed once they are read.
     /// </summary>
     public async Task<string> ShownAsync(string path, Principal? principal = null)
     {
@@ -187,7 +187,9 @@ internal sealed class TestApp : IAsyncDisposable
         }
 
         await using var stream = await OpenStreamAsync(path, principal);
-        string[] names = path.EndsWith("/api/events", StringComparison.Ordinal) ? ["overview"] : ["job", "log"];
+        string[] names = path.EndsWith("/api/events", StringComparison.Ordinal) ? ["overview"]
+            : path.EndsWith("/api/nodes/events", StringComparison.Ordinal) ? ["nodes"]
+            : ["job", "log"];
         var shown = new List<string>();
         foreach (var name in names)
         {

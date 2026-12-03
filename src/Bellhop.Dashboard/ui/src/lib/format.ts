@@ -56,6 +56,20 @@ export function formatCount(count: number): string {
   return count.toLocaleString("en-US");
 }
 
+const byteUnits = ["B", "KB", "MB", "GB", "TB"];
+
+// A size in bytes in binary units, such as "512 MB" or "1.5 GB".
+export function formatBytes(bytes: number): string {
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < byteUnits.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+
+  return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${byteUnits[unit]}`;
+}
+
 const reasonLabels: Record<string, string> = {
   created: "Created",
   promoted: "Promoted: its scheduled or retry time came",

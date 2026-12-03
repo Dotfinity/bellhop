@@ -22,6 +22,8 @@ export interface LiveFeed<T> {
   pollFailed: (error: Error) => boolean;
   // The page starts polling, and keeps what it shows until the first read answers.
   polling?: () => void;
+  // How long to wait between reads while polling; pollIntervalMs unless the feed's data changes no faster than that.
+  pollDelayMs?: () => number;
 }
 
 // Opens the feed's stream, or polls where it does not work; returns what closes it.
@@ -46,7 +48,7 @@ export function openLiveFeed<T>(feed: LiveFeed<T>): () => void {
       }
     } finally {
       if (!stopped && again) {
-        pollTimer = window.setTimeout(poll, pollIntervalMs);
+        pollTimer = window.setTimeout(poll, feed.pollDelayMs?.() ?? pollIntervalMs);
       }
     }
   };

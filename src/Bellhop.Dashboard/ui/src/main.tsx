@@ -10,6 +10,7 @@ import { ApiKeysPage } from "@/pages/api-keys-page";
 import { DeadLettersPage } from "@/pages/dead-letters-page";
 import { JobPage } from "@/pages/job-page";
 import { JobsPage } from "@/pages/jobs-page";
+import { NodesPage } from "@/pages/nodes-page";
 import { NotificationsPage } from "@/pages/notifications-page";
 import { OverviewPage } from "@/pages/overview-page";
 import { QueuesPage } from "@/pages/queues-page";
@@ -35,6 +36,8 @@ function title(route: Route): string {
       return "Dead letters · Bellhop";
     case "queues":
       return "Queues · Bellhop";
+    case "nodes":
+      return "Nodes · Bellhop";
     case "notifications":
       return "Notifications · Bellhop";
     case "apiKeys":
@@ -100,6 +103,8 @@ function App() {
         <DeadLettersPage overview={live.overview} filters={route.filters} refresh={refresh} />
       ) : route.page === "queues" ? (
         <QueuesPage refresh={refresh} />
+      ) : route.page === "nodes" ? (
+        <NodesPage />
       ) : route.page === "notifications" ? (
         <NotificationsPage refresh={refresh} />
       ) : route.page === "apiKeys" ? (

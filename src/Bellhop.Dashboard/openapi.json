@@ -1067,6 +1067,69 @@
         }
       }
     },
+    "/nodes": {
+      "get": {
+        "operationId": "listNodes",
+        "summary": "Every node with its heartbeat, its latest metrics sample and its last 24 hours of samples",
+        "description": "Every node of the dashboard's namespace that the store has a heartbeat record of, alive, lost or stopped, or a metrics sample of taken in the last 24 hours, ordered by id. Only nodes with the worker send heartbeats; every running node, with or without the worker, takes a sample of itself every NodeSampleInterval. The history is in five-minute steps, each the mean of the step's samples. The 24 hours are judged by the serving node's clock, heartbeats by the store's. The store is read for each request.",
+        "responses": {
+          "200": {
+            "description": "The nodes; empty when no node has a heartbeat record or a recent sample.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/nodes/events": {
+      "get": {
+        "operationId": "getNodeEvents",
+        "summary": "The nodes' live updates, as a Server-Sent Events stream",
+        "description": "A text/event-stream that stays open. The nodes are read before the stream opens, so the store's failures are answered as GET /nodes answers them. The stream starts with a comment, then sends an event named nodes whose data is the NodeList as one line of JSON, and again once per NodeSampleInterval, as often as samples are taken. Comment lines keep the stream from looking idle at least every 15 seconds. While the store cannot be read it sends nothing new. It ends when the dashboard cannot show what the store returned, when the host stops, and after 5 minutes or when the request's authentication expires, whichever is sooner; the client then reconnects. A client that receives no event should poll GET /nodes instead, as the dashboard's own nodes page does.",
+        "responses": {
+          "200": {
+            "description": "The stream.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Server-Sent Events; each nodes event's data is a NodeList."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
     "/keys": {
       "get": {
         "operationId": "listApiKeys",
@@ -1273,6 +1336,244 @@
           "byApiKey": {
             "type": "boolean",
             "description": "Whether an API key authenticated the request, rather than a signed-in user or none. Such a request cannot create or revoke API keys."
+          }
+        }
+      },
+      "NodeList": {
+        "type": "object",
+        "description": "The nodes page's nodes.",
+        "additionalProperties": false,
+        "required": [
+          "at",
+          "sampleIntervalSeconds",
+          "historySeconds",
+          "stepSeconds",
+          "nodes"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The serving node's time when it read the nodes, the end of the history's window."
+          },
+          "sampleIntervalSeconds": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "How often the serving node's options say nodes take a sample, NodeSampleInterval, in seconds."
+          },
+          "historySeconds": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "How far back the history reaches, in seconds: 24 hours."
+          },
+          "stepSeconds": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "The length of the history's steps, in seconds: 5 minutes."
+          },
+          "nodes": {
+            "type": "array",
+            "description": "The nodes, ordered by id.",
+            "items": {
+              "$ref": "#/components/schemas/NodeStatus"
+            }
+          }
+        }
+      },
+      "NodeStatus": {
+        "type": "object",
+        "description": "One node: its heartbeat, if it has the worker, its latest sample and its history.",
+        "additionalProperties": false,
+        "required": [
+          "node",
+          "worker",
+          "heartbeat",
+          "latest",
+          "history"
+        ],
+        "properties": {
+          "node": {
+            "type": "string",
+            "description": "The node's id."
+          },
+          "worker": {
+            "type": "boolean",
+            "description": "Whether the node has the worker: only nodes with the worker send heartbeats, so a node with a heartbeat record has it."
+          },
+          "heartbeat": {
+            "description": "The node's latest heartbeat; null for a node without the worker.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeHeartbeat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest": {
+            "description": "The node's latest sample of the last 24 hours; null when it has none.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeSample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "type": "array",
+            "description": "The node's samples of the last 24 hours in five-minute steps, oldest first; only steps with samples are listed.",
+            "items": {
+              "$ref": "#/components/schemas/NodeHistoryPoint"
+            }
+          }
+        }
+      },
+      "NodeHeartbeat": {
+        "type": "object",
+        "description": "A worker node's latest heartbeat.",
+        "additionalProperties": false,
+        "required": [
+          "lastAt",
+          "state"
+        ],
+        "properties": {
+          "lastAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the store recorded the node's latest heartbeat, by the store's clock."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "alive",
+              "lost",
+              "stopped"
+            ],
+            "description": "alive while less than NodeLostAfter has passed since the latest heartbeat, by the store's clock; stopped when the node recorded that it stopped cleanly after it; lost otherwise."
+          }
+        }
+      },
+      "NodeSample": {
+        "type": "object",
+        "description": "A metrics sample a node took of itself.",
+        "additionalProperties": false,
+        "required": [
+          "takenAt",
+          "cpu",
+          "workingSet",
+          "gcHeap",
+          "threadPoolQueue",
+          "inFlight",
+          "concurrency",
+          "workerUtilisation"
+        ],
+        "properties": {
+          "takenAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the node took the sample, by its own clock."
+          },
+          "cpu": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "The share of the machine's processor time the node's process used over the interval before the sample, from 0 to 1."
+          },
+          "workingSet": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The process's working set, in bytes."
+          },
+          "gcHeap": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The garbage-collected heap's size after the latest collection, in bytes."
+          },
+          "threadPoolQueue": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The work items waiting in the thread pool's queues."
+          },
+          "inFlight": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The jobs the node's worker was running; 0 on a node without the worker."
+          },
+          "concurrency": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "The most jobs the node's worker runs at once; null on a node without the worker."
+          },
+          "workerUtilisation": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "The share of the worker's slots that held a job over the interval before the sample, from 0 to 1; null on a node without the worker."
+          }
+        }
+      },
+      "NodeHistoryPoint": {
+        "type": "object",
+        "description": "One five-minute step of a node's history: the mean of each figure over the step's samples.",
+        "additionalProperties": false,
+        "required": [
+          "at",
+          "cpu",
+          "workingSet",
+          "gcHeap",
+          "threadPoolQueue",
+          "inFlight",
+          "workerUtilisation"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the step's last sample was taken, by its node's clock."
+          },
+          "cpu": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "The mean processor share."
+          },
+          "workingSet": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The mean working set, in bytes."
+          },
+          "gcHeap": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The mean GC heap, in bytes."
+          },
+          "threadPoolQueue": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The mean thread-pool queue length."
+          },
+          "inFlight": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The mean number of jobs in flight."
+          },
+          "workerUtilisation": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "The mean worker utilisation; null on a node without the worker."
           }
         }
       },

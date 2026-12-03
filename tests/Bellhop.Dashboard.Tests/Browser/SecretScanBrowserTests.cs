@@ -11,7 +11,7 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// </summary>
 public sealed class SecretScanBrowserTests(BrowserFixture browser)
 {
-    // Records each stream event's data as the page receives it, and its name: the overview stream's and a job's.
+    // Records each stream event's data as the page receives it, and its name: the overview stream's, a job's and the nodes'.
     private const string RecordStreamEvents =
         """
         window.__streamData = [];
@@ -20,7 +20,7 @@ public sealed class SecretScanBrowserTests(BrowserFixture browser)
         window.EventSource = class extends Native {
           constructor(...args) {
             super(...args);
-            for (const name of ["overview", "job", "log"]) {
+            for (const name of ["overview", "job", "log", "nodes"]) {
               this.addEventListener(name, e => {
                 window.__streamData.push(e.data);
                 window.__streamNames.push(name);
@@ -42,7 +42,7 @@ public sealed class SecretScanBrowserTests(BrowserFixture browser)
         var bodies = new ConcurrentQueue<Task>();
         context.Response += (_, response) =>
         {
-            if (!DashboardPages.IsEvents(response.Url) && !DashboardPages.IsJobEvents(response.Url))
+            if (!DashboardPages.IsEvents(response.Url) && !DashboardPages.IsJobEvents(response.Url) && !DashboardPages.IsNodeEvents(response.Url))
             {
                 bodies.Enqueue(ScanAsync(response, findings));
             }
