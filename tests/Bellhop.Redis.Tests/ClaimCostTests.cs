@@ -7,7 +7,7 @@ namespace Bellhop.Redis.Tests;
 
 /// <summary>
 /// The claim's and the completion's cost per job does not grow with the backlog: with 10,000 jobs enqueued over several
-/// queues and priorities, claims and completions send the same commands, and their scripts run the same commands, as
+/// queues and priorities, claims and completions send no more commands, and their scripts run no more, than
 /// with 2,000. A claim reads the heads of the ready lists, a window at a time, so the backlog behind the heads is never
 /// read. The commands are the ones MONITOR recorded for the test's store.
 /// </summary>
@@ -28,7 +28,7 @@ public sealed class ClaimCostTests(RedisServer server) : RedisTest(server)
     [Fact]
     [Trait("Req", "NFR-7")]
     [Trait("Req", "TECH-70")]
-    public async Task ClaimingAndCompletingAJob_With10000JobsEnqueued_RunsTheSameCommandsAsWith2000()
+    public async Task ClaimingAndCompletingAJob_With10000JobsEnqueued_RunsNoMoreCommandsThanWith2000()
     {
         var store = Scope.CreateStore();
         await EnqueueAsync(store, SmallBacklog);
