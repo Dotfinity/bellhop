@@ -61,6 +61,25 @@ public sealed class LaunchRecordTests(RedisServer server) : RedisTest(server)
         (await store.GetLaunchesAsync(10, Ct)).Select(l => (l.Id, l.RecurringJobName)).Should().Equal((4L, "kept"), (3L, "recurring-2"));
     }
 
+    [Fact]
+    [Trait("Req", "REQ-323")]
+    [Trait("Req", "TECH-56")]
+    public async Task ALaunchOfAKindThisVersionDoesNotKnow_IsReadWithItsNumber()
+    {
+        var store = Scope.CreateStore();
+        await store.RecordLaunchAsync(Launch(LaunchKind.Recurring, null, "weekly", "operator"), keep: 10, Ct);
+        var admin = Server.AdminDatabase;
+        var member = (await admin.SortedSetRangeByRankAsync(store.Keys.Launches)).Single().ToString();
+        member.Should().StartWith("1:1:2", "the record's first part is its kind, 2 for Recurring");
+
+        // As a newer version would record a kind of its own.
+        await admin.SortedSetRemoveAsync(store.Keys.Launches, member);
+        await admin.SortedSetAddAsync(store.Keys.Launches, "1:1:7" + member["1:1:2".Length..], 1);
+        var listed = (await store.GetLaunchesAsync(10, Ct)).Should().ContainSingle().Subject;
+
+        (listed.Id, listed.Kind, listed.RecurringJobName, listed.LaunchedBy).Should().Be((1L, (LaunchKind)7, "weekly", "operator"));
+    }
+
     private static NewLaunch Launch(LaunchKind kind, JobId? job, string? recurringJobName, string launchedBy) => new()
     {
         Kind = kind,

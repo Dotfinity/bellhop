@@ -433,7 +433,9 @@ internal sealed class DashboardLaunches(
         LaunchKind.RunNow => LaunchRequest.Now,
         LaunchKind.Schedule => LaunchRequest.Schedule,
         LaunchKind.Recurring => LaunchRequest.Recurring,
-        var other => throw new InvalidOperationException($"The store returned the launch kind {other}, which this dashboard has no name for."),
+
+        // A kind of a newer version is listed as its number, so the list still shows who launched what.
+        var other => ((int)other).ToString(CultureInfo.InvariantCulture),
     };
 
     /// <summary>A launch checked at the boundary: the job type, the payload read as it, and who launched it.</summary>

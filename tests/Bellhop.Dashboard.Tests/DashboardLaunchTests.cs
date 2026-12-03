@@ -522,6 +522,32 @@ public sealed class DashboardLaunchTests
         app.App.Logged("DashboardActionRejected").Should().ContainSingle().Which.Value("Rejection").Should().Be("PayloadTooLarge");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-323")]
+    public async Task ALaunchOfAKindThisVersionDoesNotKnow_IsListedWithItsKindAsANumber()
+    {
+        await using var app = await StartAsync();
+        (await LaunchAsync(app, Now(LaunchFormName, LaunchForm.ValidJson))).Status.Should().Be(HttpStatusCode.OK);
+        app.Store.ChangeLaunches = launches =>
+        [
+            .. launches.Select(l => new LaunchInfo
+            {
+                Id = l.Id,
+                Kind = (LaunchKind)7,
+                JobName = l.JobName,
+                JobId = l.JobId,
+                RecurringJobName = l.RecurringJobName,
+                LaunchedBy = l.LaunchedBy,
+                LaunchedAt = l.LaunchedAt,
+            }),
+        ];
+
+        var launch = await ListedAsync(app);
+
+        (launch.GetProperty("kind").GetString(), launch.GetProperty("jobName").GetString(), launch.GetProperty("launchedBy").GetString())
+            .Should().Be(("7", LaunchFormName, "olga"));
+    }
+
     // ---- The scenarios, and launches by every kind of principal on two nodes ----
 
     [Fact]

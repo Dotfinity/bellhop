@@ -1,3 +1,4 @@
+using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using StackExchange.Redis;
@@ -68,8 +69,12 @@ internal sealed partial class RedisJobStore
             parts = [];
         }
 
-        var kind = parts.Count == LaunchRecordParts && parts[0] is { } k ? (LaunchKind)RedisText.ParseInteger(k) : (LaunchKind)(-1);
-        if (!Enum.IsDefined(kind) || parts[1] is null || parts[4] is null || parts[5] is null)
+        // Any kind is read, one of a newer version too: the stores of a deployment may hold what a newer node recorded.
+        if (parts.Count != LaunchRecordParts
+            || !int.TryParse(parts[0], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var kind)
+            || parts[1] is null
+            || parts[4] is null
+            || parts[5] is null)
         {
             throw new FormatException(
                 $"A member of the Redis sorted set {_keys.Launches} is not a dashboard launch's record as docs/redis-key-layout.md lays it out.");
@@ -78,7 +83,7 @@ internal sealed partial class RedisJobStore
         return new LaunchInfo
         {
             Id = RedisText.ParseInteger(member[..colon]),
-            Kind = kind,
+            Kind = (LaunchKind)kind,
             LaunchedAt = RedisText.Time(RedisText.ParseInteger(parts[1]!)),
             JobId = parts[2] is { } id ? new JobId(id) : null,
             RecurringJobName = parts[3],

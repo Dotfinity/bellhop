@@ -293,6 +293,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Replaces each page QueryJobsAsync reads.</summary>
     public Func<IReadOnlyList<JobSummary>, IReadOnlyList<JobSummary>>? ChangeSummaries { get; set; }
 
+    /// <summary>Replaces each list GetLaunchesAsync reads, as a store holding a launch of a newer version would.</summary>
+    public Func<IReadOnlyList<LaunchInfo>, IReadOnlyList<LaunchInfo>>? ChangeLaunches { get; set; }
+
     /// <summary>Thrown by PromoteDueJobsAsync instead of promoting.</summary>
     public Exception? PromoteFailure { get; set; }
 
@@ -1597,7 +1600,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return await CallAsync(() => inner.RecordLaunchAsync(launch, keep, ct), null);
     }
 
-    public Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct) => CallAsync(() => inner.GetLaunchesAsync(maxCount, ct), null);
+    public async Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct)
+    {
+        var launches = await CallAsync(() => inner.GetLaunchesAsync(maxCount, ct), null);
+        return ChangeLaunches is { } change ? change(launches) : launches;
+    }
 
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));

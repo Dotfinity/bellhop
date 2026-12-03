@@ -4221,12 +4221,19 @@
           },
           "kind": {
             "type": "string",
-            "enum": [
-              "now",
-              "schedule",
-              "recurring"
+            "anyOf": [
+              {
+                "enum": [
+                  "now",
+                  "schedule",
+                  "recurring"
+                ]
+              },
+              {
+                "pattern": "^-?[0-9]+$"
+              }
             ],
-            "description": "now enqueued a job, schedule scheduled one for a later instant, recurring added a recurring job."
+            "description": "now enqueued a job, schedule scheduled one for a later instant, recurring added a recurring job. A kind this version does not know, recorded by a newer one over the same store, is its number as text, such as \"3\": a client shows it as it is."
           },
           "jobName": {
             "type": "string",
