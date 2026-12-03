@@ -138,7 +138,7 @@ public sealed record ExportInvoices : IJob;
 ```
 
 - **Retries.** Hangfire's `Attempts` counts retries after the first try; Bellhop's `[Retry]` counts every attempt, the first included. Three retries are `[Retry(4)]`. Without an attribute Bellhop makes 5 attempts in all, waiting 10 seconds, 1 minute, 5 minutes and 30 minutes between them (`Bellhop:MaxAttempts`, `Bellhop:RetryDelays`). A job out of attempts is dead-lettered: kept for 30 days, shown on the dashboard, and requeued from there. A handler that knows a retry cannot help throws `PermanentJobFailureException`.
-- **Queues.** `[Queue]` moves from the method to the job type. The worker lists the queues it drains, in order, as Hangfire's server does.
+- **Queues.** `[Queue]` moves from the method to the job type. The worker lists the queues it drains, and claims from them in that order: a queue only while every queue before it has nothing to claim, unless the worker gives them weights.
 - **Concurrency.** `[DisableConcurrentExecution]` takes a lock while the job runs, and a second run waits for it up to its timeout, then fails. A concurrency key does the same without a lock and without a timeout: a job whose key is held stays enqueued, and is claimed once the running one ends. Its limit is 1 unless the application sets another through `IThrottleManager`. A key can carry a job's argument, as `[Concurrency("export:{CustomerId}")]` does, to keep one customer's jobs apart from the others'.
 
 ## Timeouts and cancellation
