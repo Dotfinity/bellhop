@@ -79,6 +79,13 @@ public sealed class ConformanceMutationTests
     public Task APromotionThatIgnoresItsLookAhead_FailsThePromotionSuite() =>
         BrokenStoreFailsAsync(inner => new UnboundedLookAheadStore(inner), typeof(PromotionConformance));
 
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "INV-125")]
+    public Task ANextDueTimeThatCountsOtherNamespacesJobs_FailsTheNamespaceSuite() =>
+        BrokenStoreFailsAsync(inner => new OtherNamespacesNextDueStore(inner), typeof(NamespaceConformance));
+
     private static async Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites)
     {
         var sound = await ConformanceRun.RunAsync(suites, inner => new ForwardingJobStore(inner));
