@@ -17,6 +17,9 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
     /// <summary>The most keys one page of the list holds.</summary>
     public const int PageSize = 100;
 
+    /// <summary>Every query parameter the list read takes, as the OpenAPI document names them.</summary>
+    public static readonly ImmutableArray<string> ListParameters = ["after"];
+
     /// <summary>The 400 detail when the node refuses the change.</summary>
     public const string NotValid = "The node refused this limit, so nothing was changed.";
 
@@ -208,10 +211,13 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
 
     private static string? FindPageProblem(string? queryString, out string? after)
     {
-        if (!DashboardPageQuery.TryRead(queryString, "the throttles list", out after, out var problem))
+        after = null;
+        if (DashboardQuery.FindProblem(queryString, ListParameters, "the throttles list", out var values) is { } problem)
         {
             return problem;
         }
+
+        after = values.GetValueOrDefault("after");
 
         return after is not null && NewJob.FindIdentifierProblem(after, NewJob.MaxThrottleKeyLength) is { } afterProblem
             ? $"The query parameter after is not a throttle key. {afterProblem}"

@@ -19,6 +19,9 @@ internal sealed class DashboardTags(DashboardStoreReads reads, DashboardActions 
     /// <summary>The most tags one page of the list holds.</summary>
     public const int PageSize = 100;
 
+    /// <summary>Every query parameter the list read takes, as the OpenAPI document names them.</summary>
+    public static readonly ImmutableArray<string> ListParameters = ["after"];
+
     /// <summary>The 400 detail of a cursor the store does not give.</summary>
     public const string UnknownCursor = "The query parameter after is not the next of an earlier page of the tags list.";
 
@@ -133,10 +136,12 @@ internal sealed class DashboardTags(DashboardStoreReads reads, DashboardActions 
     private static string? FindPageProblem(string? queryString, out TagSummaryPage page)
     {
         page = new TagSummaryPage(PageSize);
-        if (!DashboardPageQuery.TryRead(queryString, "the tags list", out var after, out var problem))
+        if (DashboardQuery.FindProblem(queryString, ListParameters, "the tags list", out var values) is { } problem)
         {
             return problem;
         }
+
+        var after = values.GetValueOrDefault("after");
 
         if (after is null)
         {

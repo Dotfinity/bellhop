@@ -198,7 +198,8 @@ public sealed class DashboardEndpointTests
                         "/jobs" => JobListRequest.Parameters,
                         "/recurring/preview" => DashboardRecurring.PreviewParameters,
                         "/recurring/history" => DashboardRecurring.HistoryParameters,
-                        "/tags" or "/throttles" => DashboardPageQuery.Parameters,
+                        "/tags" => DashboardTags.ListParameters,
+                        "/throttles" => DashboardThrottles.ListParameters,
                         _ => [],
                     },
                     path);
