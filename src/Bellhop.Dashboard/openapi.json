@@ -1295,7 +1295,7 @@
       "get": {
         "operationId": "listLaunchJobTypes",
         "summary": "The job types an operator can launch, each with the JSON schema of its payload",
-        "description": "Every job type the serving node registers with AddBellhop (AddJob, AddJobsFromAssemblyContaining, AddHttpJobs), ordered by name, with the JSON schema (draft 2020-12) of its payload that the launch page builds its form from. Launching needs operate permission and a dashboard that is not read-only; this list needs only view permission. It reads nothing from the store.",
+        "description": "Every job type the serving node registers with AddBellhop (AddJob, AddJobsFromAssemblyContaining, AddHttpJobs), ordered by name, with the JSON schema (draft 2020-12) of its payload that the launch page builds its form from, and the editor the application registered for it, if any. Launching needs operate permission and a dashboard that is not read-only; this list needs only view permission. It reads nothing from the store.",
         "responses": {
           "200": {
             "description": "The registered job types; empty when the node registers none.",
@@ -4014,7 +4014,8 @@
         "additionalProperties": false,
         "required": [
           "name",
-          "schema"
+          "schema",
+          "editor"
         ],
         "properties": {
           "name": {
@@ -4031,6 +4032,13 @@
                 "type": "null"
               }
             ]
+          },
+          "editor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The path, on the dashboard's origin, of the JavaScript module of the editor the application registered for the type with AddLaunchEditor<TJob>(modulePath), which the page shows instead of the form generated from schema; null for the generated form. The page imports it and calls its default export, mount(element, context), with context { jobName, schema, value, setValue(value), disabled }; mount may return a cleanup function. Its payload is launched through POST /launch, and the server applies the type's rules to it as to any other."
           }
         }
       },

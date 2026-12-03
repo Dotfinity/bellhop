@@ -26,6 +26,9 @@ public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuild
     /// <summary>The longest text a job link may have, in characters (<see cref="AddJobLink{TJob}"/>).</summary>
     public const int MaxLinkTextLength = 100;
 
+    /// <summary>The longest path a launch editor's module may have, in characters (<see cref="AddLaunchEditor{TJob}"/>).</summary>
+    public const int MaxLaunchEditorPathLength = 2048;
+
     internal BellhopDashboardConventionBuilder(MappedDashboard dashboard)
     {
         Dashboard = dashboard;
@@ -267,6 +270,69 @@ public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuild
         Dashboard.AddJobLink(new JobLinkRegistration(typeof(TJob), text, job => url((TJob)job)));
         return this;
     }
+
+    /// <summary>
+    /// Shows the launch page's form for <typeparamref name="TJob"/> with an editor of the application's own instead of
+    /// the form generated from its payload: a JavaScript module the host serves on the dashboard's origin at
+    /// <paramref name="modulePath"/>. Every other job type keeps the generated form.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The page imports the module and calls its default export, <c>mount(element, context)</c>, with the element to render
+    /// into and a context of <c>jobName</c>, <c>schema</c> (the payload's JSON schema, or null), <c>value</c> (the payload
+    /// so far), <c>setValue(value)</c>, which the editor calls with the payload whenever it changes, and <c>disabled</c>,
+    /// true when the request may not launch. <c>mount</c> may return a function the page calls to clean up when the form
+    /// goes. Where the module cannot be loaded, the page says so and shows the generated form.
+    /// </para>
+    /// <para>
+    /// The payload the editor gives is launched through the same JSON API as the generated form's, so the server reads it
+    /// as <typeparamref name="TJob"/> and applies its DataAnnotations and every other rule just the same. The module runs
+    /// with the page's rights, as the operator, under the dashboard's content security policy, which allows scripts from
+    /// the dashboard's own origin only: serve it from the application, on the same host, never from a path a user can
+    /// write to.
+    /// </para>
+    /// </remarks>
+    /// <example><c>app.MapBellhopDashboard("/jobs").RequireAuthorization("Operators").AddLaunchEditor&lt;SendReport&gt;("/js/send-report-editor.js")</c></example>
+    /// <typeparam name="TJob">A job type registered on this node with AddBellhop.</typeparam>
+    /// <param name="modulePath">
+    /// The module's path on the dashboard's origin: starting with "/", but not "//" or "/\", with no white space or control
+    /// character, at most <see cref="MaxLaunchEditorPathLength"/> characters. A query string is kept.
+    /// </param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="modulePath"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="modulePath"/> is not such a path.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="TJob"/> is not a job type registered on this node, it already has a launch editor on this
+    /// dashboard, or the host has started.
+    /// </exception>
+    public BellhopDashboardConventionBuilder AddLaunchEditor<TJob>(string modulePath)
+        where TJob : notnull
+    {
+        ArgumentNullException.ThrowIfNull(modulePath);
+        if (FindModulePathProblem(modulePath) is { } problem)
+        {
+            throw new ArgumentException($"A launch editor's module path is a path on the dashboard's origin. {problem}", nameof(modulePath));
+        }
+
+        if (Dashboard.Services.GetService<JobRegistry>() is not { } registry || !registry.TryGet(typeof(TJob), out _))
+        {
+            throw new InvalidOperationException(
+                $"The job type {typeof(TJob).FullName} is not registered on this node, so the Bellhop dashboard at " +
+                $"{DashboardPath.Display(Dashboard.Path)} does not offer it for launch. Register it with " +
+                $"AddBellhop(bellhop => bellhop.AddJob<{typeof(TJob).Name}, ...>()), also on a node that runs no worker.");
+        }
+
+        Dashboard.AddLaunchEditor(typeof(TJob), modulePath);
+        return this;
+    }
+
+    // Same-origin only: "//host" and "/\host" are read by browsers as another host, and the page imports the path as given.
+    private static string? FindModulePathProblem(string path) =>
+        path.Length is 0 or > MaxLaunchEditorPathLength ? $"It has 1 to {MaxLaunchEditorPathLength} characters."
+        : path[0] != '/' || path.StartsWith("//", StringComparison.Ordinal) || path.StartsWith("/\\", StringComparison.Ordinal)
+            ? "It starts with \"/\", but not with \"//\" or \"/\\\", such as /js/editor.js."
+        : path.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) ? "It has no white space or control character."
+        : null;
 
     private static void ThrowIfNotALevel(DashboardPermission permission)
     {

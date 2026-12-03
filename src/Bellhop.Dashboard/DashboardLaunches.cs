@@ -30,7 +30,7 @@ namespace Bellhop.Dashboard;
 /// </para>
 /// </remarks>
 internal sealed class DashboardLaunches(
-    string path,
+    MappedDashboard dashboard,
     DashboardStoreReads reads,
     DashboardActions actions,
     JobRegistry jobs,
@@ -78,20 +78,24 @@ internal sealed class DashboardLaunches(
 
     private const string Action = "launch job";
 
-    private readonly string _display = DashboardPath.Display(path);
+    private readonly string _display = DashboardPath.Display(dashboard.Path);
 
     /// <summary>
     /// <c>GET {path}/api/launch</c>: every job type this node registers, ordered by name, with the schema of its payload,
-    /// or null where the serializer's metadata cannot describe it.
+    /// or null where the serializer's metadata cannot describe it, and the path of the launch editor's module registered
+    /// for it, or null.
     /// </summary>
     public Task WriteJobTypesAsync(HttpContext context)
     {
-        var types = jobs.Registrations.OrderBy(r => r.Name, StringComparer.Ordinal).Select(r => (r.Name, Schema: schemas.For(r))).ToList();
+        var types = jobs.Registrations
+            .OrderBy(r => r.Name, StringComparer.Ordinal)
+            .Select(r => (r.Name, Schema: schemas.For(r), Editor: dashboard.LaunchEditor(r.JobType)))
+            .ToList();
         return reads.RespondAsync(context, writer =>
         {
             writer.WriteStartObject();
             writer.WriteStartArray("jobTypes");
-            foreach (var (name, schema) in types)
+            foreach (var (name, schema, editor) in types)
             {
                 writer.WriteStartObject();
                 writer.WriteString("name", name);
@@ -105,6 +109,7 @@ internal sealed class DashboardLaunches(
                     writer.WriteRawValue(schema, skipInputValidation: true);
                 }
 
+                WriteNullable(writer, "editor", editor);
                 writer.WriteEndObject();
             }
 

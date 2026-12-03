@@ -53,6 +53,7 @@ internal sealed class MappedDashboard : IMappedDashboard
     private readonly Lock _lock = new();
     private readonly List<DashboardGrant> _grants = [];
     private readonly Dictionary<Type, JobLinkRegistration> _jobLinks = [];
+    private readonly Dictionary<Type, string> _launchEditors = [];
     private bool _readOnly;
     private bool _apiKeys;
     private PermissionPolicies? _policies;
@@ -132,6 +133,25 @@ internal sealed class MappedDashboard : IMappedDashboard
                 $"{DashboardPath.Display(Path)}; a job type has one link per dashboard.");
         }
     });
+
+    public void AddLaunchEditor(Type jobType, string modulePath) => Configure(() =>
+    {
+        if (!_launchEditors.TryAdd(jobType, modulePath))
+        {
+            throw new InvalidOperationException(
+                $"AddLaunchEditor was called twice for the job type {jobType.FullName} on the Bellhop dashboard at " +
+                $"{DashboardPath.Display(Path)}; a job type has one launch editor per dashboard.");
+        }
+    });
+
+    /// <summary>The path of the launch editor's module registered for <paramref name="jobType"/>; null when there is none.</summary>
+    public string? LaunchEditor(Type jobType)
+    {
+        lock (_lock)
+        {
+            return _launchEditors.GetValueOrDefault(jobType);
+        }
+    }
 
     /// <summary>The link registered for jobs of <paramref name="jobType"/>; false when there is none.</summary>
     public bool TryGetJobLink(Type jobType, [NotNullWhen(true)] out JobLinkRegistration? link)

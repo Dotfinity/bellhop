@@ -61,7 +61,7 @@ internal static class DashboardApi
         var serializer = services.GetRequiredService<IJobSerializer>();
         var metadata = PayloadMetadata.OptionsFor(serializer);
         var launches = new DashboardLaunches(
-            dashboard.Path,
+            dashboard,
             reads,
             actions,
             registry,
