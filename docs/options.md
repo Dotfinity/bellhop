@@ -69,7 +69,7 @@ bellhop.AddRecurring<SendDailyDigest>("daily-digest", "0 8 * * 1-5", options: ne
 
 ## Settings with no default
 
-A store's connection string has no default, as Bellhop cannot know where your database is. It is an argument of the store's registration, not an option: `UsePostgres(connectionString)`, `UseSqlServer(connectionString)`, `UseSqlite(connectionString)`, `UseRedis(connectionString)` (or a multiplexer) and `UseRedisNotifications(connectionString)`. Read it from configuration, user secrets while you develop and your host's secret store in production; Bellhop never logs it. Without a store registration a node uses the in-memory store, which keeps nothing across a restart and is meant for tests.
+A store's connection string has no default, as Bellhop cannot know where your database is. It is an argument of the store's registration, not an option: `UsePostgres(connectionString)`, `UseSqlServer(connectionString)`, `UseSqlite(connectionString)`, `UseRedis(connectionString)` and `UseRedisNotifications(connectionString)`; the last two also take a multiplexer, or with no argument use the `IConnectionMultiplexer` registered in your services. Read it from configuration, user secrets while you develop and your host's secret store in production; Bellhop never logs it. Without a store registration a node uses the in-memory store, which keeps nothing across a restart and is meant for tests.
 
 Job types take their settings from attributes (`[Queue]`, `[Retry]`, `[Timeout]`, `[Recurring]` and the others on the [concepts](concepts.md) page), and the dashboard from the calls on `MapBellhopDashboard` ([running in production](production.md)). They belong to one job type or one dashboard and are described there, so they are not listed here.
 
