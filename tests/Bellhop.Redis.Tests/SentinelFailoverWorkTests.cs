@@ -55,9 +55,11 @@ public sealed class SentinelFailoverWorkTests(ReplicatedRedisServer servers) : I
         var from = servers.Primary;
 
         using var stopStream = new CancellationTokenSource();
-        var stream = EnqueueStreamAsync(client, stopStream.Token);
+        var failoverStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stream = EnqueueStreamAsync(client, failoverStarted.Task, stopStream.Token);
         try
         {
+            failoverStarted.SetResult();
             var failover = servers.SentinelFailoverAsync();
             await PaceAsync(workers, notRunning, () => Task.FromResult(failover.IsCompleted), "the Sentinel failed over", TimeSpan.FromSeconds(90));
             await failover;
@@ -68,7 +70,7 @@ public sealed class SentinelFailoverWorkTests(ReplicatedRedisServer servers) : I
             await stopStream.CancelAsync();
         }
 
-        var (accepted, failed) = await stream;
+        var (accepted, acceptedDuringFailover, failed) = await stream;
 
         await Reconnections.UntilAnsweredAsync((RedisJobStore)client.Store);
         await PaceAsync(workers, notRunning, async () => await AllCheckedAsync(workers), "both workers are ready on the new primary", TimeSpan.FromSeconds(60));
@@ -76,12 +78,12 @@ public sealed class SentinelFailoverWorkTests(ReplicatedRedisServer servers) : I
         await PaceAsync(workers, notRunning, async () => await AllSucceededAsync(client, after), "every job enqueued after the failover ran", TimeSpan.FromSeconds(60));
 
         TestContext.Current.TestOutputHelper!.WriteLine(
-            $"During the failover the client enqueued {accepted.Count} jobs and failed {failed.Count} times ({string.Join(", ", failed.Select(e => e.GetType().Name).Distinct())}); " +
+            $"Across the failover the client enqueued {accepted.Count} jobs, {acceptedDuringFailover.Count} of them sent after it started, and failed {failed.Count} times ({string.Join(", ", failed.Select(e => e.GetType().Name).Distinct())}); " +
             $"checks per node: {string.Join(", ", workers.Select(w => w.Logged("ServerDetected").Count))}; " +
             $"the new primary's replicas at the last check: {string.Join(", ", workers.Select(w => ((RedisJobStore)w.Store).Readiness.Server!.Replicas))}.");
         servers.Primary.Should().NotBe(from);
         notRunning.Should().BeEmpty("a failover never stops a node nor fails it");
-        accepted.Should().NotBeEmpty("the client enqueued during the failover");
+        acceptedDuringFailover.Should().NotBeEmpty("the client went on enqueuing once the Sentinel was asked to fail over");
         failed.Should().NotContain(e => Chain(e).Any(x => x is StoreServerRefusedException), "a failover is an outage, never a refusal");
         for (var i = 0; i < workers.Length; i++)
         {
@@ -137,15 +139,25 @@ public sealed class SentinelFailoverWorkTests(ReplicatedRedisServer servers) : I
         return ids;
     }
 
-    /// <summary>Enqueues a job every 50 ms until stopped; returns the jobs accepted and the failures.</summary>
-    private static async Task<(List<JobId> Accepted, List<Exception> Failed)> EnqueueStreamAsync(RedisHost client, CancellationToken stop)
+    /// <summary>
+    /// Enqueues a job every 50 ms until stopped; returns the jobs accepted, those of them whose enqueue was sent once
+    /// <paramref name="failoverStarted"/> had completed, and the failures.
+    /// </summary>
+    private static async Task<(List<JobId> Accepted, List<JobId> AcceptedDuringFailover, List<Exception> Failed)> EnqueueStreamAsync(
+        RedisHost client, Task failoverStarted, CancellationToken stop)
     {
-        var (accepted, failed) = (new List<JobId>(), new List<Exception>());
+        var (accepted, during, failed) = (new List<JobId>(), new List<JobId>(), new List<Exception>());
         for (var i = 0; !stop.IsCancellationRequested; i++)
         {
             try
             {
-                accepted.Add((await client.Client.EnqueueAsync(new FailoverJob(i), ct: Ct)).JobId);
+                var afterStart = failoverStarted.IsCompleted;
+                var id = (await client.Client.EnqueueAsync(new FailoverJob(i), ct: Ct)).JobId;
+                accepted.Add(id);
+                if (afterStart)
+                {
+                    during.Add(id);
+                }
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -162,7 +174,7 @@ public sealed class SentinelFailoverWorkTests(ReplicatedRedisServer servers) : I
             }
         }
 
-        return (accepted, failed);
+        return (accepted, during, failed);
     }
 
     private static async Task<bool> AllSucceededAsync(RedisHost client, IReadOnlyList<JobId> ids)
