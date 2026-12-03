@@ -16,7 +16,9 @@ public sealed partial class ShipOrderHandler(OrdersDbContext db, TimeProvider ti
         var order = await db.Orders.FindAsync([job.OrderId], ct)
             ?? throw new PermanentJobFailureException($"Order {job.OrderId} does not exist, so it cannot be shipped.");
 
-        // A job can run more than once, so an order already shipped is left as it is.
+        // A job can run more than once, so an order already shipped is left as it is. Two runs at the same moment could both
+        // pass this check; where that matters, as for a payment, make the write itself conditional, with a concurrency token
+        // or an update that only changes an unshipped order.
         if (order.ShippedAt is not null)
         {
             return;
