@@ -230,9 +230,9 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         var script = string.Create(
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.Sqlite}\", fromVersion: {stored}, tablePrefix: \"{_tablePrefix}\") in the Bellhop.Sqlite package");
-        // The API key statements need version 2's table, and every running node writes a sample to version 3's every
-        // interval, so a node never runs on an older version.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 3);
+        // The API key statements need version 2's table, every running node writes a sample to version 3's every
+        // interval, and the launch statements need version 4's, so a node never runs on an older version.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 4);
     }
 
     /// <inheritdoc/>
@@ -1892,6 +1892,57 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     /// <inheritdoc/>
     /// <remarks>
+    /// One write transaction, which SQLite's single writer serializes with every other record: the insert, whose id is
+    /// never reused, then the removal of the namespace's launches past the newest <paramref name="keep"/>.
+    /// </remarks>
+    public Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct)
+    {
+        NewLaunch.Validate(launch, nameof(launch));
+        long? jobId = null;
+        if (launch.JobId is { } given)
+        {
+            jobId = TryParseId(given, out var parsed) ? parsed : throw NewLaunch.ForeignJobId(nameof(launch));
+        }
+
+        NewLaunch.RequireKeep(keep, nameof(keep));
+        ct.ThrowIfCancellationRequested();
+        return WriteAsync(async scope =>
+        {
+            long id;
+            await using (var insert = scope.Command(_sql.InsertLaunch))
+            {
+                var p = insert.Parameters;
+                Add(p, "kind", SqliteType.Integer, (int)launch.Kind);
+                Add(p, "job_name", SqliteType.Text, launch.JobName);
+                Add(p, "job_id", SqliteType.Integer, jobId);
+                Add(p, "recurring_job_name", SqliteType.Text, launch.RecurringJobName);
+                Add(p, "launched_by", SqliteType.Text, launch.LaunchedBy);
+                AddTime(p, "launched_at", launch.LaunchedAt);
+                id = await ReadSingleAsync(insert, static r => r.GetInt64(0), ct).ConfigureAwait(false);
+            }
+
+            await using var prune = scope.Command(_sql.PruneLaunches);
+            Add(prune.Parameters, "keep", SqliteType.Integer, keep);
+            await prune.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            return id;
+        }, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetLaunches, connection);
+            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
+            return await ReadAllAsync(command, ReadLaunch, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// One write transaction: the parent's state is read, the continuation's state decided from it, and its unique key
     /// by the unique index, as <see cref="CreateJobAsync"/> decides it; no finish of the parent can come between.
     /// </remarks>
@@ -2801,6 +2852,18 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         InFlight = reader.GetInt32(6),
         Concurrency = reader.IsDBNull(7) ? null : reader.GetInt32(7),
         WorkerUtilisation = reader.IsDBNull(8) ? null : reader.GetDouble(8),
+    };
+
+    /// <summary>Reads a launch in the column order of <see cref="SqliteStoreSql.GetLaunches"/>.</summary>
+    private static LaunchInfo ReadLaunch(SqliteDataReader reader) => new()
+    {
+        Id = reader.GetInt64(0),
+        Kind = (LaunchKind)reader.GetInt32(1),
+        JobName = reader.GetString(2),
+        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+        RecurringJobName = ReadText(reader, 4),
+        LaunchedBy = reader.GetString(5),
+        LaunchedAt = ReadTime(reader, 6),
     };
 
     /// <summary>

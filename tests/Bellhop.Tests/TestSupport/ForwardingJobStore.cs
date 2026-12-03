@@ -628,4 +628,16 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         Called(nameof(RemoveNodeSamplesAsync));
         return Inner.RemoveNodeSamplesAsync(before, maxCount, ct);
     }
+
+    public virtual Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct)
+    {
+        Called(nameof(RecordLaunchAsync));
+        return Inner.RecordLaunchAsync(launch, keep, ct);
+    }
+
+    public virtual Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct)
+    {
+        Called(nameof(GetLaunchesAsync));
+        return Inner.GetLaunchesAsync(maxCount, ct);
+    }
 }

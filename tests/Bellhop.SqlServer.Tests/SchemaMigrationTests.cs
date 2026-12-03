@@ -5,7 +5,9 @@ namespace Bellhop.SqlServer.Tests;
 
 /// <summary>
 /// Nodes creating the store's schema on a real SQL Server, with the embedded migrations, from a database with no Bellhop
-/// schema (version 0). <see cref="ApiKeyMigrationTests"/> covers migration 2 from version 1.
+/// schema (version 0). <see cref="ApiKeyMigrationTests"/> covers migration 2 from version 1,
+/// <see cref="NodeSampleMigrationTests"/> migration 3 from version 2, and <see cref="LaunchMigrationTests"/> migration 4
+/// from version 3.
 /// </summary>
 public sealed class SchemaMigrationTests(SqlServerServer server)
 {
@@ -82,7 +84,7 @@ public sealed class SchemaMigrationTests(SqlServerServer server)
 
         var schema = await store.GetSchemaAsync(Ct);
 
-        schema.Should().Be(new StoreSchema(0, Expected, schema.MigrationScript, minimumVersion: 3));
+        schema.Should().Be(new StoreSchema(0, Expected, schema.MigrationScript, minimumVersion: 4));
         schema.MigrationScript.Should().Be("BellhopSchema.GetScript(\"sqlserver\", fromVersion: 0, schema: \"bellhop\") in the Bellhop.SqlServer package");
         (await db.ObjectsOutsideAsync("bellhop")).Should().BeEmpty();
         (await db.SnapshotAsync()).Should().BeEmpty("reading the version creates nothing");

@@ -27,11 +27,11 @@ namespace Bellhop.PostgreSql;
 /// <para>
 /// A store works in the namespace it was created for (<see cref="BellhopOptions.Namespace"/>), which every statement
 /// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries, recurring
-/// jobs, dashboard API keys and node samples, and judges only its nodes. Another namespace's job id answers as an id
-/// never created. Queues, the maintenance pause, throttles, alerts and the notification channel are the whole schema's. Job ids are
-/// unique across the schema, and so are recurring job names. An index entry is for one of the namespace's own jobs:
-/// entries are keyed by index, value and job id across the schema, so one added for another namespace's job id is not
-/// supported.
+/// jobs, dashboard API keys, node samples and dashboard launches, and judges only its nodes. Another namespace's job id
+/// answers as an id never created. Queues, the maintenance pause, throttles, alerts and the notification channel are the
+/// whole schema's. Job ids are unique across the schema, and so are recurring job names. An index entry is for one of the
+/// namespace's own jobs: entries are keyed by index, value and job id across the schema, so one added for another
+/// namespace's job id is not supported.
 /// <see cref="ForNamespace"/> gives a store of another namespace over the same connections.
 /// </para>
 /// <para>
@@ -217,8 +217,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         // stop mark and every failed attempt writes 0016's attempt number, so on 15 a node would fail its heartbeats,
         // failures and checks. A dashboard that requires API keys reads 0017's table on every request with a key, so on
         // 16 it would fail each one. Every running node writes a sample to 0018's table every interval, so on 17 each of
-        // its samples would fail.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 18);
+        // its samples would fail, and a dashboard's launch page reads and writes 0019's table, so on 18 it would fail
+        // every launch's record and every read of the list.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 19);
     }
 
     /// <inheritdoc/>
@@ -1928,6 +1929,65 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
+    /// One round trip, one transaction: the namespace's launches lock, held to its end, then the insert, whose identity
+    /// is drawn under the lock, then the removal, which reads every record the lock made it wait for. The time is kept at
+    /// microseconds, truncated.
+    /// </remarks>
+    public async Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct)
+    {
+        NewLaunch.Validate(launch, nameof(launch));
+        long? jobId = null;
+        if (launch.JobId is { } given)
+        {
+            jobId = TryParseId(given, out var id) ? id : throw NewLaunch.ForeignJobId(nameof(launch));
+        }
+
+        NewLaunch.RequireKeep(keep, nameof(keep));
+        ct.ThrowIfCancellationRequested();
+
+        await using var batch = _dataSource.CreateBatch();
+        var take = BatchCommand(_sql.TakeLaunchesLock);
+        Add(take.Parameters, "launches_key", NpgsqlDbType.Bigint, AdvisoryLockKey.Launches(_schema, _namespace));
+        batch.BatchCommands.Add(take);
+
+        var insert = BatchCommand(_sql.InsertLaunch);
+        var p = insert.Parameters;
+        Add(p, "kind", NpgsqlDbType.Integer, (int)launch.Kind);
+        Add(p, "job_name", NpgsqlDbType.Text, launch.JobName);
+        Add(p, "job_id", NpgsqlDbType.Bigint, jobId);
+        Add(p, "recurring_job_name", NpgsqlDbType.Text, launch.RecurringJobName);
+        Add(p, "launched_by", NpgsqlDbType.Text, launch.LaunchedBy);
+        Add(p, "launched_at", NpgsqlDbType.TimestampTz, launch.LaunchedAt.ToUniversalTime());
+        batch.BatchCommands.Add(insert);
+
+        var prune = BatchCommand(_sql.PruneLaunches);
+        Add(prune.Parameters, "keep", NpgsqlDbType.Integer, keep);
+        batch.BatchCommands.Add(prune);
+
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await reader.NextResultAsync(ct).ConfigureAwait(false);
+        var recorded = await reader.ReadAsync(ct).ConfigureAwait(false)
+            ? reader.GetInt64(0)
+            : throw new InvalidOperationException("The launch's insert returned no id.");
+
+        // The removal's result, so a failure of it is thrown here rather than lost in the reader's disposal.
+        await reader.NextResultAsync(ct).ConfigureAwait(false);
+        return recorded;
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = Command(_sql.GetLaunches);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        return await ReadAllAsync(command, ReadLaunch, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// One transaction. It first locks the parent FOR SHARE, with its ancestors while they are awaiting continuations,
     /// root first: a finish, cancel, delete or removal of any of them waits for the add to commit, and the parent's state
     /// cannot change before it does. The continuation's state is then decided from the parent's locked state, and its
@@ -3126,6 +3186,18 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         InFlight = reader.GetInt32(6),
         Concurrency = reader.IsDBNull(7) ? null : reader.GetInt32(7),
         WorkerUtilisation = reader.IsDBNull(8) ? null : reader.GetDouble(8),
+    };
+
+    /// <summary>Reads a launch from the columns <see cref="StoreSql"/> lists for one.</summary>
+    private static LaunchInfo ReadLaunch(NpgsqlDataReader reader) => new()
+    {
+        Id = reader.GetInt64(0),
+        Kind = (LaunchKind)reader.GetInt32(1),
+        JobName = reader.GetString(2),
+        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+        RecurringJobName = reader.IsDBNull(4) ? null : reader.GetString(4),
+        LaunchedBy = reader.GetString(5),
+        LaunchedAt = reader.GetFieldValue<DateTimeOffset>(6),
     };
 
     private static IReadOnlyDictionary<string, string> ReadParameters(string json)

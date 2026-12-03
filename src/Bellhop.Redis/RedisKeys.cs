@@ -197,6 +197,12 @@ internal sealed class RedisKeys
     /// <summary>The namespace's node samples, by their time and node, scored by when they were taken.</summary>
     public RedisKey NodeSampleTimes => Namespace("node-samples:by-time");
 
+    /// <summary>The string counter whose value is the namespace's last dashboard launch id.</summary>
+    public RedisKey LaunchSequence => Namespace("launch-sequence");
+
+    /// <summary>The namespace's dashboard launches, the newest a record keeps, each as its id and its record, scored by its id.</summary>
+    public RedisKey Launches => Namespace("launches");
+
     /// <summary>The store-wide register of recurring job names: the namespace that holds each.</summary>
     public RedisKey RecurringNames => Shared("recurring-names");
 

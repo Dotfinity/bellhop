@@ -245,6 +245,8 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             NodeSampleKeys, [SampleName, SampleTime, "4598175219545276416:1:1:0:0::"], "0"),
         ["remove-node-samples, a sample before the time"] = (RedisScripts.RemoveNodeSamples, NodeSampleAsync, NodeSampleKeys, ["1796279456000001", "500"], "1"),
         ["remove-node-samples, a sample at the time"] = (RedisScripts.RemoveNodeSamples, NodeSampleAsync, NodeSampleKeys, [SampleTime, "500"], "0"),
+        ["record-launch, the first of a namespace"] = (RedisScripts.RecordLaunch, (_, _) => Task.CompletedTask, LaunchKeys, [LaunchRecord, "1000"], "1"),
+        ["record-launch, past the launches it keeps"] = (RedisScripts.RecordLaunch, ThreeLaunches, LaunchKeys, [LaunchRecord, "2"], "4"),
         ["append-job-log, lines past the limit of a held job"] = (RedisScripts.AppendJobLog, ProcessingJob, [Job1, Job1 + ":log"],
             [Token1, "10", "", "2", "4", "4:line", "8", "8:too long"], "TRUNCATED"),
         ["append-job-log, a run that does not hold the job"] = (RedisScripts.AppendJobLog, ProcessingJob, [Job1, Job1 + ":log"],
@@ -375,6 +377,21 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     private static string[] ApiKeyKeys => ["{_shared}{default}:api-keys", "{_shared}{default}:api-key-names", "{_shared}{default}:api-keys:expiring"];
 
     private static Task ActiveApiKey(IDatabase db, string prefix) => ApiKeyAsync(db, prefix, ActiveRecord, expiring: true);
+
+    // A run-now launch of a job, as RedisText packs it: kind, launch time, job id, no recurring job, job name and launcher.
+    private const string LaunchRecord = "1:0" + "16:1796193056000000" + "19:0000000000000000001" + "~" + "10:SendReport" + "11:basic:grace";
+
+    private static string[] LaunchKeys => ["{_shared}{default}:launch-sequence", "{_shared}{default}:launches"];
+
+    // Launches 1 to 3, as record-launch writes them.
+    private static async Task ThreeLaunches(IDatabase db, string prefix)
+    {
+        await db.StringSetAsync(prefix + LaunchKeys[0], "3");
+        for (var id = 1; id <= 3; id++)
+        {
+            await db.SortedSetAddAsync(prefix + LaunchKeys[1], $"{id}:{LaunchRecord}", id);
+        }
+    }
 
     // The key ci under KeyHash1, as create-api-key writes it, with the record given.
     private static async Task ApiKeyAsync(IDatabase db, string prefix, string record, bool expiring)

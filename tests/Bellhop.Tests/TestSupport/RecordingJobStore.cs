@@ -334,6 +334,10 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct) => Task.FromResult(0);
 
+    public Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct) => Task.FromResult(0L);
+
+    public Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<LaunchInfo>>([]);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => Task.FromResult(false);
 
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => Task.FromResult(false);

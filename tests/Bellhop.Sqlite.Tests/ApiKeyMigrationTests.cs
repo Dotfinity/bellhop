@@ -29,7 +29,7 @@ public sealed class ApiKeyMigrationTests
 
         var applied = await store.MigrateAsync(Ct);
 
-        applied.Select(m => m.Version).Should().Equal(2, 3);
+        applied.Select(m => m.Version).Should().Equal(2, 3, 4);
         applied[0].Should().Be(new SchemaMigration(2, "adds the table of dashboard API keys"));
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(before, Ct))!.State.Should().Be(JobState.Enqueued, "the migration only adds a table");

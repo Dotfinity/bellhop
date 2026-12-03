@@ -485,6 +485,12 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
         _inner.RemoveNodeSamplesAsync(before, maxCount, ct);
 
     /// <inheritdoc/>
+    public Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct) => _inner.RecordLaunchAsync(launch, keep, ct);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct) => _inner.GetLaunchesAsync(maxCount, ct);
+
+    /// <inheritdoc/>
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         ControlsAfterAsync(_inner.SetConcurrencyKeyMaxAsync(key, max, ct), mayAdmit: true);
 

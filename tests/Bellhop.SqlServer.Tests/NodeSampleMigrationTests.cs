@@ -31,9 +31,9 @@ public sealed class NodeSampleMigrationTests(SqlServerServer server)
         var old = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var atVersionTwo = await store.GetSchemaAsync(Ct);
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3, 4);
 
-        (atVersionTwo.StoredVersion, atVersionTwo.MinimumVersion).Should().Be((2, 3), "every running node of this release writes samples to version 3's table");
+        (atVersionTwo.StoredVersion, atVersionTwo.MinimumVersion).Should().Be((2, 4), "every running node of this release writes samples to version 3's table, and its launch statements need version 4");
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(old, Ct))!.State.Should().Be(JobState.Enqueued, "the old job reads as it was");
         (await store.GetNodeSamplesAsync(TakenAt.AddDays(-1), Ct)).Should().BeEmpty("the samples' table is added empty");

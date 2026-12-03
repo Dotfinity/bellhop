@@ -131,6 +131,9 @@ public sealed class InMemoryJobStore : IJobStore
     // The namespace's node samples, by node ordinally and then by when each was taken: the order they are read in.
     private readonly SortedDictionary<(string Node, DateTimeOffset TakenAt), NodeSample> _samples = new(BySampleKey);
 
+    // The namespace's dashboard launches, oldest first, at most as many as the last record kept.
+    private readonly List<LaunchInfo> _launches = [];
+
     /// <summary>Creates an empty store, bound to the default namespace.</summary>
     /// <param name="timeProvider">The store's clock.</param>
     /// <exception cref="ArgumentNullException"><paramref name="timeProvider"/> is null.</exception>
@@ -1988,6 +1991,52 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    public Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct)
+    {
+        NewLaunch.Validate(launch, nameof(launch));
+        if (launch.JobId is { } jobId && !IsIdOfThisStore(jobId))
+        {
+            throw NewLaunch.ForeignJobId(nameof(launch));
+        }
+
+        NewLaunch.RequireKeep(keep, nameof(keep));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            var id = ++_shared.LastLaunchId;
+            _launches.Add(new LaunchInfo
+            {
+                Id = id,
+                Kind = launch.Kind,
+                JobName = launch.JobName,
+                JobId = launch.JobId,
+                RecurringJobName = launch.RecurringJobName,
+                LaunchedBy = launch.LaunchedBy,
+                LaunchedAt = launch.LaunchedAt.ToUniversalTime(),
+            });
+            if (_launches.Count > keep)
+            {
+                _launches.RemoveRange(0, _launches.Count - keep);
+            }
+
+            return Task.FromResult(id);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult<IReadOnlyList<LaunchInfo>>([.. Enumerable.Reverse(_launches).Take(maxCount)]);
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
@@ -3109,6 +3158,9 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     private static JobId IdOf(long value) => new(Digits(value));
+
+    /// <summary>Whether <paramref name="id"/> has the form this store gives its jobs' ids: 19 digits.</summary>
+    private static bool IsIdOfThisStore(JobId id) => id.Value.Length == 19 && id.Value.All(char.IsAsciiDigit);
 
     private static string Digits(long value) => value.ToString("D19", CultureInfo.InvariantCulture);
 
@@ -4423,6 +4475,9 @@ public sealed class InMemoryJobStore : IJobStore
         public long LastEnqueueOrder { get; set; }
 
         public long LastRecurringVersion { get; set; }
+
+        // One counter for every namespace's launches, so a namespace's next launch id is above all of its earlier ones.
+        public long LastLaunchId { get; set; }
 
         public bool Maintenance { get; set; }
 

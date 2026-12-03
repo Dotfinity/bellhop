@@ -31,6 +31,7 @@ internal static class EmbeddedMigrations
         new(16, "adds the transaction ids of transitions, jobs and missed-instant records, failed attempts' attempt numbers, nodes' clean stops, the rule versions, event marks and failure-rate counts, and the indexes of the events rules watch", Load("0016-alert-events.sql")),
         new(17, "adds the dashboard API keys of each namespace", Load("0017-api-keys.sql")),
         new(18, "adds the metrics samples of each namespace's nodes", Load("0018-node-samples.sql")),
+        new(19, "adds the dashboard launches of each namespace", Load("0019-launches.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;

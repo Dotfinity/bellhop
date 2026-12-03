@@ -26,11 +26,11 @@ namespace Bellhop.SqlServer;
 /// <remarks>
 /// <para>
 /// A store works in the namespace it was created for (<see cref="BellhopOptions.Namespace"/>), which every statement
-/// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries, recurring jobs,
-/// API keys and node samples, and judges only its nodes. Another namespace's job id answers as an id never created. Queues, the
-/// maintenance pause, throttles, alerts and the notification channel are the whole schema's. Job ids are unique across
-/// the schema, and so are recurring job names. <see cref="ForNamespace"/> gives a store of another namespace over the
-/// same connections.
+/// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries, recurring
+/// jobs, API keys, node samples and launches, and judges only its nodes. Another namespace's job id answers as an id
+/// never created. Queues, the maintenance pause, throttles, alerts and the notification channel are the whole schema's.
+/// Job ids are unique across the schema, and so are recurring job names. <see cref="ForNamespace"/> gives a store of
+/// another namespace over the same connections.
 /// </para>
 /// <para>
 /// Every decision about time (due jobs, claims, leases, live nodes) uses the database's clock, <c>SYSUTCDATETIME()</c>,
@@ -223,9 +223,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         var script = string.Create(
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.SqlServer}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.SqlServer package");
-        // The API key statements need migration 2's table, and every running node writes a sample to migration 3's every
-        // interval, so this release runs on no older schema.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 3);
+        // The API key statements need migration 2's table, every running node writes a sample to migration 3's every
+        // interval, and the launch statements need migration 4's, so this release runs on no older schema.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 4);
     }
 
     /// <inheritdoc/>
@@ -2260,6 +2260,60 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <inheritdoc/>
     /// <remarks>
+    /// One round trip, its own transaction, under an application lock of the namespace's launches: the insert draws its
+    /// identity under the lock, and the removal reads every record the lock made it wait for. A run chosen as a
+    /// deadlock's victim changed nothing and runs again.
+    /// </remarks>
+    public async Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct)
+    {
+        NewLaunch.Validate(launch, nameof(launch));
+        long? jobId = null;
+        if (launch.JobId is { } given)
+        {
+            jobId = TryParseId(given, out var parsed) ? parsed : throw NewLaunch.ForeignJobId(nameof(launch));
+        }
+
+        NewLaunch.RequireKeep(keep, nameof(keep));
+        ct.ThrowIfCancellationRequested();
+
+        return await OnConnectionAsync(
+            "launch record",
+            async connection =>
+            {
+                await using var command = Command(_sql.RecordLaunch, connection);
+                var p = command.Parameters;
+                Add(p, "resource", SqlDbType.NVarChar, AppLockResource.Launches(_schema, _namespace), AppLockResource.MaxLength);
+                Add(p, "kind", SqlDbType.Int, (int)launch.Kind);
+                Add(p, "job_name", SqlDbType.NVarChar, launch.JobName, NewJob.MaxNameLength);
+                Add(p, "job_id", SqlDbType.BigInt, jobId);
+                Add(p, "recurring_job_name", SqlDbType.NVarChar, launch.RecurringJobName, NewJob.MaxNameLength);
+                Add(p, "launched_by", SqlDbType.NVarChar, launch.LaunchedBy, NewLaunch.MaxLaunchedByLength);
+                AddTime(p, "launched_at", launch.LaunchedAt);
+                Add(p, "keep", SqlDbType.Int, keep);
+                return await command.ExecuteScalarOrCancelAsync(ct).ConfigureAwait(false) is long id ? id : throw NoRow();
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        return await OnConnectionAsync(
+            "launches read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetLaunches, connection);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadAllAsync(command, ReadLaunch, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// One transaction. It first locks the parent with a shared lock held to its end, with its ancestors while they are
     /// awaiting continuations, root first: a finish, cancel, delete or removal of any of them waits for the add to
     /// commit, and the parent's state cannot change before it does. The continuation's state is then decided from the
@@ -3705,6 +3759,18 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         InFlight = reader.GetInt32(6),
         Concurrency = reader.IsDBNull(7) ? null : reader.GetInt32(7),
         WorkerUtilisation = reader.IsDBNull(8) ? null : reader.GetDouble(8),
+    };
+
+    /// <summary>A launch from the columns of <see cref="StoreSql.GetLaunches"/>.</summary>
+    private static LaunchInfo ReadLaunch(SqlDataReader reader) => new()
+    {
+        Id = reader.GetInt64(0),
+        Kind = (LaunchKind)reader.GetInt32(1),
+        JobName = reader.GetString(2),
+        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+        RecurringJobName = reader.IsDBNull(4) ? null : reader.GetString(4),
+        LaunchedBy = reader.GetString(5),
+        LaunchedAt = ReadTime(reader, 6),
     };
 
     /// <summary>A time as a datetime2(7) parameter in UTC, every tick kept; null for none.</summary>

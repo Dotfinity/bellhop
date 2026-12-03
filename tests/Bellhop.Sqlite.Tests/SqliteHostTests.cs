@@ -37,12 +37,12 @@ public sealed class SqliteHostTests
 
         NodeOf(host).State.Should().Be(NodeState.Running);
         logs.Entries.Where(e => e.EventId.Name == "NodeRunning").Should().ContainSingle()
-            .Which.Message.Should().Contain("Store: SqliteJobStore, namespace default, schema version 3 (expected 3)");
+            .Which.Message.Should().Contain("Store: SqliteJobStore, namespace default, schema version 4 (expected 4)");
         host.Services.GetRequiredService<HostRuns>().Payloads.Should().Equal("ada");
         var names = await db.ObjectNamesAsync();
         names.Should().Contain(["bellhop_store_state", "bellhop_jobs", "bellhop_nodes", "bellhop_recurring_jobs"]);
         names.Should().OnlyContain(n => n.StartsWith("bellhop_", StringComparison.Ordinal), "the default prefix names every table and index");
-        (await db.ReadAsync("SELECT schema_version FROM \"bellhop_store_state\"")).Should().Equal(["3"], "the node migrated the new file");
+        (await db.ReadAsync("SELECT schema_version FROM \"bellhop_store_state\"")).Should().Equal(["4"], "the node migrated the new file");
         (await db.ReadAsync("PRAGMA journal_mode")).Should().Equal(["wal"]);
         await host.StopAsync(Ct);
     }

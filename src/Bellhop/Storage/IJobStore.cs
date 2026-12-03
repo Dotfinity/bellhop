@@ -84,10 +84,10 @@ namespace Bellhop.Storage;
 /// member works within that namespace. The jobs it creates are the namespace's, and its claims, reads, writes, lists,
 /// counts and sweeps reach only the namespace's jobs, batches, continuations, secondary index entries, recurring jobs
 /// with their occurrences, outcomes and misses, node records (with those that record none,
-/// <see cref="GetNodesAsync"/>), and dashboard API keys (<see cref="CreateApiKeyAsync"/>). Unique keys are held per
-/// namespace. Another namespace's job or batch id is answered exactly as an id that was never created, and a
-/// continuation of another namespace's job has an unknown parent; job and batch ids are unique across the whole store,
-/// so one never names jobs of two namespaces. Every namespace shares, by name: the queue pauses and concurrency limits,
+/// <see cref="GetNodesAsync"/>), dashboard API keys (<see cref="CreateApiKeyAsync"/>) and dashboard launches
+/// (<see cref="RecordLaunchAsync"/>). Unique keys are held per namespace. Another namespace's job or batch id is
+/// answered exactly as an id that was never created, and a continuation of another namespace's job has an unknown
+/// parent; job and batch ids are unique across the whole store, so one never names jobs of two namespaces. Every namespace shares, by name: the queue pauses and concurrency limits,
 /// the maintenance pause, the throttles with their recorded starts (a limit or a Max counts the jobs of every
 /// namespace), the notification lease, rules and deliveries, and the news that ends <see cref="WaitForWorkAsync"/>,
 /// which may then be another namespace's. Recurring job names are unique across the whole store: a name one namespace
@@ -2174,4 +2174,43 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Records a dashboard launch in the store's namespace, its fields exactly as given, under a new id greater than the
+    /// id of every launch the namespace has had, then removes the namespace's launches other than the newest
+    /// <paramref name="keep"/> by id, in one atomic step.
+    /// </summary>
+    /// <remarks>
+    /// The record and the removal are one step against every other call, so of several calls at once from any nodes each
+    /// gets an id of its own, and once they all returned the namespace holds no more than <paramref name="keep"/> launches,
+    /// the newest. A launch never touches a job or a recurring job, and neither touches a launch: one outlives the job it
+    /// names, which deletion and retention leave it. The launching node's clock gives the time, which the list shows.
+    /// </remarks>
+    /// <param name="launch">The launch.</param>
+    /// <param name="keep">How many of the namespace's launches to keep, the newest, this one among them: 1 to <see cref="NewLaunch.MaxKeep"/>.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The launch's id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="launch"/>, its job name or its launcher is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The kind is not one of <see cref="LaunchKind"/>, or <paramref name="keep"/> is less than 1 or more than
+    /// <see cref="NewLaunch.MaxKeep"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The job name, the recurring job name or the launcher is not valid (<see cref="NewLaunch"/>), the job id or the
+    /// recurring job name is missing for the kind or given for a kind that has none, or the job id is not of the form the
+    /// store gives its jobs. The message never quotes them.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the newest dashboard launches of the store's namespace, newest (highest id) first, from one consistent state.
+    /// Changes nothing.
+    /// </summary>
+    /// <param name="maxCount">The most launches to read; 1 or more.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The launches; empty when there are none.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct);
 }

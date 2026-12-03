@@ -16,6 +16,7 @@ internal static class EmbeddedMigrations
         new(1, "creates the tables for jobs, their transitions, logs and index entries, batches, queues, throttles, nodes, recurring jobs and notifications", Load("0001-create-schema.sql")),
         new(2, "adds the table of dashboard API keys", Load("0002-api-keys.sql")),
         new(3, "adds the table of node metrics samples", Load("0003-node-samples.sql")),
+        new(4, "adds the table of dashboard launches", Load("0004-launches.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;

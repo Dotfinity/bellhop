@@ -31,6 +31,12 @@ internal static class AppLockResource
     public static string ConcurrencyLimits(string schema) => $"bellhop:concurrency-limits:{schema}";
 
     /// <summary>
+    /// Held by every record of a dashboard launch in one namespace, so its id, its write and the removal of the launches
+    /// past the newest the record keeps are one step against every other record of the namespace.
+    /// </summary>
+    public static string Launches(string schema, string namespaceName) => $"bellhop:launches:{schema}:{namespaceName}";
+
+    /// <summary>
     /// Held by every write that creates, starts or skips occurrences of one recurring job name, so the decisions for a
     /// name are made one after another. A name too long to fit is replaced by its SHA-256 hash; two names that end up
     /// with the same resource only wait for each other.

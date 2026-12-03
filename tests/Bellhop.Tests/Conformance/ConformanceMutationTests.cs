@@ -61,6 +61,12 @@ public sealed class ConformanceMutationTests
     public Task ASampleRemovalThatIgnoresItsTime_FailsTheNodeSampleSuite() =>
         BrokenStoreFailsAsync(inner => new AgelessSampleRemovalStore(inner), typeof(NodeSampleConformance));
 
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-323")]
+    public Task ARecordThatRemovesBeforeItInserts_FailsTheLaunchSuite() =>
+        BrokenStoreFailsAsync(inner => new LateInsertKeepStore(inner), typeof(LaunchConformance));
+
     private static async Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites)
     {
         var sound = await ConformanceRun.RunAsync(suites, inner => new ForwardingJobStore(inner));

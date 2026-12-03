@@ -18,7 +18,7 @@ public sealed class NodeSampleMigrationTests
     [Fact]
     [Trait("Req", "TECH-46")]
     [Trait("Req", "TECH-127")]
-    public async Task FromVersionTwo_AppliesOnlyMigrationThree_KeepsTheJobsStoredBefore_AndGivesTheSchemaOfANewFile()
+    public async Task FromVersionTwo_AppliesMigrationThreeAndThoseAfter_KeepsTheJobsStoredBefore_AndGivesTheSchemaOfANewFile()
     {
         await using var reference = SqliteTestDatabase.Create();
         await reference.CreateStore().MigrateAsync(Ct);
@@ -30,8 +30,9 @@ public sealed class NodeSampleMigrationTests
 
         var applied = await store.MigrateAsync(Ct);
 
-        applied.Should().ContainSingle().Which.Should().Be(new SchemaMigration(3, "adds the table of node metrics samples"));
-        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(3);
+        applied.Select(m => m.Version).Should().Equal(3, 4);
+        applied[0].Should().Be(new SchemaMigration(3, "adds the table of node metrics samples"));
+        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(before, Ct))!.State.Should().Be(JobState.Enqueued, "the migration only adds a table");
         (await SchemaAsync(db)).Should().Equal(await SchemaAsync(reference), "a file migrated from version 2 has the schema of one migrated from 0");
         (await store.GetNodeSamplesAsync(TakenAt.AddDays(-1), Ct)).Should().BeEmpty();
@@ -52,7 +53,7 @@ public sealed class NodeSampleMigrationTests
         await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", 2, "orders_jobs"));
 
         (await db.SnapshotAsync("orders_jobs")).Should().Equal(await reference.SnapshotAsync("orders_jobs"))
-            .And.Contain("state version=3 maintenance=0");
+            .And.Contain($"state version={EmbeddedMigrations.ExpectedVersion} maintenance=0");
     }
 
     [Fact]

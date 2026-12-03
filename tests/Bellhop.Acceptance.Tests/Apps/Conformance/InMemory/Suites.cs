@@ -15,6 +15,7 @@ public sealed class ClaimTests : ClaimConformance { protected override Task<Conf
 public sealed class ContinuationTests : ContinuationConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
 public sealed class JobIndexTests : JobIndexConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
 public sealed class JobLogTests : JobLogConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
+public sealed class LaunchTests : LaunchConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
 public sealed class NamespaceTests : NamespaceConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
 public sealed class NodeSampleTests : NodeSampleConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
 public sealed class NotificationTests : NotificationConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }

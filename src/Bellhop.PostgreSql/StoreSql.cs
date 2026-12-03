@@ -17,8 +17,9 @@ namespace Bellhop.PostgreSql;
 /// <para>
 /// The namespace is the parameter <c>@namespace</c>, which the store gives every command, so one text serves every
 /// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, nodes, their
-/// samples and dashboard API keys are read and written within it; queues, the maintenance pause and throttles are the
-/// whole store's, so a queue's limit and a concurrency key's Max count the processing jobs of every namespace.
+/// samples, dashboard API keys and dashboard launches are read and written within it; queues, the maintenance pause and
+/// throttles are the whole store's, so a queue's limit and a concurrency key's Max count the processing jobs of every
+/// namespace.
 /// </para>
 /// </remarks>
 internal sealed class StoreSql
@@ -60,6 +61,9 @@ internal sealed class StoreSql
     /// <summary>The node sample columns in the order <see cref="PostgreSqlJobStore"/> reads them.</summary>
     private const string NodeSampleColumns =
         "node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation";
+
+    /// <summary>The launch columns in the order <see cref="PostgreSqlJobStore"/> reads them.</summary>
+    private const string LaunchColumns = "id, kind, job_name, job_id, recurring_job_name, launched_by, launched_at";
 
     /// <summary>
     /// The clock the throttle rules judge by, a CTE named clock: the statement's time, and the same in microseconds since
@@ -1781,6 +1785,30 @@ internal sealed class StoreSql
                 LIMIT @max_count
                 FOR UPDATE SKIP LOCKED))
             """;
+
+        // A record is three statements of one batch, so one implicit transaction: the namespace's launches lock, then the
+        // insert, then the removal, each a statement of its own so that it reads what the record before it committed.
+        TakeLaunchesLock = "SELECT pg_advisory_xact_lock(@launches_key)";
+
+        InsertLaunch = $"""
+            INSERT INTO {s}.launches (namespace, kind, job_name, job_id, recurring_job_name, launched_by, launched_at)
+            VALUES (@namespace, @kind, @job_name, @job_id, @recurring_job_name, @launched_by, @launched_at)
+            RETURNING id
+            """;
+
+        // The launch @keep places from the newest, and every older one: none when the namespace holds no more than @keep.
+        PruneLaunches = $"""
+            DELETE FROM {s}.launches
+            WHERE namespace = @namespace
+                AND id <= (SELECT id FROM {s}.launches WHERE namespace = @namespace ORDER BY id DESC OFFSET @keep LIMIT 1)
+            """;
+
+        GetLaunches = $"""
+            SELECT {LaunchColumns} FROM {s}.launches
+            WHERE namespace = @namespace
+            ORDER BY id DESC
+            LIMIT @max_count
+            """;
     }
 
     /// <summary>The table that holds the schema version, for a check that it exists.</summary>
@@ -2033,6 +2061,18 @@ internal sealed class StoreSql
 
     /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>; the rows affected count them.</summary>
     public string RemoveNodeSamples { get; }
+
+    /// <summary>Takes the transaction's advisory lock <c>@launches_key</c>, the namespace's launches lock.</summary>
+    public string TakeLaunchesLock { get; }
+
+    /// <summary>Stores a launch in the namespace; one row, its id.</summary>
+    public string InsertLaunch { get; }
+
+    /// <summary>Removes the namespace's launches other than the newest <c>@keep</c> by id.</summary>
+    public string PruneLaunches { get; }
+
+    /// <summary>The namespace's newest <c>@max_count</c> launches in <see cref="LaunchColumns"/>, newest first.</summary>
+    public string GetLaunches { get; }
 
     /// <summary>
     /// The job columns in the order <see cref="PostgreSqlJobStore"/> reads them, <see cref="JobColumnCount"/> of them;

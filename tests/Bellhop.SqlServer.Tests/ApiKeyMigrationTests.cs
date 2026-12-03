@@ -26,9 +26,9 @@ public sealed class ApiKeyMigrationTests(SqlServerServer server)
         var old = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var atVersionOne = await store.GetSchemaAsync(Ct);
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(2, 3);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(2, 3, 4);
 
-        (atVersionOne.StoredVersion, atVersionOne.MinimumVersion).Should().Be((1, 3), "this release's API key statements need version 2, and its node samples 3");
+        (atVersionOne.StoredVersion, atVersionOne.MinimumVersion).Should().Be((1, 4), "this release's API key statements need version 2, its node samples 3 and its launch statements 4");
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(old, Ct))!.State.Should().Be(JobState.Enqueued, "the old job reads as it was");
         (await store.GetApiKeysAsync(Ct)).Should().BeEmpty("the keys' table is added empty");

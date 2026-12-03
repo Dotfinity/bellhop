@@ -935,6 +935,10 @@ public sealed class EnqueueTests
 
         public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct) => _inner.RemoveNodeSamplesAsync(before, maxCount, ct);
 
+        public Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct) => _inner.RecordLaunchAsync(launch, keep, ct);
+
+        public Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct) => _inner.GetLaunchesAsync(maxCount, ct);
+
         public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => _inner.SetConcurrencyKeyMaxAsync(key, max, ct);
 
         public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => _inner.SetRateLimitAsync(key, limit, ct);

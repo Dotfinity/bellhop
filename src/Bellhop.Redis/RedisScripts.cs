@@ -176,6 +176,9 @@ internal static class RedisScripts
     /// <summary>Removes the oldest node samples taken before a time, up to a count.</summary>
     public static RedisScript RemoveNodeSamples { get; } = Load("remove-node-samples");
 
+    /// <summary>Records a dashboard launch and removes the namespace's launches past the newest it keeps.</summary>
+    public static RedisScript RecordLaunch { get; } = Load("record-launch");
+
     /// <summary>Every script, for the checks that read them all.</summary>
     public static ImmutableArray<RedisScript> All { get; } =
     [
@@ -183,7 +186,7 @@ internal static class RedisScripts
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
         SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses, NotificationLease, PublishNotificationRules,
         WriteNotificationDelivery, EvaluateNotificationRule, Generation, ResetRecord, RecreateRun, CreateApiKey, RevokeApiKey, ExpireApiKeys,
-        WriteNodeSample, RemoveNodeSamples,
+        WriteNodeSample, RemoveNodeSamples, RecordLaunch,
     ];
 
     private static RedisScript Load(string name, bool spansStoreWideKeys = false, params string[] parts)

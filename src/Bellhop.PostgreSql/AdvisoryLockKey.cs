@@ -34,6 +34,12 @@ internal static class AdvisoryLockKey
     /// </summary>
     public static long Occurrences(string schema, string recurringJobName) => Hash($"bellhop:occurrences:{schema}:{recurringJobName}");
 
+    /// <summary>
+    /// Held by every record of a dashboard launch in one namespace, so its id, its write and the removal of the launches
+    /// past the newest the record keeps are one step against every other record of the namespace.
+    /// </summary>
+    public static long Launches(string schema, string namespaceName) => Hash($"bellhop:launches:{schema}:{namespaceName}");
+
     private static long Hash(string text)
     {
         var hash = OffsetBasis;

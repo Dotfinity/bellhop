@@ -131,7 +131,7 @@ public sealed class MyStoreBatchTests : BatchConformance
 }
 ```
 
-Derive one for each of the 24 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
+Derive one for each of the 25 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
 
 | Suite | What it proves |
 |---|---|
@@ -145,6 +145,7 @@ Derive one for each of the 24 suites, also those whose capability the store leav
 | `ContinuationConformance` | Continuations and chains wait, resolve in the same write as their parent's outcome, cascade cancellations, and are refused where the contract forbids them. |
 | `JobIndexConformance` | `IJobIndex` entries are added and removed once, also from several nodes at once, paged in one strict order and counted as paged. |
 | `JobLogConformance` | A job's captured log and progress: lines kept in order up to the limit, written only by the run that holds the job, and removed with it. |
+| `LaunchConformance` | Dashboard launches are recorded under ids above every earlier one of their namespace, read back exactly, listed newest first, and pruned to the newest a record keeps in the same step, also when several nodes record at once; a launch touches no job and outlives the one it names. |
 | `NamespaceConformance` | Jobs and what belongs to them are kept per namespace, and the rest is shared by name. |
 | `NodeSampleConformance` | Node metrics samples read back exactly, ordered by node and time, one per node and time however often written, and a removal takes only samples older than its time, each once when removals race. |
 | `NotificationConformance` | The notification lease has one holder at a time, only the holder renews or releases it, deliveries are written and read as the contract says, and a race for it is won once. |

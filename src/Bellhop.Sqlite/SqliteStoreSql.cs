@@ -83,6 +83,7 @@ internal sealed class SqliteStoreSql
         NotificationRateCounts = TablePrefix.Quote(prefix, "notification_rate_counts");
         ApiKeys = TablePrefix.Quote(prefix, "api_keys");
         NodeSamples = TablePrefix.Quote(prefix, "node_samples");
+        Launches = TablePrefix.Quote(prefix, "launches");
 
         var jobs = Jobs;
         var scheduled = Number(JobState.Scheduled);
@@ -1064,6 +1065,26 @@ internal sealed class SqliteStoreSql
                 ORDER BY taken_at
                 LIMIT @max_count)
             """;
+
+        InsertLaunch = $"""
+            INSERT INTO {Launches} (namespace, kind, job_name, job_id, recurring_job_name, launched_by, launched_at)
+            VALUES (@namespace, @kind, @job_name, @job_id, @recurring_job_name, @launched_by, @launched_at)
+            RETURNING id
+            """;
+
+        // The launch @keep places from the newest, and every older one: none when the namespace holds no more than @keep.
+        PruneLaunches = $"""
+            DELETE FROM {Launches}
+            WHERE namespace = @namespace
+                AND id <= (SELECT id FROM {Launches} WHERE namespace = @namespace ORDER BY id DESC LIMIT 1 OFFSET @keep)
+            """;
+
+        GetLaunches = $"""
+            SELECT id, kind, job_name, job_id, recurring_job_name, launched_by, launched_at FROM {Launches}
+            WHERE namespace = @namespace
+            ORDER BY id DESC
+            LIMIT @max_count
+            """;
     }
 
     /// <summary>The version table's name as SQLite's catalog keeps it, for <see cref="TableExists"/>.</summary>
@@ -1126,6 +1147,8 @@ internal sealed class SqliteStoreSql
     public string ApiKeys { get; }
 
     public string NodeSamples { get; }
+
+    public string Launches { get; }
 
     public string StoredVersion { get; }
 
@@ -1370,6 +1393,15 @@ internal sealed class SqliteStoreSql
 
     /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>, the oldest first.</summary>
     public string RemoveNodeSamples { get; }
+
+    /// <summary>Stores a launch in the namespace; one row, its id.</summary>
+    public string InsertLaunch { get; }
+
+    /// <summary>Removes the namespace's launches other than the newest <c>@keep</c> by id.</summary>
+    public string PruneLaunches { get; }
+
+    /// <summary>The namespace's newest <c>@max_count</c> launches, newest first, in the order <see cref="SqliteJobStore"/> reads them.</summary>
+    public string GetLaunches { get; }
 
     /// <summary>
     /// A rate-limit key's throttle row is exhausted while as many starts as its limit lie in its window at <c>@now</c>:

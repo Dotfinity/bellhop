@@ -29,16 +29,17 @@ public sealed class NamespaceUpgradeTests(PostgresServer server)
         await ReleaseBefore.HeartbeatAsync(db, "old-node-1", "PlainJob");
         await using var root = db.CreateStore();
 
-        (await root.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(13, 14, 15, 16, 17, 18);
+        (await root.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(13, 14, 15, 16, 17, 18, 19);
 
         var columns = await NamespaceColumnsAsync(db);
         columns.Should().BeEquivalentTo(
             TablesWithADefault.Select(t => (t, "text", false, (string?)"'default'::text", (string?)"C"))
                 .Append(("nodes", "text", true, null, "C"))
                 .Append(("api_keys", "text", false, null, "C"))
-                .Append(("node_samples", "text", false, null, "C")),
+                .Append(("node_samples", "text", false, null, "C"))
+                .Append(("launches", "text", false, null, "C")),
             "every row of the release before is the default namespace's, a node of it records none, and the API keys of " +
-            "migration 17 and the node samples of 18 have no rows from before them, so every key and sample names its namespace");
+            "migration 17, the node samples of 18 and the launches of 19 have no rows from before them, so every one names its namespace");
         var id = new JobId(before.ToString("D19", CultureInfo.InvariantCulture));
         (await root.GetJobAsync(id, Ct))!.UniqueKey.Should().Be("order-1", "the job of the release before is the default namespace's");
         (await root.ForNamespace("orders").GetJobAsync(id, Ct)).Should().BeNull();

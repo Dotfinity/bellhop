@@ -1571,6 +1571,10 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return CallAsync(() => inner.RemoveNodeSamplesAsync(before, maxCount, ct), null);
     }
 
+    public Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct) => CallAsync(() => inner.RecordLaunchAsync(launch, keep, ct), null);
+
+    public Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct) => CallAsync(() => inner.GetLaunchesAsync(maxCount, ct), null);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));
 

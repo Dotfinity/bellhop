@@ -17,8 +17,8 @@ namespace Bellhop.SqlServer;
 /// <para>
 /// The namespace is the parameter <c>@namespace</c>, which the store gives every command, so one text serves every
 /// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, nodes, their
-/// samples and API keys are read and written within it; queues, the maintenance pause and throttles are the whole
-/// store's, so a queue's limit and a concurrency key's Max count the processing jobs of every namespace.
+/// samples, API keys and launches are read and written within it; queues, the maintenance pause and throttles are the
+/// whole store's, so a queue's limit and a concurrency key's Max count the processing jobs of every namespace.
 /// </para>
 /// <para>
 /// The columns <c>key</c>, <c>rule</c> and <c>trigger</c> are reserved words in T-SQL, so every statement quotes them
@@ -1962,6 +1962,46 @@ internal sealed class StoreSql
             DELETE FROM oldest
             """;
 
+        // One round trip, its own transaction, under the namespace's launches lock @resource: the insert draws its id
+        // under the lock, and the removal, a statement of its own, reads every record the lock made it wait for, with
+        // READ_COMMITTED_SNAPSHOT on or off. The removal takes the launch @keep places from the newest, and every older
+        // one: none when the namespace holds no more than @keep.
+        RecordLaunch = $"""
+            SET XACT_ABORT ON;
+            {LockVariables}
+            DECLARE @id bigint;
+            BEGIN TRY
+                BEGIN TRANSACTION;
+                {TakeLockOn("@resource", "Exclusive")}
+                INSERT INTO {s}.launches (namespace, kind, job_name, job_id, recurring_job_name, launched_by, launched_at)
+                VALUES (@namespace, @kind, @job_name, @job_id, @recurring_job_name, @launched_by, @launched_at);
+                SET @id = CAST(SCOPE_IDENTITY() AS bigint);
+                DELETE FROM {s}.launches
+                WHERE namespace = @namespace
+                    AND id <= (
+                        SELECT id FROM {s}.launches WHERE namespace = @namespace
+                        ORDER BY id DESC OFFSET @keep ROWS FETCH NEXT 1 ROWS ONLY);
+                COMMIT TRANSACTION;
+            END TRY
+            BEGIN CATCH
+                IF @@TRANCOUNT > 0
+                    ROLLBACK TRANSACTION;
+                SET XACT_ABORT OFF;
+                THROW;
+            END CATCH;
+            SET XACT_ABORT OFF;
+            SELECT @id;
+            """;
+
+        // HOLDLOCK keeps every row read, and the range they are in, locked to the end, so the list is one state of the
+        // launches even with READ_COMMITTED_SNAPSHOT off, when a record could otherwise add and remove rows around it.
+        GetLaunches = $"""
+            SELECT TOP (@max_count) id, kind, job_name, job_id, recurring_job_name, launched_by, launched_at
+            FROM {s}.launches WITH (HOLDLOCK)
+            WHERE namespace = @namespace
+            ORDER BY id DESC
+            """;
+
         // The parked jobs are locked as they are read, skipping any another session holds, oldest first; their enqueue
         // orders are one range of the sequence, drawn in that order.
         ReturnUnroutableJobs = $"""
@@ -2583,6 +2623,12 @@ internal sealed class StoreSql
 
     /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>; the rows affected count them.</summary>
     public string RemoveNodeSamples { get; }
+
+    /// <summary>Stores a launch and removes the namespace's launches past the newest <c>@keep</c>, in one step; one row, the launch's id.</summary>
+    public string RecordLaunch { get; }
+
+    /// <summary>The namespace's newest <c>@max_count</c> launches, newest first, read under locks held to the end, so from one state.</summary>
+    public string GetLaunches { get; }
 
     public string ReturnUnroutableJobs { get; }
 
