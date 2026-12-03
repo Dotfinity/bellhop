@@ -86,6 +86,8 @@ internal sealed class DashboardLaunches(
 
     private const string CheckingStep = "checking the payload against its validation rules";
 
+    private const string CreatingStep = "creating the job or recurring job";
+
     private readonly string _display = DashboardPath.Display(dashboard.Path);
 
     /// <summary>
@@ -307,6 +309,7 @@ internal sealed class DashboardLaunches(
         }
         catch (Exception exception) when (Refusal(exception) is { } refusal)
         {
+            LogNotValid(launch.Registration, exception);
             throw refusal;
         }
 
@@ -340,6 +343,7 @@ internal sealed class DashboardLaunches(
         }
         catch (Exception exception) when (Refusal(exception) is { } refusal)
         {
+            LogNotValid(launch.Registration, exception);
             throw refusal;
         }
 
@@ -360,16 +364,28 @@ internal sealed class DashboardLaunches(
 
     /// <summary>
     /// The refusal the dashboard answers for an exception of the core that says nothing was created, in its own words: the
-    /// core's message can name the payload's size, and an application's enqueue middleware may throw any text. The audit
-    /// log entry carries an <see cref="ArgumentException"/>, whose core messages name what is wrong without quoting the
-    /// payload, so the reason a launch was not valid can be found.
+    /// core's message can name the payload's size, and an application's enqueue middleware may throw any text.
     /// </summary>
     private static DashboardActionRefusedException? Refusal(Exception exception) => exception switch
     {
         JobPayloadTooLargeException => new(StatusCodes.Status413PayloadTooLarge, "PayloadTooLarge", PayloadTooLarge),
-        ArgumentException => new(StatusCodes.Status400BadRequest, "NotValid", NotValid, exception),
+        ArgumentException => new(StatusCodes.Status400BadRequest, "NotValid", NotValid),
         _ => null,
     };
+
+    /// <summary>
+    /// Logs why a launch was not valid as a payload failure is logged: an application's enqueue middleware or the job's own
+    /// code may have thrown the <see cref="ArgumentException"/> with a submitted value in its message, so only its type is
+    /// logged at Warning and the exception itself at Debug.
+    /// </summary>
+    private void LogNotValid(JobRegistration registration, Exception exception)
+    {
+        if (exception is ArgumentException)
+        {
+            DashboardLog.LaunchPayloadFailed(logger, _display, registration.Name, CreatingStep, exception.GetType().FullName ?? exception.GetType().Name);
+            DashboardLog.LaunchPayloadFailedDetail(logger, _display, registration.Name, CreatingStep, exception);
+        }
+    }
 
     /// <summary>
     /// Records the launch, whose job or recurring job exists by now: a failure only leaves it out of the list, so it is

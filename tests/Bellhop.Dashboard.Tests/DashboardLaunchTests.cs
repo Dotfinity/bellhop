@@ -357,17 +357,25 @@ public sealed class DashboardLaunchTests
 
     [Fact]
     [Trait("Req", "REQ-320")]
-    public async Task ALaunchTheCoreRefusesAsNotValid_Is400WithAFixedText_AndTheRefusalIsLoggedWithTheCoresException()
+    public async Task ALaunchTheCoreRefusesAsNotValid_Is400WithAFixedText_LoggingTheExceptionsTypeAtWarning_AndNoValue()
     {
-        var refusal = new ArgumentException("The enqueue middleware refused the job.");
+        // Middleware may quote what it was given, so its message holds a value of the payload.
+        const string Title = "Monthly sales";
+        var refusal = new ArgumentException($"The enqueue middleware refused the title {Title}.");
         await using var app = await StartAsync(configure: b => b.Services.AddSingleton<IEnqueueMiddleware>(new RefusingMiddleware(refusal)));
 
         var (status, problem) = await LaunchAsync(app, Now(LaunchFormName, LaunchForm.ValidJson));
 
         (status, problem.GetProperty("detail").GetString()).Should().Be((HttpStatusCode.BadRequest, DashboardLaunches.NotValid));
-        var rejected = app.App.Logged("DashboardActionRejected").Should().ContainSingle().Subject;
-        rejected.Value("Rejection").Should().Be("NotValid");
-        rejected.Exception.Should().BeSameAs(refusal, "the log says why the core refused the launch");
+        problem.ToString().Should().NotContain(Title);
+        app.App.Logged("DashboardActionRejected").Should().ContainSingle().Which.Value("Rejection").Should().Be("NotValid");
+        var failed = app.App.Logged("DashboardLaunchPayloadFailed").Should().ContainSingle().Subject;
+        (failed.EventId.Id, failed.Level, failed.Exception).Should().Be((3021, LogLevel.Warning, (Exception?)null));
+        failed.Value("ExceptionType").Should().Be(typeof(ArgumentException).FullName);
+        app.App.Logged("DashboardLaunchPayloadFailedDetail").Should().ContainSingle().Which.Exception.Should().BeSameAs(refusal);
+        app.App.Logs.Entries.Where(e => e.Level >= LogLevel.Information).Should().NotContain(
+            e => e.Message.Contains(Title, StringComparison.Ordinal) || (e.Exception != null && e.Exception.ToString().Contains(Title, StringComparison.Ordinal)),
+            "only the Debug detail may carry the middleware's message");
         (await app.Memory.QueryJobsAsync(new JobQuery(), new JobIndexPage(10), Ct)).Should().BeEmpty();
         (await app.Memory.GetLaunchesAsync(10, Ct)).Should().BeEmpty();
     }
