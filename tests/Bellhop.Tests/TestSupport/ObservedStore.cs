@@ -1621,8 +1621,13 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return ChangeLaunches is { } change ? change(launches) : launches;
     }
 
+    /// <summary>Thrown by GetTagSummariesAsync instead of reading the page.</summary>
+    public Exception? TagSummariesFailure { get; set; }
+
     public Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct) =>
-        CallAsync(() => inner.GetTagSummariesAsync(page, ct), null);
+        TagSummariesFailure is { } failure
+            ? Task.FromException<TagSummaryList>(failure)
+            : CallAsync(() => inner.GetTagSummariesAsync(page, ct), null);
 
     public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
         CallAsync(() => inner.GetThrottleKeysAsync(after, maxCount, ct), null);

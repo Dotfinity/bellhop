@@ -152,6 +152,34 @@ public sealed class DashboardTagsTests
         problem.GetProperty("detail").GetString().Should().NotContain("tag-1", "a problem never quotes what was sent");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-325")]
+    public async Task TheTagsList_WithACursorTheStoreRefuses_Is400UnknownCursor_AndNotLoggedAsAStoreFailure()
+    {
+        await using var app = await StartAsync();
+        app.Store.TagSummariesFailure = new ArgumentException("The cursor is not one this store gives.", "page");
+
+        var (status, problem) = await GetAsync(app, "/api/tags?after=other-store", OperateApi.Viewer);
+
+        status.Should().Be(HttpStatusCode.BadRequest, problem.ToString());
+        problem.GetProperty("detail").GetString().Should().Be(DashboardTags.UnknownCursor);
+        app.App.Logged("DashboardJobsReadFailed").Should().BeEmpty("the request's cursor is at fault, not the store");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-325")]
+    public async Task TheTagsListsFirstPage_TheStoreFailsWithAnArgumentException_Is503_AndLoggedAsAStoreFailure()
+    {
+        await using var app = await StartAsync();
+        app.Store.TagSummariesFailure = new ArgumentException("The store's own fault.", "page");
+
+        var (status, problem) = await GetAsync(app, "/api/tags", OperateApi.Viewer);
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable, problem.ToString());
+        problem.GetProperty("detail").GetString().Should().NotBe(DashboardTags.UnknownCursor, "the first page sends no cursor");
+        app.App.Logged("DashboardJobsReadFailed").Should().ContainSingle("a store failure is logged");
+    }
+
     // ---- The bulk actions ----
 
     [Theory]

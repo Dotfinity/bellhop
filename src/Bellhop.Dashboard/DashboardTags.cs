@@ -42,9 +42,10 @@ internal sealed class DashboardTags(DashboardStoreReads reads, DashboardActions 
                     return (await store.GetTagSummariesAsync(page, c).ConfigureAwait(false) ?? throw new InvalidOperationException(
                         $"The store {store.GetType().FullName} returned nothing from GetTagSummariesAsync."), false);
                 }
-                catch (ArgumentException)
+                catch (ArgumentException) when (page.After is not null)
                 {
                     // The cursor is well formed but not one this store gives, such as another store's: the request's fault.
+                    // The first page sends no cursor, so there the exception is the store's failure.
                     return (null, true);
                 }
             }, ct).ConfigureAwait(false);
