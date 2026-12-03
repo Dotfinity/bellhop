@@ -119,7 +119,7 @@ public sealed class ScheduleToStartTests
         var start = time.GetUtcNow();
         var due = Enumerable.Range(0, count).Select(i => start + FirstDueAfter + (i * sizes.ScheduleSpacing)).ToArray();
 
-        var minimumLead = await ScheduleAllAsync(node.Client, due, ct);
+        var leads = await ScheduleAllAsync(node.Client, due, ct);
         await recorder.WaitForExecutedAsync(0, count, Until(due[^1]) + sizes.OutstandingWait, ct);
         var options = node.OptionsInForce(variant.Store);
         var storeClock = await node.StoreClockOffsetAsync(ct);
@@ -131,7 +131,8 @@ public sealed class ScheduleToStartTests
             .Select(i => (executions[i].StartedAt - due[i]).TotalMilliseconds)
             .ToList();
         var distribution = lags.Count > 0 ? Distribution.Of(lags) : null;
-        var noValueReason = storeClock.Disagreement;
+        var minimumLead = ScheduleLeads.MinimumMeasured(leads, sizes.ScheduleWarmUp);
+        var noValueReason = Reasons(storeClock.Disagreement, ScheduleLeads.LateScheduling(leads, sizes.ScheduleWarmUp));
 
         await run.CompleteAsync(
             new MeasureResult
@@ -158,7 +159,7 @@ public sealed class ScheduleToStartTests
                     ["notifications"] = variant.Notifications,
                     ["dueSpacingMs"] = sizes.ScheduleSpacing.TotalMilliseconds,
                     ["scheduledAheadMs"] = ScheduleAhead.TotalMilliseconds,
-                    ["minimumScheduleLeadMs"] = minimumLead.TotalMilliseconds,
+                    ["minimumScheduleLeadMs"] = minimumLead is { } lead ? lead.TotalMilliseconds : "none",
                     ["storeClockAheadMs"] = storeClock.Offset.TotalMilliseconds,
                     ["storeClockRoundTripMs"] = storeClock.RoundTrip.TotalMilliseconds,
                 },
@@ -169,25 +170,27 @@ public sealed class ScheduleToStartTests
     }
 
     /// <summary>
-    /// Schedules job i for <paramref name="due"/>[i], each <see cref="ScheduleAhead"/> before it is due; returns the
-    /// smallest time left between a schedule call's return and its due instant.
+    /// Schedules job i for <paramref name="due"/>[i], each <see cref="ScheduleAhead"/> before it is due; returns each
+    /// job's time left between its schedule call's return and its due instant.
     /// </summary>
-    private static async Task<TimeSpan> ScheduleAllAsync(IJobClient client, DateTimeOffset[] due, CancellationToken ct)
+    private static async Task<TimeSpan[]> ScheduleAllAsync(IJobClient client, DateTimeOffset[] due, CancellationToken ct)
     {
         var time = BenchmarkRun.Time;
-        var minimumLead = TimeSpan.MaxValue;
+        var leads = new TimeSpan[due.Length];
         for (var i = 0; i < due.Length; i++)
         {
             await Task.Delay(Until(due[i] - ScheduleAhead), time, ct);
             await client.ScheduleAsync(new BenchJob(i), due[i], ct: ct);
-            var lead = due[i] - time.GetUtcNow();
-            if (lead < minimumLead)
-            {
-                minimumLead = lead;
-            }
+            leads[i] = due[i] - time.GetUtcNow();
         }
 
-        return minimumLead;
+        return leads;
+    }
+
+    private static string? Reasons(params string?[] reasons)
+    {
+        var given = reasons.OfType<string>().ToList();
+        return given.Count == 0 ? null : string.Join("; ", given);
     }
 
     private static TimeSpan Until(DateTimeOffset instant)
