@@ -211,10 +211,23 @@ internal static class OperateApiChecks
         // Both due by the store's clock: the scheduler creates the active job's occurrence and none of the paused one's.
         await MakeDueAsync(api, "runtime-pause");
         await MakeDueAsync(api, "runtime-control");
+        var madeDue = (await StoredAsync(api, "runtime-control")).NextRunAt!.Value;
         var worker = await api.StartWorkerAsync(claims: false);
-        // The next run made due can be off the hour with the hour itself due too, and each on-time instant is triggered.
-        await UntilAsync(async () => (await api.Store.GetOccurrencesAsync("runtime-control", Ct)).Count > 0, "the scheduler triggers the active job", worker);
+        await UntilAsync(
+            async () => (await StoredAsync(api, "runtime-control")).NextRunAt > madeDue, "the scheduler triggers the active job", worker);
         await worker.RunTriggersAsync();
+
+        // The next run made due is off the hour, so an hour can fall due after it before the trigger reads the store's
+        // clock: each instant on time gets its occurrence, and the overlap policy Skip starts only the first.
+        var nextRun = (await StoredAsync(api, "runtime-control")).NextRunAt!.Value;
+        var hours = Enumerable.Range(1, 2).Select(h => new DateTimeOffset(madeDue.UtcTicks - (madeDue.UtcTicks % TimeSpan.TicksPerHour), TimeSpan.Zero).AddHours(h))
+            .Where(h => h < nextRun);
+        var control = (await api.Store.GetOccurrencesAsync("runtime-control", Ct)).OrderBy(o => o.ScheduledFor).ToList();
+        control.Select(o => o.ScheduledFor).Should().Equal([madeDue, .. hours], "every instant from the next run made due to the new next run was on time");
+        control.Select(o => (o.State, o.SkipReason)).Should().Equal(
+            [(RecurringOccurrenceState.Started, (RecurringOccurrenceSkipReason?)null),
+             .. control.Skip(1).Select(_ => (RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Overlap))],
+            "the first started and the overlap policy Skip skipped the rest, its job being unfinished");
 
         (await api.Store.GetOccurrencesAsync("runtime-pause", Ct)).Should().HaveCount(2, "no occurrence comes on schedule while it is paused");
 
