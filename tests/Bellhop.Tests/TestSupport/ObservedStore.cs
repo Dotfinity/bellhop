@@ -1661,8 +1661,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.RemoveAsync(jobId, index, value, ct);
 
+    /// <summary>Thrown by QueryAsync, the secondary index's read, instead of reading the page.</summary>
+    public Exception? IndexQueryFailure { get; set; }
+
     public Task<IReadOnlyList<JobId>> QueryAsync(string index, string value, JobIndexPage page, CancellationToken ct) =>
-        inner.QueryAsync(index, value, page, ct);
+        IndexQueryFailure is { } failure ? Task.FromException<IReadOnlyList<JobId>>(failure) : inner.QueryAsync(index, value, page, ct);
 
     public Task<long> CountAsync(string index, string value, CancellationToken ct) => inner.CountAsync(index, value, ct);
 

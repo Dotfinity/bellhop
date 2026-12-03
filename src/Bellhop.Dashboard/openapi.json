@@ -1019,6 +1019,374 @@
         }
       }
     },
+    "/tags": {
+      "get": {
+        "operationId": "listTags",
+        "summary": "A page of the tags in use, each with its job, success and failure counts",
+        "description": "Each tag that a stored job carries, as the jobs list filters by it. jobs is how many stored jobs carry it, succeeded how many of those succeeded and failed how many were dead-lettered; a job that failed and awaits a retry, a cancelled job and a job in any other state count in neither. The counts are read for each request, over the jobs still stored, so deletion and retention lower them. A \"key:value\" tag is listed as the one tag it is. Tags come in the store's own order, the same for every page: ordinal by tag on the in-memory and SQL stores, the order the tags came into use on Redis. A page holds at most 100 tags; to read the next, pass the response's next as after. While a caller pages through, a tag in use the whole time is listed exactly once; one that comes into or goes out of use meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The cursor the page starts after: the next of the previous page, the store's own text. Leave it out for the first page.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page; its tags are empty when no stored job carries a tag.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has a parameter this operation does not take, a parameter more than once, or a value that is not valid; the detail names the parameter and why, without quoting the value.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/tags/requeue": {
+      "post": {
+        "operationId": "requeueTaggedJobs",
+        "summary": "Requeue the jobs with a tag",
+        "description": "Reads the jobs that carry the tag once, at most 1000 of them in the index's order, after after when it is given; that read is the action's snapshot, so a job tagged later is neither touched nor counted. Each is then requeued in its own atomic step when it is succeeded, dead-lettered or cancelled at that step: it is enqueued again at attempt zero with its cancellation request cleared. A job in any other state, one that is gone, and one whose unique key another active job holds are left unchanged and counted as skipped, the last also in skippedKeyHeld. The answer comes once every job of the snapshot has had its step. When the snapshot held 1000 jobs, more is true and next is the last of them: send the same tag with after set to it to go on with the rest. A request cut off midway, by a store failure or the host stopping, leaves each job whole or untouched; sending it again is safe, as the jobs already changed are skipped. It always goes through Bellhop's own client: an IJobClient the application registers in its place is not called. The jobs with the tag are GET /jobs?tag=.",
+        "requestBody": {
+          "required": true,
+          "description": "The tag, and where to go on.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaggedJobsAction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the request did.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaggedJobsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
+    "/tags/cancel": {
+      "post": {
+        "operationId": "cancelTaggedJobs",
+        "summary": "Cancel the jobs with a tag",
+        "description": "Reads the jobs that carry the tag once, at most 1000 of them in the index's order, after after when it is given; that read is the action's snapshot, so a job tagged later is neither touched nor counted. Each is then cancelled in its own atomic step: a job that is scheduled, enqueued, awaiting, failed and awaiting a retry, or unroutable at that step is cancelled, and a processing job has its cancellation recorded and its token signalled; both count as changed. A finished job, one whose cancellation was already requested, and one that is gone are left unchanged and counted as skipped; skippedKeyHeld is always 0. The answer comes once every job of the snapshot has had its step. When the snapshot held 1000 jobs, more is true and next is the last of them: send the same tag with after set to it to go on with the rest. A request cut off midway, by a store failure or the host stopping, leaves each job whole or untouched; sending it again is safe, as the jobs already changed are skipped. It always goes through Bellhop's own client: an IJobClient the application registers in its place is not called. The jobs with the tag are GET /jobs?tag=.",
+        "requestBody": {
+          "required": true,
+          "description": "The tag, and where to go on.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaggedJobsAction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the request did.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaggedJobsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
+    "/tags/delete": {
+      "post": {
+        "operationId": "deleteTaggedJobs",
+        "summary": "Delete the jobs with a tag",
+        "description": "Reads the jobs that carry the tag once, at most 1000 of them in the index's order, after after when it is given; that read is the action's snapshot, so a job tagged later is neither touched nor counted. Each that is not processing at its step is then removed in its own atomic step, with its history, parameters, captured logs and tags, and each removal is logged; this cannot be undone. A processing job and one that is gone are left unchanged and counted as skipped; skippedKeyHeld is always 0. The answer comes once every job of the snapshot has had its step. When the snapshot held 1000 jobs, more is true and next is the last of them: send the same tag with after set to it to go on with the rest. A request cut off midway, by a store failure or the host stopping, leaves each job whole or untouched; sending it again is safe, as the jobs already changed are skipped. It always goes through Bellhop's own client: an IJobClient the application registers in its place is not called. The jobs with the tag are GET /jobs?tag=.",
+        "requestBody": {
+          "required": true,
+          "description": "The tag, and where to go on.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaggedJobsAction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the request did.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaggedJobsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
+    "/throttles": {
+      "get": {
+        "operationId": "listThrottles",
+        "summary": "A page of the throttle keys, each with its limits, holders and waiting jobs",
+        "description": "Every key with a concurrency Max or a rate limit, and every concurrency key that a processing job of any namespace holds, ascending by key (ordinal), at most 100 per page; to read the next page, pass the response's next as after. A concurrency key with neither a setting nor a holder is not listed, however many jobs wait for it. The settings and running are shared by every namespace on the store, as throttles are; holders, waiting and waitingSince are the dashboard's namespace's, and concern the key as a concurrency key. No history of past waits is kept: waitingSince, when the longest-waiting of the key's jobs entered Enqueued, shows how long they wait now. The Redis store counts the waiting jobs among the namespace's 10,000 longest-waiting enqueued jobs only. The parameter may be given once; an empty value is taken as not given. The store is read for each request.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The key the page starts after: the next of the previous page. Leave it out for the first page. It need not be listed.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page; its keys are empty when none has a setting or a holder.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThrottleList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has a parameter this operation does not take, a parameter more than once, or a value that is not valid; the detail names the parameter and why, without quoting the value.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/throttles/max": {
+      "post": {
+        "operationId": "setConcurrencyKeyMax",
+        "summary": "Set or remove a concurrency key's Max",
+        "description": "Sets the most jobs with the concurrency key that may be processing at once across all nodes, or removes it with a null max, so the key is a mutex again: one of its jobs processes at a time. The setting is stored, so it applies to every following claim on every node that shares the store and lasts through restarts and redeploys until it is changed again; an application that sets the Max in code when it starts overwrites it, and on Redis a store reset loses it. A Max lowered below the jobs already processing stops none of them: the key's next claim waits until fewer are. Setting the Max it already has changes nothing and answers changed false, so the request is safe to send twice. It goes through the registered IThrottleManager, else Bellhop's own.",
+        "requestBody": {
+          "required": true,
+          "description": "The key and its Max.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConcurrencyKeyMax"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the Max was changed by this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "409": {
+            "description": "The store does not support this action, so nothing was changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
+    "/throttles/rate": {
+      "post": {
+        "operationId": "setRateLimit",
+        "summary": "Set, replace or remove a rate-limit key's rate limit",
+        "description": "With limit, window and kind given together, sets the most starts of jobs with the rate-limit key in each window, across every node that shares the store; with none of them, removes the rate limit, so the key's jobs start without limit. Every claim counts as a start, a retry's included. Replacing a rate limit judges the following starts against the new one, counting the starts already recorded; removing one forgets the key's starts. Jobs already running are untouched. The setting is stored and lasts as a concurrency key's Max does. Setting the rate limit it already has changes nothing and answers changed false, so the request is safe to send twice. It goes through the registered IThrottleManager, else Bellhop's own.",
+        "requestBody": {
+          "required": true,
+          "description": "The key, and its rate limit or none.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RateLimitChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the rate limit was changed by this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "409": {
+            "description": "The store does not support this action, so nothing was changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
     "/notifications": {
       "get": {
         "operationId": "getNotifications",
@@ -4312,6 +4680,317 @@
             "minLength": 1,
             "maxLength": 64,
             "description": "The key's name, matched exactly."
+          }
+        }
+      },
+      "TagList": {
+        "type": "object",
+        "description": "A page of the tags in use.",
+        "additionalProperties": false,
+        "required": [
+          "tags",
+          "next"
+        ],
+        "properties": {
+          "tags": {
+            "type": "array",
+            "description": "The page's tags, in the store's order.",
+            "items": {
+              "$ref": "#/components/schemas/TagSummary"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor to pass as after for the next page; null when no more tags follow."
+          }
+        }
+      },
+      "TagSummary": {
+        "type": "object",
+        "description": "A tag in use, and how many of its stored jobs there are and how they ended.",
+        "additionalProperties": false,
+        "required": [
+          "tag",
+          "jobs",
+          "succeeded",
+          "failed"
+        ],
+        "properties": {
+          "tag": {
+            "type": "string",
+            "description": "The tag, exactly as it was set; GET /jobs?tag= lists its jobs."
+          },
+          "jobs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many stored jobs carry the tag."
+          },
+          "succeeded": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many of them succeeded."
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many of them were dead-lettered."
+          }
+        }
+      },
+      "TaggedJobsAction": {
+        "type": "object",
+        "description": "The jobs a bulk action by tag acts on.",
+        "additionalProperties": false,
+        "required": [
+          "tag"
+        ],
+        "properties": {
+          "tag": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "The tag, matched exactly and case-sensitively."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z0-9_-]{1,64}$",
+            "description": "The id to start after: the next of the previous answer, sent with the same tag. Leave it out, or null, to start at the first job with the tag. It need not be the id of a stored job."
+          }
+        }
+      },
+      "TaggedJobsResult": {
+        "type": "object",
+        "description": "What a bulk action by tag did to the jobs of its snapshot.",
+        "additionalProperties": false,
+        "required": [
+          "changed",
+          "skipped",
+          "skippedKeyHeld",
+          "more",
+          "next"
+        ],
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many jobs the action changed."
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many it left unchanged: the action was not allowed in the job's state at its step, the job was gone, or its unique key was held."
+          },
+          "skippedKeyHeld": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The part of skipped that a requeue left because another active job holds the job's unique key."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "True when the snapshot held the 1000 jobs one request takes, so more jobs may carry the tag: next is then set."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last job of the snapshot when more is true: send it as after to go on with the rest. null otherwise."
+          }
+        }
+      },
+      "ThrottleList": {
+        "type": "object",
+        "description": "A page of the throttle keys.",
+        "additionalProperties": false,
+        "required": [
+          "keys",
+          "next"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "description": "The page's keys, ascending by key (ordinal).",
+            "items": {
+              "$ref": "#/components/schemas/ThrottleKey"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page's last key, to pass as after for the next page; null when no more keys follow."
+          }
+        }
+      },
+      "ThrottleKey": {
+        "type": "object",
+        "description": "A throttle key as the throttles page shows it.",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "max",
+          "rateLimit",
+          "running",
+          "holders",
+          "waiting",
+          "waitingSince"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The key, compared ordinally."
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "The most jobs with the concurrency key that may be processing at once across all nodes; null when none is set, so the key is a mutex."
+          },
+          "rateLimit": {
+            "description": "The rate limit of the jobs with the rate-limit key; null when they are not rate-limited.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "running": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many processing jobs of every namespace hold the key as their concurrency key: the number a claim judges max against."
+          },
+          "holders": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "The ids of this namespace's processing jobs holding the key, ascending, at most 20.",
+            "items": {
+              "$ref": "#/components/schemas/JobId"
+            }
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many of this namespace's enqueued jobs have the key as their concurrency key."
+          },
+          "waitingSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the longest-waiting of them entered Enqueued, in UTC by the store's clock; null when none waits."
+          }
+        }
+      },
+      "RateLimit": {
+        "type": "object",
+        "description": "At most limit starts of the key's jobs in each window, across every node.",
+        "additionalProperties": false,
+        "required": [
+          "limit",
+          "window",
+          "kind"
+        ],
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The most starts in one window."
+          },
+          "window": {
+            "type": "string",
+            "pattern": "^(\\d+\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$",
+            "description": "The window's length, as [d.]hh:mm:ss[.fffffff]."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "sliding"
+            ],
+            "description": "fixed: back-to-back windows of the window's length, aligned to the Unix epoch on the store's clock. sliding: the window's length up to each claim, by the store's clock."
+          }
+        }
+      },
+      "ConcurrencyKeyMax": {
+        "type": "object",
+        "description": "A concurrency key's new Max, or none.",
+        "additionalProperties": false,
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The concurrency key, matched exactly and case-sensitively: no control character and no white space at either end."
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The Max, a JSON number. null or left out removes it, so the key is a mutex again."
+          }
+        }
+      },
+      "RateLimitChange": {
+        "type": "object",
+        "description": "A rate-limit key's new rate limit: limit, window and kind together, or none of them to remove it.",
+        "additionalProperties": false,
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The rate-limit key, matched exactly and case-sensitively: no control character and no white space at either end."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The most starts in one window, a JSON number."
+          },
+          "window": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(\\d+\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$",
+            "description": "The window's length as [d.]hh:mm:ss[.fffffff], such as 00:01:00: from 1 millisecond to 30 days, in whole milliseconds."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "fixed",
+              "sliding",
+              null
+            ],
+            "description": "fixed for back-to-back windows aligned to the Unix epoch on the store's clock; sliding for the window's length up to each claim."
           }
         }
       },

@@ -462,8 +462,9 @@ public sealed class DashboardAccessTests
 
     /// <summary>
     /// Stores a recurring job, a dead letter, a job in a queue, a published notification rule, a store reset and an API
-    /// key, and gives each action of the recurring, dead letters, queues and notifications pages, the reset's
-    /// acknowledgement, the key's revocation and a launch, by its path, a body it performs with for an operator, again and again.
+    /// key, and gives each action of the recurring, dead letters, queues, notifications, tags and throttles pages, the
+    /// reset's acknowledgement, the key's revocation and a launch, by its path, a body it performs with for an operator,
+    /// again and again.
     /// Creating a key is left out (<see cref="KeyCreate"/>). The app's node needs <see cref="SampleRegistrations"/>, or
     /// at least <see cref="ResetRecordingStore.Decorate"/>.
     /// </summary>
@@ -499,6 +500,9 @@ public sealed class DashboardAccessTests
             ct)).Should().BeTrue();
         var name = OperateApiChecks.Body(("name", "sample-recurring"));
         var queue = OperateApiChecks.Body(("queue", "sample-queue"));
+
+        // No job carries the tag, so its bulk actions read the index and change nothing, again and again.
+        var sampleTag = OperateApiChecks.Body(("tag", "sample-tag"));
         var launched = app.App.Services.GetRequiredService<JobRegistry>().TryGet(typeof(SendWelcomeEmail), out var registration)
             ? registration.Name
             : throw new InvalidOperationException("The sample bodies need SendWelcomeEmail registered; see SampleRegistrations.");
@@ -516,6 +520,11 @@ public sealed class DashboardAccessTests
             [path + StoreResetAcknowledge] = OperateApiChecks.Body(("resetAt", SampleResetAtText)),
             [path + KeyRevoke] = OperateApiChecks.Body(("name", "sample-key")),
             [path + Launch] = $$"""{"jobName":{{JsonSerializer.Serialize(launched)}},"payload":{{payload}},"mode":"now"}""",
+            [path + "/api/tags/requeue"] = sampleTag,
+            [path + "/api/tags/cancel"] = sampleTag,
+            [path + "/api/tags/delete"] = sampleTag,
+            [path + "/api/throttles/max"] = """{"key":"sample-throttle","max":2}""",
+            [path + "/api/throttles/rate"] = """{"key":"sample-throttle","limit":10,"window":"00:01:00","kind":"sliding"}""",
         };
     }
 

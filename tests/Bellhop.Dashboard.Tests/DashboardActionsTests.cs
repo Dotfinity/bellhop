@@ -534,6 +534,7 @@ public sealed class DashboardActionsTests
         app.Store.DeadLetterQueryFailure = new InvalidOperationException("The store is down.");
         app.Store.ControlFailure = new InvalidOperationException("The store is down.");
         app.Store.CreateFailure = new InvalidOperationException("The store is down.");
+        app.Store.IndexQueryFailure = new InvalidOperationException("The store is down.");
         ResetRecordingStore.Of(app.App).Failure = new InvalidOperationException("The store is down.");
         // None of these failures reaches a notification test or a key's revocation, which read and write nothing else.
         foreach (var (path, body) in bodies.Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)

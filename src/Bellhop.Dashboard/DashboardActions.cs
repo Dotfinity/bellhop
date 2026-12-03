@@ -6,6 +6,7 @@ using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Serialization;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -44,6 +45,7 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
     private readonly Lazy<JobClient> _ownClient = new(() => ActivatorUtilities.CreateInstance<JobClient>(services));
     private readonly Lazy<QueueManager> _ownQueues = new(() => ActivatorUtilities.CreateInstance<QueueManager>(services));
     private readonly Lazy<RecurringJobManager> _ownRecurringJobs = new(() => ActivatorUtilities.CreateInstance<RecurringJobManager>(services));
+    private readonly Lazy<ThrottleManager> _ownThrottles = new(() => ActivatorUtilities.CreateInstance<ThrottleManager>(services));
 
     /// <summary>The registered client, which the application may have replaced, else Bellhop's own.</summary>
     public IJobClient Client => services.GetService<IJobClient>() ?? _ownClient.Value;
@@ -53,6 +55,9 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
 
     /// <summary>The registered recurring job manager, which the application may have replaced, else Bellhop's own.</summary>
     public IRecurringJobManager RecurringJobs => services.GetService<IRecurringJobManager>() ?? _ownRecurringJobs.Value;
+
+    /// <summary>The registered throttle manager, which the application may have replaced, else Bellhop's own.</summary>
+    public IThrottleManager Throttles => services.GetService<IThrottleManager>() ?? _ownThrottles.Value;
 
     /// <summary>
     /// Bellhop's own client, for what is not on <see cref="IJobClient"/>: the registered one when it is Bellhop's, else
@@ -77,8 +82,25 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
     /// <param name="prepare">Checks the body's values and gives the action, or why the request is refused.</param>
     public Task RunAsync(
         HttpContext context, string action, ImmutableArray<string> properties, Func<IReadOnlyDictionary<string, string>, DashboardAction> prepare) =>
+        RunAsync(context, action, properties, [], prepare);
+
+    /// <summary>
+    /// Answers <c>POST {path}/api/...</c> for the action <paramref name="action"/>, whose body has numbers among its
+    /// properties.
+    /// </summary>
+    /// <param name="context">The request.</param>
+    /// <param name="action">The action's name in the audit log.</param>
+    /// <param name="properties">The properties its body takes.</param>
+    /// <param name="numbers">Those of <paramref name="properties"/> that are numbers, given to <paramref name="prepare"/> as their JSON text.</param>
+    /// <param name="prepare">Checks the body's values and gives the action, or why the request is refused.</param>
+    public Task RunAsync(
+        HttpContext context,
+        string action,
+        ImmutableArray<string> properties,
+        ImmutableArray<string> numbers,
+        Func<IReadOnlyDictionary<string, string>, DashboardAction> prepare) =>
         RunAsync(context, action, DashboardRequestBody.MaxBytes, DashboardRequestBody.TooLarge, body =>
-            DashboardRequestBody.FindProblem(body, properties, out var values) is { } problem ? DashboardAction.Refused(problem) : prepare(values));
+            DashboardRequestBody.FindProblem(body, properties, numbers, out var values) is { } problem ? DashboardAction.Refused(problem) : prepare(values));
 
     /// <summary>
     /// Answers <c>POST {path}/api/...</c> for the action <paramref name="action"/>, whose body is read by

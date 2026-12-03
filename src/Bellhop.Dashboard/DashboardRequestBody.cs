@@ -1,12 +1,14 @@
 using System.Collections.Immutable;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 
 namespace Bellhop.Dashboard;
 
 /// <summary>
-/// The JSON body of an operate action: one object whose properties are strings or null, read with Utf8JsonReader, which
-/// needs no reflection. A problem names the property and why, and never quotes what was sent.
+/// The JSON body of an operate action: one object whose properties are strings, whole numbers where the action says so,
+/// or null, read with Utf8JsonReader, which needs no reflection. A problem names the property and why, and never quotes
+/// what was sent.
 /// </summary>
 internal static class DashboardRequestBody
 {
@@ -48,10 +50,12 @@ internal static class DashboardRequestBody
 
     /// <summary>
     /// Reads the body's properties into <paramref name="values"/>, a null value taken as not given. Each property is
-    /// one of <paramref name="properties"/>, compared ordinally, given at most once.
+    /// one of <paramref name="properties"/>, compared ordinally, given at most once; each is a string, except that one
+    /// of <paramref name="numbers"/> is a JSON number, kept as its JSON text for the action to read.
     /// </summary>
     /// <returns>Why the body is refused; null when it is read.</returns>
-    public static string? FindProblem(ReadOnlySpan<byte> json, ImmutableArray<string> properties, out Dictionary<string, string> values)
+    public static string? FindProblem(
+        ReadOnlySpan<byte> json, ImmutableArray<string> properties, ImmutableArray<string> numbers, out Dictionary<string, string> values)
     {
         values = new Dictionary<string, string>(StringComparer.Ordinal);
         var notAnObject = $"The body is not a JSON object of this action's properties: {string.Join(", ", properties)}.";
@@ -78,15 +82,20 @@ internal static class DashboardRequestBody
                 }
 
                 reader.Read();
+                var number = numbers.Contains(name, StringComparer.Ordinal);
                 switch (reader.TokenType)
                 {
-                    case JsonTokenType.String:
+                    case JsonTokenType.String when !number:
                         values[name] = reader.GetString() ?? string.Empty;
+                        break;
+                    case JsonTokenType.Number when number:
+                        // A number's token holds no escape, so its bytes are its text.
+                        values[name] = Encoding.UTF8.GetString(reader.ValueSpan);
                         break;
                     case JsonTokenType.Null:
                         break;
                     default:
-                        return $"The body's {name} is not a string.";
+                        return number ? $"The body's {name} is not a number." : $"The body's {name} is not a string.";
                 }
             }
 

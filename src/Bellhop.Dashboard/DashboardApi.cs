@@ -54,6 +54,8 @@ internal static class DashboardApi
             dashboard.Path, reads, actions, services.GetRequiredService<DeclaredRecurringJobs>(), registry, logger);
         var deadLetters = new DashboardDeadLetters(actions);
         var queues = new DashboardQueues(reads, actions);
+        var tags = new DashboardTags(reads, actions);
+        var throttles = new DashboardThrottles(reads, actions);
         var notifications = new DashboardNotifications(reads, actions, services.GetRequiredService<NodeIdentity>().Id);
         var storeReset = new DashboardStoreReset(reads, actions);
         var apiKeys = new DashboardApiKeys(dashboard, reads, actions, time);
@@ -87,6 +89,13 @@ internal static class DashboardApi
         endpoints.Map(HttpMethods.Get, Prefix + "/queues", DashboardPermission.View, queues.WriteListAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/queues/pause", DashboardPermission.Operate, queues.PauseAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/queues/resume", DashboardPermission.Operate, queues.ResumeAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/tags", DashboardPermission.View, tags.WriteListAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/tags/requeue", DashboardPermission.Operate, tags.RequeueAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/tags/cancel", DashboardPermission.Operate, tags.CancelAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/tags/delete", DashboardPermission.Operate, tags.DeleteAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/throttles", DashboardPermission.View, throttles.WriteListAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/throttles/max", DashboardPermission.Operate, throttles.SetMaxAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/throttles/rate", DashboardPermission.Operate, throttles.SetRateAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/notifications", DashboardPermission.View, notifications.WriteAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/notifications/test", DashboardPermission.Operate, notifications.TestAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/store/reset", DashboardPermission.View, storeReset.WriteAsync);

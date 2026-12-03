@@ -156,8 +156,9 @@ public sealed class DashboardEndpointTests
         mapped.Should().NotBeEmpty();
         documented.Should().BeEquivalentTo(mapped);
 
-        // Each operation documents exactly its route's parameters, and the jobs list exactly the query parameters it
-        // takes; an action takes no parameter, only a required JSON body of exactly the documented properties.
+        // Each operation documents exactly its route's parameters, and the jobs list and the paged lists exactly the
+        // query parameters they take; an action takes no parameter, only a required JSON body of exactly the documented
+        // properties.
         var schemas = document.GetProperty("components").GetProperty("schemas");
         foreach (var endpoint in endpoints.Where(e => e.RoutePattern.RawText!.StartsWith("/jobs/api/", StringComparison.Ordinal)))
         {
@@ -197,6 +198,7 @@ public sealed class DashboardEndpointTests
                         "/jobs" => JobListRequest.Parameters,
                         "/recurring/preview" => DashboardRecurring.PreviewParameters,
                         "/recurring/history" => DashboardRecurring.HistoryParameters,
+                        "/tags" or "/throttles" => DashboardPageQuery.Parameters,
                         _ => [],
                     },
                     path);
