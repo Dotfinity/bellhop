@@ -44,6 +44,7 @@ internal sealed class DashboardBasicAuth
     private readonly FrozenDictionary<string, ConfiguredBasicAuthUser> _users;
     private readonly StoredPasswordHash _unknownUserHash;
     private readonly byte[] _digestKey = RandomNumberGenerator.GetBytes(HMACSHA256.HashSizeInBytes);
+    private readonly PasswordCheckSlots _slots;
     private readonly Lock _checksLock = new();
     private int _checksRun;
     private readonly Dictionary<CheckKey, Task<CheckResult>> _checks = [];
@@ -56,8 +57,14 @@ internal sealed class DashboardBasicAuth
     private readonly ILogger _logger;
 
     private DashboardBasicAuth(
-        IReadOnlyList<ConfiguredBasicAuthUser> users, DashboardBasicAuthOptions options, string path, TimeProvider time, ILogger logger)
+        IReadOnlyList<ConfiguredBasicAuthUser> users,
+        DashboardBasicAuthOptions options,
+        string path,
+        TimeProvider time,
+        ILogger logger,
+        PasswordCheckSlots slots)
     {
+        _slots = slots;
         _users = users.ToFrozenDictionary(u => u.Name, StringComparer.Ordinal);
         UserCount = users.Count;
         OperatorCount = users.Count(u => u.Permission == DashboardPermission.Operate);
@@ -91,7 +98,8 @@ internal sealed class DashboardBasicAuth
     /// A setting is out of bounds, or a user's name, permission or password hash is not valid. The message names the
     /// dashboard and the user, and never quotes a password hash or any part of one.
     /// </exception>
-    public static DashboardBasicAuth Create(DashboardBasicAuthOptions options, string path, TimeProvider time, ILogger logger)
+    public static DashboardBasicAuth Create(
+        DashboardBasicAuthOptions options, string path, TimeProvider time, ILogger logger, PasswordCheckSlots? slots = null)
     {
         var refused = $"The Bellhop dashboard at {path} requires basic authentication (RequireBasicAuth()), but ";
         if (options.MaxFailedLogins is < 1 or > MaxMaxFailedLogins)
@@ -161,7 +169,7 @@ internal sealed class DashboardBasicAuth
             users.Add(new ConfiguredBasicAuthUser(name, user.Permission, hash));
         }
 
-        return new DashboardBasicAuth(users, options, path, time, logger);
+        return new DashboardBasicAuth(users, options, path, time, logger, slots ?? PasswordCheckSlots.Shared);
     }
 
     /// <summary>How the startup summary describes the users; it names none of them.</summary>
@@ -173,31 +181,34 @@ internal sealed class DashboardBasicAuth
     /// Signs the request in with its Basic credentials. A request whose name and password are those of a check already
     /// in flight waits for that check's answer rather than starting another.
     /// </summary>
-    public ValueTask<BasicAuthSignIn> SignInAsync(HttpContext context)
+    public async ValueTask<BasicAuthSignIn> SignInAsync(HttpContext context)
     {
-        var signIn = Start(context, out var joined);
-        return joined is null ? ValueTask.FromResult(signIn) : JoinAsync(signIn.User, joined);
-    }
+        using var credentials = BasicAuthCredentials.Read(context.Request.Headers.Authorization, out var malformed);
+        var signIn = Start(context, credentials, malformed, out var joined, out var lead);
+        if (joined is not null)
+        {
+            // Counted once, by the check that ran: the same name and password from many requests are one guess.
+            var shared = await joined.ConfigureAwait(false);
+            return shared.Matched
+                ? signIn
+                : new BasicAuthSignIn(null, Presented: true, $"{shared.Refusal}, in the identical sign-in checked at the same time");
+        }
 
-    private static async ValueTask<BasicAuthSignIn> JoinAsync(ConfiguredBasicAuthUser? user, Task<CheckResult> joined)
-    {
-        // Counted once, by the check that ran: the same name and password from many requests are one guess.
-        var result = await joined.ConfigureAwait(false);
-        return result.Matched
-            ? new BasicAuthSignIn(user, Presented: true, string.Empty)
-            : new BasicAuthSignIn(null, Presented: true, $"{result.Refusal}, in the identical sign-in checked at the same time");
+        return lead is null ? signIn : await LeadAsync(lead, credentials!).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Judges the request as far as it can without waiting: its answer, or, in <paramref name="joined"/>, the check in
-    /// flight for the same name and password, with the user it would sign in as.
+    /// Judges the request as far as it can without waiting: its answer; or the check in flight for the same name and
+    /// password, in <paramref name="joined"/>; or, in <paramref name="lead"/>, the check this request is to run. With
+    /// either, the answer is the user the request would sign in as.
     /// </summary>
-    private BasicAuthSignIn Start(HttpContext context, out Task<CheckResult>? joined)
+    private BasicAuthSignIn Start(
+        HttpContext context, BasicAuthCredentials? credentials, bool malformed, out Task<CheckResult>? joined, out Lead? lead)
     {
         joined = null;
+        lead = null;
         var now = _time.GetUtcNow();
         var address = AddressKey(context.Connection.RemoteIpAddress);
-        using var credentials = BasicAuthCredentials.Read(context.Request.Headers.Authorization, out var malformed);
         if (credentials is null)
         {
             if (malformed)
@@ -223,8 +234,6 @@ internal sealed class DashboardBasicAuth
                 : $"basic authentication is locked for the user \"{user.Name}\"");
         }
 
-        TaskCompletionSource<CheckResult> mine;
-        CheckKey key;
         Span<byte> digest = stackalloc byte[HMACSHA256.HashSizeInBytes];
         try
         {
@@ -235,7 +244,7 @@ internal sealed class DashboardBasicAuth
             }
 
             // The keyed digest, never the password, names the check, and only while it runs.
-            key = new CheckKey(credentials.Name, Convert.ToHexString(digest));
+            var key = new CheckKey(credentials.Name, Convert.ToHexString(digest));
             lock (_checksLock)
             {
                 if (_checks.TryGetValue(key, out var running))
@@ -250,36 +259,62 @@ internal sealed class DashboardBasicAuth
                     return new BasicAuthSignIn(user, Presented: true, string.Empty);
                 }
 
-                mine = new TaskCompletionSource<CheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-                _checks.Add(key, mine.Task);
+                var completion = new TaskCompletionSource<CheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _checks.Add(key, completion.Task);
+                lead = new Lead(key, completion, user, address);
+                return new BasicAuthSignIn(user, Presented: true, string.Empty);
             }
         }
         finally
         {
             CryptographicOperations.ZeroMemory(digest);
         }
+    }
 
+    /// <summary>
+    /// Runs the check this request leads, once a slot of the process's password checks is free, and gives its answer to
+    /// every identical sign-in waiting on it. One refused for want of a slot is not counted: a flood of others' guesses
+    /// must not lock a user out.
+    /// </summary>
+    private async ValueTask<BasicAuthSignIn> LeadAsync(Lead lead, BasicAuthCredentials credentials)
+    {
         CheckResult result;
         try
         {
-            result = Check(user, credentials, address, now);
+            if (!await _slots.TryEnterAsync(_time).ConfigureAwait(false))
+            {
+                result = new CheckResult(false, "the node was already checking as many passwords as it checks at once, and none ended in time");
+            }
+            else
+            {
+                try
+                {
+                    result = Check(lead.User, credentials, lead.Address, _time.GetUtcNow());
+                }
+                finally
+                {
+                    _slots.Exit();
+                }
+            }
         }
         catch (Exception exception)
         {
-            Leave(key);
-            mine.SetException(exception);
+            Leave(lead.Key);
+            lead.Completion.SetException(exception);
 
             // Observed here, so a check with no request waiting on it raises no unobserved task exception.
-            _ = mine.Task.Exception;
+            _ = lead.Completion.Task.Exception;
             throw;
         }
 
-        Leave(key);
-        mine.SetResult(result);
-        return result.Matched ? new BasicAuthSignIn(user, Presented: true, string.Empty) : Refused(result.Refusal);
-
-        static BasicAuthSignIn Refused(string refusal) => new(null, Presented: true, refusal);
+        Leave(lead.Key);
+        lead.Completion.SetResult(result);
+        return result.Matched
+            ? new BasicAuthSignIn(lead.User, Presented: true, string.Empty)
+            : new BasicAuthSignIn(null, Presented: true, result.Refusal);
     }
+
+    private static BasicAuthSignIn Refused(string refusal) => new(null, Presented: true, refusal);
 
     private void Leave(CheckKey key)
     {
@@ -463,4 +498,7 @@ internal sealed class DashboardBasicAuth
 
     /// <summary>What a check found: the password matched, or why it did not, for the Debug log.</summary>
     private sealed record CheckResult(bool Matched, string Refusal);
+
+    /// <summary>The check one request runs for every identical sign-in, and what it needs to run it.</summary>
+    private sealed record Lead(CheckKey Key, TaskCompletionSource<CheckResult> Completion, ConfiguredBasicAuthUser? User, string Address);
 }
