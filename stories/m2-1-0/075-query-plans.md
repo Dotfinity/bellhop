@@ -75,3 +75,10 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 ## Notes
 
 Status: not started
+
+### Covered by ST-099 (2026-12-03)
+
+- **The claim path is done.** ST-099 found and fixed the claim's cost growing with the backlog on PostgreSQL and SQLite: one `ORDER BY` led by the claim's queue position read and sorted the first queue's whole backlog. The candidate is now one ordered seek per queue, as on SQL Server, with no new index. Its plans and numbers at 2,000 and 60,000 enqueued jobs are in ST-099's Notes.
+- **Tests to reuse:** each store's `ClaimCostTests` compares the work of a claim and a completion at two backlog sizes: PostgreSQL buffers per statement (EXPLAIN ANALYZE BUFFERS), SQLite pages and VM steps, SQL Server logical reads per statement from `sys.dm_exec_query_stats`, and Redis commands from MONITOR. Covered there: `ClaimUnthrottledJob`, `ClaimJob`, `HasClaimableJob`, `TakeConcurrencyLimitsIfLimited`, and the completion's `MarkJobSucceeded`, `ResolveContinuations`, `LockMemberBatches` and `MoveMemberBatches`.
+- **Not covered, for this story:** every cleanup and dashboard query (NFR-15, NFR-16), at 1M stored jobs.
+- **Claim costs left open**, which depend on what waits at a queue's head rather than on how many jobs wait. These are jobs of other names, jobs a full concurrency key or an exhausted rate-limit key holds back, and jobs of another namespace when PostgreSQL seeks `jobs_enqueued`, which has no namespace column. A plan check with several namespaces in one queue would settle the last one.
