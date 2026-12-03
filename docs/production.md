@@ -150,6 +150,26 @@ var queues = await response.Content.ReadAsStringAsync(ct);
 - **`.RequireApiKey()` protects nothing.** It adds a way in for scripts; requests without a key are judged exactly as before, so outside Development the dashboard still needs an authorization requirement, such as `.RequireBasicAuth()`, or `.AllowAnonymous()`. A `.ReadOnly()` dashboard refuses every operate action to keys too. Without `.RequireApiKey()`, a request that sends the header is answered 401.
 - **Restoring the store from a backup** brings back the keys as they were then: a key revoked after the backup was taken authenticates again. Revoke such keys again after a restore. A Redis flush removes every key.
 
+## The dashboard's lists
+
+Every list the dashboard shows is read a page at a time, so a page costs the same however many jobs, queues, nodes or keys the store holds. A client cannot ask for a larger page than these:
+
+| List | JSON API | One page |
+|---|---|---|
+| Jobs and dead letters | `GET /jobs/api/jobs` | `limit`, 1 to 100, 50 by default |
+| Recurring jobs | `GET /jobs/api/recurring` | 100 |
+| A recurring job's occurrences | `GET /jobs/api/recurring/history` | the newest 50, not paged further |
+| Queues | `GET /jobs/api/queues` | 100 |
+| Nodes | `GET /jobs/api/nodes` and its stream, `GET /jobs/api/nodes/events` | 25 node records |
+| Worker nodes on the overview | `GET /jobs/api/overview` | the first 25 by id |
+| Tags | `GET /jobs/api/tags` | 100 |
+| Throttles | `GET /jobs/api/throttles` | 100 |
+| API keys | `GET /jobs/api/keys` | 100 |
+| Launches | `GET /jobs/api/launches` | the newest 100, not paged further |
+| Notification deliveries | `GET /jobs/api/notifications` | the newest 50, and the newest 50 failed |
+
+A paged answer carries `next`; pass it as `after` to read the following page, and it is `null` on the last one. The pages have **First page** and **Next page** links, and the page's `after` in their address. A record kept while a client pages through is listed once; one added or removed meanwhile may or may not be. The API keys and nodes pages are read as the store's pages and then filtered, so they can show fewer records, or none, while a next page follows: the keys page leaves out keys created on another dashboard, and the nodes page leaves out records of nodes silent for more than 24 hours.
+
 ## The job page
 
 A job's page stays live while it is open. It reads the job over a Server-Sent Events stream of its own, `GET {path}/api/jobs/{id}/events`, which the server reads from the store once per `PollInterval` (1 second by default), so a captured line or a progress report shows within one interval of being stored, also when the job runs on another node. Where the browser has no EventSource, a proxy refuses or buffers the stream, or nothing arrives within 10 seconds, the page reads `GET {path}/api/jobs/{id}` every 2 seconds instead. When the job is deleted or removed by retention, the page says the job is not found.
@@ -206,11 +226,11 @@ Proved by `JobEventsTests.ALineAHandlerWritesOnAWorkerNode_ReachesADashboardOnly
 
 ## The nodes page
 
-The nodes page lists every node of the application's namespace that sent a heartbeat or took a metrics sample in the last 24 hours, with its latest figures and a chart of each over those 24 hours, in five-minute steps. A node id is new at each start, so a node that stopped drops off the page a day later.
+The nodes page lists the worker nodes of the application's namespace that sent a heartbeat or took a metrics sample in the last 24 hours, with their latest figures and a chart of each over those 24 hours, in five-minute steps, 25 node records a page, by node id. A node id is new at each start, so a node that stopped drops off the page a day later. The store keeps each node's record after it stops, so with many restarts behind it a page can list few nodes, or none, and the next page more.
 
 - **Samples.** Every running node, with or without the worker, takes a sample of itself every `NodeSampleInterval` (15 seconds by default) and writes it in one store write: the share of the machine's processor time its process used over the interval, its working set, its GC heap after the latest collection and the thread pool's queue length; on a node with the worker also its jobs in flight, its concurrency, and its utilisation, the share of its slots that held a job over the interval. A node writes samples whether or not anyone views the dashboard, and whether or not it maps one, from when it is running until it starts to stop. A sample whose write fails is dropped and logged (`NodeSampleWriteFailed`, 1149); the chart shows the gap.
-- **Heartbeats.** Only nodes with the worker send heartbeats, so a node with a heartbeat is shown alive, lost (no heartbeat for `NodeLostAfter`) or stopped, with its concurrency and utilisation. A client-only or dashboard-only node is listed from its samples alone, as "No worker".
-- **Live.** The page reads the nodes over a stream of its own, `GET {path}/api/nodes/events`, which the server reads from the store once per `NodeSampleInterval`; where streams do not work it reads `GET {path}/api/nodes` as often instead. Each update reads the whole day of samples, about 5,760 per node at the default interval, for each open page, so with many nodes keep the page closed when you are not using it, and do not lower `NodeSampleInterval` for the page alone.
+- **Heartbeats.** Only nodes with the worker send heartbeats, so a node with a heartbeat is shown alive, lost (no heartbeat for `NodeLostAfter`) or stopped, with its concurrency and utilisation. A client-only or dashboard-only node sends none, so the store has no record of it and the page does not list it, though it writes samples.
+- **Live.** The page reads the nodes over a stream of its own, `GET {path}/api/nodes/events`, which the server reads from the store once per `NodeSampleInterval`; where streams do not work it reads `GET {path}/api/nodes` as often instead. Each update reads the page's nodes' whole day of samples, about 5,760 per node at the default interval, for each open page, so keep the page closed when you are not using it, and do not lower `NodeSampleInterval` for the page alone.
 - **Retention.** Worker nodes remove samples taken more than `NodeSampleRetention` ago (7 days by default) with retention cleanup, about once a minute. While no worker node runs, no sample is removed. Sample times are each node's own clock. At the defaults the store keeps about 40,000 samples per node, a row each on the SQL stores and an entry in one hash and one sorted set per namespace on Redis; a 1-second interval keeps fifteen times as many. An application whose nodes all run without the worker, such as one on the in-memory store, never removes its samples.
 
 ## The tags and throttles pages
@@ -294,7 +314,7 @@ Proved by `DashboardLaunchTests.TheLaunchPage_OffersEveryRegisteredJobType_ByNam
 
 ## Recurring jobs in the dashboard
 
-The **Recurring** page lists every recurring job with its schedule and time zone, its next five runs in that zone, its last outcome, and its misfire policy, overlap policy and validity window. Operators trigger, pause, resume and edit a job from it. Each job's name links to the job's own page.
+The **Recurring** page lists the recurring jobs, 100 at a time by name, each with its schedule and time zone, its next five runs in that zone, its last outcome, and its misfire policy, overlap policy and validity window. Operators trigger, pause, resume and edit a job from it. Each job's name links to the job's own page, which finds the job by reading the list's pages in order until one holds it.
 
 **The schedule preview.** While an operator types a schedule into a job's edit form, or into Make recurring on the Launch page, its next five runs show under the fields, in the chosen zone with that zone's offset at each run, so a daylight-saving change shows. The server computes them once the form has not changed for 300 ms, the way adding or editing the job computes its next run, so the preview is what saving a new or changed schedule would store; an edit that keeps the schedule keeps the stored next run instead:
 
@@ -313,7 +333,7 @@ Both pages read the store again as the overview changes. The JSON API behind the
 
 - `GET /jobs/api/recurring/preview?schedule=…&timeMode=utc|local&timeZone=…&name=…` answers `timeZone` and up to five `occurrences` in that zone's offset. A refused query or schedule is 400 with the explanation in `detail`; `name`, optional, names the stored job whose window trims the runs, and is 404 when no such job is stored.
 - `GET /jobs/api/recurring/history?name=…` answers the job's last 50 occurrences, newest first, each with its `state`, `scheduledFor`, `jobId`, `skipReason`, its job's `jobState`, an `outcome` (`succeeded`, `deadLettered`, `cancelled`, `unfinished`, `jobRemoved`, `waiting` or `skipped`), the attempt's `startedAt` and `endedAt`, and `durationSeconds`. The job need not be stored any more.
-- `GET /jobs/api/recurring` gives each job's `misfirePolicy`, `maxRunAllOccurrences`, `overlapPolicy`, `maxQueuedOccurrences`, `activeFrom` and `activeUntil` too.
+- `GET /jobs/api/recurring?after=…` answers a page of 100 jobs and the `next` page's `after`, and gives each job's `misfirePolicy`, `maxRunAllOccurrences`, `overlapPolicy`, `maxQueuedOccurrences`, `activeFrom` and `activeUntil` too.
 
 The OpenAPI document at `/jobs/api/openapi.json` describes each.
 
