@@ -39,41 +39,16 @@ public partial class RedisServer
             Environment.SetEnvironmentVariable(IssuerPathVariable, _certificates.AuthorityPath);
         }
 
-        var ports = FreePorts(Target.Topology switch { RedisTopology.Cluster => ClusterServers, RedisTopology.Sentinel => 3, _ => 1 });
-        var data = Target.Topology == RedisTopology.Sentinel ? ports[..2] : ports;
+        var (container, ports, data) = await StartTopologyContainerAsync(ct);
         _port = data[0];
-        try
-        {
-            _container = (await Docker.RunAsync(
-            [
-                "create", "--rm", "--label", Docker.Label, .. ports.SelectMany(p => (string[])["--publish", $"127.0.0.1:{Text(p)}:{Text(p)}"]),
-                Image, .. ServerArguments(data[0], 0),
-            ],
-            null,
-            ct)).Trim();
-        }
-        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            throw new InvalidOperationException(
-                $"The Redis tests need a server: set {ConnectionVariable} to a StackExchange.Redis connection string of a server " +
-                $"the tests may write to, or start Docker so the tests can run {Image}. {exception.Message}",
-                exception);
-        }
-
-        if (_certificates is not null)
-        {
-            await Docker.RunAsync(["cp", Path.Combine(_certificates.Directory, "."), $"{_container}:{TlsDirectory}"], null, ct);
-        }
-
-        await Docker.RunAsync(["start", _container], null, ct);
-        var server = (await Docker.RunAsync(["exec", _container, "sh", "-c", "command -v valkey-server || command -v redis-server"], null, ct)).Trim();
-        _cli = (await Docker.RunAsync(["exec", _container, "sh", "-c", "command -v valkey-cli || command -v redis-cli"], null, ct)).Trim();
+        var server = (await Docker.RunAsync(["exec", container, "sh", "-c", "command -v valkey-server || command -v redis-server"], null, ct)).Trim();
+        _cli = (await Docker.RunAsync(["exec", container, "sh", "-c", "command -v valkey-cli || command -v redis-cli"], null, ct)).Trim();
         for (var i = 1; i < data.Length; i++)
         {
             string[] replica = Target.Topology == RedisTopology.Sentinel ? ["--replicaof", "127.0.0.1", Text(data[0])] : [];
-            await Docker.RunAsync(["exec", _container, "mkdir", "-p", $"/data/n{Text(data[i])}"], null, ct);
+            await Docker.RunAsync(["exec", container, "mkdir", "-p", $"/data/n{Text(data[i])}"], null, ct);
             await Docker.RunAsync(
-                ["exec", _container, server, .. ServerArguments(data[i], i), "--dir", $"/data/n{Text(data[i])}", .. replica, "--daemonize", "yes"],
+                ["exec", container, server, .. ServerArguments(data[i], i), "--dir", $"/data/n{Text(data[i])}", .. replica, "--daemonize", "yes"],
                 null,
                 ct);
         }
@@ -99,6 +74,61 @@ public partial class RedisServer
             default:
                 ConnectionString = $"127.0.0.1:{Text(data[0])}{user}{secrets}";
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Creates and starts the container, with the certificates copied in; returns it, every port it publishes and those
+    /// of its data servers.
+    /// </summary>
+    /// <remarks>
+    /// The ports are free when chosen, but Docker binds them only at start, after the create and the copy, while other
+    /// test processes choose theirs the same way: a start that fails is tried again on new ports.
+    /// </remarks>
+    private async Task<(string Container, int[] Ports, int[] Data)> StartTopologyContainerAsync(CancellationToken ct)
+    {
+        const int Attempts = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            var ports = FreePorts(Target.Topology switch { RedisTopology.Cluster => ClusterServers, RedisTopology.Sentinel => 3, _ => 1 });
+            var data = Target.Topology == RedisTopology.Sentinel ? ports[..2] : ports;
+            var starting = false;
+            try
+            {
+                _container = (await Docker.RunAsync(
+                [
+                    "create", "--rm", "--label", Docker.Label, .. ports.SelectMany(p => (string[])["--publish", $"127.0.0.1:{Text(p)}:{Text(p)}"]),
+                    Image, .. ServerArguments(data[0], 0),
+                ],
+                null,
+                ct)).Trim();
+                if (_certificates is not null)
+                {
+                    await Docker.RunAsync(["cp", Path.Combine(_certificates.Directory, "."), $"{_container}:{TlsDirectory}"], null, ct);
+                }
+
+                starting = true;
+                await Docker.RunAsync(["start", _container], null, ct);
+                return (_container, ports, data);
+            }
+            catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                if (_container is { } created)
+                {
+                    _container = null;
+                    await Docker.RemoveAsync(created);
+                }
+
+                if (starting && attempt < Attempts)
+                {
+                    continue;
+                }
+
+                throw new InvalidOperationException(
+                    $"The Redis tests need a server: set {ConnectionVariable} to a StackExchange.Redis connection string of a server " +
+                    $"the tests may write to, or start Docker so the tests can run {Image}. {exception.Message}",
+                    exception);
+            }
         }
     }
 
