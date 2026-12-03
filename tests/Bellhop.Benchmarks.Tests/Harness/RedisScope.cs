@@ -11,6 +11,7 @@ public sealed class RedisScope : IAsyncDisposable
 {
     private static readonly TimeSpan ServerWait = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan RetryStep = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan CleanupWait = TimeSpan.FromSeconds(30);
     private const int DeleteBatch = 500;
 
     private readonly ConnectionMultiplexer _admin;
@@ -87,25 +88,32 @@ public sealed class RedisScope : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        // Bounded, and apart from the test's token, so a cancelled or failed measure still deletes its keys.
+        using var cleanup = new CancellationTokenSource(CleanupWait, BenchmarkRun.Time);
         try
         {
             var database = _admin.GetDatabase();
             var server = _admin.GetServer(_admin.GetEndPoints()[0]);
             var batch = new List<object>(DeleteBatch);
-            await foreach (var key in server.KeysAsync(database: 0, pattern: KeyPrefix + "*", pageSize: 1000))
+            await foreach (var key in server.KeysAsync(database: database.Database, pattern: KeyPrefix + "*", pageSize: 1000).WithCancellation(cleanup.Token))
             {
                 batch.Add(key);
                 if (batch.Count == DeleteBatch)
                 {
-                    await database.ExecuteAsync("UNLINK", batch);
+                    await database.ExecuteAsync("UNLINK", batch).WaitAsync(cleanup.Token);
                     batch.Clear();
                 }
             }
 
             if (batch.Count > 0)
             {
-                await database.ExecuteAsync("UNLINK", batch);
+                await database.ExecuteAsync("UNLINK", batch).WaitAsync(cleanup.Token);
             }
+        }
+        catch (Exception exception)
+        {
+            // Keys left behind cost a manual delete; throwing would hide the measure's own result or failure.
+            BenchmarkRun.ReportCleanupFailure($"The keys under {KeyPrefix} were not all deleted", exception);
         }
         finally
         {

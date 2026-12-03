@@ -123,21 +123,34 @@ public sealed class BenchNode : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (!_stopped)
+        try
         {
-            // A measure that failed before its stop still stops the node, so no loop outlives it; bounded, as the
-            // test's own token may already be cancelled.
-            using var stopping = new CancellationTokenSource(StopWait, BenchmarkRun.Time);
-            await StopAsync(stopping.Token);
+            if (!_stopped)
+            {
+                // A measure that failed before its stop still stops the node, so no loop outlives it; bounded, as the
+                // test's own token may already be cancelled.
+                using var stopping = new CancellationTokenSource(StopWait, BenchmarkRun.Time);
+                try
+                {
+                    await StopAsync(stopping.Token);
+                }
+                catch (Exception exception)
+                {
+                    // The measure has already failed, and its exception, not this one, is the one that says why.
+                    BenchmarkRun.ReportCleanupFailure("The node did not stop cleanly", exception);
+                }
+            }
         }
-
-        if (_host is IAsyncDisposable asyncHost)
+        finally
         {
-            await asyncHost.DisposeAsync();
-        }
-        else
-        {
-            _host.Dispose();
+            if (_host is IAsyncDisposable asyncHost)
+            {
+                await asyncHost.DisposeAsync();
+            }
+            else
+            {
+                _host.Dispose();
+            }
         }
     }
 }

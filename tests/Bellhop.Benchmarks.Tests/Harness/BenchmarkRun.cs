@@ -55,6 +55,17 @@ public sealed class BenchmarkRun
         return new BenchmarkRun(settings, Time.GetUtcNow());
     }
 
+    /// <summary>
+    /// Writes a cleanup step's failure to the test output instead of throwing it, which would replace the measure's
+    /// own exception or fail a run that has its result. The store clients' messages carry no connection string.
+    /// </summary>
+    public static void ReportCleanupFailure(string what, Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(what);
+        ArgumentNullException.ThrowIfNull(exception);
+        TestContext.Current.TestOutputHelper?.WriteLine($"{what}: {AbortedMeasure.Describe(exception)}");
+    }
+
     /// <summary>Notes the server the measure runs against, for the record of a run that throws; returns it.</summary>
     public ServerInfo UsingServer(ServerInfo server)
     {

@@ -84,6 +84,11 @@ public sealed class PostgresScope : IAsyncDisposable
             await using var command = _dataSource.CreateCommand($"DROP SCHEMA IF EXISTS \"{Schema}\" CASCADE");
             await command.ExecuteNonQueryAsync(cleanup.Token);
         }
+        catch (Exception exception)
+        {
+            // A schema left behind costs a manual drop; throwing would hide the measure's own result or failure.
+            BenchmarkRun.ReportCleanupFailure($"Schema {Schema} was not dropped", exception);
+        }
         finally
         {
             await _dataSource.DisposeAsync();
