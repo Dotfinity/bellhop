@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.Playwright;
@@ -24,6 +25,7 @@ internal static partial class DashboardPages
         "[data-state=enqueued] [data-count], [data-testid=job-detail], [data-testid=recurring-list], [data-testid=recurring-empty], " +
         "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty], " +
         "[data-testid=notification-rules], [data-testid=notification-rules-empty], [data-testid=nodes-table], [data-testid=nodes-empty], " +
+        "[data-testid=occurrences][data-loaded=true], " +
         "[data-testid=launch][data-loaded=true] ~ [data-testid=launches] :is([data-testid=launches-table], [data-testid=launches-empty])";
 
     public static LocatorAssertionsToBeVisibleOptions Visible { get; } = new() { Timeout = Timeout };
@@ -50,14 +52,17 @@ internal static partial class DashboardPages
 
     /// <summary>
     /// The pages every dashboard-wide check covers, as absolute URLs: each page the shell's navigation links to from
-    /// <paramref name="entry"/>, and the detail page of the host's <see cref="BrowserHost.FamilyAsync"/> job, as its
-    /// row in the jobs list links to it. The host's <see cref="BrowserHost.ExamplesAsync"/> are stored first, so the
-    /// operate pages are checked with their actions showing.
+    /// <paramref name="entry"/>, the detail page of the host's <see cref="BrowserHost.FamilyAsync"/> job, as its
+    /// row in the jobs list links to it, and the page of the examples' recurring job with its
+    /// <see cref="BrowserHost.RecurringHistoryAsync"/>, as its name on the recurring page links to it. The host's
+    /// <see cref="BrowserHost.ExamplesAsync"/> are stored first, so the operate pages are checked with their actions
+    /// showing.
     /// </summary>
     public static async Task<IReadOnlyList<string>> CheckedAsync(IBrowserContext context, BrowserHost host, Uri entry)
     {
         var family = await host.FamilyAsync();
         await host.ExamplesAsync();
+        var recurringJob = await host.RecurringHistoryAsync();
         var pages = (await DiscoverAsync(context, entry)).ToList();
         var jobs = pages.Should().ContainSingle(url => new Uri(url).Fragment == "#/jobs", "the shell links to the jobs list").Subject;
         var page = await context.NewPageAsync();
@@ -71,6 +76,11 @@ internal static partial class DashboardPages
             await Expect(page.Locator($"tr[data-job-id='{family.Job.Value}'] [data-testid=jobs-progress-bar]")).ToBeVisibleAsync();
             await Expect(page.GetByTestId("jobs-progress").GetByText("None", new LocatorGetByTextOptions { Exact = true }).First).ToBeVisibleAsync();
             pages.Add(await link.EvaluateAsync<string>("a => a.href"));
+
+            await page.GotoAsync(pages.Should().ContainSingle(url => new Uri(url).Fragment == "#/recurring", "the shell links to the recurring jobs").Subject);
+            var recurringLink = page.Locator($"[data-recurring='{recurringJob}'] [data-testid=recurring-job-link]");
+            await Expect(recurringLink).ToBeVisibleAsync(Visible);
+            pages.Add(await recurringLink.EvaluateAsync<string>("a => a.href"));
             return pages;
         }
         finally
@@ -93,11 +103,22 @@ internal static partial class DashboardPages
     /// notifications page a rule is published, which it lists, and a job enqueued, so the stream carries an update too;
     /// on the nodes page a node writes a sample with jobs in flight, which its row shows; on the launch page, which reads
     /// its recent launches on entry and after a launch only, a job is launched from the page, which enqueues it, and its
-    /// launch is listed; on any other page a job is enqueued, which its counts show (on the queues page, the total of the
-    /// depths).
+    /// launch is listed; on a recurring job's page an occurrence of it starts, which enqueues its job, and the page lists
+    /// it; on any other page a job is enqueued, which its counts show (on the queues page, the total of the depths).
     /// </summary>
     public static async Task<Func<Task>> ChangeAsync(IPage page, BrowserHost host)
     {
+        if (await Occurrences(page).CountAsync() > 0)
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var name = await page.GetByTestId("recurring-job-name").InnerTextAsync();
+            var job = (await host.Store.GetRecurringJobsAsync(ct)).Single(j => j.Name == name);
+            var started = await host.Store.CreateOccurrenceAsync(
+                new NewOccurrence(name, new NewJob(job.JobName, job.Payload ?? "{}", "default", maxAttempts: 1), OverlapPolicy.Allow), "node-live", ct);
+            var id = started.Occurrence.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return () => Expect(page.Locator($"tr[data-occurrence='{id}']")).ToBeVisibleAsync(Visible);
+        }
+
         if (await DeadLetters(page).CountAsync() > 0)
         {
             var dead = await host.InStateAsync(JobState.DeadLettered);
@@ -192,6 +213,9 @@ internal static partial class DashboardPages
     /// <summary>The launch page's form, which says in data-loaded whether its job types have arrived.</summary>
     public static ILocator Launch(IPage page) => page.GetByTestId("launch");
 
+    /// <summary>A recurring job's page's list of its occurrences, with its table or its note that there is none.</summary>
+    public static ILocator Occurrences(IPage page) => page.GetByTestId("occurrences");
+
     /// <summary>The recurring page's list of jobs, or its note that none is stored.</summary>
     public static ILocator RecurringJobs(IPage page) => page.Locator("[data-testid=recurring-list], [data-testid=recurring-empty]");
 
@@ -199,8 +223,9 @@ internal static partial class DashboardPages
     /// Waits until the shell reports <paramref name="transport"/> and the page's own data has rendered: the enqueued
     /// count of the overview, the jobs list and the queues page, a job's detail, the recurring jobs (or the note that
     /// there are none), the dead letters' table (or the note that none matches), the notification rules (or the note
-    /// that none is published), the nodes (or the note that none is listed), or the launch page's job types and its
-    /// recent launches (or the note that there are none).
+    /// that none is published), the nodes (or the note that none is listed), the launch page's job types and its
+    /// recent launches (or the note that there are none), or a recurring job's occurrences (or the note that there are
+    /// none).
     /// </summary>
     public static async Task LoadedAsync(IPage page, string transport)
     {

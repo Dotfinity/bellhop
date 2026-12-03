@@ -97,6 +97,7 @@ internal sealed class BrowserHost : IAsyncDisposable
     private readonly HttpClient _client;
     private readonly Lazy<Task<JobFamily>> _family;
     private readonly Lazy<Task<OperatedExamples>> _examples;
+    private readonly Lazy<Task<string>> _history;
     private NotificationLease? _notificationLease;
     private int _disposed;
 
@@ -111,6 +112,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         _client = new HttpClient { BaseAddress = address };
         _family = new(StoreFamilyAsync);
         _examples = new(StoreExamplesAsync);
+        _history = new(StoreRecurringHistoryAsync);
     }
 
     public JumpingClock Clock { get; }
@@ -201,6 +203,14 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// the launch page's recent launches, a launch of each of them.
     /// </summary>
     public Task<OperatedExamples> ExamplesAsync() => _examples.Value;
+
+    /// <summary>
+    /// The occurrences the page of the examples' recurring job shows in every page check, stored on the first call:
+    /// one whose job succeeded after a 1.5 s run, one whose job was dead-lettered, one whose job is enqueued, and one
+    /// the overlap policy skipped for it; the job's name. Kept apart from <see cref="ExamplesAsync"/>, whose recurring
+    /// job the recurring page's tests trigger and count the jobs of.
+    /// </summary>
+    public Task<string> RecurringHistoryAsync() => _history.Value;
 
     /// <summary>
     /// Publishes <paramref name="rules"/> as the node <see cref="NotificationExamples.Node"/> would while it holds the
@@ -318,6 +328,27 @@ internal sealed class BrowserHost : IAsyncDisposable
             keep: 1000,
             ct);
         return new OperatedExamples(name, dead);
+    }
+
+    private async Task<string> StoreRecurringHistoryAsync()
+    {
+        const string node = "examples-node";
+        var ct = TestContext.Current.CancellationToken;
+        var name = (await ExamplesAsync()).Recurring;
+        var job = (await Store.GetRecurringJobsAsync(ct)).Single(j => j.Name == name);
+        NewOccurrence Occurrence(OverlapPolicy policy) => new(name, new NewJob(job.JobName, job.Payload ?? "{}", "default", maxAttempts: 1), policy);
+
+        // Each claim's lease outlives the clock's jumps, so the attempt ends under it.
+        var succeeded = (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Job!.Id;
+        var run = (await Store.ClaimJobByIdAsync(succeeded, node, NotificationLeaseDuration, ct)).Claimed!;
+        Clock.Jump(TimeSpan.FromSeconds(1.5));
+        (await Store.MarkJobSucceededAsync(succeeded, run.LeaseToken, node, null, ct)).Should().NotBeNull();
+        var dead = (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Job!.Id;
+        run = (await Store.ClaimJobByIdAsync(dead, node, NotificationLeaseDuration, ct)).Claimed!;
+        (await Store.MarkJobFailedAsync(dead, run.LeaseToken, node, FamilyFailure, null, JobTransitionReason.AttemptsExhausted, null, ct)).Should().NotBeNull();
+        (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
+        (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Occurrence.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Overlap);
+        return name;
     }
 
     private static async Task ServeAsync(HttpContext context, RequestDelegate next, ConcurrentQueue<string> findings)
