@@ -107,7 +107,7 @@ Package Bellhop, read from the `Bellhop` configuration section. Set the same val
 | `RetentionSucceeded` | `7.00:00:00` (7 days) | When succeeded jobs must be kept longer for audits, or shorter to keep the store small at high volume. |
 | `RetentionCancelled` | `7.00:00:00` (7 days) | As `RetentionSucceeded`, for cancelled jobs. |
 | `RetentionDeadLettered` | `30.00:00:00` (30 days) | When dead letters must stay requeueable for longer, or are reviewed sooner. |
-| `NodeSampleInterval` | `00:00:15` (15 seconds) | When the nodes page should chart in finer steps, lower it; when many nodes share one store and their sample writes add up, raise it. Every running node writes one sample per interval, with or without the worker. |
+| `NodeSampleInterval` | `00:00:15` (15 seconds) | Rarely. When many nodes share one store and their sample writes add up, raise it. Lowering it multiplies the samples stored and the rows an open nodes page reads, whose chart is in five-minute steps anyway. Every running node writes one sample per interval, with or without the worker. |
 | `NodeSampleRetention` | `7.00:00:00` (7 days) | When node metrics must be kept longer for later analysis, or shorter to keep the store small with many nodes. The nodes page charts the last 24 hours either way. |
 | `DestinationAllowlist` | `[]` (no host) | When you use HTTP jobs or webhook alert channels: add each host they call. Until then nothing is sent. |
 | `MaxRedirects` | `0` | When an HTTP job's endpoint answers with a redirect to the same host that must be followed. |
