@@ -23,9 +23,9 @@ namespace Bellhop.Dashboard;
 /// <see cref="IValidatableObject"/>, are not run.
 /// </para>
 /// <para>
-/// An error never quotes a value: the message of a [Sensitive] member is the attribute's own text for the field, never
-/// what the attribute made of the value, and an attribute that throws, or a member that cannot be read, gives a fixed
-/// text. Safe to use from any thread.
+/// An error never quotes a value, whether or not its member is [Sensitive]: its message is the attribute's template
+/// formatted with the field's name and the attribute's own settings, never the message the attribute made from the value,
+/// and an attribute that throws, or a member that cannot be read, gives a fixed text. Safe to use from any thread.
 /// </para>
 /// </remarks>
 internal sealed class LaunchPayloadValidator(JsonSerializerOptions? options)
@@ -190,10 +190,9 @@ internal sealed class LaunchPayloadValidator(JsonSerializerOptions? options)
         }
 
         var display = DisplayName(property);
-        var sensitive = PayloadMetadata.IsSensitive(property);
         foreach (var attribute in PayloadMetadata.Attributes<ValidationAttribute>(property))
         {
-            Add(errors, path, Check(attribute, instance, value, display, property, sensitive));
+            Add(errors, path, Check(attribute, instance, value, display, property));
         }
 
         // A member read by its own converter has a shape the metadata does not give.
@@ -203,7 +202,7 @@ internal sealed class LaunchPayloadValidator(JsonSerializerOptions? options)
         }
     }
 
-    private static string? Check(ValidationAttribute attribute, object instance, object? value, string display, JsonPropertyInfo property, bool sensitive)
+    private static string? Check(ValidationAttribute attribute, object instance, object? value, string display, JsonPropertyInfo property)
     {
         try
         {
@@ -218,8 +217,9 @@ internal sealed class LaunchPayloadValidator(JsonSerializerOptions? options)
                 return null;
             }
 
-            // The attribute's own text for the field is made from its settings and the field's name only.
-            return (sensitive ? null : result?.ErrorMessage) is { Length: > 0 } message ? message : attribute.FormatErrorMessage(display);
+            // The template is formatted with the field's name and the attribute's settings only. The result's own message
+            // could quote the value, so a custom rule's message made in IsValid gives way to its template.
+            return attribute.FormatErrorMessage(display);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

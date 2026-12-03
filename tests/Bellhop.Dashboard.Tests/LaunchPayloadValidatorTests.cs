@@ -81,18 +81,20 @@ public sealed class LaunchPayloadValidatorTests
     [Theory]
     [MemberData(nameof(Kinds))]
     [Trait("Req", "REQ-319")]
-    public void ARuleThatQuotesTheValue_IsShownWithItsOwnText_ButNeverForASensitiveMember(string kind)
+    public void ARuleThatQuotesTheValue_IsShownAsItsTemplate_NeverEchoingTheValue_OfASensitiveMemberOrAnother(string kind)
     {
         var secret = "bad-" + SecretScan.CanaryPassword;
         var payload = (QuotedSecret)LaunchMetadata.Serializer(kind).Deserialize(
-            JsonSerializer.Serialize(new { token = secret, open = "bad-open" }), typeof(QuotedSecret))!;
+            JsonSerializer.Serialize(new { token = secret, open = "bad-open-value" }), typeof(QuotedSecret))!;
 
         var errors = Validator(kind).Validate(payload, typeof(QuotedSecret));
 
         // Named as the form names a field without a label: by its JSON name.
         errors["token"].Should().Equal("The token field is refused by the quoting rule.");
-        errors["open"].Should().Equal("'bad-open' is not allowed.");
-        SecretScan.Find(string.Join(" ", errors.Values.SelectMany(m => m))).Should().BeEmpty();
+        errors["open"].Should().Equal("The open field is refused by the quoting rule.");
+        var messages = string.Join(" ", errors.Values.SelectMany(m => m));
+        messages.Should().NotContain("bad-open-value", "a member that is not [Sensitive] is not echoed either");
+        SecretScan.Find(messages).Should().BeEmpty();
     }
 
     [Theory]
