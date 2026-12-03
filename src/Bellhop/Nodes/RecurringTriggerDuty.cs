@@ -127,7 +127,7 @@ internal sealed class RecurringTriggerDuty(
             }
 
             // A failed pass has no next due instant, so it waits PollInterval.
-            var wait = passesAtOnce >= MaxPassesAtOnce ? interval : WaitFor(pass.NextDueAt, interval);
+            var wait = passesAtOnce >= MaxPassesAtOnce ? interval : DueWait.For(pass.NextDueAt - time.GetUtcNow(), interval);
             passesAtOnce = 0;
             try
             {
@@ -138,28 +138,5 @@ internal sealed class RecurringTriggerDuty(
                 return;
             }
         }
-    }
-
-    /// <summary>
-    /// How long to wait for the next due instant, at most PollInterval. One already past runs the next pass at once,
-    /// which cannot spin: that pass moves the job past it.
-    /// </summary>
-    private TimeSpan WaitFor(DateTimeOffset? nextDueAt, TimeSpan interval)
-    {
-        if (nextDueAt is not { } at)
-        {
-            return interval;
-        }
-
-        var until = (at - time.GetUtcNow()).Ticks;
-        if (until <= 0)
-        {
-            return TimeSpan.Zero;
-        }
-
-        // Timers count whole milliseconds, truncated, so one can fire up to a millisecond early: the wait is rounded up
-        // and one more added, as a pass that woke before the instant would find nothing due.
-        const long Millisecond = TimeSpan.TicksPerMillisecond;
-        return TimeSpan.FromTicks(Math.Min((((until + Millisecond - 1) / Millisecond) + 1) * Millisecond, interval.Ticks));
     }
 }

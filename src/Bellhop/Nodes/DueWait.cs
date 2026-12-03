@@ -1,6 +1,6 @@
 namespace Bellhop.Nodes;
 
-/// <summary>How long a duty waits for the next due instant the store reported, at most its poll interval.</summary>
+/// <summary>How long a duty waits for its next due instant, at most its poll interval.</summary>
 internal static class DueWait
 {
     /// <summary>
