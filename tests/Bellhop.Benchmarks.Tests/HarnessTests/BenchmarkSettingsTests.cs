@@ -1,0 +1,217 @@
+using Bellhop.Benchmarks.Tests.Harness;
+
+namespace Bellhop.Benchmarks.Tests.HarnessTests;
+
+public sealed class BenchmarkSettingsTests
+{
+    private const string Canary = "canary-74";
+    private const string PostgresConnection = "Host=bench-db;Username=bench;Password=" + Canary;
+    private const string RedisConnection = "bench-redis:6379,password=" + Canary;
+
+    private static readonly string CurrentDirectory = Path.Combine(Path.GetTempPath(), "bellhop-bench-cwd");
+
+    public static TheoryData<string> DescriptiveVariableNames => [.. BenchmarkSettings.DescriptiveVariables];
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData(null, BenchmarkMode.Off)]
+    [InlineData("", BenchmarkMode.Off)]
+    [InlineData("   ", BenchmarkMode.Off)]
+    [InlineData("short", BenchmarkMode.Short)]
+    [InlineData("full", BenchmarkMode.Full)]
+    [InlineData(" short ", BenchmarkMode.Short)]
+    [InlineData("full\n", BenchmarkMode.Full)]
+    public void ParseMode_UnsetBlankShortOrFull_GivesTheMode(string? value, BenchmarkMode expected)
+    {
+        BenchmarkSettings.ParseMode(value).Should().Be(expected);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData("Short")]
+    [InlineData("FULL")]
+    [InlineData("off")]
+    [InlineData("1")]
+    [InlineData("true")]
+    [InlineData("short,full")]
+    public void ParseMode_AnyOtherValue_IsRejectedNamingTheVariableAndTheValue(string value)
+    {
+        var act = () => BenchmarkSettings.ParseMode(value);
+
+        act.Should().ThrowExactly<InvalidOperationException>()
+            .Which.Message.Should().Contain(BenchmarkSettings.ModeVariable).And.Contain($"\"{value}\"");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Read_NothingSet_IsOffWithTheDefaultResultsDirectoryAndNoDescription()
+    {
+        var settings = Read([]);
+
+        settings.Mode.Should().Be(BenchmarkMode.Off);
+        settings.ResultsDirectory.Should().Be(Path.Combine(CurrentDirectory, BenchmarkSettings.DefaultResultsDirectory));
+        settings.Descriptive.Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Read_BadMode_IsRejectedNamingTheVariable()
+    {
+        var act = () => Read(new() { [BenchmarkSettings.ModeVariable] = "fast" });
+
+        act.Should().ThrowExactly<InvalidOperationException>().WithMessage($"*{BenchmarkSettings.ModeVariable}*");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData("short", BenchmarkMode.Short)]
+    [InlineData("full", BenchmarkMode.Full)]
+    public void Read_ModeSet_ReadsIt(string value, BenchmarkMode expected)
+    {
+        Read(new() { [BenchmarkSettings.ModeVariable] = value }).Mode.Should().Be(expected);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void Read_BlankResultsVariable_UsesTheDefaultDirectory(string value)
+    {
+        var settings = Read(new() { [BenchmarkSettings.ResultsVariable] = value });
+
+        settings.ResultsDirectory.Should().Be(Path.Combine(CurrentDirectory, BenchmarkSettings.DefaultResultsDirectory));
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Read_ResultsVariableSet_UsesItAsGiven()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "bench-out");
+
+        Read(new() { [BenchmarkSettings.ResultsVariable] = directory }).ResultsDirectory.Should().Be(directory);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [MemberData(nameof(DescriptiveVariableNames))]
+    public void Read_DescriptiveVariableSet_RecordsItVerbatim(string name)
+    {
+        var settings = Read(new() { [name] = " value of " + name });
+
+        settings.Descriptive.Should().Equal(new Dictionary<string, string> { [name] = " value of " + name });
+        settings.Describe(name).Should().Be(" value of " + name);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Read_DescriptiveVariables_RecordsOnlyThoseSetAndNoOtherVariable()
+    {
+        var settings = Read(new()
+        {
+            ["BELLHOP_BENCH_HOST"] = "ci runner",
+            ["BELLHOP_BENCH_COMMIT"] = "",
+            ["RUNNER_ENVIRONMENT"] = "github-hosted",
+            ["HOME"] = "/home/runner",
+            [BenchmarkSettings.ModeVariable] = "short",
+            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
+            [BenchmarkSettings.RedisVariable] = RedisConnection,
+            [BenchmarkSettings.ResultsVariable] = "out",
+        });
+
+        settings.Descriptive.Should().Equal(new Dictionary<string, string>
+        {
+            ["BELLHOP_BENCH_HOST"] = "ci runner",
+            ["RUNNER_ENVIRONMENT"] = "github-hosted",
+        });
+        settings.Describe("BELLHOP_BENCH_COMMIT").Should().BeNull();
+        settings.Describe(BenchmarkSettings.PostgresVariable).Should().BeNull();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Read_DescriptiveVariables_AreKeptInOrdinalOrder()
+    {
+        var settings = Read(BenchmarkSettings.DescriptiveVariables.Reverse().ToDictionary(name => name, string? (name) => name.ToLowerInvariant()));
+
+        settings.Descriptive.Keys.Should().Equal(BenchmarkSettings.DescriptiveVariables.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void RequireServers_BothSet_GiveTheirConnectionStrings()
+    {
+        var settings = Read(new()
+        {
+            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
+            [BenchmarkSettings.RedisVariable] = RedisConnection,
+        });
+
+        settings.RequirePostgres().Should().Be(PostgresConnection);
+        settings.RequireRedis().Should().Be(RedisConnection);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void RequirePostgres_Unset_IsRejectedNamingTheVariableAndNotTheOtherConnectionString(string? value)
+    {
+        var settings = Read(new()
+        {
+            [BenchmarkSettings.PostgresVariable] = value,
+            [BenchmarkSettings.RedisVariable] = RedisConnection,
+        });
+
+        var act = settings.RequirePostgres;
+
+        var message = act.Should().ThrowExactly<InvalidOperationException>().Which.Message;
+        message.Should().Contain(BenchmarkSettings.PostgresVariable).And.NotContain(Canary).And.NotContain(RedisConnection);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void RequireRedis_Unset_IsRejectedNamingTheVariableAndNotTheOtherConnectionString(string? value)
+    {
+        var settings = Read(new()
+        {
+            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
+            [BenchmarkSettings.RedisVariable] = value,
+        });
+
+        var act = settings.RequireRedis;
+
+        var message = act.Should().ThrowExactly<InvalidOperationException>().Which.Message;
+        message.Should().Contain(BenchmarkSettings.RedisVariable).And.NotContain(Canary).And.NotContain(PostgresConnection);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void ToString_DoesNotPrintTheConnectionStrings()
+    {
+        var settings = Read(new()
+        {
+            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
+            [BenchmarkSettings.RedisVariable] = RedisConnection,
+        });
+
+        settings.ToString().Should().NotContain(Canary);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Read_NullArguments_AreRejected()
+    {
+        var noVariables = () => BenchmarkSettings.Read(null!, CurrentDirectory);
+        var noDirectory = () => BenchmarkSettings.Read(_ => null, null!);
+
+        noVariables.Should().ThrowExactly<ArgumentNullException>().WithParameterName("variable");
+        noDirectory.Should().ThrowExactly<ArgumentNullException>().WithParameterName("currentDirectory");
+    }
+
+    private static BenchmarkSettings Read(Dictionary<string, string?> variables) =>
+        BenchmarkSettings.Read(name => variables.GetValueOrDefault(name), CurrentDirectory);
+}
