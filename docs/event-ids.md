@@ -287,6 +287,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 3016 | DashboardNoOperateGrant | Warning | No request can operate the Bellhop dashboard at {Path}: its RequireRole and RequireClaim calls grant only view, and once they decide the levels its authorization requirement grants none of its own. Grant operate with RequireRole or RequireClaim, or call ReadOnly() to say that nobody operates it. |
 | 3017 | DashboardJobLinkFailed | set per call | The Bellhop dashboard at {Path} shows no link on the page of a {JobName} job: its payload could not be read, or the function given to AddJobLink threw, with {ExceptionType}. |
 | 3018 | DashboardJobLinkRefused | set per call | The Bellhop dashboard at {Path} shows no link on the page of a {JobName} job: the URL the function given to AddJobLink computed {Reason}. |
+| 3019 | DashboardLaunchSchemaUnavailable | Debug | The Bellhop dashboard at {Path} has no launch form for the job type {JobName}: the serializer's metadata does not describe its payload, so the launch page takes the payload as JSON text. |
 
 ### Bellhop.PostgreSql
 

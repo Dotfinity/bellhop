@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Bellhop.Attributes;
@@ -8,10 +6,8 @@ using Bellhop.Attributes;
 namespace Bellhop.Serialization;
 
 /// <summary>
-/// The payload masks of the job types, read once per type from System.Text.Json metadata: the registered
-/// <see cref="SystemTextJsonJobSerializer"/>'s own, or, for another serializer, reflection-based metadata when the
-/// application has reflection-based System.Text.Json enabled. Without either, no [Sensitive] member can be found and
-/// nothing is masked.
+/// The payload masks of the job types, read once per type from the System.Text.Json metadata
+/// <see cref="PayloadMetadata"/> chooses. Without any, no [Sensitive] member can be found and nothing is masked.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -36,7 +32,7 @@ internal sealed class PayloadMasks
     public PayloadMasks(IJobSerializer serializer)
     {
         ArgumentNullException.ThrowIfNull(serializer);
-        _options = serializer is SystemTextJsonJobSerializer json ? json.Options : ReflectionOptions();
+        _options = PayloadMetadata.OptionsFor(serializer);
     }
 
     /// <summary>The mask of payloads of <paramref name="jobType"/>.</summary>
@@ -44,22 +40,6 @@ internal sealed class PayloadMasks
     {
         ArgumentNullException.ThrowIfNull(jobType);
         return _options is null ? PayloadMask.None : _masks.GetOrAdd(jobType, Read, _options);
-    }
-
-    // Trimmed and Native AOT applications turn reflection-based System.Text.Json off by default, and the trimmer then
-    // removes this branch; an application that turns it back on accepts the reflection, as its serializer does.
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Only reached when reflection-based serialization is enabled.")]
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only reached when reflection-based serialization is enabled.")]
-    private static JsonSerializerOptions? ReflectionOptions()
-    {
-        if (!JsonSerializer.IsReflectionEnabledByDefault)
-        {
-            return null;
-        }
-
-        var options = new JsonSerializerOptions { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
-        options.MakeReadOnly();
-        return options;
     }
 
     private static PayloadMask Read(Type jobType, JsonSerializerOptions options)
@@ -105,7 +85,7 @@ internal sealed class PayloadMasks
             case JsonTypeInfoKind.Object:
                 foreach (var property in info.Properties)
                 {
-                    if (IsSensitive(property))
+                    if (PayloadMetadata.IsSensitive(property))
                     {
                         node.AddSensitive(property.Name);
                         node.HasSensitiveExtensionData |= property.IsExtensionData;
@@ -135,16 +115,4 @@ internal sealed class PayloadMasks
 
         return node;
     }
-
-    private static bool IsSensitive(JsonPropertyInfo property) =>
-        IsMarked(property.AttributeProvider) || IsMarked(property.AssociatedParameter?.AttributeProvider);
-
-    // Through Attribute, which looks up overridden properties' bases too; a PropertyInfo's own IsDefined ignores inherit.
-    private static bool IsMarked(ICustomAttributeProvider? provider) => provider switch
-    {
-        null => false,
-        MemberInfo member => Attribute.IsDefined(member, typeof(SensitiveAttribute), inherit: true),
-        ParameterInfo parameter => Attribute.IsDefined(parameter, typeof(SensitiveAttribute), inherit: true),
-        _ => provider.IsDefined(typeof(SensitiveAttribute), inherit: true),
-    };
 }

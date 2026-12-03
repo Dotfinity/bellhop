@@ -103,4 +103,9 @@ internal static partial class DashboardLog
         Message = "The Bellhop dashboard at {Path} shows no link on the page of a {JobName} job: the URL the function given " +
             "to AddJobLink computed {Reason}.")]
     public static partial void JobLinkRefused(ILogger logger, LogLevel level, string path, string jobName, string reason);
+
+    [LoggerMessage(EventId = 3019, EventName = "DashboardLaunchSchemaUnavailable", Level = LogLevel.Debug,
+        Message = "The Bellhop dashboard at {Path} has no launch form for the job type {JobName}: the serializer's metadata " +
+            "does not describe its payload, so the launch page takes the payload as JSON text.")]
+    public static partial void LaunchSchemaUnavailable(ILogger logger, string path, string jobName, Exception exception);
 }
