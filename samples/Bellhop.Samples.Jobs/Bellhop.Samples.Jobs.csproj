@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The jobs the web app enqueues and the worker service runs: both processes reference this library, so they agree
+       on every job's name and payload. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Bellhop\Bellhop.csproj" />
+  </ItemGroup>
+
+</Project>

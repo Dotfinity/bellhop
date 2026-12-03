@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "Bellhop.Samples.MultiTenancy": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:5181",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}

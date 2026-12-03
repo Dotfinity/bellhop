@@ -1,0 +1,4 @@
+# The SQLite store's file and its write-ahead log, created where the sample runs.
+jobs.db
+jobs.db-shm
+jobs.db-wal

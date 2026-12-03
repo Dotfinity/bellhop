@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- A web app that enqueues jobs and serves the dashboard, but never runs jobs: Bellhop.Samples.Worker runs them. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- Shared with the worker service, so one `dotnet user-secrets set` points both at the same database. -->
+    <UserSecretsId>bellhop-samples-orders</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
+    <ProjectReference Include="..\Bellhop.Samples.Jobs\Bellhop.Samples.Jobs.csproj" />
+  </ItemGroup>
+
+</Project>

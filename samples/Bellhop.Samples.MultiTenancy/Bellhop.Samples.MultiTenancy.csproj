@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Jobs that run for a tenant: the tenant travels as a tag on the job, and execution middleware restores it. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Bellhop.Sqlite\Bellhop.Sqlite.csproj" />
+  </ItemGroup>
+
+</Project>

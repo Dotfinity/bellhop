@@ -1,0 +1,14 @@
+<Project>
+
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <!-- The samples are what applications copy. They reference the packages' projects under src/ where an application
+       references the NuGet packages (Bellhop.PostgreSql, Bellhop.Dashboard, ...), so they build with this commit's code. -->
+
+  <!-- An application gets the analyzers inside the Bellhop package; a project reference does not bring them. -->
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\src\Bellhop.Analyzers\Bellhop.Analyzers.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>
