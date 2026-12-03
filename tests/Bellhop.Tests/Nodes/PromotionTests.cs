@@ -657,7 +657,10 @@ public sealed class PromotionTests
 
         var stalled = PromotionWaits(node).Skip(1).Select(w => w.DueTime).ToList();
         stalled.Should().NotBeEmpty().And.AllSatisfy(wait => wait.Should().BeGreaterThanOrEqualTo(PromotionDuty.MinimumWait, "a job a tick away never makes the duty pass without pause"));
-        store.PromoteCalls.Should().BeLessThanOrEqualTo(2 + (int)(Poll / PromotionDuty.MinimumWait));
+        var elapsed = node.Clock.GetUtcNow() - T;
+        store.PromoteCalls.Should().BeLessThanOrEqualTo(
+            2 + (int)(elapsed / PromotionDuty.MinimumWait),
+            "every pass after the first waits at least the floor, so the floor bounds how many fit in the time that passed");
         memory.Job(id).State.Should().Be(JobState.Scheduled);
 
         var woke = await WakeAsync(node, storeClock, _ => due);
