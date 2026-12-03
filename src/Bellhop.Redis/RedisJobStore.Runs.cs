@@ -37,7 +37,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         for (var attempt = 1; ; attempt++)
         {
             var call = new ScriptCall();
@@ -139,7 +139,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         long? retryAt = null;
         if (retryDelay is { } delay)
         {
@@ -173,7 +173,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         return await EndRunAsync(
             database, now, jobId, leaseToken, "cancel", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Cancelled, failure), parameters, ct, failure: failure)
             .ConfigureAwait(false);
@@ -188,7 +188,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         return await EndRunAsync(
             database, now, jobId, leaseToken, "release", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Shutdown), null, ct)
             .ConfigureAwait(false) is not null;
@@ -207,7 +207,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var middle = RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Interrupted);
         var recovered = new List<JobInfo>();
         var resolved = new List<JobInfo>();
@@ -283,7 +283,7 @@ internal sealed partial class RedisJobStore
         }
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await RedisScripts.RecordDetachment.EvaluateAsync(
             database, [_keys.Job(jobId)], now, leaseToken, claim, (int)detachment).ConfigureAwait(false);
         return (long)reply == 1;
@@ -299,7 +299,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         return await EndRunAsync(
             database, now, jobId, leaseToken, "succeed", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Succeeded), parameters, ct, result)
             .ConfigureAwait(false);

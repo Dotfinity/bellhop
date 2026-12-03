@@ -22,11 +22,12 @@ namespace Bellhop.Redis;
 /// <para>
 /// On a Cluster (a server the client reports as <see cref="ServerType.Cluster"/>), the first primary may be a shard that
 /// holds none of the store's keys, so the check runs on the primary that owns the store's hash slot, where every script
-/// of the store goes: the server the client routes the slot to, once a CLUSTER NODES reply the client holds names it the
-/// slot's primary, as the client routes a slot whose owner it cannot reach to any other connected primary. An owner the
-/// client reports disconnected or as a replica, or a routed server no reply names, is an outage, as above. The store is
-/// ready on the owner while it stays a connected primary, named so, and the slot still routes to it: a slot that moved,
-/// after a resharding or a failover the client learned of with no event, is another connection, checked in full.
+/// and TIME of the store go: the server the client routes the slot to, once a CLUSTER NODES reply the client holds
+/// names it the slot's primary, as the client routes a slot whose owner it cannot reach to any other connected primary.
+/// An owner the client reports disconnected or as a replica, or a routed server no reply names, is an outage, as above.
+/// The store is ready on the owner while it stays a connected primary, named so, and the slot still routes to it: a slot
+/// that moved, after a resharding or a failover the client learned of with no event, is another connection, checked in
+/// full.
 /// </para>
 /// <para>
 /// Each connection is a generation: a lost or restored interactive connection, a change of the multiplexer's
@@ -180,14 +181,7 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
     public async Task<IDatabase> GetDatabaseAsync(CancellationToken ct) =>
         (await GetReadyAsync(ct).ConfigureAwait(false)).Multiplexer.GetDatabase(RedisConnection.Database);
 
-    /// <summary>The multiplexer, once the store is ready on the current connection.</summary>
-    /// <param name="ct">Ends this call's wait for the connect or the check, which go on for the next call.</param>
-    /// <exception cref="StoreServerRefusedException">The store refuses the server.</exception>
-    /// <exception cref="ObjectDisposedException">The store was disposed.</exception>
-    public async Task<IConnectionMultiplexer> GetMultiplexerAsync(CancellationToken ct) =>
-        (await GetReadyAsync(ct).ConfigureAwait(false)).Multiplexer;
-
-    /// <summary>The server the store checked, once it is ready on it: the health check reads that server.</summary>
+    /// <summary>The server the store checked, once it is ready on it: the health check reads it, and the store's TIME goes to it.</summary>
     /// <param name="ct">Ends this call's wait for the connect or the check, which go on for the next call.</param>
     /// <exception cref="StoreServerRefusedException">The store refuses the server.</exception>
     public async Task<IServer> GetServerAsync(CancellationToken ct) =>

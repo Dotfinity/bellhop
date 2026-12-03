@@ -23,7 +23,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         RequireRepresentable(now, leaseDuration, nameof(leaseDuration));
         var reply = await RedisScripts.NotificationLease.EvaluateAsync(
             database, [_keys.Notifications], now, "take", node, now + RedisText.Microseconds(leaseDuration)).ConfigureAwait(false);
@@ -44,7 +44,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         RequireRepresentable(now, leaseDuration, nameof(leaseDuration));
         var reply = await RedisScripts.NotificationLease.EvaluateAsync(
             database, [_keys.Notifications], now, "renew", leaseToken, now + RedisText.Microseconds(leaseDuration)).ConfigureAwait(false);
@@ -58,7 +58,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await RedisScripts.NotificationLease.EvaluateAsync(database, [_keys.Notifications], now, "release", leaseToken).ConfigureAwait(false);
         return (long)reply == 1;
     }
@@ -69,7 +69,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var lease = await database.HashGetAsync(_keys.Notifications, ["token", "node", "expires"]).ConfigureAwait(false);
         if (lease[0].IsNull || RedisText.ParseInteger((string)lease[2]!) < now)
         {
@@ -88,7 +88,7 @@ internal sealed partial class RedisJobStore
 
         var ordered = rules.OrderBy(r => r.Rule.Name, StringComparer.Ordinal).ToList();
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         RedisValue[] arguments = [leaseToken, RedisNotificationRecords.PackRules(ordered), ordered.Count, .. ordered.Select(r => (RedisValue)r.Rule.Name)];
         var reply = await RedisScripts.PublishNotificationRules.EvaluateAsync(database, _keys.NotificationKeys, now, arguments).ConfigureAwait(false);
         return (long)reply == 1;
@@ -132,7 +132,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var next = "";
         if (update.State == NotificationDeliveryState.Pending)
         {
@@ -179,7 +179,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var ids = await database.SortedSetRangeByScoreAsync(_keys.DueDeliveries, double.NegativeInfinity, now, take: maxCount).ConfigureAwait(false);
         var due = RedisText.Time(now);
         return await ReadDeliveriesAsync(database, ids, d => d.State == NotificationDeliveryState.Pending && d.NextAttemptAt <= due).ConfigureAwait(false);
@@ -197,7 +197,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await RedisScripts.WriteNotificationDelivery.EvaluateAsync(
             database, _keys.NotificationKeys, now, "test", node, rule, NotificationDelivery.TestSubject).ConfigureAwait(false);
         return reply.IsNull ? null : RedisNotificationRecords.Delivery(reply);
@@ -230,7 +230,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         RequireRepresentable(now, firing.Cooldown, "the cooldown");
         var reply = await RedisScripts.WriteNotificationDelivery.EvaluateAsync(
             database,
@@ -257,7 +257,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await RedisScripts.WriteNotificationDelivery.EvaluateAsync(
             database, _keys.NotificationKeys, now, "digests", leaseToken, NotificationDelivery.DigestSubject, MaxCooldownsPerPass).ConfigureAwait(false);
         return reply.IsNull ? null : [.. ((RedisResult[])reply!).Select(RedisNotificationRecords.Delivery)];
@@ -267,7 +267,7 @@ internal sealed partial class RedisJobStore
         string mode, string leaseToken, string rule, string subject, string state, string flags, CancellationToken ct)
     {
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await RedisScripts.WriteNotificationDelivery.EvaluateAsync(
             database, _keys.NotificationKeys, now, mode, leaseToken, rule, subject, state, flags).ConfigureAwait(false);
         return reply.IsNull ? null : RedisNotificationRecords.Delivery(reply);

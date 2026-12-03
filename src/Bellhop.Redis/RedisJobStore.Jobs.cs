@@ -29,7 +29,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         long? scheduledAt = null;
         if (job.ScheduledAt is { } at)
         {
@@ -70,7 +70,7 @@ internal sealed partial class RedisJobStore
         }
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var planned = jobs
             .Select(job => new PlannedJob(job, Code(JobState.Enqueued), null, job.DuplicatePolicy == DuplicatePolicy.Error ? 'e' : 'i'))
             .ToList();

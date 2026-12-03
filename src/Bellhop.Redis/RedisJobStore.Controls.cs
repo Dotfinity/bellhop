@@ -140,7 +140,7 @@ internal sealed partial class RedisJobStore
     private async Task<bool> SetControlAsync(string field, string value, string kind, CancellationToken ct)
     {
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Store, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await RedisScripts.SetProcessingControl.EvaluateAsync(
             database, [_keys.Processing], now, field, value, kind, _keys.ControlsChannelName).ConfigureAwait(false);
         return (long)reply == 1;
@@ -149,7 +149,7 @@ internal sealed partial class RedisJobStore
     private async Task<bool> SetThrottleAsync(string key, string kind, string field, string value, CancellationToken ct)
     {
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Store, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await RedisScripts.SetThrottle.EvaluateAsync(
             database, [_keys.Throttles, _keys.Starts(key)], now, kind, field, value, _keys.ControlsChannelName).ConfigureAwait(false);
         return (long)reply == 1;

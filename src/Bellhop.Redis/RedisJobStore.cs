@@ -199,11 +199,11 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
     internal RedisRuns Runs => _runs;
 
     /// <inheritdoc/>
-    /// <remarks>Read with TIME from the server that owns the namespace's keys; microsecond precision.</remarks>
+    /// <remarks>Read with TIME from the server the store checked, which runs its scripts; microsecond precision.</remarks>
     public async Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         return DateTimeOffset.UnixEpoch.AddTicks(now * TimeSpan.TicksPerMicrosecond);
     }
 
@@ -238,7 +238,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
             // Inside the try: a SET whose reply was lost may still have taken the lock, and releasing a lock this call
             // never took deletes nothing, as the release compares the token.
             await TakeMigrationLockAsync(database, token, ct).ConfigureAwait(false);
-            now = await ReadServerTimeAsync(_keys.Store, ct).ConfigureAwait(false);
+            now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
             var stored = await ReadStoredVersionAsync(database).ConfigureAwait(false);
             var applied = new List<SchemaMigration>();
             foreach (var migration in LayoutMigrations.After(stored))
@@ -324,14 +324,14 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
     }
 
     /// <summary>
-    /// The store's time in microseconds since the Unix epoch: the server's clock, read with one TIME from the server that
-    /// owns <paramref name="route"/>'s hash slot (the server that runs the scripts on that slot's keys), plus the time
+    /// The store's time in microseconds since the Unix epoch: the server's clock, read with one TIME from the server the
+    /// store checked (on a Cluster the owner of its hash slot), which runs every script of the store, plus the time
     /// offset, which is zero but in tests.
     /// </summary>
-    private async Task<long> ReadServerTimeAsync(RedisKey route, CancellationToken ct)
+    private async Task<long> ReadServerTimeAsync(CancellationToken ct)
     {
-        var multiplexer = await _readiness.GetMultiplexerAsync(ct).ConfigureAwait(false);
-        var reply = await multiplexer.GetServer(route).ExecuteAsync("TIME").ConfigureAwait(false);
+        var server = await _readiness.GetServerAsync(ct).ConfigureAwait(false);
+        var reply = await server.ExecuteAsync("TIME").ConfigureAwait(false);
         var parts = (RedisResult[]?)reply;
         if (parts is not { Length: 2 }
             || !long.TryParse((string?)parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
@@ -394,7 +394,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
     {
         try
         {
-            var time = now ?? await ReadServerTimeAsync(_keys.Store, CancellationToken.None).ConfigureAwait(false);
+            var time = now ?? await ReadServerTimeAsync(CancellationToken.None).ConfigureAwait(false);
             await RedisScripts.ReleaseMigrationLock.EvaluateAsync(database, [_keys.MigrationLock], time, token).ConfigureAwait(false);
         }
         catch (Exception exception)

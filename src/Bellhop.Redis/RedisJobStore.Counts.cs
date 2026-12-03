@@ -24,7 +24,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var states = Enum.GetValues<JobState>();
         var span = RedisText.Microseconds(window);
 
@@ -93,7 +93,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var controls = database.HashGetAllAsync(_keys.Processing);
         var first = database.SortedSetRangeByRankWithScoresAsync(_keys.Enqueued, 0, LagCandidates - 1);
         var fields = await controls.ConfigureAwait(false);

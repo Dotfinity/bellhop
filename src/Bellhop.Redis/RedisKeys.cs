@@ -34,8 +34,8 @@ internal sealed class RedisKeys
     }
 
     /// <summary>
-    /// A name in the store's hash slot that is never written: it routes a command without a key, such as TIME, to the
-    /// server that runs the store's scripts.
+    /// A name in the store's hash slot that is never written: on a Cluster, the store checks the primary that owns it,
+    /// the server that runs the store's scripts and answers its TIME.
     /// </summary>
     public RedisKey NamespaceRoute { get; }
     /// <summary>The store-wide hash whose <c>layout</c> field holds the key-layout version.</summary>

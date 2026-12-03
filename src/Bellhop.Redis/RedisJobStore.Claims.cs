@@ -52,7 +52,7 @@ internal sealed partial class RedisJobStore
         var queues = claim.Queues.Distinct(StringComparer.Ordinal).ToList();
         _wakeups.Claimed(queues);
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var read = await RunGenerationDutiesAsync(database, now).ConfigureAwait(false);
         if (_readiness.State == RedisStoreState.Reconciling)
         {
@@ -146,7 +146,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         RequireRepresentable(now, leaseDuration, nameof(leaseDuration));
         var fields = await database.HashGetAsync(
             _keys.Job(jobId), [RedisJobFields.State, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey, RedisJobFields.RateLimitKey, RedisJobFields.LongRunning]).ConfigureAwait(false);

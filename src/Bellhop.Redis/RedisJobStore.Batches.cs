@@ -40,7 +40,7 @@ internal sealed partial class RedisJobStore
 
         ct.ThrowIfCancellationRequested();
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
 
         // No job of a batch has a time to reschedule, so only DuplicatePolicy.Error differs from ignoring the held key.
         var planned = batch.Members

@@ -38,7 +38,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await WriteRecurringAsync(
             database, now, new RecurringScriptWrite("add", job.Name, null, job, RecurringOccurrenceSkipReason.Removed), "", ct).ConfigureAwait(false);
         if (reply.Resp2Type is ResultType.BulkString or ResultType.SimpleString && (string?)reply == "HELD")
@@ -67,7 +67,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var name = occurrence.RecurringJobName;
         for (var read = 1; ; read++)
         {
@@ -121,7 +121,7 @@ internal sealed partial class RedisJobStore
         }
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var names = (await database.SetMembersAsync(_keys.RecurringWaiting).ConfigureAwait(false)).Select(n => (string)n!).Order(StringComparer.Ordinal);
         var decisions = new List<OccurrenceDecision>();
         foreach (var name in names)
@@ -192,7 +192,7 @@ internal sealed partial class RedisJobStore
         }
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var names = await database.SortedSetRangeByScoreAsync(_keys.RecurringDue, double.NegativeInfinity, now, take: maxCount).ConfigureAwait(false);
         var jobs = await ReadRecurringAsync(database, names.Select(n => (string)n!)).ConfigureAwait(false);
         return [.. jobs.Where(j => RedisRecurringRecord.DueAt(j) <= now)];
@@ -220,7 +220,7 @@ internal sealed partial class RedisJobStore
 
         var read = write.Read;
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await WriteRecurringAsync(
             database,
             now,
@@ -305,7 +305,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var before = now - RedisText.Microseconds(retention);
         var removed = 0;
         for (var pass = 1; removed < maxCount; pass++)

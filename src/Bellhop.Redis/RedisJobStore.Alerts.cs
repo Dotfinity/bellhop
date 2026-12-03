@@ -42,7 +42,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(_keys.Notifications, ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         RequireRepresentable(now, evaluation.Rule.Cooldown, "the cooldown");
         for (var read = 1; ; read++)
         {
