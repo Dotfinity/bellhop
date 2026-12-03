@@ -512,11 +512,11 @@ public sealed class MisfireTests
         var trigger = new Release().Writers(store, bellhop: new BellhopOptions { MisfireThreshold = TimeSpan.FromMinutes(20) }).Trigger;
         var ct = TestContext.Current.CancellationToken;
 
-        (await trigger.TriggerDueAsync(store, ct)).Should().BeTrue("the write left on-time instants due");
+        (await trigger.TriggerDueAsync(store, ct)).RunAgain.Should().BeTrue("the write left on-time instants due");
         (await store.GetOccurrencesAsync(Job, ct)).Select(o => o.ScheduledFor).Should().Equal(Seconds(300, 1299), "one write creates at most 1000");
         (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Two.AddSeconds(1300), "the next run is the first instant the write left");
 
-        (await trigger.TriggerDueAsync(store, ct)).Should().BeFalse("the second write left nothing due");
+        (await trigger.TriggerDueAsync(store, ct)).RunAgain.Should().BeFalse("the second write left nothing due");
         (await store.GetOccurrencesAsync(Job, ct)).Select(o => o.ScheduledFor).Should().Equal(Seconds(300, 1500), "each on-time instant has one occurrence");
         (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Two.AddSeconds(1501));
 

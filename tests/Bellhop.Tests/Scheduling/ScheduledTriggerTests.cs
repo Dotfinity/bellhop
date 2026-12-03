@@ -3,6 +3,7 @@ using Bellhop.Storage;
 using Bellhop.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using static Bellhop.Tests.Scheduling.ScheduleTesting;
 
 namespace Bellhop.Tests.Scheduling;
@@ -290,4 +291,108 @@ public sealed class ScheduledTriggerTests
         (miss.FirstMissed, miss.LastMissed, miss.MissedCount).Should().Be((Three.AddHours(1), Three.AddDays(2), 48L));
         (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Three.AddDays(2).AddHours(1));
     }
+
+    [Theory]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "INV-207")]
+    [InlineData(0)]
+    [InlineData(-7200)]
+    [InlineData(86400)]
+    public async Task APassWhoseWriteLanded_NamesTheJobsNextRun_AsTheNodesClockWillShowIt(int nodeAheadSeconds)
+    {
+        var storeNow = Three.AddSeconds(10);
+        var store = new InMemoryJobStore(new ManualClock(storeNow));
+        await store.AddDirectlyAsync(Runtime(Job, "0 * * * *", Three));
+        var node = new FakeTimeProvider(storeNow.AddSeconds(nodeAheadSeconds));
+
+        var pass = await new Release().Writers(store, time: node).Trigger.TriggerDueAsync(store, Ct);
+
+        (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Three.AddHours(1));
+        pass.Should().Be(
+            new TriggerPass(RunAgain: false, NextDueAt: node.GetUtcNow() + (Three.AddHours(1) - storeNow)),
+            "04:00 is 59 min 50 s after the store's time, whatever the node's clock reads");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-216")]
+    public async Task APassThatWroteSeveralJobs_NamesTheEarliestNextRun()
+    {
+        var storeNow = Three.AddSeconds(10);
+        var store = new InMemoryJobStore(new ManualClock(storeNow));
+        await store.AddDirectlyAsync(Runtime("hourly", "0 * * * *", Three));
+        await store.AddDirectlyAsync(Runtime("every-five-minutes", "*/5 * * * *", Three));
+        await store.AddDirectlyAsync(Runtime("daily", "0 3 * * *", Three));
+        var node = new FakeTimeProvider(storeNow);
+
+        var pass = await new Release().Writers(store, time: node).Trigger.TriggerDueAsync(store, Ct);
+
+        pass.Should().Be(new TriggerPass(RunAgain: false, NextDueAt: Three.AddMinutes(5)));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "INV-203")]
+    public async Task APassThatReadsAJobDueByAStoreClockThatThenWentBack_WritesNothing_AndNamesItsNextRun()
+    {
+        var store = new InMemoryJobStore(new ManualClock(Three.AddSeconds(1)));
+        await store.AddDirectlyAsync(Runtime(Job, "0 * * * *", Three));
+        var behind = new ClockBehindStore(store, TimeSpan.FromSeconds(3));
+        var node = new FakeTimeProvider(Three.AddSeconds(1));
+
+        var pass = await new Release().Writers(behind, time: node).Trigger.TriggerDueAsync(behind, Ct);
+
+        pass.Should().Be(new TriggerPass(RunAgain: false, NextDueAt: Three.AddSeconds(3)), "the store's clock read 02:59:58, 2 s before 03:00");
+        (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Three);
+        (await store.GetOccurrencesAsync(Job, Ct)).Should().BeEmpty();
+    }
+
+    public static TheoryData<string, bool> PassesThatNameNoNextRun() => new()
+    {
+        { "no job due", false },
+        { "maintenance on", false },
+        { "a lost write", true },
+        { "a write that left instants due", true },
+    };
+
+    [Theory]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "INV-210")]
+    [Trait("Req", "INV-203")]
+    [MemberData(nameof(PassesThatNameNoNextRun))]
+    public async Task APassThatTriggeredNoJobToTheEnd_NamesNoNextRun(string pass, bool runAgain)
+    {
+        // A partial write needs more on-time instants due than one write takes: 1201 of a 1-second schedule.
+        var storeNow = pass == "a write that left instants due" ? Three.AddSeconds(1200) : Three.AddSeconds(10);
+        var memory = new InMemoryJobStore(new ManualClock(storeNow));
+        var store = new ObservedStore(memory);
+        await memory.AddDirectlyAsync(pass switch
+        {
+            "no job due" => Runtime(Job, "0 * * * *", Three.AddHours(1)),
+            "a write that left instants due" => Runtime(Job, "* * * * * *", Three),
+            _ => Runtime(Job, "0 * * * *", Three),
+        });
+        if (pass == "maintenance on")
+        {
+            await memory.SetMaintenanceAsync(true, Ct);
+        }
+
+        if (pass == "a lost write")
+        {
+            store.BeforeRecurringWrite = name => memory.EditDirectlyAsync(name, j => j with { MaxQueuedOccurrences = 2 });
+        }
+
+        var trigger = new Release().Writers(store, bellhop: new BellhopOptions { MisfireThreshold = TimeSpan.FromMinutes(30) }, time: new FakeTimeProvider(storeNow)).Trigger;
+
+        (await trigger.TriggerDueAsync(store, Ct)).Should().Be(new TriggerPass(runAgain, NextDueAt: null));
+    }
+
+    private static RecurringJobRecord Runtime(string name, string schedule, DateTimeOffset nextRunAt) => new()
+    {
+        Name = name,
+        Origin = RecurringJobOrigin.Runtime,
+        State = RecurringJobState.Active,
+        JobName = "PlainJob",
+        Schedule = schedule,
+        NextRunAt = nextRunAt,
+    };
 }

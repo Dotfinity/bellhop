@@ -373,7 +373,7 @@ public sealed class BellhopTestHarness : IAsyncDisposable
         var passes = 0;
         do
         {
-            more = await _trigger.TriggerDueAsync(Store, ct).ConfigureAwait(false);
+            more = (await _trigger.TriggerDueAsync(Store, ct).ConfigureAwait(false)).RunAgain;
         }
         while (more && ++passes < MaxTriggerPassesAtOnce);
     }

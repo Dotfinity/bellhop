@@ -13,9 +13,11 @@ namespace Bellhop.Nodes;
 /// <remarks>
 /// <para>
 /// Every worker node runs it at once, with no leader and no lock: each trigger is one compare-and-set write against the
-/// store's clock, so each due instant gets at most one occurrence however many nodes poll. It runs right away and then
-/// every PollInterval, and again at once after a full batch or a write that lost, up to <see cref="MaxPassesAtOnce"/>
-/// passes in a row. The node's clock only paces it; whether a job is due is the store's decision.
+/// store's clock, so each due instant gets at most one occurrence however many nodes poll. It runs right away, and then
+/// at the next due instant it knows of from its last pass, waiting at most PollInterval: so a schedule faster than
+/// PollInterval gets a pass for each instant, and passes do not drift past their instants by their own time. It runs
+/// again at once after a full batch or a write that lost, up to <see cref="MaxPassesAtOnce"/> passes in a row, and then
+/// waits PollInterval. The node's clock only paces it; whether a job is due is the store's decision.
 /// </para>
 /// <para>
 /// A pass that fails is retried at the next poll; a trigger whose write failed changed nothing. While the store keeps
@@ -88,10 +90,10 @@ internal sealed class RecurringTriggerDuty(
         var passesAtOnce = 0;
         while (!stopping.IsCancellationRequested)
         {
-            var again = false;
+            var pass = new TriggerPass(RunAgain: false, NextDueAt: null);
             try
             {
-                again = await trigger.TriggerDueAsync(store, stopping).ConfigureAwait(false);
+                pass = await trigger.TriggerDueAsync(store, stopping).ConfigureAwait(false);
                 if (failures.Succeeded() is > 0 and var failedPasses)
                 {
                     BellhopLog.RecurringTriggerRecovered(logger, failedPasses);
@@ -113,15 +115,17 @@ internal sealed class RecurringTriggerDuty(
                 }
             }
 
-            if (again && ++passesAtOnce < MaxPassesAtOnce)
+            if (pass.RunAgain && ++passesAtOnce < MaxPassesAtOnce)
             {
                 continue;
             }
 
+            // A failed pass has no next due instant, so it waits PollInterval.
+            var wait = passesAtOnce >= MaxPassesAtOnce ? interval : WaitFor(pass.NextDueAt, interval);
             passesAtOnce = 0;
             try
             {
-                await Task.Delay(interval, time, stopping).ConfigureAwait(false);
+                await Task.Delay(wait, time, stopping).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
@@ -129,4 +133,11 @@ internal sealed class RecurringTriggerDuty(
             }
         }
     }
+
+    /// <summary>
+    /// How long to wait for the next due instant, at most PollInterval. One already past runs the next pass at once,
+    /// which cannot spin: that pass moves the job past it.
+    /// </summary>
+    private TimeSpan WaitFor(DateTimeOffset? nextDueAt, TimeSpan interval) =>
+        nextDueAt is { } at ? TimeSpan.FromTicks(Math.Clamp((at - time.GetUtcNow()).Ticks, 0, interval.Ticks)) : interval;
 }

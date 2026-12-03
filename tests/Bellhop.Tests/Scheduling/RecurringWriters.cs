@@ -25,7 +25,7 @@ internal sealed class RecurringWriters(
     {
         for (var pass = 0; pass < 10; pass++)
         {
-            if (!await trigger.TriggerDueAsync(store, ct))
+            if (!(await trigger.TriggerDueAsync(store, ct)).RunAgain)
             {
                 return;
             }

@@ -48,17 +48,18 @@ internal sealed class RecurringTrigger(
 
     /// <summary>Triggers every due job once, unless the maintenance pause is on.</summary>
     /// <returns>
-    /// Whether to run again at once: a full batch was due, a write lost and its job is to be read again, or a write
-    /// covered only some of its job's due instants.
+    /// Whether to run again at once, and the earliest time, by this node's clock, at which a job falls due again: the next
+    /// run of each job whose write landed and covered all its due instants, and of each job read as due whose next run
+    /// the store's clock had gone back to before. None when no such job was handled.
     /// </returns>
-    public async Task<bool> TriggerDueAsync(IJobStore store, CancellationToken ct)
+    public async Task<TriggerPass> TriggerDueAsync(IJobStore store, CancellationToken ct)
     {
         var due = await store.GetDueRecurringJobsAsync(BatchSize, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no list from GetDueRecurringJobsAsync; it must return the due recurring jobs.");
         if (due.Count == 0)
         {
-            return false;
+            return new TriggerPass(RunAgain: false, NextDueAt: null);
         }
 
         // Every write would lose while maintenance is on, so none is tried.
@@ -67,17 +68,24 @@ internal sealed class RecurringTrigger(
                 $"The store {store.GetType().FullName} returned nothing from GetProcessingControlsAsync; it must return the controls.");
         if (controls.MaintenanceOn)
         {
-            return false;
+            return new TriggerPass(RunAgain: false, NextDueAt: null);
         }
 
         var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
+        var nodeAfterRead = time.GetUtcNow();
         var again = false;
+        DateTimeOffset? nextDue = null;
         var failures = new List<Exception>();
         foreach (var job in due)
         {
             try
             {
-                again |= await TriggerAsync(store, job, now, ct).ConfigureAwait(false);
+                var (jobAgain, jobNextDue) = await TriggerAsync(store, job, now, ct).ConfigureAwait(false);
+                again |= jobAgain;
+                if (jobNextDue < nextDue || nextDue is null)
+                {
+                    nextDue = jobNextDue;
+                }
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -85,24 +93,38 @@ internal sealed class RecurringTrigger(
             }
         }
 
+        // The store read its clock before the call returned, so by nodeAfterRead its clock was at least now: waking at
+        // the same distance past nodeAfterRead finds the instant due by the store's clock.
         return failures.Count switch
         {
-            0 => again || due.Count >= BatchSize,
+            0 => new TriggerPass(again || due.Count >= BatchSize, nodeAfterRead + (nextDue - now)),
             1 => throw failures[0],
             _ => throw new AggregateException($"Bellhop could not trigger {failures.Count} of the recurring jobs that are due.", failures),
         };
     }
 
     /// <returns>
-    /// True when the job is to be triggered again at once: the write lost, or it landed and left due instants for the next
-    /// write; false when it landed with none left, or there was nothing this node could write.
+    /// Again: true when the job is to be triggered again at once, because the write lost or it landed and left due
+    /// instants for the next write. NextDue: by the store's clock, the job's next run when its write landed with none
+    /// left, or its next run when the store's clock has gone back to before it; otherwise null.
     /// </returns>
-    private async Task<bool> TriggerAsync(IJobStore store, RecurringJobRecord stored, DateTimeOffset now, CancellationToken ct)
+    private async Task<(bool Again, DateTimeOffset? NextDue)> TriggerAsync(
+        IJobStore store, RecurringJobRecord stored, DateTimeOffset now, CancellationToken ct)
     {
-        // The store's clock can have gone back since it found the job due; the job is then due again later.
-        if (stored is not { State: RecurringJobState.Active, NextRunAt: { } nextRunAt } || nextRunAt > now || Plan(stored, nextRunAt, now) is not { } plan)
+        if (stored is not { State: RecurringJobState.Active, NextRunAt: { } nextRunAt })
         {
-            return false;
+            return (false, null);
+        }
+
+        // The store's clock can have gone back since it found the job due; the job is then due again later.
+        if (nextRunAt > now)
+        {
+            return (false, nextRunAt);
+        }
+
+        if (Plan(stored, nextRunAt, now) is not { } plan)
+        {
+            return (false, null);
         }
 
         try
@@ -111,12 +133,12 @@ internal sealed class RecurringTrigger(
             if (result is null)
             {
                 BellhopLog.RecurringWriteLost(logger, stored.Name, "trigger");
-                return true;
+                return (true, null);
             }
 
             _skipWarnedAt.Remove(stored.Name);
             await ReportAsync(store, stored, plan, result, ct).ConfigureAwait(false);
-            return plan.MoreDue;
+            return plan.MoreDue ? (true, null) : (false, plan.Write.Replacement?.NextRunAt);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
         {

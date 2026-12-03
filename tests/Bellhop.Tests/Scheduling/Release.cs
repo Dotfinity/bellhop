@@ -53,11 +53,13 @@ internal sealed class Release(params (string Name, ISchedule Schedule, PlainJob?
     /// The node's configuration section Bellhop:RecurringJobs, whose jobs it declares besides the release's code; none when null.
     /// </param>
     /// <param name="bellhop">The node's options, such as its MisfireThreshold; the defaults when null.</param>
+    /// <param name="time">The node's clock, which the trigger maps its next due instant to; a fake clock of its own when null.</param>
     public RecurringWriters Writers(
         IJobStore store,
         ILoggerFactory? logs = null,
         IOptionsMonitor<RecurringJobsConfiguration>? configuration = null,
-        BellhopOptions? bellhop = null)
+        BellhopOptions? bellhop = null,
+        TimeProvider? time = null)
     {
         var factory = logs ?? NullLoggerFactory.Instance;
         var registry = Registry();
@@ -78,7 +80,7 @@ internal sealed class Release(params (string Name, ISchedule Schedule, PlainJob?
         var manager = new RecurringJobManager(
             registry, payloads, code, occurrences, misses.Reports, node, identity, options, new BellhopRegistration(),
             new ServiceCollection().BuildServiceProvider(), factory.CreateLogger<RecurringJobManager>());
-        var trigger = new RecurringTrigger(code, occurrences, misses.Reports, options, new FakeTimeProvider(), factory.CreateLogger<RecurringTrigger>());
+        var trigger = new RecurringTrigger(code, occurrences, misses.Reports, options, time ?? new FakeTimeProvider(), factory.CreateLogger<RecurringTrigger>());
         var reconciler = new RecurringReconciler(code, misses.Reports, options, factory.CreateLogger<RecurringReconciler>());
         return new RecurringWriters(store, manager, trigger, reconciler, code);
     }
