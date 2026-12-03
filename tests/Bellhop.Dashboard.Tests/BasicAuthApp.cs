@@ -37,11 +37,13 @@ internal sealed class BasicAuthApp : IAsyncDisposable
     /// <param name="options">Changes the options after the users are added, as the code's action does.</param>
     /// <param name="also">Adds to the mapping after RequireBasicAuth, such as AllowAnonymous() or ReadOnly().</param>
     /// <param name="apiKeys">Whether RequireApiKey() is added too.</param>
+    /// <param name="shared">Another app whose clock and store this one uses, as a second node of the deployment.</param>
     public static async Task<BasicAuthApp> StartAsync(
         IEnumerable<BasicAuthUser>? users = null,
         Action<DashboardBasicAuthOptions>? options = null,
         Func<BellhopDashboardConventionBuilder, BellhopDashboardConventionBuilder>? also = null,
-        bool apiKeys = false)
+        bool apiKeys = false,
+        BasicAuthApp? shared = null)
     {
         var configured = (users ?? [BasicAuthUser.Alice, BasicAuthUser.Bob]).Select(u => u.Configured).ToList();
         var keys = await ApiKeyApp.StartAsync(
@@ -58,6 +60,7 @@ internal sealed class BasicAuthApp : IAsyncDisposable
                 }));
                 return apiKeys ? dashboard.RequireApiKey() : dashboard;
             },
+            shared: shared?.Keys,
             pipeline: UseClientAddress);
         return new BasicAuthApp(keys);
     }

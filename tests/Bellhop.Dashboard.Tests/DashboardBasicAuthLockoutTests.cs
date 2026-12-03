@@ -196,6 +196,22 @@ public sealed class DashboardBasicAuthLockoutTests
         (await app.SignInAsync(BasicAuthUser.Alice, BasicAuthApp.Office)).Status.Should().Be(HttpStatusCode.OK, "the Basic credentials beside a key were never checked");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-304")]
+    public async Task EachNode_CountsFailuresOnItsOwn()
+    {
+        await using var first = await BasicAuthApp.StartAsync();
+        await using var second = await BasicAuthApp.StartAsync(shared: first);
+        for (var i = 0; i < 5; i++)
+        {
+            await first.FailAsync(BasicAuthUser.Alice.Name, BasicAuthApp.Office);
+        }
+
+        (await first.SignInAsync(BasicAuthUser.Alice, BasicAuthApp.Office)).Status.Should().Be(HttpStatusCode.Unauthorized);
+        (await second.SignInAsync(BasicAuthUser.Alice, BasicAuthApp.Office)).Status.Should().Be(
+            HttpStatusCode.OK, "the failures are counted in memory, by the node that saw them");
+    }
+
     private static (BasicAuthUser User, string Address) Victim(string kind) =>
         kind == "user" ? (BasicAuthUser.Alice, BasicAuthApp.Home) : (BasicAuthUser.Bob, BasicAuthApp.Office);
 
