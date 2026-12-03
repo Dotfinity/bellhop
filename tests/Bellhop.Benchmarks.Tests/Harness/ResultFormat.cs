@@ -34,7 +34,7 @@ public static class ResultFormat
         text.Append(Invariant($"### {result.MeasureId}: {result.Title}\n\n"));
         text.Append(Invariant(
             $"**{result.Verdict}** on {Standing(machine, result.Mode)}: ") +
-            Invariant($"{result.Statistic} {Judged(result.Value, result.Bound)} {result.Unit}, bound {result.Bound.Text}.\n\n"));
+            Invariant($"{result.Statistic} {Judged(result.Value, result.Bound)} {result.Unit}, bound {result.Bound.Text}{Duplicates(result.Jobs)}.\n\n"));
         text.Append("| | |\n|---|---|\n");
         Row(text, "Requirement", result.Requirement);
         Row(text, "Mode", result.Mode);
@@ -95,6 +95,13 @@ public static class ResultFormat
 
         return machine.ReferenceMachine ? where : where + ", not a result";
     }
+
+    /// <summary>
+    /// Names repeat executions in the headline: they leave the verdict as it is, as no job was lost, but they are a
+    /// finding about Bellhop that a reader must not have to find in the table.
+    /// </summary>
+    private static string Duplicates(JobTally jobs) =>
+        jobs.Duplicates == 0 ? string.Empty : Invariant($"; {jobs.Duplicates} duplicate executions");
 
     private static bool IsShortMode(string mode) => string.Equals(mode, BenchmarkRun.ShortModeName, StringComparison.Ordinal);
 
