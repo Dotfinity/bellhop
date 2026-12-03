@@ -9,7 +9,11 @@ namespace Bellhop.PostgreSql.Tests.TestSupport;
 /// starts. The duty starts one only once a pass has ended, so a test that moves the clock by one PollInterval after each
 /// new wait runs exactly one pass per move, whatever the other duties do.
 /// </summary>
-/// <remarks>The duty is told apart from the others, which wait PollInterval too, by the stack that starts the timer.</remarks>
+/// <remarks>
+/// The duty is told apart from the others, which wait PollInterval too, by the stack that starts the timer. A wait of
+/// zero starts no timer, so a pass whose job falls due again before the node's clock moves on would go uncounted; the
+/// tests that use this keep every job's next run at least a PollInterval away, where the duty waits the full interval.
+/// </remarks>
 internal sealed class TriggerWaitClock(FakeTimeProvider inner) : TimeProvider
 {
     private int _waits;
