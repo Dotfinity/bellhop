@@ -1,16 +1,26 @@
 using System.Collections.Concurrent;
+using Bellhop.Execution;
 using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Storage;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Bellhop.Tests.Nodes;
 
 public sealed class PromotionTests
 {
+    private const string Payload = "{\"To\":\"ada@example.com\",\"Count\":1}";
+
     private static readonly DateTimeOffset T = new(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
+
+    private static readonly TimeSpan Poll = TimeSpan.FromSeconds(1);
+
+    // How late after its due instant a pass wakes for a job it was told of: the wait is rounded up to whole milliseconds
+    // and one more, so a timer that drops part of a millisecond cannot wake before the instant.
+    private static readonly TimeSpan WakeBound = TimeSpan.FromMilliseconds(2);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -456,5 +466,324 @@ public sealed class PromotionTests
         (await store.PromoteDueJobsAsync(1, TimeSpan.FromSeconds(1), "test-node", Ct)).Promoted.Should().Equal(early);
         (await store.PromoteDueJobsAsync(5, TimeSpan.FromSeconds(1), "test-node", Ct)).Promoted.Should().Equal(late);
         (await store.PromoteDueJobsAsync(5, TimeSpan.FromSeconds(1), "test-node", Ct)).Promoted.Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "INV-105")]
+    [Trait("Req", "NFR-6")]
+    public async Task AJobDueBetweenTwoPasses_IsPromotedWithinTwoMillisecondsOfItsDueInstant_NotAtTheNextPass()
+    {
+        var storeClock = new ManualClock(T);
+        var memory = new InMemoryJobStore(storeClock);
+        var due = T + Poll + TimeSpan.FromMilliseconds(300);
+        var id = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: due);
+        var (store, nodeClock, passes) = Observed(memory, storeClock);
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, recordTimers: true);
+        await PassesEndedAsync(node, 1);
+
+        (await WakeAsync(node, storeClock)).Should().Be(T + Poll, "the job was beyond the first pass's look-ahead, so it waited a whole PollInterval");
+        memory.Job(id).State.Should().Be(JobState.Scheduled, "the job was not due at the second pass");
+        var woke = await WakeAsync(node, storeClock);
+
+        woke.Should().BeOnOrAfter(due).And.BeOnOrBefore(due + WakeBound, "the second pass reported the job due in 300 ms, half a PollInterval before the next one");
+        memory.Job(id).State.Should().Be(JobState.Enqueued);
+        (await memory.GetJobHistoryAsync(id, Ct))![^1].Should().Match<JobTransition>(t => t.Reason == JobTransitionReason.Promoted && t.At >= due);
+        passes.Select(p => p.Node).Should().Equal([T, T + Poll, woke], "one pass at the start, one a PollInterval later, and one at the job's due instant");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "REQ-123")]
+    [Trait("Req", "NFR-6")]
+    [Trait("Req", "TECH-38")]
+    public async Task AJobDueBetweenTwoPasses_StartsWithinTwoMillisecondsOfItsDueInstant_WhenTheStorePushesNews()
+    {
+        var storeClock = new ManualClock(T);
+        var memory = new InMemoryJobStore(storeClock);
+        var due = T + Poll + TimeSpan.FromMilliseconds(300);
+        var id = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: due);
+        var (store, nodeClock, _) = Observed(memory, storeClock);
+        PushNewsOfPromotions(store);
+        var claimedAt = new ConcurrentQueue<DateTimeOffset>();
+        store.OnClaim = claimed =>
+        {
+            if (claimed?.Job.Id == id)
+            {
+                claimedAt.Enqueue(nodeClock.GetUtcNow());
+            }
+        };
+        await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: nodeClock, recordTimers: true);
+        await PassesEndedAsync(node, 1);
+        await WakeAsync(node, storeClock);
+
+        var woke = await WakeAsync(node, storeClock);
+        await Eventually.Async(() => memory.Job(id).State == JobState.Succeeded, "the worker the promotion's news woke claimed and ran the job");
+
+        claimedAt.Should().ContainSingle().Which.Should().Be(woke, "the store's news of the promotion, not a poll, made the claim")
+            .And.BeOnOrAfter(due).And.BeOnOrBefore(due + WakeBound);
+        node.Clock.GetUtcNow().Should().Be(woke, "the node's clock did not move after the pass that promoted the job");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "REQ-123")]
+    [Trait("Req", "NFR-6")]
+    public async Task AJobDueBetweenTwoPasses_WithoutNews_IsEnqueuedBeforeTheNextClaimPoll_SoItStartsWithinAPollIntervalOfItsDueInstant()
+    {
+        var storeClock = new ManualClock(T);
+        var memory = new InMemoryJobStore(storeClock);
+        var due = T + Poll + TimeSpan.FromMilliseconds(300);
+        var id = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: due);
+        var (store, nodeClock, _) = Observed(memory, storeClock);
+        var claimedAt = new ConcurrentQueue<DateTimeOffset>();
+        store.OnClaim = claimed =>
+        {
+            if (claimed?.Job.Id == id)
+            {
+                claimedAt.Enqueue(nodeClock.GetUtcNow());
+            }
+        };
+        await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: nodeClock, recordTimers: true);
+        await PassesEndedAsync(node, 1);
+        await WakeAsync(node, storeClock);
+        await Eventually.Async(() => ClaimPolls(node).Any(p => p.StartedAt == T + Poll), "the idle claim loop polled at the second pass and waits again");
+
+        var promotedAt = await WakeAsync(node, storeClock);
+        var nextPoll = ClaimPolls(node).Last(p => p.StartedAt == T + Poll);
+
+        promotedAt.Should().BeOnOrBefore(due + WakeBound);
+        memory.Job(id).State.Should().Be(JobState.Enqueued, "the job waits for the claim loop's poll, which no news cuts short");
+        (nextPoll.StartedAt + nextPoll.DueTime).Should().BeAfter(promotedAt, "the job is enqueued before the claim poll that follows its due instant");
+        claimedAt.Should().BeEmpty();
+
+        storeClock.Now = nextPoll.StartedAt + nextPoll.DueTime;
+        node.Clock.Advance(nextPoll.StartedAt + nextPoll.DueTime - node.Clock.GetUtcNow());
+        await Eventually.Async(() => memory.Job(id).State == JobState.Succeeded, "the claim poll claimed and ran the job");
+
+        claimedAt.Should().ContainSingle().Which.Should().Be(nextPoll.StartedAt + nextPoll.DueTime)
+            .And.BeOnOrBefore(due + Poll, "promotion and the claim poll together start the job within a PollInterval of its due instant");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "NFR-6")]
+    [Trait("Req", "NFR-10")]
+    public async Task JobsDueAFewMillisecondsApart_ArePromotedByPassesNoCloserThanTheFloor()
+    {
+        var storeClock = new ManualClock(T);
+        var memory = new InMemoryJobStore(storeClock);
+        var first = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: T.AddMilliseconds(300));
+        var second = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: T.AddMilliseconds(305));
+        var (store, nodeClock, passes) = Observed(memory, storeClock);
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, recordTimers: true);
+        await PassesEndedAsync(node, 1);
+
+        var firstWake = await WakeAsync(node, storeClock);
+        (memory.Job(first).State, memory.Job(second).State).Should().Be((JobState.Enqueued, JobState.Scheduled));
+        PromotionWaits(node)[^1].DueTime.Should().Be(PromotionDuty.MinimumWait, "the next job is due in 4 ms, sooner than the floor");
+        var secondWake = await WakeAsync(node, storeClock);
+
+        (secondWake - firstWake).Should().Be(PromotionDuty.MinimumWait);
+        memory.Job(second).State.Should().Be(JobState.Enqueued);
+        passes.Select(p => p.Node).Should().Equal([T, T.AddMilliseconds(301), T.AddMilliseconds(351)], "no pass came between the floor's two");
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "NFR-10")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnIdleNode_PassesExactlyOncePerPollInterval_LookingOnePollIntervalAhead(bool jobsBeyondTheLookAhead)
+    {
+        var poll = TimeSpan.FromSeconds(2);
+        var storeClock = new ManualClock(T);
+        var memory = new InMemoryJobStore(storeClock);
+        if (jobsBeyondTheLookAhead)
+        {
+            memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: T.AddHours(1));
+            memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Failed, retryAt: T + poll + poll + poll + poll + poll + poll + TimeSpan.FromTicks(1));
+        }
+
+        var (store, nodeClock, passes) = Observed(memory, storeClock);
+        await using var node = await JobNode.StartAsync(
+            store,
+            worker: true,
+            claims: false,
+            configuration: new Dictionary<string, string?> { ["Bellhop:PollInterval"] = "00:00:02" },
+            nodeClock: nodeClock,
+            recordTimers: true);
+        await PassesEndedAsync(node, 1);
+
+        for (var i = 0; i < 5; i++)
+        {
+            await WakeAsync(node, storeClock);
+        }
+
+        passes.Select(p => p.Node).Should().Equal(Enumerable.Range(0, 6).Select(k => T + (k * poll)), "an idle node reads the store once per PollInterval, as before");
+        PromotionWaits(node).Select(w => w.DueTime).Should().AllBeEquivalentTo(poll);
+        store.PromoteLookAheads.Should().AllBeEquivalentTo(poll).And.HaveCount(6);
+        store.PromoteCalls.Should().Be(6);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "INV-105")]
+    [Trait("Req", "NFR-10")]
+    public async Task AStoreClockBehindTheNodes_NeverHasAJobPromotedEarly_NorMakesTheDutySpin_AndPromotesItOnceItsClockPasses()
+    {
+        var storeClock = new ManualClock(T);
+        var memory = new InMemoryJobStore(storeClock);
+        var due = T.AddMilliseconds(300);
+        var id = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: due);
+        var (store, nodeClock, passes) = Observed(memory, storeClock);
+        var promoted = new ConcurrentQueue<JobId>();
+        store.OnPromoted = promotion =>
+        {
+            foreach (var moved in promotion.Promoted)
+            {
+                promoted.Enqueue(moved);
+            }
+        };
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, recordTimers: true);
+        await PassesEndedAsync(node, 1);
+
+        // The node wakes when the store said the job falls due, but the store's clock stays a tick short of it.
+        while (node.Clock.GetUtcNow() < due + Poll)
+        {
+            await WakeAsync(node, storeClock, _ => due - TimeSpan.FromTicks(1));
+            promoted.Should().BeEmpty("by the store's clock the job is not due yet");
+        }
+
+        var stalled = PromotionWaits(node).Skip(1).Select(w => w.DueTime).ToList();
+        stalled.Should().NotBeEmpty().And.AllSatisfy(wait => wait.Should().BeGreaterThanOrEqualTo(PromotionDuty.MinimumWait, "a job a tick away never makes the duty pass without pause"));
+        store.PromoteCalls.Should().BeLessThanOrEqualTo(2 + (int)(Poll / PromotionDuty.MinimumWait));
+        memory.Job(id).State.Should().Be(JobState.Scheduled);
+
+        var woke = await WakeAsync(node, storeClock, _ => due);
+
+        promoted.Should().Equal(id);
+        (await memory.GetJobHistoryAsync(id, Ct))![^1].Should().Match<JobTransition>(t => t.Reason == JobTransitionReason.Promoted && t.At == due);
+        passes.Last().Should().Be((woke, due));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "NFR-10")]
+    public async Task AFailedPass_WaitsAWholePollInterval_ThoughAnEarlierPassReportedTheNextDueTime()
+    {
+        var storeClock = new ManualClock(T);
+        var memory = new InMemoryJobStore(storeClock);
+        var id = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: T.AddMilliseconds(300));
+        var (store, nodeClock, passes) = Observed(memory, storeClock);
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, recordTimers: true);
+        await PassesEndedAsync(node, 1);
+        PromotionWaits(node)[^1].DueTime.Should().Be(TimeSpan.FromMilliseconds(301));
+
+        store.PromoteFailure = new IOException("connection reset");
+        var failedAt = await WakeAsync(node, storeClock);
+        PromotionWaits(node)[^1].DueTime.Should().Be(Poll, "the failed pass learned no next due time");
+        store.PromoteFailure = null;
+        var retriedAt = await WakeAsync(node, storeClock);
+
+        (retriedAt - failedAt).Should().Be(Poll);
+        memory.Job(id).State.Should().Be(JobState.Enqueued);
+        node.Logged("PromotionFailed").Should().ContainSingle();
+        passes.Should().HaveCount(3);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "TECH-31")]
+    public async Task AStoreThatAnswersAPromotionWithNoResult_FailsThePass_WhichWaitsAWholePollInterval()
+    {
+        var storeClock = new ManualClock(T);
+        var memory = new InMemoryJobStore(storeClock);
+        var id = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: T.AddMilliseconds(300));
+        var (store, nodeClock, _) = Observed(memory, storeClock);
+        store.ChangePromotion = _ => null;
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, recordTimers: true);
+
+        await PassesEndedAsync(node, 1);
+
+        var failure = node.Logged("PromotionFailed").Should().ContainSingle().Which;
+        failure.Level.Should().Be(LogLevel.Warning);
+        failure.Exception.Should().BeOfType<InvalidOperationException>()
+            .Which.Message.Should().Contain(nameof(ObservedStore)).And.Contain("returned no result from PromoteDueJobsAsync");
+        PromotionWaits(node)[^1].DueTime.Should().Be(Poll, "the job due in 300 ms is not known from an answer the duty could not read");
+        memory.Job(id).State.Should().Be(JobState.Scheduled);
+
+        store.ChangePromotion = null;
+        await WakeAsync(node, storeClock);
+        memory.Job(id).State.Should().Be(JobState.Enqueued, "the duty goes on once the store answers");
+    }
+
+    /// <summary>
+    /// The store a node sees, on a fake clock of its own at <see cref="T"/>, with the node's and the store's time of every
+    /// promotion that reached it.
+    /// </summary>
+    private static (ObservedStore Store, FakeTimeProvider NodeClock, ConcurrentQueue<(DateTimeOffset Node, DateTimeOffset Store)> Passes) Observed(
+        InMemoryJobStore memory, ManualClock storeClock)
+    {
+        var store = new ObservedStore(memory);
+        var nodeClock = new FakeTimeProvider(T);
+        var passes = new ConcurrentQueue<(DateTimeOffset Node, DateTimeOffset Store)>();
+        store.OnPromote = () => passes.Enqueue((nodeClock.GetUtcNow(), storeClock.Now));
+        return (store, nodeClock, passes);
+    }
+
+    /// <summary>Answers the claim loop's waits for work as a pushing store does: each one ends when a promotion moves jobs.</summary>
+    private static void PushNewsOfPromotions(ObservedStore store)
+    {
+        var waits = new ConcurrentQueue<TaskCompletionSource>();
+        store.WaitForWork = ct =>
+        {
+            var news = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            waits.Enqueue(news);
+            return news.Task.WaitAsync(ct);
+        };
+        store.OnPromoted = promotion =>
+        {
+            if (promotion.Promoted.Count > 0)
+            {
+                while (waits.TryDequeue(out var news))
+                {
+                    news.TrySetResult();
+                }
+            }
+        };
+    }
+
+    /// <summary>The waits the node's promotion duty started, one after each pass, oldest first.</summary>
+    private static IReadOnlyList<(DateTimeOffset StartedAt, TimeSpan DueTime)> PromotionWaits(JobNode node) => node.Timers!.StartedBy(typeof(PromotionDuty));
+
+    /// <summary>The polls the node's claim loop started waiting for while idle, oldest first.</summary>
+    private static IReadOnlyList<(DateTimeOffset StartedAt, TimeSpan DueTime)> ClaimPolls(JobNode node) =>
+        [.. node.Timers!.StartedBy(typeof(ClaimLoop)).Where(t => t.DueTime == node.PollInterval)];
+
+    /// <summary>
+    /// Waits until the duty has made <paramref name="passes"/> passes and started its wait after the last, so it stands
+    /// still until the node's clock reaches that wait's end.
+    /// </summary>
+    private static Task PassesEndedAsync(JobNode node, int passes) =>
+        Eventually.Async(
+            () => node.Store.PromoteCalls == passes && PromotionWaits(node).Count == passes,
+            $"promotion pass {passes} ended and the duty waits for the next");
+
+    /// <summary>
+    /// Moves the store's clock to <paramref name="storeAt"/> of the end of the duty's latest wait, that end itself when
+    /// null, then the node's clock to that end, and waits for the pass it wakes to end. Returns when the pass woke, by the
+    /// node's clock. The duty must stand still, as <see cref="PassesEndedAsync"/> leaves it.
+    /// </summary>
+    private static async Task<DateTimeOffset> WakeAsync(JobNode node, ManualClock storeClock, Func<DateTimeOffset, DateTimeOffset>? storeAt = null)
+    {
+        var passes = node.Store.PromoteCalls;
+        await PassesEndedAsync(node, passes);
+        var (startedAt, dueTime) = PromotionWaits(node)[^1];
+        var wake = startedAt + dueTime;
+        storeClock.Now = storeAt?.Invoke(wake) ?? wake;
+        node.Clock.Advance(wake - node.Clock.GetUtcNow());
+        await PassesEndedAsync(node, passes + 1);
+        return wake;
     }
 }

@@ -338,6 +338,15 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Called on each promotion, before the inner store promotes.</summary>
     public Action? OnPromote { get; set; }
 
+    /// <summary>Called with the inner store's answer to each promotion that it answered.</summary>
+    public Action<JobPromotion>? OnPromoted { get; set; }
+
+    /// <summary>Replaces the inner store's answer to PromoteDueJobsAsync, as a store that breaks the contract would.</summary>
+    public Func<JobPromotion, JobPromotion?>? ChangePromotion { get; set; }
+
+    /// <summary>The look-ahead of every promotion that reached this store, in call order.</summary>
+    public ConcurrentQueue<TimeSpan> PromoteLookAheads { get; } = new();
+
     /// <summary>
     /// Makes every call a worker makes in the background fail with <paramref name="failure"/>, as for a node cut off from
     /// the store or crashed while its handlers run; null lets them through again.
@@ -556,13 +565,16 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     {
         try
         {
+            PromoteLookAheads.Enqueue(lookAhead);
             OnPromote?.Invoke();
             if (PromoteFailure is { } failure)
             {
                 throw failure;
             }
 
-            return await inner.PromoteDueJobsAsync(maxCount, lookAhead, node, ct);
+            var promotion = await inner.PromoteDueJobsAsync(maxCount, lookAhead, node, ct);
+            OnPromoted?.Invoke(promotion);
+            return ChangePromotion is { } change ? change(promotion)! : promotion;
         }
         finally
         {
