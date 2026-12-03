@@ -17,8 +17,9 @@ public sealed class OptionReferenceTests
 
     private static readonly Type[] Types = [typeof(SampleOptions), typeof(OtherOptions)];
 
-    // The line numbers the tests name are this page's.
-    private const string CompletePage = """
+    // The line numbers the tests name are this page's. Its line endings are the checkout's, so they are made \n, as
+    // the tests' expected lines are.
+    private static readonly string CompletePage = """
         # Option reference
 
         Prose before any section.
@@ -56,7 +57,7 @@ public sealed class OptionReferenceTests
         | `Enabled` | `true` | When the feature is not wanted. |
         | `Mode` | `Fast` | When fast is too fast. |
 
-        """;
+        """.ReplaceLineEndings("\n");
 
     private const string WaitRow = "| `Wait` | `00:00:05` (5 seconds) | When 5 s is too short \\| or too long. |\n";
     private const string HostsRow = "| `Hosts` | `[]` | When the hosts are known. |\n";
