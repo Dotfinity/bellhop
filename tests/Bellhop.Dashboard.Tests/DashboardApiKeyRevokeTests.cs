@@ -179,4 +179,19 @@ public sealed class DashboardApiKeyRevokeTests
         var failed = app.App.Logged("DashboardActionFailed").Should().ContainSingle().Subject;
         (failed.EventId.Id, failed.Level, failed.Exception).Should().Be((3014, LogLevel.Warning, (Exception?)failure));
     }
+
+    [Fact]
+    [Trait("Req", "REQ-338")]
+    [Trait("Req", "TECH-92")]
+    public async Task AStoreThatDoesNotSupportTheRevoke_Is503_AsTheDocumentSays_NotTheSingleWrite409()
+    {
+        await using var app = await ApiKeyApp.StartAsync();
+        await app.CreateKeyAsync("ci", "operate");
+        app.Store.ApiKeyFailure = new NotSupportedException("This store has no API keys.");
+
+        var (status, body) = await app.PostAsync(Revoke, OperateApiChecks.Body(("name", "ci")), ApiKeyApp.Operator);
+
+        (status, ApiKeyApp.Detail(body)).Should().Be((HttpStatusCode.ServiceUnavailable, DashboardActions.Failed),
+            "a revoke is two writes, so a store that refuses one may have made the other");
+    }
 }

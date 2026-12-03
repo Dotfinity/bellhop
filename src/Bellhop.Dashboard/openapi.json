@@ -1216,16 +1216,6 @@
               }
             }
           },
-          "409": {
-            "description": "The store does not support this action, so nothing was changed.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
           "413": {
             "$ref": "#/components/responses/BodyTooLarge"
           },
