@@ -215,7 +215,8 @@ public sealed class ClaimLockingStoreTests(SqlServerServer server)
             claim.IndexOf("UPDATE [bellhop].jobs", pick, StringComparison.Ordinal).Should().BeGreaterThan(pick, "the write that records the claim follows in the same batch");
         }
 
-        sql.PromoteDueJobs.Should().Contain("WITH (UPDLOCK, READPAST, ROWLOCK)", "a promotion also skips the jobs another node is moving");
+        sql.PromoteDueJobs.Should().Contain("WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(jobs_scheduled))", "a promotion also skips the jobs another node is moving")
+            .And.Contain("WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(jobs_failed))", "retries too");
     }
 
     private static long Number(JobId id) => long.Parse(id.Value, CultureInfo.InvariantCulture);

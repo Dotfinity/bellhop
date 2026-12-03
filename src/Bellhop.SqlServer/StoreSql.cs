@@ -369,15 +369,18 @@ internal sealed class StoreSql
             DECLARE @now_ticks bigint, @until datetime2(7), @next_scheduled datetime2(7), @next_retry datetime2(7), @next_due datetime2(7);
             DECLARE @due TABLE (id bigint NOT NULL PRIMARY KEY, from_state int NOT NULL, due_at datetime2(7) NOT NULL, position bigint NOT NULL);
             BEGIN TRY
+                -- Each branch names its filtered index: @now is a local variable, so the optimizer guesses that about 30%
+                -- of the rows are due and scans the whole table, future jobs and all, on every pass. A renamed or dropped
+                -- index fails this statement outright.
                 INSERT INTO @due (id, from_state, due_at, position)
                 SELECT TOP (@max_count) d.id, d.state, d.due_at, ROW_NUMBER() OVER (ORDER BY d.due_at, d.id)
                 FROM (
                     SELECT j.id, j.state, j.scheduled_at AS due_at
-                    FROM {s}.jobs AS j WITH (UPDLOCK, READPAST, ROWLOCK)
+                    FROM {s}.jobs AS j WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(jobs_scheduled))
                     WHERE j.state = {scheduled} AND j.scheduled_at <= @now AND j.namespace = @namespace
                     UNION ALL
                     SELECT j.id, j.state, j.retry_at
-                    FROM {s}.jobs AS j WITH (UPDLOCK, READPAST, ROWLOCK)
+                    FROM {s}.jobs AS j WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(jobs_failed))
                     WHERE j.state = {failed} AND j.retry_at <= @now AND j.namespace = @namespace
                 ) AS d
                 ORDER BY d.due_at, d.id;
@@ -400,15 +403,15 @@ internal sealed class StoreSql
 
                 -- Only a hint for pacing the next pass: a row another transaction holds is passed over, not waited for.
                 -- It may then report a later job than the earliest, or none; the wait is at most a PollInterval, and the
-                -- next pass finds the job.
+                -- next pass finds the job. The indexes are named for the same reason as in the pick above.
                 SET @now_ticks = {Ticks("@now")};
                 SET @until = {FromTicks($"CASE WHEN @look_ahead >= {MaxTicks} - @now_ticks THEN {MaxTicks} ELSE @now_ticks + @look_ahead END")};
                 SET @next_scheduled = (
-                    SELECT TOP (1) j.scheduled_at FROM {s}.jobs AS j WITH (READPAST)
+                    SELECT TOP (1) j.scheduled_at FROM {s}.jobs AS j WITH (READPAST, INDEX(jobs_scheduled))
                     WHERE j.state = {scheduled} AND j.scheduled_at > @now AND j.scheduled_at <= @until AND j.namespace = @namespace
                     ORDER BY j.scheduled_at);
                 SET @next_retry = (
-                    SELECT TOP (1) j.retry_at FROM {s}.jobs AS j WITH (READPAST)
+                    SELECT TOP (1) j.retry_at FROM {s}.jobs AS j WITH (READPAST, INDEX(jobs_failed))
                     WHERE j.state = {failed} AND j.retry_at > @now AND j.retry_at <= @until AND j.namespace = @namespace
                     ORDER BY j.retry_at);
                 SET @next_due = CASE WHEN @next_retry IS NULL OR @next_scheduled < @next_retry THEN @next_scheduled ELSE @next_retry END;
