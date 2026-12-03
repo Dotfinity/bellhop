@@ -540,7 +540,6 @@ public sealed class DashboardAccessTests
     /// <summary>When the sample store reset was detected.</summary>
     internal static readonly DateTimeOffset SampleResetAt = DateTimeOffset.Parse(SampleResetAtText, CultureInfo.InvariantCulture);
 
-    /// <summary>What an action of the sample bodies answers when it is performed.</summary>
     /// <summary>
     /// The query string a read that needs one is served with, so it answers 200 on any node and store; empty for every
     /// other path.
@@ -550,6 +549,7 @@ public sealed class DashboardAccessTests
         : path.EndsWith("/recurring/history", StringComparison.Ordinal) ? "?name=sample-recurring"
         : string.Empty;
 
+    /// <summary>What an action of the sample bodies answers when it is performed.</summary>
     internal static HttpStatusCode Performed(string path) =>
         path.EndsWith(NotificationTest, StringComparison.Ordinal) ? HttpStatusCode.Accepted : HttpStatusCode.OK;
 
@@ -561,6 +561,10 @@ public sealed class DashboardAccessTests
         ResetRecordingStore.Decorate(bellhop.AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>());
 
     /// <summary>An endpoint as the runs request it.</summary>
+    /// <param name="Path">
+    /// What is requested: the route with its sample values, followed for a read that needs one by its
+    /// <see cref="SampleQuery"/> query string.
+    /// </param>
     /// <param name="Body">The action's sample body; null for a read, or for the probe, which takes an empty object.</param>
     /// <param name="Success">What it answers when served.</param>
     internal sealed record ClassifiedEndpoint(HttpMethod Method, string Path, DashboardPermission Needs, string? Body, int Success);
