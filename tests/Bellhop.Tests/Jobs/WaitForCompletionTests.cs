@@ -58,7 +58,7 @@ public sealed class WaitForCompletionTests
 
         public IReadOnlyList<TimeSpan> Waits => [.. WaitTimers.Select(t => t.DueTime)];
 
-        private List<(DateTimeOffset StartedAt, TimeSpan DueTime, bool LimitsACall)> WaitTimers =>
+        private List<(DateTimeOffset StartedAt, TimeSpan DueTime, bool LimitsACall, Type? StartedBy)> WaitTimers =>
             [.. Node.Timers!.Timers.Where(t => t.DueTime < ShortestSampleWait)];
 
         public static async Task<Waiter> StartAsync(Action<BellhopBuilder>? configure = null)

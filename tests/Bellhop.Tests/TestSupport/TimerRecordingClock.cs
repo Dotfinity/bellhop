@@ -11,11 +11,18 @@ namespace Bellhop.Tests.TestSupport;
 /// how long, so a test can tell from when a wait the node started counts before it moves the clock on.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A timer that limits a call, the one a CancellationTokenSource made with a delay starts, is marked, so it is never
-/// taken for a wait of the same length. Each timer also names the Bellhop type that started it, read from the stack, so
-/// one duty's waits are told apart from the others' of the same length.
+/// taken for a wait of the same length.
+/// </para>
+/// <para>
+/// Built with <c>nameStarters</c>, each timer also names the type that started it, read from the stack, so one duty's
+/// waits are told apart from the others' of the same length. Reading the stack costs, so it is off unless asked for.
+/// Only frames of the core assembly are considered: the innermost of them names the starter, so a timer that a store or
+/// a test double starts inside a core call is put down to the core type that made the call.
+/// </para>
 /// </remarks>
-internal sealed class TimerRecordingClock(FakeTimeProvider inner) : TimeProvider
+internal sealed class TimerRecordingClock(FakeTimeProvider inner, bool nameStarters = false) : TimeProvider
 {
     // The mark rests on how the runtime starts such a source's timer: a change there fails every test that records
     // timers, instead of letting a limit pass for a wait again.
@@ -33,9 +40,8 @@ internal sealed class TimerRecordingClock(FakeTimeProvider inner) : TimeProvider
 
     private static readonly Assembly BellhopAssembly = typeof(BellhopOptions).Assembly;
 
-    private readonly ConcurrentQueue<(DateTimeOffset StartedAt, TimeSpan DueTime, Type? StartedBy)> _starters = new();
-
-    public ConcurrentQueue<(DateTimeOffset StartedAt, TimeSpan DueTime, bool LimitsACall)> Timers { get; } = new();
+    /// <summary>Every timer started, oldest first; <c>StartedBy</c> is null unless the clock names starters.</summary>
+    public ConcurrentQueue<(DateTimeOffset StartedAt, TimeSpan DueTime, bool LimitsACall, Type? StartedBy)> Timers { get; } = new();
 
     public override TimeZoneInfo LocalTimeZone => inner.LocalTimeZone;
 
@@ -51,19 +57,21 @@ internal sealed class TimerRecordingClock(FakeTimeProvider inner) : TimeProvider
         var startedAt = inner.GetUtcNow();
         var timer = inner.CreateTimer(callback, state, dueTime, period);
         // A CancellationTokenSource made with a delay starts its timer with itself as the state.
-        Timers.Enqueue((startedAt, dueTime, state is CancellationTokenSource));
-        _starters.Enqueue((startedAt, dueTime, StarterOnTheStack()));
+        Timers.Enqueue((startedAt, dueTime, state is CancellationTokenSource, nameStarters ? StarterOnTheStack() : null));
         return timer;
     }
 
     /// <summary>When <paramref name="starter"/> started its timers, oldest first, and for how long.</summary>
+    /// <exception cref="InvalidOperationException">The clock was built without <c>nameStarters</c>.</exception>
     public IReadOnlyList<(DateTimeOffset StartedAt, TimeSpan DueTime)> StartedBy(Type starter) =>
-        [.. _starters.Where(t => t.StartedBy == starter).Select(t => (t.StartedAt, t.DueTime))];
+        nameStarters
+            ? [.. Timers.Where(t => t.StartedBy == starter).Select(t => (t.StartedAt, t.DueTime))]
+            : throw new InvalidOperationException("Build the clock with nameStarters to tell which type started a timer.");
 
     /// <summary>When the node started its timers of <paramref name="dueTime"/>, oldest first.</summary>
     public IReadOnlyList<DateTimeOffset> StartsOf(TimeSpan dueTime) => [.. Timers.Where(t => t.DueTime == dueTime).Select(t => t.StartedAt)];
 
-    // The innermost Bellhop frame, its async state machine or lambda class taken as the type that declares it.
+    // The innermost core frame, its async state machine or lambda class taken as the type that declares it.
     private static Type? StarterOnTheStack()
     {
         foreach (var frame in new StackTrace(1, fNeedFileInfo: false).GetFrames())

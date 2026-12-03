@@ -479,7 +479,7 @@ public sealed class PromotionTests
         var due = T + Poll + TimeSpan.FromMilliseconds(300);
         var id = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: due);
         var (store, nodeClock, passes) = Observed(memory, storeClock);
-        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, recordTimers: true);
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, nameTimerStarters: true);
         await PassesEndedAsync(node, 1);
 
         (await WakeAsync(node, storeClock)).Should().Be(T + Poll, "the job was beyond the first pass's look-ahead, so it waited a whole PollInterval");
@@ -513,7 +513,7 @@ public sealed class PromotionTests
                 claimedAt.Enqueue(nodeClock.GetUtcNow());
             }
         };
-        await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: nodeClock, recordTimers: true);
+        await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: nodeClock, nameTimerStarters: true);
         await PassesEndedAsync(node, 1);
         await WakeAsync(node, storeClock);
 
@@ -544,7 +544,7 @@ public sealed class PromotionTests
                 claimedAt.Enqueue(nodeClock.GetUtcNow());
             }
         };
-        await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: nodeClock, recordTimers: true);
+        await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: nodeClock, nameTimerStarters: true);
         await PassesEndedAsync(node, 1);
         await WakeAsync(node, storeClock);
         await Eventually.Async(() => ClaimPolls(node).Any(p => p.StartedAt == T + Poll), "the idle claim loop polled at the second pass and waits again");
@@ -576,7 +576,7 @@ public sealed class PromotionTests
         var first = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: T.AddMilliseconds(300));
         var second = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: T.AddMilliseconds(305));
         var (store, nodeClock, passes) = Observed(memory, storeClock);
-        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, recordTimers: true);
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, nameTimerStarters: true);
         await PassesEndedAsync(node, 1);
 
         var firstWake = await WakeAsync(node, storeClock);
@@ -612,7 +612,7 @@ public sealed class PromotionTests
             claims: false,
             configuration: new Dictionary<string, string?> { ["Bellhop:PollInterval"] = "00:00:02" },
             nodeClock: nodeClock,
-            recordTimers: true);
+            nameTimerStarters: true);
         await PassesEndedAsync(node, 1);
 
         for (var i = 0; i < 5; i++)
@@ -645,7 +645,7 @@ public sealed class PromotionTests
                 promoted.Enqueue(moved);
             }
         };
-        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, recordTimers: true);
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, nameTimerStarters: true);
         await PassesEndedAsync(node, 1);
 
         // The node wakes when the store said the job falls due, but the store's clock stays a tick short of it.
@@ -679,7 +679,7 @@ public sealed class PromotionTests
         var memory = new InMemoryJobStore(storeClock);
         var id = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: T.AddMilliseconds(300));
         var (store, nodeClock, passes) = Observed(memory, storeClock);
-        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, recordTimers: true);
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, nameTimerStarters: true);
         await PassesEndedAsync(node, 1);
         PromotionWaits(node)[^1].DueTime.Should().Be(TimeSpan.FromMilliseconds(301));
 
@@ -705,7 +705,7 @@ public sealed class PromotionTests
         var id = memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: T.AddMilliseconds(300));
         var (store, nodeClock, _) = Observed(memory, storeClock);
         store.ChangePromotion = _ => null;
-        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, recordTimers: true);
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, nameTimerStarters: true);
 
         await PassesEndedAsync(node, 1);
 

@@ -60,6 +60,10 @@ internal sealed class JobNode : IAsyncDisposable
     /// </param>
     /// <param name="nodeClock">The node's clock, such as one that can fail; a new fake set to <paramref name="clock"/> when null.</param>
     /// <param name="recordTimers">True records every timer the node starts, in <see cref="Timers"/>.</param>
+    /// <param name="nameTimerStarters">
+    /// True records the timers as <paramref name="recordTimers"/> does, each with the core type that started it, for
+    /// <see cref="TimerRecordingClock.StartedBy"/>.
+    /// </param>
     /// <param name="attributedJob">
     /// False leaves out <see cref="AttributedJob"/> and the recurring job it declares, for nodes of several namespaces on
     /// one store, where a recurring job name is one namespace's.
@@ -79,9 +83,10 @@ internal sealed class JobNode : IAsyncDisposable
         FakeTimeProvider? nodeClock = null,
         bool recordTimers = false,
         bool attributedJob = true,
-        Func<ObservedStore, IJobStore>? present = null)
+        Func<ObservedStore, IJobStore>? present = null,
+        bool nameTimerStarters = false)
     {
-        var node = Create(store, worker, client, configure, configuration, clock, claims, nodeClock, recordTimers, attributedJob, present);
+        var node = Create(store, worker, client, configure, configuration, clock, claims, nodeClock, recordTimers, attributedJob, present, nameTimerStarters);
         await node.Host.StartAsync(TestContext.Current.CancellationToken);
         return node;
     }
@@ -98,11 +103,12 @@ internal sealed class JobNode : IAsyncDisposable
         FakeTimeProvider? nodeClock = null,
         bool recordTimers = false,
         bool attributedJob = true,
-        Func<ObservedStore, IJobStore>? present = null)
+        Func<ObservedStore, IJobStore>? present = null,
+        bool nameTimerStarters = false)
     {
         var observed = store as ObservedStore ?? new ObservedStore(store);
         nodeClock ??= new FakeTimeProvider(clock ?? Start);
-        var timers = recordTimers ? new TimerRecordingClock(nodeClock) : null;
+        var timers = recordTimers || nameTimerStarters ? new TimerRecordingClock(nodeClock, nameTimerStarters) : null;
         var logs = new CapturingLoggerProvider();
         var builder = HostingTesting.Builder(configuration);
         builder.Logging.AddProvider(logs);
