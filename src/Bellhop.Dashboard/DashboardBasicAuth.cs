@@ -223,33 +223,40 @@ internal sealed class DashboardBasicAuth
                 : $"basic authentication is locked for the user \"{user.Name}\"");
         }
 
-        Span<byte> digest = stackalloc byte[HMACSHA256.HashSizeInBytes];
-        HMACSHA256.HashData(_digestKey, credentials.Password, digest);
-        if (IsVerified(user, digest, now))
-        {
-            return new BasicAuthSignIn(user, Presented: true, string.Empty);
-        }
-
-        // The keyed digest, never the password, names the check, and only while it runs.
-        var key = new CheckKey(credentials.Name, Convert.ToHexString(digest));
-        CryptographicOperations.ZeroMemory(digest);
         TaskCompletionSource<CheckResult> mine;
-        lock (_checksLock)
+        CheckKey key;
+        Span<byte> digest = stackalloc byte[HMACSHA256.HashSizeInBytes];
+        try
         {
-            if (_checks.TryGetValue(key, out var running))
-            {
-                joined = running;
-                return new BasicAuthSignIn(user, Presented: true, string.Empty);
-            }
-
-            // A check that just ended verified the password before it left the table.
-            if (IsVerified(user, Convert.FromHexString(key.Digest), now))
+            HMACSHA256.HashData(_digestKey, credentials.Password, digest);
+            if (IsVerified(user, digest, now))
             {
                 return new BasicAuthSignIn(user, Presented: true, string.Empty);
             }
 
-            mine = new TaskCompletionSource<CheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _checks.Add(key, mine.Task);
+            // The keyed digest, never the password, names the check, and only while it runs.
+            key = new CheckKey(credentials.Name, Convert.ToHexString(digest));
+            lock (_checksLock)
+            {
+                if (_checks.TryGetValue(key, out var running))
+                {
+                    joined = running;
+                    return new BasicAuthSignIn(user, Presented: true, string.Empty);
+                }
+
+                // A check that just ended verified the password before it left the table.
+                if (IsVerified(user, digest, now))
+                {
+                    return new BasicAuthSignIn(user, Presented: true, string.Empty);
+                }
+
+                mine = new TaskCompletionSource<CheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _checks.Add(key, mine.Task);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(digest);
         }
 
         CheckResult result;
@@ -368,10 +375,22 @@ internal sealed class DashboardBasicAuth
     /// Whether the password whose keyed digest is <paramref name="digest"/> is the one <paramref name="user"/> last signed
     /// in with, verified within <see cref="VerificationLifetime"/>: a match is a success, so it needs no check.
     /// </summary>
-    private static bool IsVerified(ConfiguredBasicAuthUser? user, ReadOnlySpan<byte> digest, DateTimeOffset now) =>
-        user?.Verified is { } verified
-        && now - verified.VerifiedAt < VerificationLifetime
-        && CryptographicOperations.FixedTimeEquals(verified.Digest, digest);
+    private static bool IsVerified(ConfiguredBasicAuthUser? user, ReadOnlySpan<byte> digest, DateTimeOffset now)
+    {
+        if (user?.Verified is not { } verified)
+        {
+            return false;
+        }
+
+        if (now - verified.VerifiedAt >= VerificationLifetime)
+        {
+            // Lapsed: dropped, so a fast digest of the password stays in memory no longer than it is used.
+            user.Forget(verified);
+            return false;
+        }
+
+        return CryptographicOperations.FixedTimeEquals(verified.Digest, digest);
+    }
 
     /// <summary>
     /// Whether <paramref name="password"/> is <paramref name="user"/>'s, by PBKDF2. Every miss costs one derivation at the

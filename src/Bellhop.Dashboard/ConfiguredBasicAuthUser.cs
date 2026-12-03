@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace Bellhop.Dashboard;
 
 /// <summary>A configured basic-authentication user, checked by the node's start.</summary>
@@ -21,5 +23,14 @@ internal sealed class ConfiguredBasicAuthUser(string name, DashboardPermission p
     {
         get => _verified;
         set => _verified = value;
+    }
+
+    /// <summary>Drops <paramref name="lapsed"/> and zeroes its digest, unless a newer verification replaced it.</summary>
+    public void Forget(BasicAuthVerification lapsed)
+    {
+        if (Interlocked.CompareExchange(ref _verified, null, lapsed) == lapsed)
+        {
+            CryptographicOperations.ZeroMemory(lapsed.Digest);
+        }
     }
 }
