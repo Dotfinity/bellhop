@@ -557,6 +557,7 @@ internal static class RecordingChecks
 
 #pragma warning disable CA5350 // Redis names a cached script by the SHA1 of its source.
     private static string Sha1Of(byte[] source) => Convert.ToHexStringLower(SHA1.HashData(source));
+#pragma warning restore CA5350
 
     /// <summary>
     /// The namespace of a key as docs/redis-key-layout.md composes it, the text of the braces right after the hash tag's,
@@ -573,7 +574,6 @@ internal static class RecordingChecks
         var end = key.IndexOf('}', tagEnd + 2);
         return end < 0 ? "" : key[(tagEnd + 2)..end];
     }
-#pragma warning restore CA5350
 
     private static void CheckKeys(
         MonitorLine line, IReadOnlyList<string> keys, string prefix, Regex unique, Regex counter, bool inScript, Action<string> fail)
