@@ -445,7 +445,11 @@ public sealed class TaggedJobsActionTests
                             await test.Store.MarkJobFailedAsync(ids[i], claim.LeaseToken, "worker", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
                         }
 
-                        created.Add(await test.CreateAsync(ChangeableState(action)));
+                        // Filed under the tag only once it is in its state: the action may take it into its snapshot as
+                        // soon as it is tagged, and change it under the helper that is still moving it there.
+                        var made = await test.CreateAsync(ChangeableState(action), tag: null);
+                        await test.Store.AddAsync(made, IJobIndex.TagIndex, Tag, Ct);
+                        created.Add(made);
                         var (handled, token) = await test.ClaimedAsync(tag: null);
                         await test.Store.AddJobTagAsync(handled, token, Tag, Ct);
                         created.Add(handled);
