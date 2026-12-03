@@ -196,7 +196,14 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
             var occurrences = await stores[0].GetOccurrencesAsync("daily", Ct);
             occurrences.Select(o => o.ScheduledFor).Should().Contain(instant).And.OnlyHaveUniqueItems("no instant gets a second occurrence, however many nodes trigger");
             occurrences.Should().OnlyContain(o => o.ScheduledFor <= now.AddMinutes(1), "only instants that came while the test ran are due");
-            (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(occurrences.Count, "each occurrence enqueued one job");
+            // The nodes' declared hourly job also gets an occurrence when the hour passes while the test runs.
+            var allOccurrences = 0;
+            foreach (var job in await stores[0].GetRecurringJobsAsync(Ct))
+            {
+                allOccurrences += (await stores[0].GetOccurrencesAsync(job.Name, Ct)).Count;
+            }
+
+            (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(allOccurrences, "each occurrence enqueued one job");
             (await stores[0].GetRecurringJobsAsync(Ct)).Single(j => j.Name == "daily").NextRunAt.Should().BeAfter(instant);
         }
         finally
