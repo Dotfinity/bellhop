@@ -88,6 +88,7 @@
     <Compile Include="..\Bellhop.Dashboard.Tests\Principal.cs" Link="Shared\Principal.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\ApiKeyNodeChecks.cs" Link="Shared\ApiKeyNodeChecks.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\LaunchNodeChecks.cs" Link="Shared\LaunchNodeChecks.cs" />
+    <Compile Include="..\Bellhop.Dashboard.Tests\ThrottleNodeChecks.cs" Link="Shared\ThrottleNodeChecks.cs" />
     <Compile Include="..\Bellhop.Docs.Tests\TestSupport\RoleAuth.cs" Link="Shared\RoleAuth.cs" />
   </ItemGroup>
 
