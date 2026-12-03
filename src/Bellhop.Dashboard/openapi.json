@@ -393,7 +393,7 @@
       "get": {
         "operationId": "previewSchedule",
         "summary": "The next runs of a schedule before it is saved",
-        "description": "The next 5 runs of a schedule, time mode and zone, computed on the dashboard's node from the store's time, exactly as adding a recurring job with them, or editing a job's schedule to them, computes its next run and as IRecurringJobManager.GetNextOccurrencesAsync continues: what saving would store. The browser's clock plays no part. Given name, the stored job's validity window (ActiveFrom and ActiveUntil) trims the runs, as the scheduler does; without it, no window applies, as for a job Make recurring adds. Fewer than 5 when the schedule or the window has no more. The schedule, time mode and zone are checked as the edit checks them, with the same explanations. Each parameter may be given once; an empty value is taken as not given. Nothing is changed. The store is read for each request.",
+        "description": "The next 5 runs of a schedule, time mode and zone, computed on the dashboard's node from the store's time, exactly as adding a recurring job with them, or editing a job's schedule to them, computes its next run and as IRecurringJobManager.GetNextOccurrencesAsync continues: what saving a new or changed schedule would store. An edit that keeps the schedule keeps the stored next run instead. The browser's clock plays no part. Given name, the stored job's validity window (ActiveFrom and ActiveUntil) trims the runs, as the scheduler does; without it, no window applies, as for a job Make recurring adds. Fewer than 5 when the schedule or the window has no more. The schedule, time mode and zone are checked as the edit checks them, with the same explanations. Each parameter may be given once; an empty value is taken as not given. Nothing is changed. The store is read for each request.",
         "parameters": [
           {
             "name": "schedule",
@@ -3445,7 +3445,7 @@
               "null"
             ],
             "minimum": 0,
-            "description": "The run time of its job's latest attempt, the one that produced the outcome, in seconds: endedAt less startedAt. A retried job's earlier attempts and its waits between them are not counted. Null unless the outcome is succeeded, deadLettered or cancelled and both times are known."
+            "description": "The run time of its job's latest attempt that ran, in seconds: endedAt less startedAt. A retried job's earlier attempts and its waits between them are not counted. Null unless the outcome is succeeded, deadLettered or cancelled and both times are known."
           }
         }
       },

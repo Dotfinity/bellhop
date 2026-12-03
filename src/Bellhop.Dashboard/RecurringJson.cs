@@ -49,7 +49,7 @@ internal static class RecurringJson
 
     /// <summary>
     /// A recurring job's history: its latest occurrences, newest first, each with its outcome and, once its job has
-    /// finished, the run time of the job's latest attempt, the one that produced that outcome.
+    /// finished, the run time of the job's latest attempt that ran.
     /// </summary>
     public static void WriteHistory(Utf8JsonWriter writer, string name, IReadOnlyList<RecurringOccurrenceRun> runs)
     {

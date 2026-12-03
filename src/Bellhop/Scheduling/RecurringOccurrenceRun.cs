@@ -7,7 +7,7 @@ namespace Bellhop.Scheduling;
 /// <summary>
 /// One of a recurring job's latest occurrences with what its job did, as
 /// <see cref="IJobStore.GetLatestOccurrencesAsync"/> reads them: the outcome of a started occurrence and the run time of
-/// its job's latest attempt, the one that produced that outcome.
+/// its job's latest attempt that ran.
 /// </summary>
 public sealed record RecurringOccurrenceRun
 {
