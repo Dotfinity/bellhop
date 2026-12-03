@@ -222,10 +222,17 @@ public sealed class MemoryFootprintTests(RedisServer server)
         await server.AdminDatabase.HashSetAsync(keys.Generation, [new("marker", marker), new("last-reset", marker)]);
     }
 
+    // The script names the keys it reads and the sets it adds to as KEYS, so a Cluster runs it on the owner of the
+    // store's slot, where the clones it writes belong too.
     private Task CloneAsync(
         RedisKeys keys, string template, long first, int count, string suffix, string[] bySequence, string[] byTime, double time, string runs, string ready) =>
         server.AdminDatabase.ScriptEvaluateAsync(
             Clone,
+            keys:
+            [
+                keys.Job(template), keys.History(template), keys.Entries(template),
+                .. bySequence.Concat(byTime).Append(runs).Append(ready).Where(k => k.Length > 0).Select(k => (RedisKey)k),
+            ],
             values:
             [
                 keys.Namespace("").ToString(), template, first, count, suffix, string.Join(' ', bySequence), string.Join(' ', byTime),
