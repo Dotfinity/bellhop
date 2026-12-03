@@ -7,19 +7,42 @@ using Bellhop.Tests.TestSupport;
 namespace Bellhop.Dashboard.Tests;
 
 /// <summary>
-/// Every API key a dashboard of this suite created, with its hash, for the secret scan: <see cref="TestApp"/> adds each
-/// key its create answer shows and scans every other response, and at its end every log entry, for all of them, the
-/// hashes included. Only the create answer that shows a key may hold it; a finding fails the run as a canary does.
+/// Every API key a dashboard of this suite created, with its hash, and every basic-authentication password a test signed
+/// in with, with its hash, for the secret scan: <see cref="TestApp"/> adds each key its create answer shows and scans
+/// every other response, and at its end every log entry, for all of them, the hashes included. Only the create answer
+/// that shows a key may hold it; no answer may hold a password or any part of its hash. A finding fails the run as a
+/// canary does.
 /// </summary>
 /// <remarks>Suite-wide, like <see cref="SecretScan.Findings"/>: a key leaking into another test's host is a leak too.</remarks>
 internal static class ApiKeySecrets
 {
     private static readonly ConcurrentDictionary<string, string> Keys = new(StringComparer.Ordinal);
 
+    // Each secret with what it is, for the finding: a password, a hash, or a hash's salt or derived bytes.
+    private static readonly ConcurrentDictionary<string, string> Passwords = new(StringComparer.Ordinal);
+
     /// <summary>The SHA-256 of the key's text as lowercase hexadecimal, computed here, apart from the dashboard's code.</summary>
     public static string Hash(string key) => Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(key)));
 
     public static void Add(string key) => Keys.TryAdd(key, Hash(key));
+
+    /// <summary>Adds a password a test signs in with, or configures as a user's PasswordHash.</summary>
+    public static void AddPassword(string password, string whose) => Passwords.TryAdd(password, $"the password {whose}");
+
+    /// <summary>
+    /// Adds a configured PasswordHash, and where it has the form <c>$scheme$params$salt$hash</c> its salt and derived parts,
+    /// which no message may quote either.
+    /// </summary>
+    public static void AddPasswordHash(string hash, string whose)
+    {
+        Passwords.TryAdd(hash, $"the password hash {whose}");
+        var parts = hash.Split('$');
+        if (parts.Length >= 5)
+        {
+            Passwords.TryAdd(parts[^2], $"the salt of the password hash {whose}");
+            Passwords.TryAdd(parts[^1], $"the derived part of the password hash {whose}");
+        }
+    }
 
     /// <summary>The known keys and hashes <paramref name="text"/> holds, but <paramref name="shown"/>, the key it may show.</summary>
     public static IReadOnlyList<string> Find(string? text, string? shown = null)
@@ -42,6 +65,8 @@ internal static class ApiKeySecrets
                 found.Add("the hash of the API key " + key);
             }
         }
+
+        found.AddRange(Passwords.Where(p => text.Contains(p.Key, StringComparison.Ordinal)).Select(p => p.Value));
 
         return found;
     }
