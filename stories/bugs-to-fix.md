@@ -97,11 +97,12 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ### SQL Server 2025 test container crashes while starting
 
-- **Seen:** four times.
+- **Seen:** five times.
   - ST-055's gate 1, on 2026-12-02: every SQL Server test failed.
   - ST-063's gate 1, on 2026-12-02: 830 tests of Bellhop.RedisNotifications.Tests failed. The log is `.claude/worktrees/st-063/artifacts/gate-final.log`.
   - A targeted run of the ST-055 follow-up, on 2026-12-02.
   - ST-066's gate, on 2026-12-03: Bellhop.RedisNotifications.Tests again, while Bellhop.SqlServer.Tests started its own container. The log is `.claude/worktrees/st-066/artifacts/gate-final.log`.
+  - ST-068's filtered run of `PostgreSqlLaunchConformanceTests` (Bellhop.RedisNotifications.Tests), on 2026-12-03, about 16:00. As far as is known, it was the only SQL Server run going, which would make this a single container start, not two at once. Its crash report gave "Reason: 0x00000002", but the stack frames were not kept. An immediate rerun passed.
 - **Failure:** "The SQL Server container for the tests stopped while it was starting … exited 1 false". The child sqlservr (process 11) core-dumps, and the image's crash handler runs. It is not killed for memory: OOMKilled is false, and Docker's VM has 24 CPUs and 63 GB.
 - **Known:**
   - Why sqlservr died was in none of the four messages. It writes its crash report (reason, signal, stack) to stderr, which the fixture did not read. On stdout, the crash handler's hundreds of lines filled the 30-line tail. The error log could not be read either ("Unable to read beyond the end of the stream").
