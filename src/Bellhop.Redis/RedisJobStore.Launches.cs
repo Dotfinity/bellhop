@@ -1,7 +1,6 @@
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
-using Bellhop.Throttling;
 using StackExchange.Redis;
 
 namespace Bellhop.Redis;
@@ -54,14 +53,6 @@ internal sealed partial class RedisJobStore
         var reply = await database.ExecuteAsync("ZRANGE", _keys.Launches, "+inf", "-inf", "BYSCORE", "REV", "LIMIT", 0, maxCount).ConfigureAwait(false);
         return [.. ((RedisValue[])reply!).Select(m => LaunchOf((string)m!))];
     }
-
-    /// <inheritdoc/>
-    public Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct) =>
-        throw new NotSupportedException("The Redis store does not read tag summaries yet.");
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
-        throw new NotSupportedException("The Redis store does not read throttle keys yet.");
 
     /// <summary>A launch as the sorted set holds it: its id, a colon and its packed record.</summary>
     /// <exception cref="FormatException">The member is not in the layout's form; the message quotes no part of it.</exception>
