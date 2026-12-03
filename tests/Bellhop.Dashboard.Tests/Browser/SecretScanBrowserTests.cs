@@ -58,8 +58,11 @@ public sealed class SecretScanBrowserTests(BrowserFixture browser)
 
             SecretScan.Scan(await page.ContentAsync(), $"The page {url}", findings);
             SecretScan.Scan(await page.Locator("body").InnerTextAsync(), $"The text of {url}", findings);
+            // What the page shows can change before the stream's update arrives: the launch page re-reads its launches at
+            // once, while the overview stream sends the job the launch enqueued at its next poll.
+            await page.WaitForFunctionAsync("() => window.__streamData.length >= 2", null, new() { Timeout = DashboardPages.Timeout });
             var events = await page.EvaluateAsync<string[]>("window.__streamData");
-            events.Should().HaveCountGreaterThanOrEqualTo(2, "the page read the first overview and the update");
+            events.Should().HaveCountGreaterThanOrEqualTo(2, "{0} read the first overview and the update", url);
             foreach (var data in events)
             {
                 SecretScan.Scan(data, $"A stream event of {url}", findings);
