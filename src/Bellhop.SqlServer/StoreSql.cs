@@ -2,6 +2,7 @@ using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 
 namespace Bellhop.SqlServer;
 
@@ -2022,6 +2023,112 @@ internal sealed class StoreSql
             ORDER BY id DESC
             """;
 
+        // The namespace's first tag past @tag, through job_index's key, which skips @tag's own entries. The key orders a
+        // value by the binary collation, which compares text as if padded with spaces, and then by its length, so "vip"
+        // and "vip " are tags of their own, the shorter first: a tag with more trailing spaces than @tag comes before any
+        // greater value.
+        var tagKey = $"x.index_name = {TagIndex} AND x.index_name_bytes = DATALENGTH({TagIndex}) AND x.namespace = @namespace";
+        var nextTag = $"SELECT TOP (1) @next = x.value, @next_bytes = x.value_bytes FROM {s}.job_index AS x WITH (READPAST)";
+
+        // The page's tags are found one at a time, each by a seek from the one before, so the page reads no entry of a tag
+        // outside it; one more tells whether a tag follows, and is not counted. A recursive CTE cannot take the steps, as
+        // SQL Server allows no TOP in its recursive part. The counts are one statement, so each tag's come from one state:
+        // each page tag's entries are walked through the key and each entry's job probed by its key, the TOP keeping the
+        // probe from becoming a join that could scan the jobs for a common tag. Entries are the namespace's by their own
+        // column, as CountIndex counts them; an entry whose job is gone counts in jobs alone. Rows another session holds
+        // are passed over, as QueryIndex passes them, in the search and in the counts.
+        GetTagSummaries = $"""
+            DECLARE @tag nvarchar({TagSummaryPage.MaxAfterLength}) = @after, @tag_bytes int = DATALENGTH(@after);
+            DECLARE @next nvarchar({IJobIndex.MaxValueLength}), @next_bytes int, @position int = 0;
+            DECLARE @page TABLE (position int NOT NULL PRIMARY KEY, tag nvarchar({IJobIndex.MaxValueLength}) COLLATE {Binary} NOT NULL);
+            BEGIN TRY
+                WHILE @position <= @size
+                BEGIN
+                    SET @next = NULL;
+                    IF @tag IS NULL
+                    BEGIN
+                        {nextTag}
+                        WHERE {tagKey}
+                        ORDER BY x.value, x.value_bytes;
+                    END
+                    ELSE
+                    BEGIN
+                        {nextTag}
+                        WHERE {tagKey} AND x.value = @tag AND x.value_bytes > @tag_bytes
+                        ORDER BY x.value_bytes;
+                        IF @next IS NULL
+                        BEGIN
+                            {nextTag}
+                            WHERE {tagKey} AND x.value > @tag
+                            ORDER BY x.value, x.value_bytes;
+                        END
+                    END
+
+                    IF @next IS NULL
+                        BREAK;
+                    SET @position += 1;
+                    INSERT INTO @page (position, tag) VALUES (@position, @next);
+                    SELECT @tag = @next, @tag_bytes = @next_bytes;
+                END
+            END TRY
+            BEGIN CATCH
+                THROW;
+            END CATCH;
+            SELECT p.tag, c.jobs, c.succeeded, c.dead_lettered
+            FROM @page AS p
+            CROSS APPLY (
+                SELECT COUNT_BIG(*) AS jobs,
+                    COUNT_BIG(CASE WHEN j.state = {succeeded} THEN 1 END) AS succeeded,
+                    COUNT_BIG(CASE WHEN j.state = {deadLettered} THEN 1 END) AS dead_lettered
+                FROM {s}.job_index AS x WITH (READPAST)
+                OUTER APPLY (
+                    SELECT TOP (1) j.state FROM {s}.jobs AS j WITH (READPAST)
+                    WHERE j.id = {StoreIdOf("x.job_id")} AND j.namespace = @namespace
+                ) AS j
+                WHERE {Entry("x.", TagIndex, "p.tag")} AND x.namespace = @namespace AND p.position <= @size
+            ) AS c
+            ORDER BY p.position;
+            """;
+
+        // The keys are the settings' and those the processing jobs of every namespace hold. The binary collation orders
+        // them ordinally: it compares text as if padded with spaces, which changes no comparison of two keys, as past the
+        // shorter one the longer goes on with a character no smaller than the space (keys hold no control character, all
+        // of which are below it, and do not end in white space); for the same reason every key is greater than the empty
+        // text. Running counts every namespace's holders, as a claim judges the Max; holders and waiting are the
+        // namespace's. The waiting jobs are found through jobs_enqueued_concurrency_key, which leads with the key: a key's
+        // waiting jobs of every namespace are read. Jobs another session holds are passed over.
+        GetThrottleKeys = $"""
+            WITH listed AS (
+                SELECT TOP (@max_count) k.[key]
+                FROM (
+                    SELECT t.[key] FROM {s}.throttles AS t WHERE t.[key] > COALESCE(@after, N'')
+                    UNION
+                    SELECT j.concurrency_key FROM {s}.jobs AS j WITH (READPAST)
+                    WHERE j.state = {processing} AND j.concurrency_key IS NOT NULL AND j.concurrency_key > COALESCE(@after, N'')
+                ) AS k
+                ORDER BY k.[key]
+            )
+            SELECT l.[key], t.concurrency_key_max, t.rate_limit, t.window_ticks, t.sliding,
+                (SELECT COUNT_BIG(*) FROM {s}.jobs AS r WITH (READPAST)
+                    WHERE r.state = {processing} AND r.concurrency_key IS NOT NULL AND r.concurrency_key = l.[key]) AS running,
+                (SELECT STRING_AGG(CAST(h.id AS varchar(20)), ',') WITHIN GROUP (ORDER BY h.id)
+                    FROM (
+                        SELECT TOP ({ThrottleKeyState.MaxListedHolders}) p.id FROM {s}.jobs AS p WITH (READPAST)
+                        WHERE p.state = {processing} AND p.concurrency_key IS NOT NULL AND p.concurrency_key = l.[key]
+                            AND p.namespace = @namespace
+                        ORDER BY p.id
+                    ) AS h) AS holders,
+                w.waiting, w.since
+            FROM listed AS l
+            LEFT JOIN {s}.throttles AS t ON t.[key] = l.[key]
+            CROSS APPLY (
+                SELECT COUNT_BIG(*) AS waiting, MIN(e.enqueued_at) AS since
+                FROM {s}.jobs AS e WITH (READPAST)
+                WHERE e.state = {enqueued} AND e.concurrency_key IS NOT NULL AND e.concurrency_key = l.[key] AND e.namespace = @namespace
+            ) AS w
+            ORDER BY l.[key]
+            """;
+
         // The parked jobs are locked as they are read, skipping any another session holds, oldest first; their enqueue
         // orders are one range of the sequence, drawn in that order.
         ReturnUnroutableJobs = $"""
@@ -2672,6 +2779,19 @@ internal sealed class StoreSql
 
     /// <summary>The namespace's newest <c>@max_count</c> launches, newest first, read under locks held to the end, so from one state.</summary>
     public string GetLaunches { get; }
+
+    /// <summary>
+    /// The namespace's tags after <c>@after</c> (null for the first), in job_index's key order: up to <c>@size</c> rows of
+    /// tag, entries, succeeded and dead-lettered jobs, then one more tag, whose counts are not read, when another follows.
+    /// </summary>
+    public string GetTagSummaries { get; }
+
+    /// <summary>
+    /// The throttle keys after <c>@after</c> (null for the first), ordinally, at most <c>@max_count</c>: each key, its
+    /// settings, how many processing jobs of every namespace hold it, the namespace's first holders' ids as a
+    /// comma-separated list (null for none), and how many of the namespace's enqueued jobs wait for it and since when.
+    /// </summary>
+    public string GetThrottleKeys { get; }
 
     public string ReturnUnroutableJobs { get; }
 

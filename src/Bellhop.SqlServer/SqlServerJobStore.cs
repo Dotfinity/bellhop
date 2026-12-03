@@ -2368,12 +2368,81 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct) =>
-        throw new NotSupportedException("The SQL Server store does not read tag summaries yet.");
+    /// <remarks>
+    /// One round trip. Tags are in the order of job_index's key: the binary collation, which compares text as if padded
+    /// with spaces, then the length, so tags that differ only by trailing spaces are listed apart; a page's cursor is its
+    /// last tag. A page reads each of its tags' entries and probes each entry's job, so its cost follows its tags' entries,
+    /// however many jobs the store holds. Each tag's counts are read by one statement; entries and jobs another session
+    /// holds at that moment are passed over.
+    /// </remarks>
+    public async Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        ct.ThrowIfCancellationRequested();
+
+        var rows = await OnConnectionAsync(
+            "tag summaries read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetTagSummaries, connection);
+                Add(command.Parameters, "after", SqlDbType.NVarChar, page.After, TagSummaryPage.MaxAfterLength);
+                Add(command.Parameters, "size", SqlDbType.Int, page.Size);
+                return await ReadAllAsync(
+                    command,
+                    static reader => new TagSummary
+                    {
+                        Tag = reader.GetString(0),
+                        Jobs = reader.GetInt64(1),
+                        Succeeded = reader.GetInt64(2),
+                        DeadLettered = reader.GetInt64(3),
+                    },
+                    ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+
+        // The batch adds the tag after the page, uncounted, when one follows. It finds the page's tags before it counts
+        // them, so a tag whose last entry went in between has none: it is not listed, and the cursor still passes it.
+        var found = rows.Count > page.Size ? rows.Take(page.Size).ToArray() : rows;
+        return new TagSummaryList
+        {
+            Tags = [.. found.Where(static tag => tag.Jobs > 0)],
+            Next = rows.Count > page.Size ? found[^1].Tag : null,
+        };
+    }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
-        throw new NotSupportedException("The SQL Server store does not read throttle keys yet.");
+    /// <remarks>
+    /// One statement. Waiting jobs are counted among every enqueued job of the namespace; jobs another session holds at
+    /// that moment are passed over.
+    /// </remarks>
+    public async Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        ThrottleKeyState.ValidateRead(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+
+        return await OnConnectionAsync(
+            "throttle keys read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetThrottleKeys, connection);
+                Add(command.Parameters, "after", SqlDbType.NVarChar, after, NewJob.MaxThrottleKeyLength);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadAllAsync(
+                    command,
+                    static reader => new ThrottleKeyState
+                    {
+                        Key = reader.GetString(0),
+                        ConcurrencyKeyMax = reader.IsDBNull(1) ? null : reader.GetInt32(1),
+                        RateLimit = ReadRateLimit(reader, 2),
+                        Running = reader.GetInt64(5),
+                        Holders = reader.IsDBNull(6) ? [] : ReadHolders(reader.GetString(6)),
+                        Waiting = reader.GetInt64(7),
+                        WaitingSince = ReadOptionalTime(reader, 8),
+                    },
+                    ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
 
     /// <inheritdoc/>
     /// <remarks>
@@ -3977,6 +4046,10 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     private static JobId ToJobId(long id) => new(id.ToString("D19", CultureInfo.InvariantCulture));
+
+    /// <summary>The holders' ids from the comma-separated list <see cref="StoreSql.GetThrottleKeys"/> gives, in its order.</summary>
+    private static JobId[] ReadHolders(string ids) =>
+        Array.ConvertAll(ids.Split(','), static id => ToJobId(long.Parse(id, NumberStyles.None, CultureInfo.InvariantCulture)));
 
     /// <summary>A batch's id as this store presents it: the identity value as 19 digits, as a job's.</summary>
     private static string ToBatchId(long id) => id.ToString("D19", CultureInfo.InvariantCulture);
