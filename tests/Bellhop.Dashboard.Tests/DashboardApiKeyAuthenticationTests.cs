@@ -179,7 +179,7 @@ public sealed class DashboardApiKeyAuthenticationTests
 
         (await without.SendAsync(HttpMethod.Get, "/jobs/api/access")).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "an anonymous request is challenged");
         (await with.WrittenAsync()).Should().Be(await without.WrittenAsync(), "only the staff's probe was performed on each");
-        with.DashboardEndpoints().Should().OnlyContain(e => e.Metadata.GetMetadata<IAllowAnonymous>() is ApiKeyAllowAnonymous, "keys reach the dashboard's own check");
+        with.DashboardEndpoints().Should().OnlyContain(e => e.Metadata.GetMetadata<IAllowAnonymous>() is OwnCheckAllowAnonymous, "keys reach the dashboard's own check");
         without.DashboardEndpoints().Should().OnlyContain(e => e.Metadata.GetMetadata<IAllowAnonymous>() == null);
 
         // A script with only its key: no cookie, no sign-in, past the host's middleware to the dashboard's check.

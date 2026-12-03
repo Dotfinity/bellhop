@@ -20,7 +20,7 @@ internal sealed class DashboardEndpointDataSource(string path, Func<EndpointProt
     private readonly List<Action<EndpointBuilder>> _finallyConventions = [];
     private readonly Lock _lock = new();
     private IReadOnlyList<Endpoint>? _endpoints;
-    private bool _acceptsApiKeys;
+    private bool _skipsHostAuthorization;
 
     public override IReadOnlyList<Endpoint> Endpoints
     {
@@ -56,8 +56,8 @@ internal sealed class DashboardEndpointDataSource(string path, Func<EndpointProt
 
     public void AddFinallyConvention(Action<EndpointBuilder> convention) => Change(() => _finallyConventions.Add(convention));
 
-    /// <summary>Lets requests with an API key reach the dashboard's own check past the host's authorization middleware.</summary>
-    public void AcceptApiKeys() => Change(() => _acceptsApiKeys = true);
+    /// <summary>Lets every request reach the dashboard's own check past the host's authorization middleware.</summary>
+    public void SkipHostAuthorization() => Change(() => _skipsHostAuthorization = true);
 
     private void Change(Action change)
     {
@@ -99,9 +99,9 @@ internal sealed class DashboardEndpointDataSource(string path, Func<EndpointProt
 
         // A script sends no cookie, so the host's middleware would challenge it before its key is judged. The check
         // evaluates the endpoint's requirement itself for every request without a key, so it stays the only check.
-        if (_acceptsApiKeys)
+        if (_skipsHostAuthorization)
         {
-            builder.Metadata.Add(new ApiKeyAllowAnonymous());
+            builder.Metadata.Add(new OwnCheckAllowAnonymous());
         }
 
         var handler = builder.RequestDelegate ?? throw new InvalidOperationException(

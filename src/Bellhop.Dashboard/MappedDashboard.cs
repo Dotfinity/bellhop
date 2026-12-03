@@ -107,7 +107,7 @@ internal sealed class MappedDashboard : IMappedDashboard
                 $"on, at most {NewApiKey.MaxDashboardLength} characters with no NUL character or unpaired surrogate. {problem}");
         }
 
-        Endpoints.AcceptApiKeys();
+        Endpoints.SkipHostAuthorization();
         _apiKeys = true;
     });
 

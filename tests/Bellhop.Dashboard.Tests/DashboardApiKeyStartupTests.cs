@@ -121,7 +121,7 @@ public sealed class DashboardApiKeyStartupTests
         await app.StartAsync();
 
         app.State.Should().Be(NodeState.Running);
-        app.DashboardEndpoints().Should().OnlyContain(e => e.Metadata.GetOrderedMetadata<ApiKeyAllowAnonymous>().Count == 1);
+        app.DashboardEndpoints().Should().OnlyContain(e => e.Metadata.GetOrderedMetadata<OwnCheckAllowAnonymous>().Count == 1);
         (await Json.ReadAsync(await app.GetAsync("/jobs/api/access"))).GetProperty("apiKeys").GetBoolean().Should().BeTrue();
         var later = () => dashboard!.RequireApiKey();
         later.Should().Throw<InvalidOperationException>().WithMessage("*configure it before the host starts*");
@@ -140,11 +140,11 @@ public sealed class DashboardApiKeyStartupTests
         with.DashboardEndpoints().Select(e => (e.RoutePattern.RawText, e.Metadata.GetRequiredMetadata<EndpointProtection>()))
             .Should().Equal(without.DashboardEndpoints().Select(e => (e.RoutePattern.RawText, e.Metadata.GetRequiredMetadata<EndpointProtection>())),
                 "the access rules never see the marker");
-        without.DashboardEndpoints().Should().OnlyContain(e => e.Metadata.GetOrderedMetadata<ApiKeyAllowAnonymous>().Count == 0);
+        without.DashboardEndpoints().Should().OnlyContain(e => e.Metadata.GetOrderedMetadata<OwnCheckAllowAnonymous>().Count == 0);
         with.DashboardEndpoints().Should().AllSatisfy(e =>
         {
-            e.Metadata.GetOrderedMetadata<ApiKeyAllowAnonymous>().Should().ContainSingle(e.DisplayName);
-            e.Metadata.GetOrderedMetadata<IAllowAnonymous>().Should().Contain(m => m.GetType() != typeof(ApiKeyAllowAnonymous), "AllowAnonymous() stays");
+            e.Metadata.GetOrderedMetadata<OwnCheckAllowAnonymous>().Should().ContainSingle(e.DisplayName);
+            e.Metadata.GetOrderedMetadata<IAllowAnonymous>().Should().Contain(m => m.GetType() != typeof(OwnCheckAllowAnonymous), "AllowAnonymous() stays");
         });
         with.Logged("DashboardOpenToAnonymousViewers").Should().ContainSingle();
         with.Logged("DashboardOpenToAnonymousViewers").Single().Message.Should().Be(without.Logged("DashboardOpenToAnonymousViewers").Single().Message);
