@@ -17,10 +17,18 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 - **Seen:** ST-056's gate 2, on 2026-12-02 (`NotificationLeaseStoreTests.NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLease`), and earlier gates. The log is `.claude/worktrees/st-056/artifacts/gate-final-2.log`.
 - **Failure:** `NpgsqlException: Failed to connect to 127.0.0.1:<port>`, `SocketException: Only one usage of each socket address is normally permitted` (WSAEADDRINUSE). Windows ran out of client ports for new TCP connections, most likely from connections left in TIME_WAIT across the suite's many test databases and pools.
+- **Seen again:** ST-073's gate 1, on 2026-12-03 (`story/st-073`, tip 98e9881a), as `RedisNotifications.Tests` `Conformance.PostgreSqlClaimConformanceTests.ManyCallersClaimingOneJob_ByIdOrFromItsQueue_GiveItToExactlyOne`, "Failed to connect to 127.0.0.1:63645 ... Only one usage of each socket address". The log is `.claude/worktrees/st-073/artifacts/gate-final-1.log`.
 - **Known:** it is an environment limit of this machine under a full gate, not a product bug, and the failing test changes from run to run.
 - **Decided:** fixing it was deferred. Until it is fixed, a gate that fails only on this is reported, not re-run.
 
 ## To watch
+
+### PostgreSQL: `TransactionalEnqueueNodeTests.WithTwoWorkersClaiming_OverManyTransactionsThatCommitOrRollBackAtRandom_ExactlyTheCommittedJobsAreClaimed_EachOnce`, one job more than committed (investigate first)
+
+- **Seen:** once, in ST-073's gate 1, on 2026-12-03 (`story/st-073`, tip 98e9881a, over main e52def27). The log is `.claude/worktrees/st-073/artifacts/gate-final-1.log`.
+- **Failure:** "Expected (nodes.Db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")) to be 78L because a rolled-back job is never stored, but found 79L (difference of 1)" (`tests/Bellhop.PostgreSql.Tests/TransactionalEnqueueNodeTests.cs:102`).
+- **Known:** not investigated. ST-073 changes nothing under src/ or tests/Bellhop.PostgreSql.Tests. The same gate hit the client port exhaustion above. An unverified guess: under port exhaustion, a commit whose reply was lost could be counted by the test as a rollback, so the test expects one job fewer than the database holds.
+- **Investigate first:** if it is not the test's counting, a rolled-back enqueue was stored, which breaks INV-101. Check how the test decides commit or rollback when the commit call throws, and whether a failed commit is recorded as a rollback.
 
 ### Redis: `NotificationWaitTests.AWait_EndsOnTheWakeupAnotherNodesWritePublished_RoundAfterRound`
 
