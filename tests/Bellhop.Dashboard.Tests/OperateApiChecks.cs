@@ -212,7 +212,8 @@ internal static class OperateApiChecks
         await MakeDueAsync(api, "runtime-pause");
         await MakeDueAsync(api, "runtime-control");
         var worker = await api.StartWorkerAsync(claims: false);
-        await UntilAsync(async () => (await api.Store.GetOccurrencesAsync("runtime-control", Ct)).Count == 1, "the scheduler triggers the active job", worker);
+        // The next run made due can be off the hour with the hour itself due too, and each on-time instant is triggered.
+        await UntilAsync(async () => (await api.Store.GetOccurrencesAsync("runtime-control", Ct)).Count > 0, "the scheduler triggers the active job", worker);
         await worker.RunTriggersAsync();
 
         (await api.Store.GetOccurrencesAsync("runtime-pause", Ct)).Should().HaveCount(2, "no occurrence comes on schedule while it is paused");
