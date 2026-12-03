@@ -25,6 +25,13 @@ public sealed class JobParameters
     /// <summary>The longest key, in UTF-16 characters, that every store must keep.</summary>
     public const int MaxKeyLength = 200;
 
+    /// <summary>
+    /// The key of the parameter that holds the principal name of the operator who launched the job from the dashboard's
+    /// launch page, a JSON string written by the node's serializer, such as <c>"apikey:deploy-bot"</c>. Enqueue
+    /// middleware sees it on <see cref="EnqueueContext.Parameters"/>. A job created any other way does not have it.
+    /// </summary>
+    public const string LaunchedByKey = "Bellhop.LaunchedBy";
+
     internal static readonly IReadOnlyDictionary<string, string> None = ReadOnlyDictionary<string, string>.Empty;
 
     private const string NullJson = "null";

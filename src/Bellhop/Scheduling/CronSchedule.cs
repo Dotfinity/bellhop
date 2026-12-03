@@ -103,6 +103,17 @@ public sealed class CronSchedule : ISchedule
     /// <returns>The expression.</returns>
     public override string ToString() => Expression;
 
+    /// <summary>
+    /// The instant of the wall-clock time <paramref name="local"/> in <paramref name="zone"/>, as recurring jobs convert
+    /// one: a time the zone repeats is its first instance, and a time it skips is the end of the gap, rounded up to the
+    /// second. The time's <see cref="DateTime.Kind"/> is ignored.
+    /// </summary>
+    internal static DateTimeOffset ToUtc(DateTime local, TimeZoneInfo zone)
+    {
+        ArgumentNullException.ThrowIfNull(zone);
+        return new DateTimeOffset(ToUtcTicks(local, zone), TimeSpan.Zero);
+    }
+
     // The first instant whose local time is the given one, or the gap's end when the zone skips it. Only offsets of
     // instants are used: in zones whose base offset changed, IsInvalidTime, IsAmbiguousTime and GetUtcOffset(DateTime)
     // can disagree with them, and run a valid time late or a repeated one at its second instance.

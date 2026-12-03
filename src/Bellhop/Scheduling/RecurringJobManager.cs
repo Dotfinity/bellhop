@@ -38,11 +38,27 @@ internal sealed class RecurringJobManager(
 
     private const int MaxOccurrences = 1000;
 
-    public async Task AddAsync<TJob>(
+    public Task AddAsync<TJob>(
         string name, string schedule, TJob? job = default, RecurringJobOptions? options = null, CancellationToken ct = default)
-        where TJob : notnull
+        where TJob : notnull =>
+        AddAsync(name, schedule, typeof(TJob), job, options, ct);
+
+    /// <summary>
+    /// Adds a runtime-defined recurring job of the registered <paramref name="jobType"/>, as
+    /// <see cref="AddAsync{TJob}"/> does, for a caller that knows the job type only at run time, such as the dashboard.
+    /// </summary>
+    /// <param name="name">The recurring job's name.</param>
+    /// <param name="schedule">The schedule's text.</param>
+    /// <param name="jobType">The registered job type each run creates.</param>
+    /// <param name="job">The payload each run gets, a <paramref name="jobType"/>, or null for none.</param>
+    /// <param name="options">How the schedule is evaluated and the job's policies; UTC and the default policies when null.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <exception cref="ArgumentException">The name, schedule, options or payload is not valid; nothing was stored.</exception>
+    /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="RecurringJobRejectedException">A recurring job with the name is stored; nothing was changed.</exception>
+    internal async Task AddAsync(string name, string schedule, Type jobType, object? job, RecurringJobOptions? options, CancellationToken ct)
     {
-        var (definition, parsed, zone) = Prepare(name, schedule, job, options);
+        var (definition, parsed, zone) = Prepare(name, schedule, jobType, job, options);
         var store = node.Get();
         var action = $"add the recurring job \"{name}\"";
         if (await InsertAsync(store, definition, parsed, zone, action, ct).ConfigureAwait(false))
@@ -58,7 +74,7 @@ internal sealed class RecurringJobManager(
         string name, string schedule, TJob? job = default, RecurringJobOptions? options = null, CancellationToken ct = default)
         where TJob : notnull
     {
-        var (definition, parsed, zone) = Prepare(name, schedule, job, options);
+        var (definition, parsed, zone) = Prepare(name, schedule, typeof(TJob), job, options);
         var store = node.Get();
         var action = $"add or update the recurring job \"{name}\"";
         for (var attempt = 1; ; attempt++)
@@ -372,12 +388,12 @@ internal sealed class RecurringJobManager(
     }
 
     /// <summary>Checks a call's arguments and builds the runtime-defined job they describe, with no NextRunAt yet.</summary>
-    private (RecurringJobRecord Definition, ISchedule Schedule, TimeZoneInfo Zone) Prepare<TJob>(
-        string name, string schedule, TJob? job, RecurringJobOptions? options)
-        where TJob : notnull
+    private (RecurringJobRecord Definition, ISchedule Schedule, TimeZoneInfo Zone) Prepare(
+        string name, string schedule, Type jobType, object? job, RecurringJobOptions? options)
     {
         RequireName(name);
         ArgumentNullException.ThrowIfNull(schedule);
+        ArgumentNullException.ThrowIfNull(jobType);
 
         ISchedule parsed;
         try
@@ -406,11 +422,11 @@ internal sealed class RecurringJobManager(
                 exception);
         }
 
-        if (!jobs.TryGet(typeof(TJob), out var registration))
+        if (!jobs.TryGet(jobType, out var registration))
         {
             throw new InvalidOperationException(
-                $"The job type {typeof(TJob).FullName} is not registered, so the recurring job \"{name}\" cannot create it. " +
-                $"Register it with AddJob<{typeof(TJob).Name}, THandler>() or AddJobsFromAssemblyContaining<T>() in AddBellhop.");
+                $"The job type {jobType.FullName} is not registered, so the recurring job \"{name}\" cannot create it. " +
+                $"Register it with AddJob<{jobType.Name}, THandler>() or AddJobsFromAssemblyContaining<T>() in AddBellhop.");
         }
 
         var definition = new RecurringJobRecord

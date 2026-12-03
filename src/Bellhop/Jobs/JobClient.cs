@@ -45,15 +45,35 @@ internal sealed class JobClient(
 
     public Task<EnqueueResult> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
-        CreateAsync(job, typeof(TJob), options, at: null, delay: null, ct);
+        CreateAsync(job, typeof(TJob), options, at: null, delay: null, parameters: null, ct);
 
     public Task<EnqueueResult> ScheduleAsync<TJob>(TJob job, DateTimeOffset at, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
-        CreateAsync(job, typeof(TJob), options, at, delay: null, ct);
+        CreateAsync(job, typeof(TJob), options, at, delay: null, parameters: null, ct);
 
     public Task<EnqueueResult> ScheduleAsync<TJob>(TJob job, TimeSpan delay, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
-        CreateAsync(job, typeof(TJob), options, at: null, delay, ct);
+        CreateAsync(job, typeof(TJob), options, at: null, delay, parameters: null, ct);
+
+    /// <summary>
+    /// Enqueues <paramref name="job"/>, or schedules it for <paramref name="at"/>, as its runtime type, as
+    /// <see cref="EnqueueAsync{TJob}"/> and <see cref="ScheduleAsync{TJob}(TJob, DateTimeOffset, EnqueueOptions?, CancellationToken)"/>
+    /// do, for the dashboard's launch page: the job is stored with the parameter <see cref="JobParameters.LaunchedByKey"/>
+    /// holding <paramref name="launchedBy"/>, which enqueue middleware sees and may change.
+    /// </summary>
+    /// <param name="job">The job, of a registered type.</param>
+    /// <param name="at">When it is due, or null to enqueue it now.</param>
+    /// <param name="launchedBy">The principal name of the operator who launched it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <exception cref="ArgumentException">The serializer cannot write <paramref name="launchedBy"/>, or the job is not valid; nothing was stored.</exception>
+    internal Task<EnqueueResult> LaunchAsync(object job, DateTimeOffset? at, string launchedBy, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(launchedBy);
+        var parameters = new JobParameters(serializer, JobParameters.None);
+        parameters.Set(JobParameters.LaunchedByKey, launchedBy);
+        return CreateAsync(job, job.GetType(), options: null, at, delay: null, parameters.TakeChanges(), ct);
+    }
 
     public async Task<JobInfo?> GetAsync(JobId jobId, CancellationToken ct = default)
     {
@@ -606,14 +626,21 @@ internal sealed class JobClient(
         return (new BatchResult(creation.BatchId!, memberResults, results.Skip(members.Count).ToList()), state);
     }
 
-    private async Task<EnqueueResult> CreateAsync(object job, Type declaredType, EnqueueOptions? options, DateTimeOffset? at, TimeSpan? delay, CancellationToken ct)
+    private async Task<EnqueueResult> CreateAsync(
+        object job,
+        Type declaredType,
+        EnqueueOptions? options,
+        DateTimeOffset? at,
+        TimeSpan? delay,
+        IReadOnlyDictionary<string, string>? parameters,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         ct.ThrowIfCancellationRequested();
 
         // Read in the caller's flow, before any await: a job created during an execution is that execution's child.
         var parent = running.JobContext;
-        var call = BeginCall(parent);
+        var call = BeginCall(parent) with { Parameters = parameters };
 
         var isEnqueue = at is null && delay is null;
         var operation = isEnqueue ? TelemetryNames.Enqueue : TelemetryNames.Schedule;
@@ -1123,7 +1150,7 @@ internal sealed class JobClient(
         }
 
         var (concurrencyKey, rateLimitKey, isLongRunning) = ResolveThrottles(options, metadata, payload, registration.Name);
-        IReadOnlyDictionary<string, string>? parameters = null;
+        var parameters = call.Parameters;
         if (call.Middleware.Count > 0)
         {
             (tags, parameters) = await StampAsync(job, registration, queue, parentId, call, tags, ct).ConfigureAwait(false);
@@ -1514,7 +1541,7 @@ internal sealed class JobClient(
     private async Task<(IReadOnlyList<string> Tags, IReadOnlyDictionary<string, string>? Parameters)> StampAsync(
         object job, JobRegistration registration, string queue, JobId? parentId, CreatingCall call, IReadOnlyList<string> tags, CancellationToken ct)
     {
-        var parameters = new JobParameters(serializer, JobParameters.None);
+        var parameters = new JobParameters(serializer, call.Parameters ?? JobParameters.None);
         var context = new EnqueueContext(job, registration.JobType, registration.Name, queue, parentId, call.CorrelationId, tags, parameters);
         foreach (var middleware in call.Middleware)
         {
@@ -1533,11 +1560,16 @@ internal sealed class JobClient(
                 nameof(job));
         }
 
-        return (stamped, parameters.TakeChanges());
+        // Unchanged by the middleware, the parameters the call started with are stored as they were.
+        return (stamped, parameters.TakeChanges() ?? call.Parameters);
     }
 
-    /// <summary>What every job of one creating call shares.</summary>
-    private sealed record CreatingCall(string CorrelationId, IReadOnlyList<IEnqueueMiddleware> Middleware);
+    /// <summary>
+    /// What every job of one creating call shares, and the job parameters its jobs start with (null for none), which
+    /// enqueue middleware sees.
+    /// </summary>
+    private sealed record CreatingCall(
+        string CorrelationId, IReadOnlyList<IEnqueueMiddleware> Middleware, IReadOnlyDictionary<string, string>? Parameters = null);
 
     /// <summary>One job a creating call has prepared: the store it goes to, the request, its payload's size and its producer span.</summary>
     private sealed record PreparedJob(IJobStore Store, NewJob Request, long PayloadSize, Activity? Producer);
