@@ -502,6 +502,30 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
         _inner.GetThrottleKeysAsync(after, maxCount, ct);
 
     /// <inheritdoc/>
+    public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct) =>
+        _inner.GetNodePageAsync(after, maxCount, ct);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
+        _inner.GetSamplesOfNodesAsync(since, nodes, ct);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>
+        _inner.GetRecurringJobPageAsync(after, maxCount, ct);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
+        _inner.GetLastOutcomesAsync(recurringJobNames, ct);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct) =>
+        _inner.GetApiKeyPageAsync(after, maxCount, ct);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) =>
+        _inner.GetQueuesAsync(after, maxCount, ct);
+
+    /// <inheritdoc/>
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         ControlsAfterAsync(_inner.SetConcurrencyKeyMaxAsync(key, max, ct), mayAdmit: true);
 

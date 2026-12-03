@@ -1430,22 +1430,28 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             async connection =>
             {
                 await using var command = Command(_sql.GetNodes, connection);
-                return await ReadAllAsync(
-                    command,
-                    static reader =>
-                    {
-                        var recurring = JsonText.ReadObject(reader.GetString(2));
-                        return new NodeRecord
-                        {
-                            Node = reader.GetString(0),
-                            Names = JsonText.ReadArray(reader.GetString(1)).ToFrozenSet(StringComparer.Ordinal),
-                            RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
-                            LastHeartbeatAt = ReadTime(reader, 3),
-                            Namespace = ReadText(reader, 4),
-                            StoppedAt = ReadOptionalTime(reader, 5),
-                        };
-                    },
-                    ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, ReadNode, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement through the index of nodes by namespace: the store's namespace's nodes, and every node that records
+    /// none. The binary collation compares node ids ordinally, by UTF-16 code unit.
+    /// </remarks>
+    public async Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateNodePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        return await OnConnectionAsync(
+            "nodes page read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetNodePage, connection);
+                Add(command.Parameters, "after", SqlDbType.NVarChar, after, JobTransition.MaxNodeLength);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadAllAsync(command, ReadNode, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -1480,6 +1486,27 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 }
 
                 await using var command = Command(_sql.GetRecurringJobs, connection);
+                return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement through the index of recurring jobs by namespace and name. The binary collation compares names
+    /// ordinally, by UTF-16 code unit.
+    /// </remarks>
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateRecurringJobPage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        return await OnConnectionAsync(
+            "recurring jobs page read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetRecurringJobPage, connection);
+                Add(command.Parameters, "after", SqlDbType.NVarChar, after, NewJob.MaxNameLength);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
                 return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
@@ -1758,20 +1785,43 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await using var command = Command(_sql.GetLastOutcome, connection);
                 Add(command.Parameters, "name", SqlDbType.NVarChar, recurringJobName, NewJob.MaxNameLength);
                 await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false)
-                    ? new RecurringJobOutcome
-                    {
-                        Kind = (RecurringJobOutcomeKind)reader.GetInt32(0),
-                        OccurrenceId = reader.GetInt64(1),
-                        ScheduledFor = ReadTime(reader, 2),
-                        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
-                        SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
-                        At = ReadTime(reader, 5),
-                    }
-                    : null;
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadOutcome(reader) : null;
             },
             ct).ConfigureAwait(false);
     }
+
+    /// <inheritdoc/>
+    /// <remarks>One statement, a seek of the outcomes' primary key per name.</remarks>
+    public async Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct)
+    {
+        var names = StorePages.ValidateRecurringJobNames(recurringJobNames, nameof(recurringJobNames));
+        ct.ThrowIfCancellationRequested();
+        if (names.Count == 0)
+        {
+            return new Dictionary<string, RecurringJobOutcome>(StringComparer.Ordinal);
+        }
+
+        var outcomes = await OnConnectionAsync(
+            "last outcomes read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetLastOutcomes, connection);
+                Add(command.Parameters, "names", SqlDbType.NVarChar, JsonText.Array(names), MaxText);
+                return await ReadAllAsync(command, static reader => (Name: reader.GetString(6), Outcome: ReadOutcome(reader)), ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+        return outcomes.ToDictionary(static o => o.Name, static o => o.Outcome, StringComparer.Ordinal);
+    }
+
+    private static RecurringJobOutcome ReadOutcome(SqlDataReader reader) => new()
+    {
+        Kind = (RecurringJobOutcomeKind)reader.GetInt32(0),
+        OccurrenceId = reader.GetInt64(1),
+        ScheduledFor = ReadTime(reader, 2),
+        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+        SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
+        At = ReadTime(reader, 5),
+    };
 
     /// <inheritdoc/>
     /// <remarks>
@@ -1966,6 +2016,39 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             },
             ct).ConfigureAwait(false);
         return depths.ToDictionary(depth => depth.Queue, depth => depth.Count, StringComparer.Ordinal);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One batch. It walks the queues that hold an enqueued job of any namespace through the claim's index, one seek per
+    /// queue, keeping the namespace's, so it reads past the queues only other namespaces use between the page's queues;
+    /// each listed queue's depth counts its enqueued jobs of the namespace. Jobs another session holds at that moment are
+    /// passed over, so a queue whose every enqueued job is held can be missing from one read. The binary collation
+    /// compares names ordinally, by UTF-16 code unit.
+    /// </remarks>
+    public async Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateQueuePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        return await OnConnectionAsync(
+            "queues page read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetQueuePage, connection);
+                Add(command.Parameters, "after", SqlDbType.NVarChar, after, NewJob.MaxQueueLength);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadAllAsync(
+                    command,
+                    static reader => new QueueSummary
+                    {
+                        Name = reader.GetString(0),
+                        Depth = reader.GetInt64(1),
+                        IsPaused = reader.GetBoolean(2),
+                        ConcurrencyLimit = reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                    },
+                    ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -2221,6 +2304,24 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
+    /// <remarks>One statement through the primary key.</remarks>
+    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateApiKeyPage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        return await OnConnectionAsync(
+            "API keys page read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetApiKeyPage, connection);
+                Add(command.Parameters, "after", SqlDbType.NVarChar, after, NewApiKey.MaxNameLength);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One conditional update decides, so of concurrent revocations exactly one changes the key; when it changed nothing,
     /// a read in the same round trip tells a key that is not active from one that is not there.
@@ -2301,6 +2402,29 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 await using var command = Command(_sql.GetNodeSamples, connection);
                 AddTime(command.Parameters, "since", since);
+                return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>One statement, a range seek of the samples' primary key per node.</remarks>
+    public async Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    {
+        var named = StorePages.ValidateNodes(nodes, nameof(nodes));
+        ct.ThrowIfCancellationRequested();
+        if (named.Count == 0)
+        {
+            return [];
+        }
+
+        return await OnConnectionAsync(
+            "node samples of nodes read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetSamplesOfNodes, connection);
+                AddTime(command.Parameters, "since", since);
+                Add(command.Parameters, "nodes", SqlDbType.NVarChar, JsonText.Array(named), MaxText);
                 return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
@@ -3895,6 +4019,20 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     };
 
     /// <summary>A node sample from the columns of <see cref="StoreSql.GetNodeSamples"/>.</summary>
+    private static NodeRecord ReadNode(SqlDataReader reader)
+    {
+        var recurring = JsonText.ReadObject(reader.GetString(2));
+        return new NodeRecord
+        {
+            Node = reader.GetString(0),
+            Names = JsonText.ReadArray(reader.GetString(1)).ToFrozenSet(StringComparer.Ordinal),
+            RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
+            LastHeartbeatAt = ReadTime(reader, 3),
+            Namespace = ReadText(reader, 4),
+            StoppedAt = ReadOptionalTime(reader, 5),
+        };
+    }
+
     private static NodeSample ReadNodeSample(SqlDataReader reader) => new()
     {
         Node = reader.GetString(0),

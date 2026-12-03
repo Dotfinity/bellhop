@@ -34,3 +34,12 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.job_transitions') AND name = N'job_transitions_failed_at')
     CREATE INDEX job_transitions_failed_at ON {schema}.job_transitions (at) INCLUDE (job_id)
         WHERE reason IN (6, 7, 8, 9, 10, 11, 16);
+
+-- The dashboard's pages of nodes and recurring jobs, each led by the namespace and read in name order from the page's
+-- cursor: the primary keys lead with the name alone, so a page would read past every other namespace's rows. The nodes'
+-- index is not filtered, as a node that records no namespace is read under the null one; the recurring jobs' index is
+-- filtered as the jobs' indexes above are, and the statement that uses it repeats the filter.
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.nodes') AND name = N'nodes_by_namespace')
+    CREATE INDEX nodes_by_namespace ON {schema}.nodes (namespace, node);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.recurring_jobs') AND name = N'recurring_jobs_by_namespace')
+    CREATE INDEX recurring_jobs_by_namespace ON {schema}.recurring_jobs (namespace, name) WHERE namespace <> N'';

@@ -807,6 +807,33 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct);
 
     /// <summary>
+    /// Reads one page of the node records <see cref="GetNodesAsync(CancellationToken)"/> reads: those whose node id
+    /// follows <paramref name="after"/>, ascending by node id, at most <paramref name="maxCount"/> of them. Changes
+    /// nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Node ids are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
+    /// point; the two orders differ only where, at the first position two ids differ, one holds a character from U+E000
+    /// to U+FFFF and the other one beyond U+FFFF. Every page is read in the same order, and <paramref name="after"/> is
+    /// compared in it.
+    /// </para>
+    /// <para>
+    /// The read costs one page however many nodes and jobs the store holds. While a caller pages through, passing the last
+    /// node id of each page as <paramref name="after"/>, a record kept the whole time is returned exactly once; one that
+    /// comes or goes meanwhile may or may not be.
+    /// </para>
+    /// </remarks>
+    /// <param name="after">The node id the page starts after, or null for the first page. It need not be a node's.</param>
+    /// <param name="maxCount">The most records to read, 1 to 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The records; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentException"><paramref name="after"/> is not a node id every store can keep. The message never quotes it.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct);
+
+    /// <summary>
     /// Reads how long the job that has waited longest to be claimed has waited: the store's current time minus when it
     /// last entered <see cref="JobState.Enqueued"/>, as its history records it, over the enqueued jobs in queues that
     /// are not paused. Reads the store's clock once. Changes nothing.
@@ -833,6 +860,34 @@ public interface IJobStore : IJobIndex
     /// <returns>The recurring jobs as they are now, each with its current version; empty when there are none.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Reads one page of the store namespace's recurring jobs, of every origin and state: those whose name follows
+    /// <paramref name="after"/>, ascending by name, at most <paramref name="maxCount"/> of them. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Names are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
+    /// point; the two orders differ only where, at the first position two names differ, one holds a character from U+E000
+    /// to U+FFFF and the other one beyond U+FFFF. Every page is read in the same order, and <paramref name="after"/> is
+    /// compared in it.
+    /// </para>
+    /// <para>
+    /// The read costs one page however many recurring jobs the store holds, unlike
+    /// <see cref="GetRecurringJobsAsync(CancellationToken)"/>, and needs the store's current schema. While a caller pages
+    /// through, passing the last name of each page as <paramref name="after"/>, a recurring job stored the whole time is
+    /// returned exactly once, in the version current when its page was read; one added or removed meanwhile may or may
+    /// not be.
+    /// </para>
+    /// </remarks>
+    /// <param name="after">The name the page starts after, or null for the first page. It need not be a stored job's.</param>
+    /// <param name="maxCount">The most jobs to read, 1 to 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The recurring jobs, each with its current version; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentException"><paramref name="after"/> is not a recurring job name every store can keep. The message never quotes it.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct);
 
     /// <summary>
     /// Stores a new recurring job in the store's namespace, only if no recurring job of any origin, in any namespace, has
@@ -1035,6 +1090,25 @@ public interface IJobStore : IJobIndex
     Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct);
 
     /// <summary>
+    /// Reads the last outcome of each of the recurring jobs named, as <see cref="GetLastOutcomeAsync"/> reads one, in one
+    /// read whose cost follows the number of names, not the number stored. Changes nothing.
+    /// </summary>
+    /// <remarks>A name given more than once is read once. The outcomes need not be read from one consistent state.</remarks>
+    /// <param name="recurringJobNames">The recurring jobs' names, at most 1000; they need not be stored any more.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The last outcome of each name that has one recorded, by name, compared ordinally; a name with none, always on a
+    /// store that keeps no occurrences, has no entry.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="recurringJobNames"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="recurringJobNames"/> holds more than 1000 names, a null, or a name no store can keep. The message
+    /// never quotes it.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct);
+
+    /// <summary>
     /// Reads the <see cref="RecurringJobState.Active"/> recurring jobs whose NextRunAt is not later than the store's
     /// current time: the ones a scheduled trigger finds due. Reads the store's clock once and changes nothing.
     /// </summary>
@@ -1196,6 +1270,40 @@ public interface IJobStore : IJobIndex
     /// <returns>Each queue with at least one enqueued job, and how many it has; empty when no job is enqueued.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Reads one page of the queues: every queue in which a job of the store namespace is
+    /// <see cref="JobState.Enqueued"/>, and every queue that is paused or has a concurrency limit, whose name follows
+    /// <paramref name="after"/>, ascending by name, at most <paramref name="maxCount"/> of them, each with its enqueued
+    /// jobs and its settings. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A queue's depth counts its jobs as <see cref="GetQueueDepthsAsync"/> does; its settings are shared by every
+    /// namespace, as <see cref="GetProcessingControlsAsync"/> reads them, so a queue with a setting is listed in every
+    /// namespace, also with no job. A queue that only held jobs, none of them enqueued now, is not listed.
+    /// </para>
+    /// <para>
+    /// Names are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
+    /// point; the two orders differ only where, at the first position two names differ, one holds a character from U+E000
+    /// to U+FFFF and the other one beyond U+FFFF. Every page is read in the same order, and <paramref name="after"/> is
+    /// compared in it.
+    /// </para>
+    /// <para>
+    /// Finding the page's queues costs one page however many jobs wait; each listed queue's depth may cost that queue's
+    /// enqueued jobs. The depths and settings need not be one consistent snapshot across queues. While a caller pages
+    /// through, passing the last name of each page as <paramref name="after"/>, a queue listed the whole time is returned
+    /// exactly once; one that comes or goes meanwhile may or may not be.
+    /// </para>
+    /// </remarks>
+    /// <param name="after">The name the page starts after, or null for the first page. It need not be a listed queue's.</param>
+    /// <param name="maxCount">The most queues to read, 1 to 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The queues; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentException"><paramref name="after"/> is not a queue name every store can keep (see <see cref="NewJob"/>). The message never quotes it.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct);
 
     /// <summary>
     /// Waits until the store learns that work may have arrived for a claim: a job entered <see cref="JobState.Enqueued"/>,
@@ -2143,6 +2251,25 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct);
 
     /// <summary>
+    /// Reads one page of the store namespace's dashboard API keys, in every state: those whose name follows
+    /// <paramref name="after"/>, ascending by name, compared ordinally, at most <paramref name="maxCount"/> of them.
+    /// Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// The read costs one page however many keys the namespace holds. While a caller pages through, passing the last name
+    /// of each page as <paramref name="after"/>, a key is returned exactly once, as keys are never removed; one created
+    /// meanwhile may or may not be.
+    /// </remarks>
+    /// <param name="after">The name the page starts after, or null for the first page. It need not be a key's.</param>
+    /// <param name="maxCount">The most keys to read, 1 to 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The keys' records; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentException"><paramref name="after"/> is not a key name (<see cref="NewApiKey.Name"/>). The message never quotes it.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct);
+
+    /// <summary>
     /// Marks the dashboard API key named <paramref name="name"/> in the store's namespace <see cref="ApiKeyState.Revoked"/>
     /// when it is <see cref="ApiKeyState.Active"/>, whatever its expiry, and changes nothing else. A revoked or expired key
     /// stays as it was. The read and the write are one atomic step, so of several revocations of one key exactly one
@@ -2194,6 +2321,26 @@ public interface IJobStore : IJobIndex
     /// <returns>The samples, each as written, its time at the store's resolution; empty when there are none.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the metrics samples <see cref="GetNodeSamplesAsync(DateTimeOffset, CancellationToken)"/> reads of the nodes
+    /// named only, in its order. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// A node given more than once is read once; one with no sample adds none. A store reads each node's samples through
+    /// what it keeps them by, so the read costs those nodes' samples since <paramref name="since"/>, not every node's; one
+    /// that reads the window of every node and keeps the named nodes' says so in its documentation.
+    /// </remarks>
+    /// <param name="since">The earliest time a sample returned was taken, judged against the time each node gave it.</param>
+    /// <param name="nodes">The ids of the nodes whose samples to read, at most 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The samples, each as written, its time at the store's resolution; empty when there are none.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="nodes"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="nodes"/> holds more than 1000 ids, a null, or an id no store can keep. The message never quotes it.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct);
 
     /// <summary>
     /// Removes up to <paramref name="maxCount"/> metrics samples of the store's namespace taken before

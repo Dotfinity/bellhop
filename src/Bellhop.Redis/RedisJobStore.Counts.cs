@@ -1,4 +1,5 @@
 using Bellhop.Jobs;
+using Bellhop.Queues;
 using Bellhop.Storage;
 using StackExchange.Redis;
 
@@ -59,6 +60,15 @@ internal sealed partial class RedisJobStore
     private static async Task<Dictionary<string, long>> QueueDepthsAsync(IDatabaseAsync database, RedisKeys keys)
     {
         var queues = (await database.SetMembersAsync(keys.Queues).ConfigureAwait(false)).Select(q => (string)q!).ToList();
+        return await QueueDepthsAsync(database, keys, queues).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The Enqueued jobs of each of the queues given that has any, from the lengths of its ready lists: two round trips,
+    /// each queue's priorities, then the length of each of their lists.
+    /// </summary>
+    private static async Task<Dictionary<string, long>> QueueDepthsAsync(IDatabaseAsync database, RedisKeys keys, List<string> queues)
+    {
         var priorities = queues.Select(q => database.SortedSetRangeByRankAsync(keys.Priorities(q))).ToList();
         var lengths = new List<(string Queue, Task<long> Length)>();
         for (var i = 0; i < queues.Count; i++)
@@ -80,6 +90,75 @@ internal sealed partial class RedisJobStore
         }
 
         return depths;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The queues come from the namespace's queues in byte order, a page at a time by the page-names script, merged with
+    /// the queues that have a setting, read with the processing controls in one HGETALL, which the operators' settings
+    /// bound; each step's depths are read from the ready lists of its queues alone, as
+    /// <see cref="GetQueueDepthsAsync"/> reads them. A queue every job of the namespace has left, and that has no setting,
+    /// is passed over, so a page may read past such queues. Names are compared by Unicode code point, the byte order of
+    /// their UTF-8 text. A queue whose jobs were all created by a build of the layout before the names' set is not in it
+    /// until a job is created in it again.
+    /// </remarks>
+    public async Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateQueuePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
+        var settings = QueueSettingsOf(await database.HashGetAllAsync(_keys.Processing).ConfigureAwait(false), out _);
+        var byCodePoint = Comparer<string>.Create(CompareByCodePoint);
+        var listed = new List<QueueSummary>(maxCount);
+        var cursor = after ?? "";
+        while (listed.Count < maxCount)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            // The step's queues are complete up to its last name, past which the next step reads on; the set's end
+            // leaves every setting after the cursor to this step.
+            var names = await PageNamesAsync(database, now, _keys.QueuesByName, cursor, maxCount).ConfigureAwait(false);
+            var ended = names.Count < maxCount;
+            var bound = ended ? null : names[^1];
+            var candidates = names
+                .Concat(settings.Keys.Where(q => CompareByCodePoint(q, cursor) > 0 && (bound is null || CompareByCodePoint(q, bound) <= 0)))
+                .Distinct(StringComparer.Ordinal)
+                .Order(byCodePoint)
+                .ToList();
+            var depths = await QueueDepthsAsync(database, _keys, candidates).ConfigureAwait(false);
+            foreach (var queue in candidates)
+            {
+                var depth = depths.GetValueOrDefault(queue);
+                var setting = settings.GetValueOrDefault(queue);
+                if (depth == 0 && setting is null)
+                {
+                    continue;
+                }
+
+                listed.Add(new QueueSummary
+                {
+                    Name = queue,
+                    Depth = depth,
+                    IsPaused = setting?.IsPaused ?? false,
+                    ConcurrencyLimit = setting?.ConcurrencyLimit,
+                });
+                if (listed.Count == maxCount)
+                {
+                    break;
+                }
+            }
+
+            if (ended)
+            {
+                break;
+            }
+
+            cursor = bound!;
+        }
+
+        return listed;
     }
 
     /// <inheritdoc/>

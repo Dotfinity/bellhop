@@ -29,6 +29,24 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
+    /// The names come from the namespace's recurring jobs in byte order, a page at a time by the page-names script, and
+    /// each job from its hash, read in one more round trip; a job removed between the two is passed over. Names are
+    /// compared by Unicode code point, the byte order of their UTF-8 text. A recurring job written by a build of the
+    /// layout before the names' set is not in it until its next write.
+    /// </remarks>
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateRecurringJobPage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
+        return await PageByNameAsync(
+            database, now, _keys.RecurringJobsByName, after, maxCount, names => ReadRecurringAsync(database, names), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// One write-recurring script call: it checks the store-wide register of names, stores the job with a new version
     /// from the namespace's version counter, and skips the occurrences of the name still waiting, in one step.
     /// </remarks>
@@ -218,6 +236,37 @@ internal sealed partial class RedisJobStore
         var held = await holder.ConfigureAwait(false);
         var entries = await outcome.ConfigureAwait(false);
         return !held.IsNull && held != _namespace ? null : RedisOccurrences.Outcome(entries);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One round trip: an HMGET of the names' holders in the store-wide register of names, and each name's outcome hash,
+    /// sent together, as <see cref="GetLastOutcomeAsync"/> reads one. The reads are not one consistent state.
+    /// </remarks>
+    public async Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct)
+    {
+        var names = StorePages.ValidateRecurringJobNames(recurringJobNames, nameof(recurringJobNames));
+        ct.ThrowIfCancellationRequested();
+        var outcomes = new Dictionary<string, RecurringJobOutcome>(StringComparer.Ordinal);
+        if (names.Count == 0)
+        {
+            return outcomes;
+        }
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var holders = database.HashGetAsync(_keys.RecurringNames, [.. names.Select(static n => (RedisValue)n)]);
+        var reads = names.Select(n => database.HashGetAllAsync(_keys.Outcome(n))).ToList();
+        var held = await holders.ConfigureAwait(false);
+        for (var i = 0; i < names.Count; i++)
+        {
+            var entries = await reads[i].ConfigureAwait(false);
+            if ((held[i].IsNull || held[i] == _namespace) && RedisOccurrences.Outcome(entries) is { } outcome)
+            {
+                outcomes.Add(names[i], outcome);
+            }
+        }
+
+        return outcomes;
     }
 
     /// <inheritdoc/>
@@ -470,6 +519,7 @@ internal sealed partial class RedisJobStore
         var resolution = call.Add(0);
         var miss = call.Add(0);
         call.Add(NamespaceRegistration(call));
+        call.Add(call.Key(_keys.RecurringJobsByName));
         call.Add(write.Occurrences.Count);
         var decisions = write.Occurrences.Select(_ => call.Add(0)).ToList();
         var fields = write.Stored is null ? [] : RedisRecurringRecord.Fields(write.Stored);

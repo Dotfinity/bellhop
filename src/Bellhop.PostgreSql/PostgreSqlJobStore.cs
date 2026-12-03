@@ -1252,22 +1252,22 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     {
         ct.ThrowIfCancellationRequested();
         await using var command = Command(_sql.GetNodes);
-        return await ReadAllAsync(
-            command,
-            static reader =>
-            {
-                var recurring = ReadStringMap(reader.GetString(2));
-                return new NodeRecord
-                {
-                    Node = reader.GetString(0),
-                    Names = reader.GetFieldValue<string[]>(1).ToFrozenSet(StringComparer.Ordinal),
-                    RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
-                    LastHeartbeatAt = reader.GetFieldValue<DateTimeOffset>(3),
-                    Namespace = ReadText(reader, 4),
-                    StoppedAt = reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
-                };
-            },
-            ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, ReadNode, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement through the index of nodes by namespace. Node ids are compared by Unicode code point, as the "C"
+    /// collation orders their UTF-8 bytes.
+    /// </remarks>
+    public async Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateNodePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        await using var command = Command(_sql.GetNodePage);
+        Add(command.Parameters, "after", NpgsqlDbType.Text, after);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        return await ReadAllAsync(command, ReadNode, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1293,6 +1293,21 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         await using var command = Command(_sql.GetRecurringJobs, connection);
+        return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement through the index of recurring jobs by namespace and name. Names are compared by Unicode code point,
+    /// as the "C" collation orders their UTF-8 bytes.
+    /// </remarks>
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateRecurringJobPage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        await using var command = Command(_sql.GetRecurringJobPage);
+        Add(command.Parameters, "after", NpgsqlDbType.Text, after);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
     }
 
@@ -1529,18 +1544,35 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = Command(_sql.GetLastOutcome);
         Add(command.Parameters, "name", NpgsqlDbType.Text, recurringJobName);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false)
-            ? new RecurringJobOutcome
-            {
-                Kind = (RecurringJobOutcomeKind)reader.GetInt32(0),
-                OccurrenceId = reader.GetInt64(1),
-                ScheduledFor = reader.GetFieldValue<DateTimeOffset>(2),
-                JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
-                SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
-                At = reader.GetFieldValue<DateTimeOffset>(5),
-            }
-            : null;
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadOutcome(reader) : null;
     }
+
+    /// <inheritdoc/>
+    /// <remarks>One statement, a probe of the outcomes' primary key per name.</remarks>
+    public async Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct)
+    {
+        var names = StorePages.ValidateRecurringJobNames(recurringJobNames, nameof(recurringJobNames));
+        ct.ThrowIfCancellationRequested();
+        if (names.Count == 0)
+        {
+            return new Dictionary<string, RecurringJobOutcome>(StringComparer.Ordinal);
+        }
+
+        await using var command = Command(_sql.GetLastOutcomes);
+        Add(command.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, names.ToArray());
+        var outcomes = await ReadAllAsync(command, static reader => (Name: reader.GetString(6), Outcome: ReadOutcome(reader)), ct).ConfigureAwait(false);
+        return outcomes.ToDictionary(o => o.Name, o => o.Outcome, StringComparer.Ordinal);
+    }
+
+    private static RecurringJobOutcome ReadOutcome(NpgsqlDataReader reader) => new()
+    {
+        Kind = (RecurringJobOutcomeKind)reader.GetInt32(0),
+        OccurrenceId = reader.GetInt64(1),
+        ScheduledFor = reader.GetFieldValue<DateTimeOffset>(2),
+        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+        SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
+        At = reader.GetFieldValue<DateTimeOffset>(5),
+    };
 
     /// <inheritdoc/>
     /// <remarks>One statement on the index of the active jobs' NextRunAt, decided by the database's clock.</remarks>
@@ -1701,6 +1733,32 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = Command(_sql.GetQueueDepths);
         var depths = await ReadAllAsync(command, static reader => (Queue: reader.GetString(0), Count: reader.GetInt64(1)), ct).ConfigureAwait(false);
         return depths.ToDictionary(depth => depth.Queue, depth => depth.Count, StringComparer.Ordinal);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement. It walks the queues that hold an enqueued job of any namespace through the claim's index, one entry
+    /// per queue, keeping the namespace's, so it reads past the queues only other namespaces use between the page's
+    /// queues; each listed queue's depth counts its enqueued jobs of the namespace. Names are compared by Unicode code
+    /// point, as the "C" collation orders their UTF-8 bytes.
+    /// </remarks>
+    public async Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateQueuePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        await using var command = Command(_sql.GetQueuePage);
+        Add(command.Parameters, "after", NpgsqlDbType.Text, after);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        return await ReadAllAsync(
+            command,
+            static reader => new QueueSummary
+            {
+                Name = reader.GetString(0),
+                Depth = reader.GetInt64(1),
+                IsPaused = reader.GetBoolean(2),
+                ConcurrencyLimit = reader.IsDBNull(3) ? null : reader.GetInt32(3),
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1909,6 +1967,18 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>One statement through the primary key.</remarks>
+    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateApiKeyPage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        await using var command = Command(_sql.GetApiKeyPage);
+        Add(command.Parameters, "after", NpgsqlDbType.Text, after);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One statement changes the key only while it is active and answers the outcome; a concurrent revocation or expiry
     /// of the key is waited for and then judged on the state it left.
@@ -1967,6 +2037,26 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ct.ThrowIfCancellationRequested();
         await using var command = Command(_sql.GetNodeSamples);
         Add(command.Parameters, "since", NpgsqlDbType.TimestampTz, since.ToUniversalTime());
+        return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement, a range of the samples' primary key per node. <paramref name="since"/> is compared at microseconds,
+    /// truncated, as the times are kept.
+    /// </remarks>
+    public async Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    {
+        var named = StorePages.ValidateNodes(nodes, nameof(nodes));
+        ct.ThrowIfCancellationRequested();
+        if (named.Count == 0)
+        {
+            return [];
+        }
+
+        await using var command = Command(_sql.GetSamplesOfNodes);
+        Add(command.Parameters, "since", NpgsqlDbType.TimestampTz, since.ToUniversalTime());
+        Add(command.Parameters, "nodes", NpgsqlDbType.Array | NpgsqlDbType.Text, named.ToArray());
         return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
     }
 
@@ -3287,6 +3377,21 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         State = (ApiKeyState)reader.GetInt32(6),
         Dashboard = reader.GetString(7),
     };
+
+    /// <summary>Reads a node's record from the columns <see cref="StoreSql.GetNodes"/> lists.</summary>
+    private static NodeRecord ReadNode(NpgsqlDataReader reader)
+    {
+        var recurring = ReadStringMap(reader.GetString(2));
+        return new NodeRecord
+        {
+            Node = reader.GetString(0),
+            Names = reader.GetFieldValue<string[]>(1).ToFrozenSet(StringComparer.Ordinal),
+            RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
+            LastHeartbeatAt = reader.GetFieldValue<DateTimeOffset>(3),
+            Namespace = ReadText(reader, 4),
+            StoppedAt = reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
+        };
+    }
 
     /// <summary>Reads a node sample from the columns <see cref="StoreSql"/> lists for one.</summary>
     private static NodeSample ReadNodeSample(NpgsqlDataReader reader) => new()

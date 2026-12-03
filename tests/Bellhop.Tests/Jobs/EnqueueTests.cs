@@ -946,6 +946,21 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) => _inner.GetThrottleKeysAsync(after, maxCount, ct);
 
+        public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct) => _inner.GetNodePageAsync(after, maxCount, ct);
+
+        public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
+            _inner.GetSamplesOfNodesAsync(since, nodes, ct);
+
+        public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>
+            _inner.GetRecurringJobPageAsync(after, maxCount, ct);
+
+        public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
+            _inner.GetLastOutcomesAsync(recurringJobNames, ct);
+
+        public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct) => _inner.GetApiKeyPageAsync(after, maxCount, ct);
+
+        public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) => _inner.GetQueuesAsync(after, maxCount, ct);
+
         public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => _inner.SetConcurrencyKeyMaxAsync(key, max, ct);
 
         public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => _inner.SetRateLimitAsync(key, limit, ct);

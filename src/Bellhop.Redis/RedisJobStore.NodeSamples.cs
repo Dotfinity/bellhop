@@ -53,7 +53,25 @@ internal sealed partial class RedisJobStore
     public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        return await ReadNodeSamplesAsync(since, null, ct).ConfigureAwait(false);
+    }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Samples are kept by time only, so the read is <see cref="GetNodeSamplesAsync(DateTimeOffset, CancellationToken)"/>'s,
+    /// of every node's samples since <paramref name="since"/>, but for the records: a step's HMGET reads only the named
+    /// nodes' records.
+    /// </remarks>
+    public async Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    {
+        var named = StorePages.ValidateNodes(nodes, nameof(nodes));
+        ct.ThrowIfCancellationRequested();
+        return named.Count == 0 ? [] : await ReadNodeSamplesAsync(since, named.ToHashSet(StringComparer.Ordinal), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The samples taken at or after <paramref name="since"/>, of the nodes named, or of every node for null.</summary>
+    private async Task<IReadOnlyList<NodeSample>> ReadNodeSamplesAsync(DateTimeOffset since, HashSet<string>? nodes, CancellationToken ct)
+    {
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var samples = new List<NodeSample>();
 
@@ -73,13 +91,20 @@ internal sealed partial class RedisJobStore
                 break;
             }
 
-            var names = page.Select(e => (string)e.Element!).ToList();
-            var records = await database.HashGetAsync(_keys.NodeSamples, [.. names.Select(n => (RedisValue)n)]).ConfigureAwait(false);
-            for (var i = 0; i < page.Length; i++)
+            var names = page
+                .Select(e => (Name: (string)e.Element!, e.Score))
+                .Where(e => !(e.Score == from && readAtFrom.Contains(e.Name)) && (nodes is null || nodes.Contains(NodeOfSample(e.Name))))
+                .Select(e => e.Name)
+                .ToList();
+            if (names.Count > 0)
             {
-                if (!records[i].IsNull && !(page[i].Score == from && readAtFrom.Contains(names[i])))
+                var records = await database.HashGetAsync(_keys.NodeSamples, [.. names.Select(n => (RedisValue)n)]).ConfigureAwait(false);
+                for (var i = 0; i < names.Count; i++)
                 {
-                    samples.Add(NodeSampleOf(names[i], (string)records[i]!));
+                    if (!records[i].IsNull)
+                    {
+                        samples.Add(NodeSampleOf(names[i], (string)records[i]!));
+                    }
                 }
             }
 
@@ -138,6 +163,9 @@ internal sealed partial class RedisJobStore
 
     /// <summary>A sample's name in both keys: its time, then its node, which may hold colons.</summary>
     private static string SampleName(long takenAt, string node) => RedisText.Integer(takenAt) + ":" + node;
+
+    /// <summary>The node of a sample's name: the text after the time's colon.</summary>
+    private static string NodeOfSample(string name) => name[(name.IndexOf(':', StringComparison.Ordinal) + 1)..];
 
     /// <summary>A share as the decimal value of its double's bits, which every Lua reads and writes back unchanged.</summary>
     private static string Bits(double share) => RedisText.Integer(BitConverter.DoubleToInt64Bits(share));

@@ -558,6 +558,16 @@ internal sealed class SqliteStoreSql
             ORDER BY node
             """;
 
+        // The dashboard's page of nodes, through nodes_by_namespace from the cursor; the statement repeats the index's
+        // term. BINARY order is byte order over UTF-8, so code point order.
+        GetNodePage = $"""
+            SELECT node, names, recurring_jobs, last_heartbeat_at, namespace, stopped_at
+            FROM {Nodes}
+            WHERE namespace = @namespace AND namespace <> '' AND node > coalesce(@after, '')
+            ORDER BY node
+            LIMIT @max_count
+            """;
+
         GetSchedulingLag = $"""
             SELECT min(j.enqueued_at)
             FROM {jobs} AS j
@@ -567,6 +577,50 @@ internal sealed class SqliteStoreSql
             """;
 
         GetQueueDepths = $"SELECT j.queue, count(*) FROM {jobs} AS j WHERE j.state = {enqueued} AND j.namespace = @namespace GROUP BY j.queue";
+
+        // The first queue past the one given that holds an enqueued job of any namespace: one entry of jobs_enqueued, the
+        // first of the next queue, so the walk never reads a queue's backlog.
+        string NextEnqueuedQueue(string previous) => $"""
+            SELECT e.queue FROM {jobs} AS e
+            WHERE e.state = {enqueued} AND e.queue > {previous}
+            ORDER BY e.queue
+            LIMIT 1
+            """;
+
+        // Whether the namespace has an enqueued job in the queue: one probe of jobs_enqueued.
+        string HasEnqueued(string queue) =>
+            $"EXISTS (SELECT 1 FROM {jobs} AS m WHERE m.state = {enqueued} AND m.queue = {queue} AND m.namespace = @namespace)";
+
+        // The dashboard's page of queues. The walk steps from queue to queue that holds an enqueued job of any namespace,
+        // one seek each, counting the namespace's queues before each (one probe each), and stops one step past the
+        // @max_count-th, so it reads the queues up to the page's last and none of their backlogs. SQLite has no lateral
+        // join, so a row's count covers the queues before it, and the page probes each walked queue once more. The
+        // queues with a setting come from the queues table's key. The page's depths are counted through jobs_enqueued,
+        // each over that queue's enqueued jobs of the namespace alone. BINARY order is byte order over UTF-8, so code
+        // point order.
+        GetQueuePage = $"""
+            WITH RECURSIVE walk (queue, taken) AS (
+                SELECT ({NextEnqueuedQueue("coalesce(@after, '')")}), 0
+                UNION ALL
+                SELECT ({NextEnqueuedQueue("walk.queue")}), walk.taken + {HasEnqueued("walk.queue")}
+                FROM walk
+                WHERE walk.queue IS NOT NULL AND walk.taken < @max_count
+            ), page AS (
+                SELECT walk.queue AS queue FROM walk WHERE walk.queue IS NOT NULL AND {HasEnqueued("walk.queue")}
+                UNION
+                SELECT settings.name FROM (
+                    SELECT c.name AS name FROM {Queues} AS c WHERE c.name > coalesce(@after, '') ORDER BY c.name LIMIT @max_count
+                ) AS settings
+                ORDER BY 1
+                LIMIT @max_count
+            )
+            SELECT page.queue,
+                (SELECT count(*) FROM {jobs} AS d WHERE d.state = {enqueued} AND d.queue = page.queue AND d.namespace = @namespace),
+                coalesce(c.is_paused, 0), c.concurrency_limit
+            FROM page
+            LEFT JOIN {Queues} AS c ON c.name = page.queue
+            ORDER BY page.queue
+            """;
 
         // The overview's counts read indexes, never a table. The window's successes and failed attempts are range seeks of
         // job_transitions_finished and job_transitions_failed_at, each with a probe of its job's namespace, as transitions
@@ -649,6 +703,15 @@ internal sealed class SqliteStoreSql
             SELECT {RecurringColumns} FROM {RecurringJobs}
             WHERE state = {Number(RecurringJobState.Active)} AND next_run_at <= @now AND namespace = @namespace
             ORDER BY next_run_at, name
+            LIMIT @max_count
+            """;
+
+        // The dashboard's page of recurring jobs, through recurring_jobs_by_namespace from the cursor; the statement repeats
+        // the index's term. BINARY order is code point order.
+        GetRecurringJobPage = $"""
+            SELECT {RecurringColumns} FROM {RecurringJobs}
+            WHERE namespace = @namespace AND namespace <> '' AND name > coalesce(@after, '')
+            ORDER BY name
             LIMIT @max_count
             """;
 
@@ -756,6 +819,13 @@ internal sealed class SqliteStoreSql
             SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at
             FROM {RecurringOutcomes}
             WHERE name = @name AND namespace = @namespace
+            """;
+
+        // One probe of the primary key per name of the JSON list @names.
+        GetLastOutcomes = $"""
+            SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at, name
+            FROM {RecurringOutcomes}
+            WHERE name IN (SELECT n.value FROM json_each(@names) AS n) AND namespace = @namespace
             """;
 
         InsertMiss = $"""
@@ -1079,6 +1149,14 @@ internal sealed class SqliteStoreSql
         // BINARY order is byte order over UTF-8, which is ordinal order for the ASCII names keys have.
         GetApiKeys = $"SELECT {ApiKeyColumns} FROM {ApiKeys} WHERE namespace = @namespace ORDER BY name";
 
+        // Through the primary key from the cursor.
+        GetApiKeyPage = $"""
+            SELECT {ApiKeyColumns} FROM {ApiKeys}
+            WHERE namespace = @namespace AND name > coalesce(@after, '')
+            ORDER BY name
+            LIMIT @max_count
+            """;
+
         RevokeApiKey = $"""
             UPDATE {ApiKeys} SET state = {Number(ApiKeyState.Revoked)}
             WHERE namespace = @namespace AND name = @name AND state = {keyActive}
@@ -1107,6 +1185,14 @@ internal sealed class SqliteStoreSql
             SELECT node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation
             FROM {NodeSamples}
             WHERE namespace = @namespace AND taken_at >= @since
+            ORDER BY node, taken_at
+            """;
+
+        // One range of the primary key per node of the JSON list @nodes, which SQLite walks in key order.
+        GetSamplesOfNodes = $"""
+            SELECT node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation
+            FROM {NodeSamples}
+            WHERE namespace = @namespace AND node IN (SELECT n.value FROM json_each(@nodes) AS n) AND taken_at >= @since
             ORDER BY node, taken_at
             """;
 
@@ -1381,9 +1467,19 @@ internal sealed class SqliteStoreSql
 
     public string GetNodes { get; }
 
+    /// <summary>The namespace's nodes after <c>@after</c> (null for the first), by node in byte order, at most <c>@max_count</c>, in <see cref="GetNodes"/>'s columns.</summary>
+    public string GetNodePage { get; }
+
     public string GetSchedulingLag { get; }
 
     public string GetQueueDepths { get; }
+
+    /// <summary>
+    /// The queues after <c>@after</c> (null for the first) in byte order, at most <c>@max_count</c>, that hold an enqueued
+    /// job of the namespace or have a setting: each queue, its enqueued jobs of the namespace, whether it is paused and
+    /// its limit.
+    /// </summary>
+    public string GetQueuePage { get; }
 
     public string GetRecentCounts { get; }
 
@@ -1402,6 +1498,9 @@ internal sealed class SqliteStoreSql
     public string RemoveRecurringJob { get; }
 
     public string GetDueRecurringJobs { get; }
+
+    /// <summary>The namespace's recurring jobs after <c>@after</c> (null for the first), by name in byte order, at most <c>@max_count</c>.</summary>
+    public string GetRecurringJobPage { get; }
 
     public string GetOpenOccurrences { get; }
 
@@ -1424,6 +1523,9 @@ internal sealed class SqliteStoreSql
     public string GetLatestOccurrences { get; }
 
     public string GetLastOutcome { get; }
+
+    /// <summary>The outcomes of the names of the JSON list <c>@names</c> held by the namespace, in <see cref="GetLastOutcome"/>'s columns and then the name.</summary>
+    public string GetLastOutcomes { get; }
 
     public string InsertMiss { get; }
 
@@ -1500,6 +1602,9 @@ internal sealed class SqliteStoreSql
 
     public string GetApiKeys { get; }
 
+    /// <summary>The namespace's API keys after <c>@after</c> (null for the first), by name, at most <c>@max_count</c>.</summary>
+    public string GetApiKeyPage { get; }
+
     /// <summary>Marks the namespace's key <c>@name</c> revoked when it is active: one changed row, or none.</summary>
     public string RevokeApiKey { get; }
 
@@ -1512,6 +1617,9 @@ internal sealed class SqliteStoreSql
 
     /// <summary>The namespace's samples taken at or after <c>@since</c>, in the order <see cref="SqliteJobStore"/> reads them, by node and then time.</summary>
     public string GetNodeSamples { get; }
+
+    /// <summary><see cref="GetNodeSamples"/> of the nodes of the JSON list <c>@nodes</c> only.</summary>
+    public string GetSamplesOfNodes { get; }
 
     /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>, the oldest first.</summary>
     public string RemoveNodeSamples { get; }

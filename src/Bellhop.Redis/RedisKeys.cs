@@ -63,6 +63,9 @@ internal sealed class RedisKeys
     /// <summary>The namespace's queues: every queue a job was created in.</summary>
     public RedisKey Queues => Namespace("queues");
 
+    /// <summary>The namespace's queues, as <see cref="Queues"/> holds them, all scored 0, so they are in byte order.</summary>
+    public RedisKey QueuesByName => Namespace("queues:by-name");
+
     /// <summary>The runs that succeeded, by lease token, scored by the time of the success.</summary>
     public RedisKey SucceededRuns => Namespace("runs:succeeded");
 
@@ -74,6 +77,9 @@ internal sealed class RedisKeys
 
     /// <summary>The registry of the namespace's worker nodes, by latest heartbeat.</summary>
     public RedisKey Nodes => Namespace("nodes");
+
+    /// <summary>The registry's nodes, as <see cref="Nodes"/> holds them, all scored 0, so they are in byte order.</summary>
+    public RedisKey NodesByName => Namespace("nodes:by-name");
 
     /// <summary>The namespace's worker nodes by latest heartbeat, kept after the registry lets a node go.</summary>
     public RedisKey NodeHeartbeats => Namespace("node-heartbeats");
@@ -162,6 +168,9 @@ internal sealed class RedisKeys
     /// <summary>The names of every recurring job of the namespace.</summary>
     public RedisKey RecurringJobs => Namespace("recurring-jobs");
 
+    /// <summary>The namespace's recurring jobs, as <see cref="RecurringJobs"/> holds them, all scored 0, so they are in byte order.</summary>
+    public RedisKey RecurringJobsByName => Namespace("recurring-jobs:by-name");
+
     /// <summary>The string counter whose value is the last version a recurring job of the namespace was given.</summary>
     public RedisKey RecurringVersion => Namespace("recurring-version");
 
@@ -188,6 +197,9 @@ internal sealed class RedisKeys
 
     /// <summary>The names of the namespace's dashboard API keys, each with its key hash, so a name is held once.</summary>
     public RedisKey ApiKeyNames => Namespace("api-key-names");
+
+    /// <summary>The names of <see cref="ApiKeyNames"/>, all scored 0, so they are in byte order.</summary>
+    public RedisKey ApiKeysByName => Namespace("api-keys:by-name");
 
     /// <summary>The namespace's Active dashboard API keys that expire, by key hash, scored by their expiry.</summary>
     public RedisKey ExpiringApiKeys => Namespace("api-keys:expiring");

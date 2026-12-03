@@ -1013,6 +1013,25 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    /// <remarks>This store compares node ids ordinally, by UTF-16 code unit.</remarks>
+    public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateNodePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult<IReadOnlyList<NodeRecord>>(
+                _shared.Nodes.Values
+                    .Where(record => (record.Namespace is null || string.Equals(record.Namespace, _namespace, StringComparison.Ordinal))
+                        && (after is null || string.CompareOrdinal(record.Node, after) > 0))
+                    .OrderBy(record => record.Node, StringComparer.Ordinal)
+                    .Take(maxCount)
+                    .ToList());
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -1057,6 +1076,24 @@ public sealed class InMemoryJobStore : IJobStore
         {
             return Task.FromResult<IReadOnlyList<RecurringJobRecord>>(
                 _recurring.Values.OrderBy(job => job.Name, StringComparer.Ordinal).ToList());
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>This store compares names ordinally, by UTF-16 code unit.</remarks>
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateRecurringJobPage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult<IReadOnlyList<RecurringJobRecord>>(
+                _recurring.Values
+                    .Where(job => after is null || string.CompareOrdinal(job.Name, after) > 0)
+                    .OrderBy(job => job.Name, StringComparer.Ordinal)
+                    .Take(maxCount)
+                    .ToList());
         }
     }
 
@@ -1240,6 +1277,27 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct)
+    {
+        var names = StorePages.ValidateRecurringJobNames(recurringJobNames, nameof(recurringJobNames));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            var outcomes = new Dictionary<string, RecurringJobOutcome>(StringComparer.Ordinal);
+            foreach (var name in names)
+            {
+                if (_shared.LastOutcomes.TryGetValue(name, out var last) && string.Equals(last.Namespace, _namespace, StringComparison.Ordinal))
+                {
+                    outcomes.Add(name, last.Outcome);
+                }
+            }
+
+            return Task.FromResult<IReadOnlyDictionary<string, RecurringJobOutcome>>(outcomes);
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
@@ -1400,6 +1458,37 @@ public sealed class InMemoryJobStore : IJobStore
             return Task.FromResult<IReadOnlyDictionary<string, long>>(_enqueued
                 .Where(queue => queue.Value.Count > 0)
                 .ToDictionary(queue => queue.Key, queue => (long)queue.Value.Count, StringComparer.Ordinal));
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>This store compares names ordinally, by UTF-16 code unit.</remarks>
+    public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateQueuePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult<IReadOnlyList<QueueSummary>>(_enqueued
+                .Where(queue => queue.Value.Count > 0)
+                .Select(queue => queue.Key)
+                .Union(_shared.Queues.Keys, StringComparer.Ordinal)
+                .Where(name => after is null || string.CompareOrdinal(name, after) > 0)
+                .Order(StringComparer.Ordinal)
+                .Take(maxCount)
+                .Select(name =>
+                {
+                    var settings = _shared.Queues.GetValueOrDefault(name);
+                    return new QueueSummary
+                    {
+                        Name = name,
+                        Depth = _enqueued.TryGetValue(name, out var waiting) ? waiting.Count : 0,
+                        IsPaused = settings?.IsPaused ?? false,
+                        ConcurrencyLimit = settings?.ConcurrencyLimit,
+                    };
+                })
+                .ToList());
         }
     }
 
@@ -1948,6 +2037,24 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateApiKeyPage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult<IReadOnlyList<ApiKeyInfo>>(
+            [
+                .. _apiKeys.Values
+                    .Where(k => after is null || string.CompareOrdinal(k.Name, after) > 0)
+                    .OrderBy(k => k.Name, StringComparer.Ordinal)
+                    .Take(maxCount),
+            ]);
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
     {
         NewApiKey.RequireName(name, nameof(name));
@@ -2020,6 +2127,18 @@ public sealed class InMemoryJobStore : IJobStore
         lock (_shared.Gate)
         {
             return Task.FromResult<IReadOnlyList<NodeSample>>([.. _samples.Values.Where(sample => sample.TakenAt >= since)]);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    {
+        var named = StorePages.ValidateNodes(nodes, nameof(nodes)).ToHashSet(StringComparer.Ordinal);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult<IReadOnlyList<NodeSample>>([.. _samples.Values.Where(sample => named.Contains(sample.Node) && sample.TakenAt >= since)]);
         }
     }
 

@@ -16,8 +16,9 @@
 -- and has one, or ''; ARGV[17] the reason its waiting occurrences are skipped for (2 Paused, 3 Orphaned, 4 Removed), or
 -- ''; ARGV[18] to ARGV[20] the ARGV positions of the occurrence block (Parts/occur.lua), the resolution block
 -- (Parts/resolve.lua) and the miss record, '0' for none; ARGV[21] the KEYS position of the register of namespaces, or
--- '0' when the store recorded its namespace already; ARGV[22] the number n of decision records (Parts/occur.lua), then
--- the ARGV position of each, in order; ARGV[23 + n] the number of the job's fields, then each field and its value.
+-- '0' when the store recorded its namespace already; ARGV[22] the KEYS position of the namespace's recurring jobs in
+-- byte order; ARGV[23] the number n of decision records (Parts/occur.lua), then the ARGV position of each, in order;
+-- ARGV[24 + n] the number of the job's fields, then each field and its value.
 -- The miss record, at ARGV position m: m to m+3 the KEYS positions of the miss sequence counter, the misses by id, the
 -- misses by the time they were recorded and the misses' records; m+4 the recurring job's name, the instants missed and
 -- dropped, packed; m+5 the number of the first decisions it records. Last, the arguments of the generation part
@@ -35,7 +36,8 @@ local dk = tonumber(ARGV[6])
 local nk = tonumber(ARGV[7])
 local vk = tonumber(ARGV[8])
 local rk = tonumber(ARGV[9])
-local decisions = tonumber(ARGV[22])
+local bk = tonumber(ARGV[22])
+local decisions = tonumber(ARGV[23])
 
 local g = generation.read()
 local stored = redis.call('HGET', KEYS[jk], 'version')
@@ -80,19 +82,21 @@ redis.call('DEL', KEYS[jk])
 local version = ''
 if ARGV[15] == '1' then
   version = string.format('%.0f', redis.call('INCR', KEYS[vk]))
-  local f = 23 + decisions
+  local f = 24 + decisions
   for _ = 1, tonumber(ARGV[f]) do
     redis.call('HSET', KEYS[jk], ARGV[f + 1], ARGV[f + 2])
     f = f + 2
   end
   redis.call('HSET', KEYS[jk], 'version', version)
   redis.call('SADD', KEYS[nk], name)
+  redis.call('ZADD', KEYS[bk], 0, name)
   redis.call('HSET', KEYS[rk], name, ARGV[4])
   if ARGV[16] ~= '' then
     redis.call('ZADD', KEYS[dk], ARGV[16], name)
   end
 else
   redis.call('SREM', KEYS[nk], name)
+  redis.call('ZREM', KEYS[bk], name)
   if redis.call('HGET', KEYS[rk], name) == ARGV[4] then
     redis.call('HDEL', KEYS[rk], name)
   end
@@ -104,7 +108,7 @@ end
 
 local replies = {}
 for i = 1, decisions do
-  replies[i] = occur.decide(tonumber(ARGV[22 + i]))
+  replies[i] = occur.decide(tonumber(ARGV[23 + i]))
 end
 
 local miss = {}

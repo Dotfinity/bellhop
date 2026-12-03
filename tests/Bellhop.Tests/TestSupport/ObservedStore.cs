@@ -1632,6 +1632,27 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
         CallAsync(() => inner.GetThrottleKeysAsync(after, maxCount, ct), null);
 
+    public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct) =>
+        CallAsync(() => inner.GetNodePageAsync(after, maxCount, ct), null);
+
+    public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _sampleReads);
+        return CallAsync(() => inner.GetSamplesOfNodesAsync(since, nodes, ct), null);
+    }
+
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>
+        CallAsync(() => inner.GetRecurringJobPageAsync(after, maxCount, ct), null);
+
+    public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
+        CallAsync(() => inner.GetLastOutcomesAsync(recurringJobNames, ct), null);
+
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct) =>
+        ApiKeyFailure is { } failure ? Task.FromException<IReadOnlyList<ApiKeyInfo>>(failure) : CallAsync(() => inner.GetApiKeyPageAsync(after, maxCount, ct), null);
+
+    public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) =>
+        CallAsync(() => inner.GetQueuesAsync(after, maxCount, ct), null);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));
 

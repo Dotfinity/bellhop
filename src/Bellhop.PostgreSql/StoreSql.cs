@@ -889,6 +889,21 @@ internal sealed class StoreSql
             ORDER BY node
             """;
 
+        // The dashboard's page of nodes: the namespace's and those of a release before namespaces, each read through
+        // nodes_by_namespace from the cursor in node order, merged. It runs on a schema of this release only.
+        const string NodeColumns = "node, names, recurring_jobs::text, last_heartbeat_at, namespace, stopped_at";
+        GetNodePage = $"""
+            SELECT n.* FROM (
+                (SELECT {NodeColumns} FROM {s}.nodes
+                    WHERE namespace = @namespace AND node > coalesce(@after, '') ORDER BY node LIMIT @max_count)
+                UNION ALL
+                (SELECT {NodeColumns} FROM {s}.nodes
+                    WHERE namespace IS NULL AND node > coalesce(@after, '') ORDER BY node LIMIT @max_count)
+            ) AS n
+            ORDER BY n.node
+            LIMIT @max_count
+            """;
+
         GetSchedulingLag = $"""
             SELECT now(), min(j.enqueued_at)
             FROM {s}.jobs AS j
@@ -898,6 +913,57 @@ internal sealed class StoreSql
             """;
 
         GetQueueDepths = $"SELECT j.queue, count(*) FROM {s}.jobs AS j WHERE j.state = {enqueued} AND j.namespace = @namespace GROUP BY j.queue";
+
+        // The first queue past the one given that holds an enqueued job of any namespace: one entry of jobs_enqueued, the
+        // first of the next queue, so the walk never reads a queue's backlog.
+        string NextEnqueuedQueue(string previous) => $"""
+            SELECT e.queue FROM {s}.jobs AS e
+            WHERE e.state = {enqueued} AND e.queue > {previous}
+            ORDER BY e.queue
+            LIMIT 1
+            """;
+
+        // Whether the namespace has an enqueued job in the queue: one probe of jobs_enqueued_namespace.
+        string HasEnqueued(string queue) =>
+            $"EXISTS (SELECT 1 FROM {s}.jobs AS m WHERE m.state = {enqueued} AND m.queue = {queue} AND m.namespace = @namespace)";
+
+        // The dashboard's page of queues. The walk steps from queue to queue that holds an enqueued job of any namespace,
+        // one seek each, and keeps the namespace's (one probe each) until it has @max_count of them, so it reads the
+        // queues up to the page's last and none of their backlogs. The queues with a setting come from the queues table's
+        // key. The page's depths are counted through jobs_enqueued_namespace, each over that queue's enqueued jobs of the
+        // namespace alone. Each OFFSET 0 keeps a step's seek and probe from being inlined where their columns are used, which
+        // would run each of them again. Names compare in the "C" collation, by UTF-8 byte, so by code point.
+        GetQueuePage = $"""
+            WITH RECURSIVE walk (queue, mine, taken) AS (
+                SELECT first.queue, first.mine, CASE WHEN first.mine THEN 1 ELSE 0 END
+                FROM (
+                    SELECT found.queue, {HasEnqueued("found.queue")} AS mine
+                    FROM (SELECT ({NextEnqueuedQueue("coalesce(@after, '')")}) AS queue OFFSET 0) AS found
+                    OFFSET 0
+                ) AS first
+                UNION ALL
+                SELECT next.queue, next.mine, walk.taken + CASE WHEN next.mine THEN 1 ELSE 0 END
+                FROM walk
+                CROSS JOIN LATERAL (
+                    SELECT found.queue, {HasEnqueued("found.queue")} AS mine
+                    FROM (SELECT ({NextEnqueuedQueue("walk.queue")}) AS queue OFFSET 0) AS found
+                    OFFSET 0
+                ) AS next
+                WHERE walk.queue IS NOT NULL AND walk.taken < @max_count
+            ), page AS (
+                SELECT walk.queue FROM walk WHERE walk.mine
+                UNION
+                (SELECT c.name FROM {s}.queues AS c WHERE c.name > coalesce(@after, '') ORDER BY c.name LIMIT @max_count)
+                ORDER BY 1
+                LIMIT @max_count
+            )
+            SELECT page.queue,
+                (SELECT count(*) FROM {s}.jobs AS d WHERE d.state = {enqueued} AND d.queue = page.queue AND d.namespace = @namespace),
+                coalesce(c.is_paused, false), c.concurrency_limit
+            FROM page
+            LEFT JOIN {s}.queues AS c ON c.name = page.queue
+            ORDER BY page.queue
+            """;
 
         // One statement, so one snapshot: a row per state, each carrying the window's counts and now(). The counts read
         // indexes, never a table: the window's successes and failed attempts are range seeks of job_transitions_finished
@@ -1005,6 +1071,15 @@ internal sealed class StoreSql
             SELECT {RecurringColumns} FROM {s}.recurring_jobs
             WHERE state = {Number(RecurringJobState.Active)} AND next_run_at <= now() AND namespace = @namespace
             ORDER BY next_run_at, name
+            LIMIT @max_count
+            """;
+
+        // The dashboard's page of recurring jobs, read through recurring_jobs_by_namespace from the cursor. It runs on a
+        // schema of this release only, unlike GetRecurringJobs.
+        GetRecurringJobPage = $"""
+            SELECT {RecurringColumns} FROM {s}.recurring_jobs
+            WHERE namespace = @namespace AND name > coalesce(@after, '')
+            ORDER BY name
             LIMIT @max_count
             """;
 
@@ -1156,6 +1231,13 @@ internal sealed class StoreSql
             SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at
             FROM {s}.recurring_outcomes
             WHERE name = @name AND namespace = @namespace
+            """;
+
+        // One probe of the primary key per name.
+        GetLastOutcomes = $"""
+            SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at, name
+            FROM {s}.recurring_outcomes
+            WHERE name = ANY(@names) AND namespace = @namespace
             """;
 
         InsertMiss = $"""
@@ -1800,6 +1882,14 @@ internal sealed class StoreSql
             ORDER BY name
             """;
 
+        // Read through the primary key from the cursor.
+        GetApiKeyPage = $"""
+            SELECT {ApiKeyColumns} FROM {s}.api_keys
+            WHERE namespace = @namespace AND name > coalesce(@after, '')
+            ORDER BY name
+            LIMIT @max_count
+            """;
+
         // One row: the outcome. The update waits for a concurrent revoke or expiry of the key and then judges its state
         // again, so only one of them changes an active key. Both parts read one snapshot, so a key the update could not
         // see is not found either.
@@ -1833,6 +1923,17 @@ internal sealed class StoreSql
             SELECT {NodeSampleColumns} FROM {s}.node_samples
             WHERE namespace = @namespace AND taken_at >= @since
             ORDER BY node, taken_at
+            """;
+
+        // One range of the primary key per node, from @since.
+        GetSamplesOfNodes = $"""
+            SELECT s.* FROM unnest(@nodes) AS n(node)
+            CROSS JOIN LATERAL (
+                SELECT {NodeSampleColumns} FROM {s}.node_samples AS t
+                WHERE t.namespace = @namespace AND t.node = n.node AND t.taken_at >= @since
+                ORDER BY t.taken_at
+            ) AS s
+            ORDER BY s.node, s.taken_at
             """;
 
         // The samples are locked oldest first, passing over the ones a concurrent removal holds, so of removals at once
@@ -2037,9 +2138,22 @@ internal sealed class StoreSql
 
     public string GetNodes { get; }
 
+    /// <summary>
+    /// The nodes after <c>@after</c> (null for the first) of the namespace and of a release before namespaces, by node in
+    /// byte order, at most <c>@max_count</c>, in <see cref="GetNodes"/>'s columns.
+    /// </summary>
+    public string GetNodePage { get; }
+
     public string GetSchedulingLag { get; }
 
     public string GetQueueDepths { get; }
+
+    /// <summary>
+    /// The queues after <c>@after</c> (null for the first) in byte order, at most <c>@max_count</c>, that hold an enqueued
+    /// job of the namespace or have a setting: each queue, its enqueued jobs of the namespace, whether it is paused and
+    /// its limit.
+    /// </summary>
+    public string GetQueuePage { get; }
 
     public string GetJobCounts { get; }
 
@@ -2058,6 +2172,9 @@ internal sealed class StoreSql
     public string RemoveRecurringJob { get; }
 
     public string GetDueRecurringJobs { get; }
+
+    /// <summary>The namespace's recurring jobs after <c>@after</c> (null for the first), by name in byte order, at most <c>@max_count</c>.</summary>
+    public string GetRecurringJobPage { get; }
 
     public string TakeOccurrencesLock { get; }
 
@@ -2080,6 +2197,9 @@ internal sealed class StoreSql
     public string GetLatestOccurrences { get; }
 
     public string GetLastOutcome { get; }
+
+    /// <summary>The outcomes of the names <c>@names</c> held by the namespace, in <see cref="GetLastOutcome"/>'s columns and then the name.</summary>
+    public string GetLastOutcomes { get; }
 
     public string InsertMiss { get; }
 
@@ -2181,6 +2301,9 @@ internal sealed class StoreSql
     /// <summary>The namespace's API keys in <see cref="ApiKeyColumns"/>, by name in byte order.</summary>
     public string GetApiKeys { get; }
 
+    /// <summary>The namespace's API keys after <c>@after</c> (null for the first) in <see cref="ApiKeyColumns"/>, by name, at most <c>@max_count</c>.</summary>
+    public string GetApiKeyPage { get; }
+
     /// <summary>Revokes the API key <c>@name</c> when it is active; one row with the <see cref="ApiKeyRevocationOutcome"/> as a number.</summary>
     public string RevokeApiKey { get; }
 
@@ -2192,6 +2315,9 @@ internal sealed class StoreSql
 
     /// <summary>The namespace's samples taken at or after <c>@since</c>, in <see cref="NodeSampleColumns"/>, by node in byte order and then time.</summary>
     public string GetNodeSamples { get; }
+
+    /// <summary><see cref="GetNodeSamples"/> of the nodes <c>@nodes</c> only.</summary>
+    public string GetSamplesOfNodes { get; }
 
     /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>; the rows affected count them.</summary>
     public string RemoveNodeSamples { get; }

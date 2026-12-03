@@ -43,10 +43,20 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var fields = await database.HashGetAllAsync(_keys.Processing).ConfigureAwait(false);
+        var settings = QueueSettingsOf(await database.HashGetAllAsync(_keys.Processing).ConfigureAwait(false), out var maintenance);
+        return new ProcessingControls
+        {
+            MaintenanceOn = maintenance,
+            Queues = [.. settings.Values.OrderBy(queue => queue.Name, StringComparer.Ordinal)],
+        };
+    }
+
+    /// <summary>The queues the processing controls hash pauses or limits, by name, and whether the maintenance pause is on.</summary>
+    private static Dictionary<string, QueueSettings> QueueSettingsOf(HashEntry[] fields, out bool maintenance)
+    {
         var paused = new HashSet<string>(StringComparer.Ordinal);
         var limits = new Dictionary<string, int>(StringComparer.Ordinal);
-        var maintenance = false;
+        maintenance = false;
         foreach (var entry in fields)
         {
             var field = (string)entry.Name!;
@@ -64,16 +74,15 @@ internal sealed partial class RedisJobStore
             }
         }
 
-        return new ProcessingControls
-        {
-            MaintenanceOn = maintenance,
-            Queues = [.. paused.Union(limits.Keys).Order(StringComparer.Ordinal).Select(queue => new QueueSettings
+        return paused.Union(limits.Keys).ToDictionary(
+            queue => queue,
+            queue => new QueueSettings
             {
                 Name = queue,
                 IsPaused = paused.Contains(queue),
                 ConcurrencyLimit = limits.TryGetValue(queue, out var limit) ? limit : null,
-            })],
-        };
+            },
+            StringComparer.Ordinal);
     }
 
     /// <inheritdoc/>

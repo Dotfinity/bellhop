@@ -145,6 +145,7 @@ internal sealed partial class RedisJobStore
         var record = call.Add(0);
         call.Add(RedisHistory.AfterFrom(now, owner, JobTransitionReason.DuplicateAfterReset));
         var resolution = call.Add(0);
+        call.Add(call.Key(_keys.QueuesByName));
 
         AddRecreateFields(call, fields, claim.Fields.Where(f => !NotRecreated.Contains(f.Key) && !f.Key.StartsWith(RedisJobFields.DetachmentPrefix, StringComparison.Ordinal)));
         call.Set(entries, RedisText.Integer(call.NextArgument));

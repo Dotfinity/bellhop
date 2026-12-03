@@ -1962,6 +1962,14 @@ internal sealed class StoreSql
         // keys even with READ_COMMITTED_SNAPSHOT off, when a plain read lets go of each row once past it.
         GetApiKeys = $"SELECT {apiKeyColumns} FROM {s}.api_keys WITH (HOLDLOCK) WHERE namespace = @namespace ORDER BY name";
 
+        // Through the primary key from the cursor. Key names hold neither white space nor anything below it, so the binary
+        // collation's padding with spaces changes no comparison, and every name is greater than the empty text.
+        GetApiKeyPage = $"""
+            SELECT TOP (@max_count) {apiKeyColumns} FROM {s}.api_keys
+            WHERE namespace = @namespace AND name > COALESCE(@after, N'')
+            ORDER BY name
+            """;
+
         // Only the update decides: when it changed nothing, the key was not active or not there. No key becomes active
         // again and none is removed, so a key the read finds not active answers NotActive, and an active one can only
         // have been created after the update, when it was not there yet.
@@ -2006,6 +2014,13 @@ internal sealed class StoreSql
         GetNodeSamples = $"""
             SELECT {nodeSampleColumns} FROM {s}.node_samples
             WHERE namespace = @namespace AND taken_at >= @since
+            ORDER BY node, taken_at
+            """;
+
+        // A range seek of the primary key per node of the JSON list @nodes.
+        GetSamplesOfNodes = $"""
+            SELECT {nodeSampleColumns} FROM {s}.node_samples
+            WHERE namespace = @namespace AND node IN {JsonTexts("@nodes", JobTransition.MaxNodeLength)} AND taken_at >= @since
             ORDER BY node, taken_at
             """;
 
@@ -2250,6 +2265,24 @@ internal sealed class StoreSql
             ORDER BY node
             """;
 
+        // The dashboard's page of nodes: the namespace's and those that record none, each read through nodes_by_namespace
+        // from the cursor in node order, merged. Node ids hold neither white space at their end nor a control character,
+        // so the binary collation's padding with spaces changes no comparison, and every id is greater than the empty text.
+        const string NodeColumns = "node, names, recurring_jobs, last_heartbeat_at, namespace, stopped_at";
+        GetNodePage = $"""
+            SELECT TOP (@max_count) n.node, n.names, n.recurring_jobs, n.last_heartbeat_at, n.namespace, n.stopped_at
+            FROM (
+                SELECT a.* FROM (
+                    SELECT TOP (@max_count) {NodeColumns} FROM {s}.nodes
+                    WHERE namespace = @namespace AND node > COALESCE(@after, N'') ORDER BY node) AS a
+                UNION ALL
+                SELECT b.* FROM (
+                    SELECT TOP (@max_count) {NodeColumns} FROM {s}.nodes
+                    WHERE namespace IS NULL AND node > COALESCE(@after, N'') ORDER BY node) AS b
+            ) AS n
+            ORDER BY n.node
+            """;
+
         // The reads below that count or list jobs pass over rows another session holds rather than waiting for them: with
         // READ_COMMITTED_SNAPSHOT off, a scan would otherwise wait for every uncommitted write of a job, an
         // application's open create among them. A job being claimed, finished or changed at that moment is left out of
@@ -2269,6 +2302,52 @@ internal sealed class StoreSql
             FROM {s}.jobs AS j WITH (READPAST)
             WHERE j.state = {enqueued} AND j.namespace = @namespace
             GROUP BY j.queue
+            """;
+
+        // The dashboard's page of queues. The loop steps from queue to queue that holds an enqueued job of any namespace,
+        // each step one TOP (1) seek of the filtered index jobs_enqueued_namespace, and keeps the namespace's, one probe
+        // each, until it has @max_count of them, so it reads the queues up to the page's last and none of their backlogs; a
+        // recursive CTE cannot take the steps, as SQL Server allows no TOP in its recursive part. The queues with a setting
+        // come from the queues table's key. The page's depths are counted through the same index, each over that queue's
+        // enqueued jobs of the namespace alone. Queue names hold neither white space at their end nor a control character,
+        // so the binary collation's padding with spaces changes no comparison, and every name is greater than the empty
+        // text. Jobs another session holds are passed over.
+        GetQueuePage = $"""
+            DECLARE @queue nvarchar({NewJob.MaxQueueLength}) = COALESCE(@after, N''), @next nvarchar({NewJob.MaxQueueLength}), @found int = 0;
+            DECLARE @page TABLE (name nvarchar({NewJob.MaxQueueLength}) COLLATE {Binary} NOT NULL PRIMARY KEY);
+            BEGIN TRY
+                WHILE @found < @max_count
+                BEGIN
+                    SET @next = NULL;
+                    SELECT TOP (1) @next = e.queue FROM {s}.jobs AS e WITH (READPAST)
+                    WHERE e.state = {enqueued} AND e.queue > @queue
+                    ORDER BY e.queue;
+                    IF @next IS NULL
+                        BREAK;
+                    IF EXISTS (SELECT 1 FROM {s}.jobs AS m WITH (READPAST)
+                        WHERE m.state = {enqueued} AND m.queue = @next AND m.namespace = @namespace)
+                    BEGIN
+                        INSERT INTO @page (name) VALUES (@next);
+                        SET @found += 1;
+                    END
+                    SET @queue = @next;
+                END
+            END TRY
+            BEGIN CATCH
+                THROW;
+            END CATCH;
+            SELECT TOP (@max_count) p.name,
+                (SELECT COUNT_BIG(*) FROM {s}.jobs AS d WITH (READPAST)
+                    WHERE d.state = {enqueued} AND d.queue = p.name AND d.namespace = @namespace),
+                COALESCE(c.is_paused, CAST(0 AS bit)), c.concurrency_limit
+            FROM (
+                SELECT w.name FROM @page AS w
+                UNION
+                SELECT q.name FROM (
+                    SELECT TOP (@max_count) t.name FROM {s}.queues AS t WHERE t.name > COALESCE(@after, N'') ORDER BY t.name) AS q
+            ) AS p
+            LEFT JOIN {s}.queues AS c ON c.name = p.name
+            ORDER BY p.name;
             """;
 
         // A row per state that has jobs, each carrying the window's counts and the batch's time; a single row with no
@@ -2403,6 +2482,16 @@ internal sealed class StoreSql
             FROM {s}.recurring_jobs
             WHERE state = {Number(RecurringJobState.Active)} AND next_run_at <= SYSUTCDATETIME() AND namespace = @namespace
             ORDER BY next_run_at, name
+            """;
+
+        // The dashboard's page of recurring jobs: one range seek of the filtered index recurring_jobs_by_namespace from the
+        // cursor, whose filter the statement repeats. Recurring job names hold neither white space at their end nor a
+        // control character, so the binary collation's padding changes no comparison.
+        GetRecurringJobPage = $"""
+            SELECT TOP (@max_count) {RecurringColumns}
+            FROM {s}.recurring_jobs
+            WHERE namespace = @namespace AND namespace <> N'' AND name > COALESCE(@after, N'')
+            ORDER BY name
             """;
 
         // Takes the occurrences lock of the name @resource names, then reads the time, which the caller's transaction
@@ -2608,6 +2697,13 @@ internal sealed class StoreSql
             WHERE name = @name AND namespace = @namespace
             """;
 
+        // A seek of the primary key per name of the JSON list @names.
+        GetLastOutcomes = $"""
+            SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at, name
+            FROM {s}.recurring_outcomes
+            WHERE name IN {JsonTexts("@names", NewJob.MaxNameLength)} AND namespace = @namespace
+            """;
+
         // The occurrences are JSON arrays, one element per occurrence in each: ids, states, skip reasons (null for none),
         // the times they were scheduled for in .NET ticks, and job ids (null for none). The record's position among the
         // alert events, event_xact, is the rowversion its insert used, copied by the next statement of the caller's
@@ -2790,6 +2886,9 @@ internal sealed class StoreSql
     /// <summary>The namespace's API keys by name, read under locks held to the end, so from one state.</summary>
     public string GetApiKeys { get; }
 
+    /// <summary>The namespace's API keys after <c>@after</c> (null for the first), by name, at most <c>@max_count</c>.</summary>
+    public string GetApiKeyPage { get; }
+
     /// <summary>Revokes an active API key; one row, the <see cref="ApiKeyRevocationOutcome"/>.</summary>
     public string RevokeApiKey { get; }
 
@@ -2801,6 +2900,9 @@ internal sealed class StoreSql
 
     /// <summary>The namespace's samples taken at or after <c>@since</c>, by node in the binary collation and then time.</summary>
     public string GetNodeSamples { get; }
+
+    /// <summary><see cref="GetNodeSamples"/> of the nodes of the JSON list <c>@nodes</c> only.</summary>
+    public string GetSamplesOfNodes { get; }
 
     /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>; the rows affected count them.</summary>
     public string RemoveNodeSamples { get; }
@@ -2831,9 +2933,21 @@ internal sealed class StoreSql
 
     public string GetNodes { get; }
 
+    /// <summary>
+    /// The nodes after <c>@after</c> (null for the first) of the namespace and of those that record none, by node, at most
+    /// <c>@max_count</c>, in <see cref="GetNodes"/>'s columns.
+    /// </summary>
+    public string GetNodePage { get; }
+
     public string GetSchedulingLag { get; }
 
     public string GetQueueDepths { get; }
+
+    /// <summary>
+    /// The queues after <c>@after</c> (null for the first), at most <c>@max_count</c>, that hold an enqueued job of the
+    /// namespace or have a setting: each queue, its enqueued jobs of the namespace, whether it is paused and its limit.
+    /// </summary>
+    public string GetQueuePage { get; }
 
     public string GetJobCounts { get; }
 
@@ -2852,6 +2966,9 @@ internal sealed class StoreSql
     public string RemoveRecurringJob { get; }
 
     public string GetDueRecurringJobs { get; }
+
+    /// <summary>The namespace's recurring jobs after <c>@after</c> (null for the first), by name, at most <c>@max_count</c>.</summary>
+    public string GetRecurringJobPage { get; }
 
     /// <summary>Takes the controls lock shared, for the rest of the caller's transaction.</summary>
     public string TakeControlsShared { get; }
@@ -2877,6 +2994,9 @@ internal sealed class StoreSql
     public string GetLatestOccurrences { get; }
 
     public string GetLastOutcome { get; }
+
+    /// <summary>The outcomes of the names of the JSON list <c>@names</c> held by the namespace, in <see cref="GetLastOutcome"/>'s columns and then the name.</summary>
+    public string GetLastOutcomes { get; }
 
     public string InsertMiss { get; }
 

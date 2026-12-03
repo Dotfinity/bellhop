@@ -24,3 +24,9 @@ CREATE INDEX IF NOT EXISTS jobs_by_created ON {schema}.jobs (namespace, created_
 -- The overview's failed attempts within its window (the successes are read from job_transitions_finished).
 CREATE INDEX IF NOT EXISTS job_transitions_failed_at ON {schema}.job_transitions (at) INCLUDE (job_id)
     WHERE reason IN (6, 7, 8, 9, 10, 11, 16);
+
+-- The dashboard's pages of nodes and recurring jobs, each led by the namespace and read in name order from the page's
+-- cursor: the primary keys lead with the name alone, so a page would read past every other namespace's rows. A node
+-- of a release before namespaces records none and is read under the null namespace.
+CREATE INDEX IF NOT EXISTS nodes_by_namespace ON {schema}.nodes (namespace, node);
+CREATE INDEX IF NOT EXISTS recurring_jobs_by_namespace ON {schema}.recurring_jobs (namespace, name);

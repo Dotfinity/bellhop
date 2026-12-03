@@ -1,7 +1,8 @@
 -- Part of the scripts that create jobs: writes a new job from its record, laid out as create-jobs documents a record
 -- (r is the record's ARGV position): its hash with its further fields, its index entries with the entries set that
--- lists them, its tags among the namespace's tags, and its queue among the namespace's queues; and puts an enqueued job
--- at the tail of its ready list. The caller adds the job to its state's index and records its transition.
+-- lists them, its tags among the namespace's tags, and its queue among the namespace's queues, in their set and in the
+-- set of their names in byte order; and puts an enqueued job at the tail of its ready list. The caller adds the job to
+-- its state's index and records its transition.
 
 local create = {}
 
@@ -37,6 +38,8 @@ function create.store(r, jk, ek, id, score, state)
   f = f + 3 + tonumber(ARGV[f])
   local queues = tonumber(ARGV[f])
   redis.call('SADD', KEYS[queues], ARGV[r + 14])
+  local queueNames = tonumber(ARGV[f + 1])
+  redis.call('ZADD', KEYS[queueNames], 0, ARGV[r + 14])
 end
 
 -- Puts the enqueued job id, whose hash is at KEYS position jk, at the tail of its ready list, among its queue's

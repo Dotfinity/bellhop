@@ -29,3 +29,11 @@ CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_created" ON "{prefix}_jobs" (namesp
 -- count repeats the WHERE term.
 CREATE INDEX IF NOT EXISTS "{prefix}_job_transitions_failed_at" ON "{prefix}_job_transitions" (at, job_id)
     WHERE reason IN (6, 7, 8, 9, 10, 11, 16);
+
+-- The dashboard's pages of nodes and recurring jobs, each led by the namespace and read in name order from the page's
+-- cursor: the primary keys lead with the name alone, so a page would read past every other namespace's rows. Each is
+-- partial on namespace <> '', as the jobs' indexes above are, so no other statement on these tables is planned with
+-- them; the statements that use them repeat the term.
+CREATE INDEX IF NOT EXISTS "{prefix}_nodes_by_namespace" ON "{prefix}_nodes" (namespace, node) WHERE namespace <> '';
+CREATE INDEX IF NOT EXISTS "{prefix}_recurring_jobs_by_namespace" ON "{prefix}_recurring_jobs" (namespace, name)
+    WHERE namespace <> '';

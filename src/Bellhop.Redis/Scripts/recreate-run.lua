@@ -44,7 +44,7 @@
 -- key, or '0'; b+15 the key's holder the store read ('' for none); b+16 the KEYS position of that holder's hash, or
 -- '0'; b+17 the ARGV position of the holder's cancel record (Parts/cancel.lua), or '0' when the store found no hash;
 -- b+18 the end of the Cancelled transition, after the state the holder came from; b+19 the ARGV position of the
--- resolution block.
+-- resolution block; b+20 the KEYS position of the namespace's queue names in byte order.
 -- The 'outcome' block: b the new state ('3' Succeeded, '5' DeadLettered, '6' Cancelled); b+1 the middle of its
 -- transition; b+2 and b+3 the KEYS positions of the state's index and its finished set; b+4 the state's expiry in
 -- whole seconds.
@@ -171,6 +171,8 @@ if ARGV[b + 10] == '1' then
   redis.call('HINCRBY', KEYS[lc], owner, 1)
 end
 redis.call('SADD', KEYS[qs], queue)
+local qn = tonumber(ARGV[b + 20])
+redis.call('ZADD', KEYS[qn], 0, queue)
 
 -- The occurrence's record keeps its scheduled time, which the job's hash does not: its job's creation stands for it.
 local ok = tonumber(ARGV[b + 12])

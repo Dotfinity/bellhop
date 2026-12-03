@@ -300,6 +300,24 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
         Record<IReadOnlyList<ThrottleKeyState>>(nameof(GetThrottleKeysAsync));
 
+    public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct) =>
+        Record<IReadOnlyList<NodeRecord>>(nameof(GetNodePageAsync));
+
+    public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
+        Record<IReadOnlyList<NodeSample>>(nameof(GetSamplesOfNodesAsync));
+
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>
+        Record<IReadOnlyList<RecurringJobRecord>>(nameof(GetRecurringJobPageAsync));
+
+    public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
+        Record<IReadOnlyDictionary<string, RecurringJobOutcome>>(nameof(GetLastOutcomesAsync));
+
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct) =>
+        Record<IReadOnlyList<ApiKeyInfo>>(nameof(GetApiKeyPageAsync));
+
+    public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) =>
+        Record<IReadOnlyList<QueueSummary>>(nameof(GetQueuesAsync));
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => Record<bool>(nameof(SetConcurrencyKeyMaxAsync));
 
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => Record<bool>(nameof(SetRateLimitAsync));

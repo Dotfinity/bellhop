@@ -1195,22 +1195,25 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         return await ReadAsync(async connection =>
         {
             await using var command = Command(_sql.GetNodes, connection);
-            return await ReadAllAsync(
-                command,
-                static r =>
-                {
-                    var recurring = SqliteJson.ReadMap(r.GetString(2));
-                    return new NodeRecord
-                    {
-                        Node = r.GetString(0),
-                        Names = SqliteJson.ReadRequiredStrings(r.GetString(1)).ToFrozenSet(StringComparer.Ordinal),
-                        RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
-                        LastHeartbeatAt = ReadTime(r, 3),
-                        Namespace = ReadText(r, 4),
-                        StoppedAt = ReadOptionalTime(r, 5),
-                    };
-                },
-                ct).ConfigureAwait(false);
+            return await ReadAllAsync(command, ReadNode, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement through the index of nodes by namespace. Node ids are compared by Unicode code point, as SQLite's
+    /// BINARY collation orders their UTF-8 bytes.
+    /// </remarks>
+    public async Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateNodePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetNodePage, connection);
+            Add(command.Parameters, "after", SqliteType.Text, after);
+            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
+            return await ReadAllAsync(command, ReadNode, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
 
@@ -1245,6 +1248,24 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             }
 
             await using var command = Command(_sql.GetRecurringJobs, connection);
+            return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement through the index of recurring jobs by namespace and name. Names are compared by Unicode code point,
+    /// as SQLite's BINARY collation orders their UTF-8 bytes.
+    /// </remarks>
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateRecurringJobPage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetRecurringJobPage, connection);
+            Add(command.Parameters, "after", SqliteType.Text, after);
+            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
             return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
@@ -1447,20 +1468,39 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         {
             await using var command = Command(_sql.GetLastOutcome, connection);
             Add(command.Parameters, "name", SqliteType.Text, recurringJobName);
-            return await ReadFirstAsync(
-                command,
-                static r => new RecurringJobOutcome
-                {
-                    Kind = (RecurringJobOutcomeKind)r.GetInt32(0),
-                    OccurrenceId = r.GetInt64(1),
-                    ScheduledFor = ReadTime(r, 2),
-                    JobId = r.IsDBNull(3) ? null : ToJobId(r.GetInt64(3)),
-                    SkipReason = r.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)r.GetInt32(4),
-                    At = ReadTime(r, 5),
-                },
-                ct).ConfigureAwait(false);
+            return await ReadFirstAsync(command, ReadOutcome, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
+
+    /// <inheritdoc/>
+    /// <remarks>One statement, a probe of the outcomes' primary key per name.</remarks>
+    public async Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct)
+    {
+        var names = StorePages.ValidateRecurringJobNames(recurringJobNames, nameof(recurringJobNames));
+        ct.ThrowIfCancellationRequested();
+        if (names.Count == 0)
+        {
+            return new Dictionary<string, RecurringJobOutcome>(StringComparer.Ordinal);
+        }
+
+        var outcomes = await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetLastOutcomes, connection);
+            Add(command.Parameters, "names", SqliteType.Text, SqliteJson.Strings(names));
+            return await ReadAllAsync(command, static r => (Name: r.GetString(6), Outcome: ReadOutcome(r)), ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+        return outcomes.ToDictionary(static o => o.Name, static o => o.Outcome, StringComparer.Ordinal);
+    }
+
+    private static RecurringJobOutcome ReadOutcome(SqliteDataReader r) => new()
+    {
+        Kind = (RecurringJobOutcomeKind)r.GetInt32(0),
+        OccurrenceId = r.GetInt64(1),
+        ScheduledFor = ReadTime(r, 2),
+        JobId = r.IsDBNull(3) ? null : ToJobId(r.GetInt64(3)),
+        SkipReason = r.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)r.GetInt32(4),
+        At = ReadTime(r, 5),
+    };
 
     /// <inheritdoc/>
     /// <remarks>One indexed range read of the active recurring jobs' NextRunAt, decided by the store's clock.</remarks>
@@ -1643,6 +1683,35 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             return await ReadAllAsync(command, static r => (Queue: r.GetString(0), Count: r.GetInt64(1)), ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         return depths.ToDictionary(static depth => depth.Queue, static depth => depth.Count, StringComparer.Ordinal);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement. It walks the queues that hold an enqueued job of any namespace through the claim's index, one entry
+    /// per queue, keeping the namespace's, so it reads past the queues only other namespaces use between the page's
+    /// queues; each listed queue's depth counts its enqueued jobs of the namespace. Names are compared by Unicode code
+    /// point, as SQLite's BINARY collation orders their UTF-8 bytes.
+    /// </remarks>
+    public async Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateQueuePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetQueuePage, connection);
+            Add(command.Parameters, "after", SqliteType.Text, after);
+            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
+            return await ReadAllAsync(
+                command,
+                static r => new QueueSummary
+                {
+                    Name = r.GetString(0),
+                    Depth = r.GetInt64(1),
+                    IsPaused = r.GetBoolean(2),
+                    ConcurrencyLimit = r.IsDBNull(3) ? null : r.GetInt32(3),
+                },
+                ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1859,6 +1928,21 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
+    /// <remarks>One statement through the primary key.</remarks>
+    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateApiKeyPage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetApiKeyPage, connection);
+            Add(command.Parameters, "after", SqliteType.Text, after);
+            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
+            return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One write transaction: an update of the key only while it is active, then, when it changed no row, a read of
     /// whether the key exists, which no other write can change in between.
@@ -1931,6 +2015,26 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         {
             await using var command = Command(_sql.GetNodeSamples, connection);
             AddTime(command.Parameters, "since", since);
+            return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>One statement, a range of the samples' primary key per node.</remarks>
+    public async Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    {
+        var named = StorePages.ValidateNodes(nodes, nameof(nodes));
+        ct.ThrowIfCancellationRequested();
+        if (named.Count == 0)
+        {
+            return [];
+        }
+
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetSamplesOfNodes, connection);
+            AddTime(command.Parameters, "since", since);
+            Add(command.Parameters, "nodes", SqliteType.Text, SqliteJson.Strings(named));
             return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
@@ -2976,6 +3080,20 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     };
 
     /// <summary>Reads a node sample in the column order of <see cref="SqliteStoreSql.GetNodeSamples"/>.</summary>
+    private static NodeRecord ReadNode(SqliteDataReader r)
+    {
+        var recurring = SqliteJson.ReadMap(r.GetString(2));
+        return new NodeRecord
+        {
+            Node = r.GetString(0),
+            Names = SqliteJson.ReadRequiredStrings(r.GetString(1)).ToFrozenSet(StringComparer.Ordinal),
+            RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
+            LastHeartbeatAt = ReadTime(r, 3),
+            Namespace = ReadText(r, 4),
+            StoppedAt = ReadOptionalTime(r, 5),
+        };
+    }
+
     private static NodeSample ReadNodeSample(SqliteDataReader reader) => new()
     {
         Node = reader.GetString(0),
