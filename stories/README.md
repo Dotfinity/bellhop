@@ -93,7 +93,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 59 | [ST-059 Detect the Redis server and disclose its durability](completed/m2-1-0/059-redis-server-detection.md) | m2-1-0 | M2 | ST-058 | 33 | done (2026-12-02) |
 | 60 | [ST-060 Detect a Redis flush or reset and pause while reconciling](completed/m2-1-0/060-redis-reset-detection.md) | m2-1-0 | M2 | ST-059 | 34 | done (2026-12-02) |
 | 61 | [ST-061 Keep runs, unique keys and the reset record consistent across a Redis reset](completed/m2-1-0/061-redis-reset-recovery.md) | m2-1-0 | M2 | ST-060, ST-034 | 35 | done (2026-12-03) |
-| 62 | [ST-062 Prove the Redis store on Tier 1 servers and topologies](m2-1-0/062-redis-tier-1.md) | m2-1-0 | M2 | ST-061 | 36 | not started |
+| 62 | [ST-062 Prove the Redis store on Tier 1 servers and topologies](completed/m2-1-0/062-redis-tier-1.md) | m2-1-0 | M2 | ST-061 | 36 | done (2026-12-03) |
 | 63 | [ST-063 Wake SQL-store nodes through Redis notifications](completed/m2-1-0/063-redis-hybrid-notifications.md) | m2-1-0 | M2 | ST-058, ST-055 | 33 | done (2026-12-02) |
 | 64 | [ST-064 Shard the Redis store by queue on a Cluster](m2-1-0/064-redis-shard-by-queue.md) | m2-1-0 | M2 | ST-061, ST-062 | 37 | blocked — open questions 1, 2 and 6 (TECH-130 record slot, TECH-58/TECH-65 tags, per-tag resets) |
 | 65 | [ST-065 Grant dashboard permissions by role or claim](completed/m2-1-0/065-dashboard-roles.md) | m2-1-0 | M2 | ST-031, ST-037 | 25 | done (2026-11-21) |

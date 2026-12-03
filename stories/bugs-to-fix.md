@@ -22,6 +22,30 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ## To watch
 
+### Redis: `NotificationWaitTests.AWait_EndsOnTheWakeupAnotherNodesWritePublished_RoundAfterRound`
+
+- **Seen:** once, in ST-062's gate on 2026-12-03 (`story/st-062`, tip a76d02f3). The log is `.claude/worktrees/st-062/artifacts/gate-final.log`.
+- **Failure:** "Expected wait.IsCompleted to be False because nothing was written in round 0 yet, and the in-memory store pushes nothing, but found True" (`NotificationWaitTests.cs:36`). A wait of UseRedisNotifications over an in-memory store ended before any write.
+- **Known:**
+  - ST-062 changes neither `RedisWakeups` nor `RedisNotifyingJobStore`; it only makes the channels key-routed, which StackExchange.Redis documents as no change off a Cluster.
+  - The class passed 3 of 3 alone right after the gate, and in every other whole-project run of Bellhop.Redis.Tests on ST-062's branch.
+  - An unconfirmed guess: under the gate's load, StackExchange.Redis drops and restores the subscription connection; `RedisWakeups.OnConnectionRestored` then calls `Wake()`, which by design ends the next wait.
+- **If it comes back:** log the client's ConnectionFailed and ConnectionRestored events in the test; if a restore precedes the early end, the test must allow a wake-up after a restore rather than assert none.
+
+### Redis: `NotificationShutdownTests.DisposingDuringAnOutage_OnTheApplicationsMultiplexer_DoesNotWaitForRedis`, a port taken while the container was stopped
+
+- **Seen:** once, in a whole Bellhop.Redis.Tests run on Valkey 9.0 on ST-062's branch, on 2026-12-03 (`artifacts/st062-tier1-run1.log`).
+- **Failure:** "docker start exited with 1: ... ports are not available: exposing port TCP 127.0.0.1:52258 ... bind: Only one usage of each socket address" (`RedisServer.StartStoppedContainerAsync`, from `NotificationShutdownTests.cs:53`).
+- **Known:** a dedicated container keeps its port across a stop so its clients reconnect to the same address; while it was stopped, another connection of the run took the port. It is the test support's port choice, not the product. Not seen again in the later runs.
+- **If it comes back:** have the dedicated server reserve its port, or retry the start with a wait, as the topology fixture retries a taken port.
+
+### Redis: `MemoryFootprintTests.ANodesHeap_DoesNotGrowWithTheJobsStored_OnlyWithTheJobsInFlight` in Debug runs
+
+- **Seen:** on 2026-12-03, on ST-062's branch, in Debug runs of the class alone: 2 of 4 failed with ST-062's change to the seed script, and 1 of 3 without it.
+- **Failure:** the node's heap above its baseline by more than the 768 KB tolerance: once 4.7 MB with the history stored, once about 2.8 MB for both history and backlog after a low baseline.
+- **Known:** it passed in every Release whole-project run and in the gate. The sampling seems sensitive to what the node and the runtime keep during the measured window in Debug.
+- **If it comes back:** record the baseline and each sample with the GC's own counts, and check whether a forced full collection before each sample steadies them.
+
 ### Redis: `GenerationPropertyTests.RandomRuns_ReportOneResetPerDetectedLoss_AndNoneWithout_AndAdvanceOnlyUnflaggedValuesOnce(loss: "flush")`, one unexplained failure
 
 - **Seen:** once, on 2026-12-02, in a filtered run during ST-060's review fixes (`story/st-060`), just after the commit that stamps each generation call (28209338). Its output was not kept, so the message and the failing seed are not known.
