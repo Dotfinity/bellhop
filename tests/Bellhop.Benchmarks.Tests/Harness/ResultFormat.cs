@@ -33,7 +33,7 @@ public static class ResultFormat
         var text = new StringBuilder();
         text.Append(Invariant($"### {result.MeasureId}: {result.Title}\n\n"));
         text.Append(Invariant(
-            $"**{result.Verdict}** on {(machine.ReferenceMachine ? "the reference machine" : "an indicative machine, not a result")}: ") +
+            $"**{result.Verdict}** on {Standing(machine, result.Mode)}: ") +
             Invariant($"{result.Statistic} {Judged(result.Value, result.Bound)} {result.Unit}, bound {result.Bound.Text}.\n\n"));
         text.Append("| | |\n|---|---|\n");
         Row(text, "Requirement", result.Requirement);
@@ -72,13 +72,31 @@ public static class ResultFormat
         var measured = Invariant(
             $"{result.Statistic} {Judged(result.Value, result.Bound)} {result.Unit}, bound {result.Bound.Text}; ") +
             Invariant($"{jobs.Executed} of {jobs.Enqueued} enqueued jobs executed, {jobs.Duplicates} duplicates");
-        return result.Verdict switch
+        var message = result.Verdict switch
         {
             Verdict.Incomplete => Invariant($"{result.MeasureId} is incomplete, so it is no result: not every enqueued job ran ({measured})."),
             Verdict.Fail => Invariant($"{result.MeasureId} failed: {measured}."),
             _ => Invariant($"{result.MeasureId} passed: {measured}."),
         };
+        return IsShortMode(result.Mode) ? message + " Short mode, not a result." : message;
     }
+
+    /// <summary>
+    /// Where the run stands: only a full run on the reference machine is a result, so every other run says it is not
+    /// one, a short run on the reference machine too.
+    /// </summary>
+    private static string Standing(MachineInfo machine, string mode)
+    {
+        var where = machine.ReferenceMachine ? "the reference machine" : "an indicative machine";
+        if (IsShortMode(mode))
+        {
+            return where + ", short mode, not a result";
+        }
+
+        return machine.ReferenceMachine ? where : where + ", not a result";
+    }
+
+    private static bool IsShortMode(string mode) => string.Equals(mode, BenchmarkRun.ShortModeName, StringComparison.Ordinal);
 
     private static void Row(StringBuilder text, string name, string value) =>
         text.Append("| ").Append(Cell(name)).Append(" | ").Append(Cell(value)).Append(" |\n");

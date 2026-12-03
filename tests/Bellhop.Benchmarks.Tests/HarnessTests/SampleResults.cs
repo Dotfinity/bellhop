@@ -38,7 +38,7 @@ internal static class SampleResults
             MeasureId = "NFR-5-postgres-enqueue",
             Requirement = "NFR-5",
             Title = "Enqueue latency, PostgreSQL",
-            Mode = "short",
+            Mode = BenchmarkRun.FullModeName,
             StartedAt = StartedAt,
             EndedAt = StartedAt.AddMinutes(2),
             Statistic = "p50 enqueue latency",

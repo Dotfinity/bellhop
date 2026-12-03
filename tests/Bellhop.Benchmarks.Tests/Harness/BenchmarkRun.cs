@@ -6,6 +6,11 @@ namespace Bellhop.Benchmarks.Tests.Harness;
 /// </summary>
 public sealed class BenchmarkRun
 {
+    /// <summary>The <see cref="MeasureResult.Mode"/> of a run in <see cref="BenchmarkMode.Short"/>, which is never a result.</summary>
+    public const string ShortModeName = "short";
+
+    public const string FullModeName = "full";
+
     private BenchmarkRun(BenchmarkSettings settings, DateTimeOffset startedAt)
     {
         Settings = settings;
@@ -27,7 +32,7 @@ public sealed class BenchmarkRun
 
     public MachineInfo Machine { get; }
 
-    public string ModeName => Settings.Mode == BenchmarkMode.Full ? "full" : "short";
+    public string ModeName => Settings.Mode == BenchmarkMode.Full ? FullModeName : ShortModeName;
 
     /// <summary>
     /// Reads the settings and starts the run; skips the calling test while <see cref="BenchmarkSettings.ModeVariable"/>
