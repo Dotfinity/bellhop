@@ -397,14 +397,17 @@ export function activeWindowText(activeFrom: string | null, activeUntil: string 
   return activeUntil !== null ? `Until ${at(activeUntil)}` : "None";
 }
 
-// A run time in seconds, as "350 ms", "1.2 s" or "3 min 4 s".
+// A run time in seconds, as "350 ms", "1.2 s" or "3 min 4 s". Each unit is picked after rounding to it, so 0.9996 s
+// reads "1 s", not "1000 ms", and 59.96 s "1 min", not "60 s".
 export function formatSeconds(seconds: number): string {
-  if (seconds < 1) {
-    return `${Math.round(seconds * 1000)} ms`;
+  const milliseconds = Math.round(seconds * 1000);
+  if (milliseconds < 1000) {
+    return `${milliseconds} ms`;
   }
 
-  if (seconds < 60) {
-    return `${Number(seconds.toFixed(1))} s`;
+  const tenths = Number(seconds.toFixed(1));
+  if (tenths < 60) {
+    return `${tenths} s`;
   }
 
   const total = Math.round(seconds);

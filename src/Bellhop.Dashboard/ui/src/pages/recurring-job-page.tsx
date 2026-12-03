@@ -110,7 +110,14 @@ export function RecurringJobPage({ name, refresh }: { name: string; refresh: str
                     {occurrenceOutcomeText(occurrence)}
                   </TableCell>
                   <TableCell className="whitespace-normal">
-                    {occurrence.jobId !== null ? <JobLink id={occurrence.jobId} className="font-mono" /> : none}
+                    {occurrence.jobId === null ? (
+                      none
+                    ) : occurrence.outcome === "jobRemoved" ? (
+                      // The job is gone, so a link to it would open a page that cannot find it.
+                      <span className="font-mono break-all">{occurrence.jobId}</span>
+                    ) : (
+                      <JobLink id={occurrence.jobId} className="font-mono" />
+                    )}
                   </TableCell>
                   <TableCell className="tabular-nums" data-testid="occurrence-duration">
                     {occurrence.durationSeconds !== null ? formatSeconds(occurrence.durationSeconds) : none}
