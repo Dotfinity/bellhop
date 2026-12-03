@@ -222,6 +222,7 @@ Status: implemented and reviewed; the gate is pending (not run before 08:00 on t
 - **The verification cache:** a browser sends the password with every request, and 600,000 iterations cost about 0.1–0.3 s of CPU. A user's verified password is kept for 5 minutes as HMAC-SHA256 under a random per-start key, compared with `FixedTimeEquals`, checked only after the lockout checks, and dropped and zeroed when it lapses. Identical sign-ins in flight share one check. Trade-off: a memory dump inside those 5 minutes gives a fast-hash target.
 - **Exclusive requirement:** `RequireBasicAuth()` is an authorization requirement for REQ-300/301/342. Combined with RequireAuthorization, RequirePermissionPolicies, RequireRole or RequireClaim, the start fails. The host's fallback policy does not apply: the endpoints carry the internal `OwnCheckAllowAnonymous` marker, renamed from ST-066's `ApiKeyAllowAnonymous`, and the dashboard's guard is the only check. `AllowAnonymous()` still grants View to requests without credentials. No `AddAuthorization()` is needed.
 - **Interactions:** a request with `Bellhop-Api-Key` is judged by the key alone, so keys are never counted or locked out (SCN-310, INV-308). ReadOnly() gives 403, then a permission below the need gives 403. Operate requests pass the cross-site check, since browsers send Basic credentials as they send cookies.
+- **A process-wide cap on password checks:** one slot per processor, shared by every dashboard of the process (`PasswordCheckSlots.Shared`, a SemaphoreSlim). A check waits at most 2 seconds for a slot, on the TimeProvider's clock, then is refused with the same 401 and is counted against neither its name nor its address, so a flood of others' guesses never locks a user out. Identical sign-ins sharing a check and remembered verifications take no slot. Trade-off: during a flood spread over many names and addresses, real users' sign-ins that need a check may be refused until it passes; without the cap the flood could take every core, and the node's jobs with it.
 - **Events:** 3023 DashboardBasicAuthLockedOut, 3024 DashboardBasicAuthTrackingFull and 3025 DashboardNoBasicAuthOperator (Warning). 3000's and 3004's texts and REQ-301's message now name RequireBasicAuth().
 - **openapi.json** gains a `basicAuth` http/basic scheme.
 
@@ -255,7 +256,10 @@ Status: implemented and reviewed; the gate is pending (not run before 08:00 on t
   - L9: `Iterations` is a property.
   - L7: docs.
   - L2: `ChecksRun` is kept, on purpose, as the internal counter that proves one shared check.
-  - Not taken (see For the owner): L5, a global cap on concurrent checks; L6, tests of a throwing check and of a binder conversion failure; L10, the docs test hashing twice per case; the nit treating names over 64 characters as unreadable.
+  - L5, a global cap on concurrent checks: done at the coordinator's request (below).
+  - Not taken: L6, tests of a throwing check and of a binder conversion failure; L10, the docs test hashing twice per case; the nit treating names over 64 characters as unreadable.
+- **Coordinator: a process-wide cap on concurrent checks** (review L5). Commit "fix: cap the password checks a process runs at once, across every dashboard". Tests: `PasswordCheckSlotsTests`. Twelve checks from distinct names and addresses never run more than two at once with two slots (`PasswordCheckSlots.Peak`, an internal high-water mark for that test). With the only slot held, six refused sign-ins run no check and lock nobody.
+- **Event ids:** checked against main d6522c84, which holds ST-070 and ST-072. Main's dashboard events end at 3022, so 3023–3025 clash with nothing.
 - **Security review (/security-review on main...HEAD, after the fixes above):** no finding at or above the confidence bar. Seen and set aside as denial-of-service or hardening: filling the tables from a huge address pool, and a right password refused when it joins a check that found no free slot.
 
 ### What was verified
@@ -266,6 +270,7 @@ Status: implemented and reviewed; the gate is pending (not run before 08:00 on t
   - `DashboardBasicAuthStartupTests` 24, `DashboardBasicAuthSignInTests` 16, `DashboardBasicAuthLockoutTests` 12, `BasicAuthPropertyTests` 4;
   - Docs `DashboardBasicAuthTests` 6, `SnippetSyncTests` 25, `OptionReferenceTests`, `EventIdCatalogueTests`.
   - Existing classes: `DashboardApiKeyAuthenticationTests` 32, `DashboardApiKeyStartupTests` 11, `DashboardStartupTests` 48, `DashboardAccessTests` 54, `DashboardEndpointTests` 18.
+  - After the cap: `PasswordCheckSlotsTests` 2, and the basic-auth classes above again, each on its own.
 - Each fix's regression test was shown to fail without its fix: the race (12 of 12 checked), the burst (refusals), the pending interval, and M1 by the reviewer's scratch run and by reading.
 - **Not yet run:** the gate, and the per-commit build (`git rebase main --exec ...`), held for the night rules.
 
@@ -273,7 +278,6 @@ Status: implemented and reviewed; the gate is pending (not run before 08:00 on t
 
 - Spec answers to write with refiner-requirements: open questions 1–7 as decided above, REQ-303's permission and principal, and TECH-94's "and the CLI" for 1.0.
 - **Per-node counting** (open question 4). If N × MaxFailedLogins is too many, a store-backed count is a story of its own.
-- **No global cap on concurrent PBKDF2 checks** (review L5). Many addresses and names can each run 5 checks per window, on a process that may also run the worker. A small semaphore is possible.
 - **HTTPS is not enforced.** Basic auth over plain HTTP sends the password in clear. Refusing non-HTTPS requests would break TLS-terminating proxies without forwarded headers, so it is documented only.
 - **No sign-out**, a browser limit of Basic auth; documented.
 - **The binder's own error** on an unconvertible value (e.g. `"Permission": "Admin"`) fails the start with a message that names the configuration path but not the dashboard.
