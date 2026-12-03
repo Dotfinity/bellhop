@@ -345,12 +345,17 @@ internal sealed class RedisTestScope : IAsyncDisposable
 
     private IReadOnlyList<MonitorLine> Window(int end) => _server.Recorder.Range(_start, end);
 
+    // SCAN may return a key more than once, when the server resizes its key table during the scan.
     private static async Task<IReadOnlyList<string>> KeysAsync(RedisServer server, string prefix)
     {
         var keys = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         await foreach (var key in server.AdminServer.KeysAsync(0, prefix + "*", pageSize: 500))
         {
-            keys.Add(key.ToString());
+            if (seen.Add(key.ToString()))
+            {
+                keys.Add(key.ToString());
+            }
         }
 
         return keys;
