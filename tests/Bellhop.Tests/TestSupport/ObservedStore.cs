@@ -298,6 +298,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Awaited by CreateJobAsync, CreateJobInTransactionAsync, CreateContinuationAsync, CreateChainAsync and CreateBatchAsync before they store anything.</summary>
     public Task? HoldCreation { get; set; }
 
+    /// <summary>Thrown by RecordLaunchAsync instead of recording the launch.</summary>
+    public Exception? LaunchFailure { get; set; }
+
     /// <summary>Replaces the inner store's answer to CreateJobAsync, as a store that breaks the contract would.</summary>
     public Func<JobCreation, JobCreation>? ChangeCreation { get; set; }
 
@@ -1571,7 +1574,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return CallAsync(() => inner.RemoveNodeSamplesAsync(before, maxCount, ct), null);
     }
 
-    public Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct) => CallAsync(() => inner.RecordLaunchAsync(launch, keep, ct), null);
+    public Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct) =>
+        LaunchFailure is { } failure ? Task.FromException<long>(failure) : CallAsync(() => inner.RecordLaunchAsync(launch, keep, ct), null);
 
     public Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct) => CallAsync(() => inner.GetLaunchesAsync(maxCount, ct), null);
 

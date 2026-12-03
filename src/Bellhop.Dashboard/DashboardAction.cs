@@ -21,10 +21,11 @@ internal sealed class DashboardAction
         SingleWrite = singleWrite;
     }
 
-    private DashboardAction(string problem)
+    private DashboardAction(string problem, IReadOnlyDictionary<string, IReadOnlyList<string>>? errors)
     {
         Target = string.Empty;
         Problem = problem;
+        Errors = errors;
     }
 
     /// <summary>What the audit log says the action acts on, such as <c>recurring job "nightly"</c>.</summary>
@@ -42,5 +43,11 @@ internal sealed class DashboardAction
     /// </summary>
     public string? Problem { get; }
 
-    public static DashboardAction Refused(string problem) => new(problem);
+    /// <summary>The refused fields' messages by the field's path, for a refusal that names fields; null otherwise.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>>? Errors { get; }
+
+    public static DashboardAction Refused(string problem) => new(problem, errors: null);
+
+    /// <summary>A refusal whose <paramref name="errors"/> say which fields the request must change, and why.</summary>
+    public static DashboardAction Refused(string problem, IReadOnlyDictionary<string, IReadOnlyList<string>> errors) => new(problem, errors);
 }

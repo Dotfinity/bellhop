@@ -176,7 +176,9 @@ public sealed class DashboardActionsTests
     public async Task ABodyLargerThan16KiB_Is413_WithOrWithoutItsLength_AndOneOf16KiB_IsRead()
     {
         await using var app = await StartAsync();
-        var bodies = await DashboardAccessTests.SampleBodiesAsync(app.App);
+
+        // A launch takes its payload, so its limit is the payload hard limit plus 16 KiB (DashboardLaunchTests).
+        var bodies = (await DashboardAccessTests.SampleBodiesAsync(app.App)).Where(b => !b.Key.EndsWith(DashboardAccessTests.Launch, StringComparison.Ordinal)).ToList();
         var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
 
         foreach (var (path, body) in bodies)
@@ -512,7 +514,7 @@ public sealed class DashboardActionsTests
             await ShouldBeDocumentedAsync(path, JsonBody("[]"), Operator, HttpStatusCode.BadRequest);
             await ShouldBeDocumentedAsync(path, JsonBody(body), Principal.Anonymous, HttpStatusCode.Unauthorized);
             await ShouldBeDocumentedAsync(path, JsonBody(body), OperateApi.Viewer, HttpStatusCode.Forbidden);
-            await ShouldBeDocumentedAsync(path, JsonBody(Padded(body, (16 * 1024) + 1)), Operator, HttpStatusCode.RequestEntityTooLarge);
+            await ShouldBeDocumentedAsync(path, JsonBody(Padded(body, TooLarge(path))), Operator, HttpStatusCode.RequestEntityTooLarge);
             await ShouldBeDocumentedAsync(path, new StringContent(body, Encoding.UTF8, "text/plain"), Operator, HttpStatusCode.UnsupportedMediaType);
             if (path.Contains("/recurring/", StringComparison.Ordinal))
             {
@@ -531,6 +533,7 @@ public sealed class DashboardActionsTests
         app.Store.RecurringReadFailure = new InvalidOperationException("The store is down.");
         app.Store.DeadLetterQueryFailure = new InvalidOperationException("The store is down.");
         app.Store.ControlFailure = new InvalidOperationException("The store is down.");
+        app.Store.CreateFailure = new InvalidOperationException("The store is down.");
         ResetRecordingStore.Of(app.App).Failure = new InvalidOperationException("The store is down.");
         // None of these failures reaches a notification test or a key's revocation, which read and write nothing else.
         foreach (var (path, body) in bodies.Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)
@@ -637,6 +640,10 @@ public sealed class DashboardActionsTests
 
     /// <summary>The JSON body with whitespace after it, so it is exactly <paramref name="bytes"/> long and still reads the same.</summary>
     private static string Padded(string body, int bytes) => body + new string(' ', bytes - Encoding.UTF8.GetByteCount(body));
+
+    // A launch takes the default payload hard limit plus 16 KiB; every other action 16 KiB.
+    private static int TooLarge(string path) =>
+        (path.EndsWith(DashboardAccessTests.Launch, StringComparison.Ordinal) ? (1024 * 1024) + (16 * 1024) : 16 * 1024) + 1;
 
     private static Task<(HttpStatusCode Status, string Detail)> PostAsync(
         OverviewApp app, string path, HttpContent content, Principal principal, params (string Name, string? Value)[] headers) =>

@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using Bellhop.Jobs;
 using Bellhop.Notifications;
+using Bellhop.Serialization;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Authorization;
@@ -462,7 +463,7 @@ public sealed class DashboardAccessTests
     /// <summary>
     /// Stores a recurring job, a dead letter, a job in a queue, a published notification rule, a store reset and an API
     /// key, and gives each action of the recurring, dead letters, queues and notifications pages, the reset's
-    /// acknowledgement and the key's revocation, by its path, a body it performs with for an operator, again and again.
+    /// acknowledgement, the key's revocation and a launch, by its path, a body it performs with for an operator, again and again.
     /// Creating a key is left out (<see cref="KeyCreate"/>). The app's node needs <see cref="SampleRegistrations"/>, or
     /// at least <see cref="ResetRecordingStore.Decorate"/>.
     /// </summary>
@@ -498,6 +499,10 @@ public sealed class DashboardAccessTests
             ct)).Should().BeTrue();
         var name = OperateApiChecks.Body(("name", "sample-recurring"));
         var queue = OperateApiChecks.Body(("queue", "sample-queue"));
+        var launched = app.App.Services.GetRequiredService<JobRegistry>().TryGet(typeof(SendWelcomeEmail), out var registration)
+            ? registration.Name
+            : throw new InvalidOperationException("The sample bodies need SendWelcomeEmail registered; see SampleRegistrations.");
+        var payload = app.App.Services.GetRequiredService<IJobSerializer>().Serialize(new SendWelcomeEmail("sample@example.com"), typeof(SendWelcomeEmail));
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [path + "/api/recurring/trigger"] = name,
@@ -510,8 +515,12 @@ public sealed class DashboardAccessTests
             [path + NotificationTest] = OperateApiChecks.Body(("rule", "sample-rule")),
             [path + StoreResetAcknowledge] = OperateApiChecks.Body(("resetAt", SampleResetAtText)),
             [path + KeyRevoke] = OperateApiChecks.Body(("name", "sample-key")),
+            [path + Launch] = $$"""{"jobName":{{JsonSerializer.Serialize(launched)}},"payload":{{payload}},"mode":"now"}""",
         };
     }
+
+    /// <summary>Launching a job, whose body holds a payload object, not only strings.</summary>
+    internal const string Launch = "/api/launch";
 
     /// <summary>Creating an API key, which no sample body performs twice: a key's name is never reused.</summary>
     internal const string KeyCreate = "/api/keys/create";

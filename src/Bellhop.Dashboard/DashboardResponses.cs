@@ -40,8 +40,12 @@ internal static class DashboardResponses
         return buffer.WrittenMemory;
     }
 
-    /// <summary>An RFC 9457 problem; the detail says why and never names a secret.</summary>
-    public static Task ProblemAsync(HttpContext context, int statusCode, string detail) =>
+    /// <summary>
+    /// An RFC 9457 problem; the detail says why and never names a secret. A refused field's messages, when given, are in
+    /// <c>errors</c>, by the field's path.
+    /// </summary>
+    public static Task ProblemAsync(
+        HttpContext context, int statusCode, string detail, IReadOnlyDictionary<string, IReadOnlyList<string>>? errors = null) =>
         JsonAsync(
             context,
             writer =>
@@ -50,6 +54,23 @@ internal static class DashboardResponses
                 writer.WriteString("title", ReasonPhrases.GetReasonPhrase(statusCode));
                 writer.WriteNumber("status", statusCode);
                 writer.WriteString("detail", detail);
+                if (errors is not null)
+                {
+                    writer.WriteStartObject("errors");
+                    foreach (var (path, messages) in errors)
+                    {
+                        writer.WriteStartArray(path);
+                        foreach (var message in messages)
+                        {
+                            writer.WriteStringValue(message);
+                        }
+
+                        writer.WriteEndArray();
+                    }
+
+                    writer.WriteEndObject();
+                }
+
                 writer.WriteEndObject();
             },
             statusCode,

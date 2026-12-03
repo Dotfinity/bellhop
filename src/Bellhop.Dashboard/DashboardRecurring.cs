@@ -95,7 +95,7 @@ internal sealed class DashboardRecurring(
     /// <summary><c>POST {path}/api/recurring/edit</c>: a new schedule, time mode and zone; payload and policies stay as stored.</summary>
     public Task EditAsync(HttpContext context) =>
         actions.RunAsync(context, "edit recurring job schedule", EditProperties, values =>
-            FindEditProblem(values, out var name, out var schedule, out var timeMode, out var timeZone) is { } problem
+            FindScheduleProblem(values, out var name, out var schedule, out var timeMode, out var timeZone) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(name), async (_, ct) =>
                 {
@@ -111,7 +111,8 @@ internal sealed class DashboardRecurring(
 
     private static string Target(string name) => $"recurring job {DashboardActions.Quote(name)}";
 
-    private static string? FindNameProblem(IReadOnlyDictionary<string, string> values, out string name)
+    /// <summary>Why the body's <c>name</c> is not a recurring job's name; null when it is.</summary>
+    internal static string? FindNameProblem(IReadOnlyDictionary<string, string> values, out string name)
     {
         if (!values.TryGetValue("name", out var given))
         {
@@ -125,7 +126,12 @@ internal sealed class DashboardRecurring(
             : null;
     }
 
-    private static string? FindEditProblem(
+    /// <summary>
+    /// Why the body's <c>name</c>, <c>schedule</c>, <c>timeMode</c> and <c>timeZone</c> are not what a recurring job is
+    /// stored with, as the core would refuse them, checked so that its explanation quotes nothing unsafe; null
+    /// when they are. The edit and a recurring launch take them alike.
+    /// </summary>
+    internal static string? FindScheduleProblem(
         IReadOnlyDictionary<string, string> values, out string name, out string schedule, out TimeMode timeMode, out string? timeZone)
     {
         schedule = values.GetValueOrDefault("schedule") ?? string.Empty;

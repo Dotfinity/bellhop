@@ -166,3 +166,11 @@ internal static class LaunchMetadata
     /// <summary>The metadata the dashboard reads for <paramref name="kind"/>, as it chooses it.</summary>
     public static JsonSerializerOptions Options(string kind) => PayloadMetadata.OptionsFor(Serializer(kind))!;
 }
+
+/// <summary>A job of numbers only, so a context of it alone has no string metadata.</summary>
+public sealed record CountJob([Range(1, 10)] int Count) : IJob;
+
+/// <summary>A context of <see cref="CountJob"/> alone, so the launcher's name cannot be written as a parameter.</summary>
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSerializable(typeof(CountJob))]
+internal sealed partial class CountOnlyContext : JsonSerializerContext;

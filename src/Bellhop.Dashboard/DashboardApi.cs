@@ -58,6 +58,19 @@ internal static class DashboardApi
         var storeReset = new DashboardStoreReset(reads, actions);
         var apiKeys = new DashboardApiKeys(dashboard, reads, actions, time);
         var nodes = new DashboardNodes(reads, streams, services.GetRequiredService<IOptions<BellhopOptions>>(), time);
+        var serializer = services.GetRequiredService<IJobSerializer>();
+        var metadata = PayloadMetadata.OptionsFor(serializer);
+        var launches = new DashboardLaunches(
+            dashboard.Path,
+            reads,
+            actions,
+            registry,
+            serializer,
+            new LaunchSchemas(metadata, dashboard.Path, logger),
+            new LaunchPayloadValidator(metadata),
+            time,
+            services.GetRequiredService<IOptions<BellhopOptions>>(),
+            logger);
         endpoints.Map(HttpMethods.Get, Prefix + "/overview", DashboardPermission.View, overview.WriteAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/events", DashboardPermission.View, events.StreamAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/jobs", DashboardPermission.View, jobs.WriteListAsync);
@@ -81,6 +94,9 @@ internal static class DashboardApi
         endpoints.Map(HttpMethods.Get, Prefix + "/keys", DashboardPermission.View, apiKeys.WriteListAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/keys/create", DashboardPermission.Operate, apiKeys.CreateAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/keys/revoke", DashboardPermission.Operate, apiKeys.RevokeAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/launch", DashboardPermission.View, launches.WriteJobTypesAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/launch", DashboardPermission.Operate, launches.LaunchAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/launches", DashboardPermission.View, launches.WriteLaunchesAsync);
         DashboardAssets.Map(endpoints);
     }
 

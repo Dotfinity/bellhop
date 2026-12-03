@@ -15,28 +15,35 @@ internal static class DashboardRequestBody
 
     public const string TooLarge = "The body is larger than 16 KiB, the most an action takes.";
 
-    /// <summary>The body, or null when it is larger than <see cref="MaxBytes"/>; what lies past the limit is not read.</summary>
-    public static async Task<byte[]?> ReadAsync(HttpRequest request, CancellationToken ct)
+    /// <summary>
+    /// The body, or null when it is larger than <paramref name="maxBytes"/>; what lies past the limit is not read. The
+    /// buffer grows with what arrives, so a large limit costs only for a large body.
+    /// </summary>
+    public static async Task<byte[]?> ReadAsync(HttpRequest request, long maxBytes, CancellationToken ct)
     {
-        if (request.ContentLength > MaxBytes)
+        maxBytes = Math.Min(maxBytes, Array.MaxLength);
+        if (request.ContentLength > maxBytes)
         {
             return null;
         }
 
-        var buffer = new byte[MaxBytes + 1];
-        var length = 0;
-        while (length < buffer.Length)
+        using var body = new MemoryStream();
+        var chunk = new byte[(int)Math.Min(MaxBytes + 1, maxBytes + 1)];
+        while (true)
         {
-            var read = await request.Body.ReadAsync(buffer.AsMemory(length), ct).ConfigureAwait(false);
+            var read = await request.Body.ReadAsync(chunk, ct).ConfigureAwait(false);
             if (read == 0)
             {
-                break;
+                return body.ToArray();
             }
 
-            length += read;
-        }
+            if (body.Length + read > maxBytes)
+            {
+                return null;
+            }
 
-        return length > MaxBytes ? null : buffer[..length];
+            body.Write(chunk, 0, read);
+        }
     }
 
     /// <summary>

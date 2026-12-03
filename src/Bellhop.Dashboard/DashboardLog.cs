@@ -108,4 +108,9 @@ internal static partial class DashboardLog
         Message = "The Bellhop dashboard at {Path} has no launch form for the job type {JobName}: the serializer's metadata " +
             "does not describe its payload, so the launch page takes the payload as JSON text.")]
     public static partial void LaunchSchemaUnavailable(ILogger logger, string path, string jobName, Exception exception);
+
+    [LoggerMessage(EventId = 3020, EventName = "DashboardLaunchNotRecorded", Level = LogLevel.Warning,
+        Message = "{Principal} launched {Launched} from the Bellhop dashboard at {Path}, but the store could not record the " +
+            "launch, so the recent launches list does not show it. The launch itself was made.")]
+    public static partial void LaunchNotRecorded(ILogger logger, string path, string principal, string launched, Exception exception);
 }

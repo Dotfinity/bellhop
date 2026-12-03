@@ -288,6 +288,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 3017 | DashboardJobLinkFailed | set per call | The Bellhop dashboard at {Path} shows no link on the page of a {JobName} job: its payload could not be read, or the function given to AddJobLink threw, with {ExceptionType}. |
 | 3018 | DashboardJobLinkRefused | set per call | The Bellhop dashboard at {Path} shows no link on the page of a {JobName} job: the URL the function given to AddJobLink computed {Reason}. |
 | 3019 | DashboardLaunchSchemaUnavailable | Debug | The Bellhop dashboard at {Path} has no launch form for the job type {JobName}: the serializer's metadata does not describe its payload, so the launch page takes the payload as JSON text. |
+| 3020 | DashboardLaunchNotRecorded | Warning | {Principal} launched {Launched} from the Bellhop dashboard at {Path}, but the store could not record the launch, so the recent launches list does not show it. The launch itself was made. |
 
 ### Bellhop.PostgreSql
 

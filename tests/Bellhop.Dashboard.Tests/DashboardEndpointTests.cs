@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
@@ -561,7 +562,8 @@ public sealed class DashboardEndpointTests
             var request = Resolve(operation.GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema"), schemas);
             var documented = request.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToList();
             var required = request.GetProperty("required").EnumerateArray().Select(r => r.GetString()!).ToList();
-            var sample = JsonSerializer.Deserialize<Dictionary<string, string?>>(bodies[path])!;
+            // As nodes, since a launch's payload is an object.
+            var sample = JsonSerializer.Deserialize<Dictionary<string, JsonNode?>>(bodies[path])!;
             sample.Keys.Should().BeSubsetOf(documented, path);
 
             // Every documented property is taken, a null one as not given.
@@ -575,7 +577,7 @@ public sealed class DashboardEndpointTests
             }
 
             // No other property is.
-            var extra = new Dictionary<string, string?>(sample) { ["undocumented"] = "x" };
+            var extra = new Dictionary<string, JsonNode?>(sample) { ["undocumented"] = "x" };
             (await ProblemAsync(app, path, JsonSerializer.Serialize(extra), HttpStatusCode.BadRequest)).Should().Contain("does not take", path);
 
             // And each required one must be given.

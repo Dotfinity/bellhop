@@ -175,8 +175,11 @@ internal sealed class RecurringJobManager(
         return null;
     }
 
-    // An ArgumentException's message ends with the parameter's name, which means nothing to whoever reads the problem.
-    private static string WithoutParameterName(ArgumentException exception)
+    /// <summary>
+    /// The message of <paramref name="exception"/> without the parameter's name it ends with, which means nothing to
+    /// whoever reads the problem.
+    /// </summary>
+    internal static string WithoutParameterName(ArgumentException exception)
     {
         var message = exception.Message;
         var suffix = $" (Parameter '{exception.ParamName}')";

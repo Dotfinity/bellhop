@@ -75,14 +75,27 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
     /// <param name="action">The action's name in the audit log, such as "pause recurring job".</param>
     /// <param name="properties">The properties its body takes.</param>
     /// <param name="prepare">Checks the body's values and gives the action, or why the request is refused.</param>
-    public async Task RunAsync(
-        HttpContext context, string action, ImmutableArray<string> properties, Func<IReadOnlyDictionary<string, string>, DashboardAction> prepare)
+    public Task RunAsync(
+        HttpContext context, string action, ImmutableArray<string> properties, Func<IReadOnlyDictionary<string, string>, DashboardAction> prepare) =>
+        RunAsync(context, action, DashboardRequestBody.MaxBytes, DashboardRequestBody.TooLarge, body =>
+            DashboardRequestBody.FindProblem(body, properties, out var values) is { } problem ? DashboardAction.Refused(problem) : prepare(values));
+
+    /// <summary>
+    /// Answers <c>POST {path}/api/...</c> for the action <paramref name="action"/>, whose body is read by
+    /// <paramref name="prepare"/> itself.
+    /// </summary>
+    /// <param name="context">The request.</param>
+    /// <param name="action">The action's name in the audit log.</param>
+    /// <param name="maxBytes">The largest body the action reads; a larger one is refused with 413.</param>
+    /// <param name="tooLarge">The 413 detail.</param>
+    /// <param name="prepare">Reads and checks the body and gives the action, or why the request is refused.</param>
+    public async Task RunAsync(HttpContext context, string action, long maxBytes, string tooLarge, Func<byte[], DashboardAction> prepare)
     {
         var access = Access(context);
         byte[]? body;
         try
         {
-            body = await DashboardRequestBody.ReadAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
+            body = await DashboardRequestBody.ReadAsync(context.Request, maxBytes, context.RequestAborted).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
@@ -105,15 +118,15 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
 
         if (body is null)
         {
-            await DashboardResponses.ProblemAsync(context, StatusCodes.Status413PayloadTooLarge, DashboardRequestBody.TooLarge).ConfigureAwait(false);
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status413PayloadTooLarge, tooLarge).ConfigureAwait(false);
             return;
         }
 
-        var problem = DashboardRequestBody.FindProblem(body, properties, out var values);
-        var prepared = problem is null ? prepare(values) : DashboardAction.Refused(problem);
+        var prepared = prepare(body);
         if (prepared.Problem is not null || prepared.PerformAsync is null)
         {
-            await DashboardResponses.ProblemAsync(context, StatusCodes.Status400BadRequest, prepared.Problem ?? "The body cannot be used.").ConfigureAwait(false);
+            await DashboardResponses.ProblemAsync(
+                context, StatusCodes.Status400BadRequest, prepared.Problem ?? "The body cannot be used.", prepared.Errors).ConfigureAwait(false);
             return;
         }
 

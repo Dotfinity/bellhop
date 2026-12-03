@@ -1290,6 +1290,135 @@
           }
         }
       }
+    },
+    "/launch": {
+      "get": {
+        "operationId": "listLaunchJobTypes",
+        "summary": "The job types an operator can launch, each with the JSON schema of its payload",
+        "description": "Every job type the serving node registers with AddBellhop (AddJob, AddJobsFromAssemblyContaining, AddHttpJobs), ordered by name, with the JSON schema (draft 2020-12) of its payload that the launch page builds its form from. Launching needs operate permission and a dashboard that is not read-only; this list needs only view permission. It reads nothing from the store.",
+        "responses": {
+          "200": {
+            "description": "The registered job types; empty when the node registers none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaunchJobTypes"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/NotStarted"
+          }
+        }
+      },
+      "post": {
+        "operationId": "launchJob",
+        "summary": "Run, schedule or make recurring a job of a registered type",
+        "description": "Reads the payload with the node's serializer as the job type, checks it against the type's DataAnnotations and, for the built-in HTTP job, its rules, and only then creates anything. mode now enqueues the job; schedule schedules it for the date and time in timeZone, read as recurring jobs read a wall-clock time (a time the zone skips runs at the end of the gap, a repeated time at its first instance) and refused unless later than the node's now; recurring adds a runtime-defined recurring job with the name, schedule, time mode and zone, every policy at its default, its next run computed from now. A job carries the request's principal name in the job parameter Bellhop.LaunchedBy, a JSON string; a recurring job has no parameters, and its launch record keeps the name. Each launch is recorded for the recent launches list (GET /launches). It goes through the store: the serving node needs neither the client nor the worker. No answer or log entry quotes a payload value.",
+        "requestBody": {
+          "required": true,
+          "description": "The job type, its payload and how to launch it.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaunchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the launch created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaunchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a JSON object of a launch's properties, has a property it does not take, one more than once, one the mode does not take, or lacks a required one; jobName is not a job type registered on this node; the payload is not a JSON object, cannot be read as the job type, or breaks its validation rules, when errors gives each refused field's path with why; an HTTP job breaks its rules, such as one with credentials, which belong on a named HttpClient registration; the date, time or time zone of a schedule launch is not valid or not in the future; the schedule, time mode or zone of a recurring launch is not valid; or the node refused to create the job. The detail and errors name the property or field and the rule, and never quote a payload value. Nothing was created.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "409": {
+            "description": "Bellhop refused the launch, so nothing was created: a recurring job with the name is stored, defined in code, configuration or at runtime, and the detail says where; or the node's serializer could not write the payload.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than the node's payload hard limit (Bellhop:PayloadHardLimit) plus 16 KiB, or the payload, as the node stores it, is larger than that limit. Nothing was created.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
+    "/launches": {
+      "get": {
+        "operationId": "listLaunches",
+        "summary": "The recent launches: who launched which job, and when",
+        "description": "The newest 100 launches of the store's namespace, newest first, made from any dashboard of any node over the store; the store keeps the newest 1000. A launch outlives its job: deleting the job, or retention removing it, leaves the launch. Refused launches are never recorded. The store is read for each request.",
+        "responses": {
+          "200": {
+            "description": "The recent launches; empty when there are none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaunchList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3849,6 +3978,278 @@
           "detail": {
             "type": "string",
             "description": "Why the request was refused."
+          },
+          "errors": {
+            "type": "object",
+            "description": "Only on a launch's 400 for a payload that cannot be read or breaks its type's rules: each refused field's path (the JSON property names joined by dots, [i] for an item of an array, the dictionary itself for a value of one, \"\" for the payload) with why, never quoting a value.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "LaunchJobTypes": {
+        "type": "object",
+        "description": "The job types an operator can launch on this node.",
+        "additionalProperties": false,
+        "required": [
+          "jobTypes"
+        ],
+        "properties": {
+          "jobTypes": {
+            "type": "array",
+            "description": "Every job type the node registers, ordered by name.",
+            "items": {
+              "$ref": "#/components/schemas/LaunchJobType"
+            }
+          }
+        }
+      },
+      "LaunchJobType": {
+        "type": "object",
+        "description": "A job type an operator can launch.",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "schema"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The job type's stored name, which a launch gives as its jobName."
+          },
+          "schema": {
+            "description": "The JSON schema (draft 2020-12, with $schema) of the payload, from System.Text.Json's metadata of the type, as the node's serializer writes it. Members are annotated from their DataAnnotations, on the member or the constructor parameter it is read from: [Display] gives title and description; [Required] lists the member in its object's required, which lists no other member, and gives a string minLength 1 unless it allows empty strings; [Range] gives minimum and maximum, or exclusiveMinimum and exclusiveMaximum, of a number; [StringLength], [MinLength], [MaxLength] and [Length] give minLength and maxLength of a string, or minItems and maxItems of an array; [DataType], [EmailAddress] and [Url] give a string's format: date, date-time, time, email, uri, password or multiline; [Sensitive] gives writeOnly true. An enum written as a number has a oneOf of its values, each a const with its name as title; one written as text an enum of its names. A DateTimeOffset has the format date-time and is sent with its offset; a DateTime has local-date-time and is sent without one. A member that may be null has \"null\" among its types; a number may be readable from a string where the serializer's options allow it, as type and pattern say. A type met again is a $ref, a JSON pointer from the schema's root. Null where the serializer's metadata cannot describe the type, such as a type its JsonSerializerContext leaves out: the payload is then given as JSON text. The server applies the same rules to every launch, whatever a client checked.",
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "LaunchRequest": {
+        "type": "object",
+        "description": "A launch: jobName, payload and mode, and the properties of the mode, a property of another mode refused. A null property is taken as not given.",
+        "additionalProperties": false,
+        "required": [
+          "jobName",
+          "mode"
+        ],
+        "properties": {
+          "jobName": {
+            "type": "string",
+            "description": "The name of a job type this node registers, as GET /launch lists it."
+          },
+          "payload": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The job's payload as its type's JSON, which the type's schema describes; null or left out for {}."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "now",
+              "schedule",
+              "recurring"
+            ],
+            "description": "now enqueues the job; schedule schedules it for date, time and timeZone; recurring adds a recurring job."
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "schedule only, required: the day, as yyyy-MM-dd."
+          },
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{2}:[0-9]{2}(:[0-9]{2})?$",
+            "description": "schedule only, required: the time of day on date in timeZone, as HH:mm or HH:mm:ss."
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "description": "schedule: required, the IANA time zone id date and time are read in, such as Europe/Berlin, or UTC. recurring: required in local time mode, null or left out in utc mode. Exact and case-sensitive."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "recurring only, required: the new recurring job's name, unique across code, configuration and runtime."
+          },
+          "schedule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "recurring only, required: a 5- or 6-field cron expression, or @every and a TimeSpan written in full, such as @every 00:15:00."
+          },
+          "timeMode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "utc",
+              "local",
+              null
+            ],
+            "description": "recurring only, required: utc evaluates the schedule on UTC; local in timeZone, following its daylight-saving changes."
+          }
+        }
+      },
+      "LaunchResult": {
+        "type": "object",
+        "description": "What a launch created.",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "jobName",
+          "jobId",
+          "recurringJobName",
+          "recorded",
+          "launchId"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "now",
+              "schedule",
+              "recurring"
+            ],
+            "description": "now enqueued a job, schedule scheduled one for a later instant, recurring added a recurring job."
+          },
+          "jobName": {
+            "type": "string",
+            "description": "The job type's stored name."
+          },
+          "jobId": {
+            "description": "The job a now or schedule launch created; null for a recurring launch.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recurringJobName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recurring job a recurring launch added; null for any other."
+          },
+          "recorded": {
+            "type": "boolean",
+            "description": "Whether the launch was recorded for the recent launches list; false when the store failed to record it, which the server's log says (DashboardLaunchNotRecorded). The launch was made either way."
+          },
+          "launchId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The recorded launch's id; null when it was not recorded."
+          }
+        }
+      },
+      "LaunchList": {
+        "type": "object",
+        "description": "The recent launches.",
+        "additionalProperties": false,
+        "required": [
+          "launches"
+        ],
+        "properties": {
+          "launches": {
+            "type": "array",
+            "description": "The newest 100 launches of the store's namespace, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Launch"
+            }
+          }
+        }
+      },
+      "Launch": {
+        "type": "object",
+        "description": "A recorded launch: who launched what, and when.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "jobName",
+          "jobId",
+          "recurringJobName",
+          "launchedBy",
+          "launchedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The launch's id, greater than that of every earlier launch of the namespace."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "now",
+              "schedule",
+              "recurring"
+            ],
+            "description": "now enqueued a job, schedule scheduled one for a later instant, recurring added a recurring job."
+          },
+          "jobName": {
+            "type": "string",
+            "description": "The job type's stored name."
+          },
+          "jobId": {
+            "description": "The job a now or schedule launch created, which may be gone since; null for a recurring launch.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recurringJobName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recurring job a recurring launch added, which may be gone since; null for any other."
+          },
+          "launchedBy": {
+            "type": "string",
+            "description": "The principal name of the operator who launched it: a user's name, \"apikey:\" and a key's name, or \"anonymous\" on an open Development dashboard."
+          },
+          "launchedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was launched, in UTC by the launching node's clock."
           }
         }
       }
