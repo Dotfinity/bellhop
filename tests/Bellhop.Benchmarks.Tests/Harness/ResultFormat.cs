@@ -34,7 +34,9 @@ public static class ResultFormat
         text.Append(Invariant($"### {result.MeasureId}: {result.Title}\n\n"));
         text.Append(Invariant(
             $"**{result.Verdict}** on {Standing(machine, result.Mode)}: ") +
-            Invariant($"{result.Statistic} {Judged(result.Value, result.Bound)} {result.Unit}, bound {result.Bound.Text}{Duplicates(result.Jobs)}.\n\n"));
+            Invariant($"{result.Statistic} {Judged(result.Value, result.Bound)} {result.Unit}, bound {result.Bound.Text}{Duplicates(result.Jobs)}.") +
+            (result.NoValueReason is { } reason ? Invariant($" No value: {reason}.") : string.Empty) +
+            "\n\n");
         text.Append("| | |\n|---|---|\n");
         Row(text, "Requirement", result.Requirement);
         Row(text, "Mode", result.Mode);
@@ -75,7 +77,7 @@ public static class ResultFormat
             Invariant($"{jobs.Executed} of {jobs.Enqueued} enqueued jobs executed, {jobs.Duplicates} duplicates");
         var message = result.Verdict switch
         {
-            Verdict.Incomplete => Invariant($"{result.MeasureId} is incomplete, so it is no result: not every enqueued job ran ({measured})."),
+            Verdict.Incomplete => Invariant($"{result.MeasureId} is incomplete, so it is no result: {WhyIncomplete(result)} ({measured})."),
             Verdict.Fail => Invariant($"{result.MeasureId} failed: {measured}."),
             _ => Invariant($"{result.MeasureId} passed: {measured}."),
         };
@@ -103,6 +105,26 @@ public static class ResultFormat
     /// </summary>
     private static string Duplicates(JobTally jobs) =>
         jobs.Duplicates == 0 ? string.Empty : Invariant($"; {jobs.Duplicates} duplicate executions");
+
+    private static string WhyIncomplete(MeasureResult result)
+    {
+        var reasons = new List<string>(2);
+        if (!result.Jobs.AllExecuted)
+        {
+            reasons.Add("not every enqueued job ran");
+        }
+
+        if (result.NoValueReason is { } reason)
+        {
+            reasons.Add(reason);
+        }
+        else if (result.Value is null)
+        {
+            reasons.Add("nothing was measured");
+        }
+
+        return string.Join("; ", reasons);
+    }
 
     private static bool IsShortMode(string mode) => string.Equals(mode, BenchmarkRun.ShortModeName, StringComparison.Ordinal);
 

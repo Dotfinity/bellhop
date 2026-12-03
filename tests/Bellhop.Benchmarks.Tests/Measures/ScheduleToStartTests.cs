@@ -122,7 +122,7 @@ public sealed class ScheduleToStartTests
         var minimumLead = await ScheduleAllAsync(node.Client, due, ct);
         await recorder.WaitForExecutedAsync(0, count, Until(due[^1]) + sizes.OutstandingWait, ct);
         var options = node.OptionsInForce(variant.Store);
-        var storeClockOffset = await node.StoreClockOffsetAsync(ct);
+        var storeClock = await node.StoreClockOffsetAsync(ct);
         await node.StopAsync(ct);
 
         var executions = recorder.Executions(0, count);
@@ -131,6 +131,7 @@ public sealed class ScheduleToStartTests
             .Select(i => (executions[i].StartedAt - due[i]).TotalMilliseconds)
             .ToList();
         var distribution = lags.Count > 0 ? Distribution.Of(lags) : null;
+        var noValueReason = storeClock.Disagreement;
 
         await run.CompleteAsync(
             new MeasureResult
@@ -142,7 +143,8 @@ public sealed class ScheduleToStartTests
                 StartedAt = run.StartedAt,
                 EndedAt = time.GetUtcNow(),
                 Statistic = "p50 schedule-to-start lag",
-                Value = distribution?.P50,
+                Value = noValueReason is null ? distribution?.P50 : null,
+                NoValueReason = noValueReason,
                 Unit = "ms",
                 Bound = bound,
                 Distribution = distribution,
@@ -157,7 +159,8 @@ public sealed class ScheduleToStartTests
                     ["dueSpacingMs"] = sizes.ScheduleSpacing.TotalMilliseconds,
                     ["scheduledAheadMs"] = ScheduleAhead.TotalMilliseconds,
                     ["minimumScheduleLeadMs"] = minimumLead.TotalMilliseconds,
-                    ["storeClockAheadMs"] = storeClockOffset.TotalMilliseconds,
+                    ["storeClockAheadMs"] = storeClock.Offset.TotalMilliseconds,
+                    ["storeClockRoundTripMs"] = storeClock.RoundTrip.TotalMilliseconds,
                 },
                 Machine = run.Machine,
                 Server = server,

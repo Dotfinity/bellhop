@@ -19,8 +19,14 @@ public sealed record MeasureResult
     /// <summary>The statistic the verdict is judged on, such as "p50 enqueue latency".</summary>
     public required string Statistic { get; init; }
 
-    /// <summary>The statistic's value; null when nothing was measured.</summary>
+    /// <summary>The statistic's value; null when nothing was measured or <see cref="NoValueReason"/> says why not.</summary>
     public required double? Value { get; init; }
+
+    /// <summary>
+    /// Why the run gives no value though it measured, such as a store clock that disagrees with this machine's; null
+    /// otherwise.
+    /// </summary>
+    public string? NoValueReason { get; init; }
 
     public required string Unit { get; init; }
 

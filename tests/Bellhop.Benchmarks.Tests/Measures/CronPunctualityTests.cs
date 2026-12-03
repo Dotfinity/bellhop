@@ -56,11 +56,12 @@ public sealed class CronPunctualityTests
             .ToList();
         await WaitForStartsAsync(ticks, windowJobs, sizes.OutstandingWait, ct);
         var options = node.OptionsInForce(Store);
-        var storeClockOffset = await node.StoreClockOffsetAsync(ct);
+        var storeClock = await node.StoreClockOffsetAsync(ct);
         await node.StopAsync(ct);
 
         var accounting = CronAccounting.Account(windowStart, windowEnd, occurrences, ticks.Starts(), OnTimeBound);
         var distribution = accounting.LagsMilliseconds.Count > 0 ? Distribution.Of(accounting.LagsMilliseconds) : null;
+        var noValueReason = storeClock.Disagreement;
 
         await run.CompleteAsync(
             new MeasureResult
@@ -72,7 +73,8 @@ public sealed class CronPunctualityTests
                 StartedAt = run.StartedAt,
                 EndedAt = time.GetUtcNow(),
                 Statistic = "occurrences started less than 1 s after their due instant",
-                Value = accounting.Due > 0 ? accounting.OnTimePercent : null,
+                Value = accounting.Due > 0 && noValueReason is null ? accounting.OnTimePercent : null,
+                NoValueReason = noValueReason,
                 Unit = "%",
                 Bound = Bound.NotBelow(99, "%"),
                 Distribution = distribution,
@@ -92,7 +94,8 @@ public sealed class CronPunctualityTests
                     ["late"] = accounting.Late,
                     ["missing"] = accounting.Missing,
                     ["notRun"] = accounting.NotRun,
-                    ["storeClockAheadMs"] = storeClockOffset.TotalMilliseconds,
+                    ["storeClockAheadMs"] = storeClock.Offset.TotalMilliseconds,
+                    ["storeClockRoundTripMs"] = storeClock.RoundTrip.TotalMilliseconds,
                 },
                 Machine = run.Machine,
                 Server = postgres.Server(run.Settings),

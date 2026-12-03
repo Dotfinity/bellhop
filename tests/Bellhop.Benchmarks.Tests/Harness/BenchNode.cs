@@ -18,6 +18,9 @@ public sealed class BenchNode : IAsyncDisposable
 
     private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(30);
 
+    // A reading delayed on its way back blurs the offset by half its round trip; the quickest of a few is the sharpest.
+    private const int ClockReadings = 5;
+
     private readonly IHost _host;
     private bool _stopped;
 
@@ -73,18 +76,22 @@ public sealed class BenchNode : IAsyncDisposable
             store);
 
     /// <summary>
-    /// How far the store's clock, which decides when a job is due, is ahead of this machine's, which times the
-    /// handlers' starts: a server in a VM or on another host can differ, and the lags measured against due instants
-    /// include the difference.
+    /// How far the store's clock is ahead of this machine's, from the least uncertain of several readings: a server in
+    /// a VM or on another host can differ, and the lags measured against due instants include the difference.
     /// </summary>
-    public async Task<TimeSpan> StoreClockOffsetAsync(CancellationToken ct)
+    public async Task<ClockOffset> StoreClockOffsetAsync(CancellationToken ct)
     {
         var time = BenchmarkRun.Time;
         var store = Services.GetRequiredService<IJobStore>();
-        var before = time.GetUtcNow();
-        var storeNow = await store.GetUtcNowAsync(ct);
-        var after = time.GetUtcNow();
-        return storeNow - (before + ((after - before) / 2));
+        var samples = new List<ClockSample>(ClockReadings);
+        for (var i = 0; i < ClockReadings; i++)
+        {
+            var before = time.GetUtcNow();
+            var storeNow = await store.GetUtcNowAsync(ct);
+            samples.Add(new ClockSample(before, storeNow, time.GetUtcNow()));
+        }
+
+        return ClockOffset.FromSamples(samples);
     }
 
     /// <summary>Enqueues the probe job and waits for its handler, which proves the node runs jobs.</summary>
