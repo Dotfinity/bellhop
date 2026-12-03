@@ -166,10 +166,19 @@ public partial class RedisServer : IAsyncLifetime
                 TestContext.Current.SendDiagnosticMessage("Redis target: {0}", Description);
             }
         }
-        catch
+        catch (Exception exception)
         {
-            // A fixture that fails to start may never be disposed: nothing it started is left running.
-            await DisposeAsync();
+            // A fixture that fails to start may never be disposed: nothing it started is left running. The start failure
+            // stays the one reported, with the cleanup's own failure beside it.
+            try
+            {
+                await DisposeAsync();
+            }
+            catch (Exception cleanup)
+            {
+                throw new AggregateException($"The Redis server for the tests did not start: {exception.Message}", exception, cleanup);
+            }
+
             throw;
         }
     }
@@ -304,33 +313,50 @@ public partial class RedisServer : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        // A stopped server's recorder ended with it.
-        if (_recorder is not null && !_stopped)
+        // Each step runs whatever the one before it threw: a container left behind holds up to six servers, and the
+        // certificates' directory holds the servers' private key.
+        try
         {
-            await _recorder.DisposeAsync();
-            _recorder = null;
+            try
+            {
+                // A stopped server's recorder ended with it.
+                if (_recorder is { } recorder && !_stopped)
+                {
+                    _recorder = null;
+                    await recorder.DisposeAsync();
+                }
+            }
+            finally
+            {
+                if (_admin is { } admin)
+                {
+                    _admin = null;
+                    await admin.DisposeAsync();
+                }
+            }
         }
-
-        if (_admin is not null)
+        finally
         {
-            await _admin.DisposeAsync();
-            _admin = null;
-        }
+            try
+            {
+                if (_container is { } container)
+                {
+                    _container = null;
+                    await Docker.RemoveAsync(container);
+                }
+            }
+            finally
+            {
+                if (_certificates is { } certificates)
+                {
+                    _certificates = null;
+                    Environment.SetEnvironmentVariable(IssuerPathVariable, _issuerPathBefore);
+                    certificates.Dispose();
+                }
 
-        if (_container is not null)
-        {
-            await Docker.RemoveAsync(_container);
-            _container = null;
+                GC.SuppressFinalize(this);
+            }
         }
-
-        if (_certificates is not null)
-        {
-            Environment.SetEnvironmentVariable(IssuerPathVariable, _issuerPathBefore);
-            _certificates.Dispose();
-            _certificates = null;
-        }
-
-        GC.SuppressFinalize(this);
     }
 
     private async Task<int> SyncAsync(MonitorRecorder recorder)
