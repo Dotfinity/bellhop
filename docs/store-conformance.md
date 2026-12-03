@@ -131,7 +131,7 @@ public sealed class MyStoreBatchTests : BatchConformance
 }
 ```
 
-Derive one for each of the 25 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
+Derive one for each of the 26 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
 
 | Suite | What it proves |
 |---|---|
@@ -156,6 +156,7 @@ Derive one for each of the 25 suites, also those whose capability the store leav
 | `PromotionConformance` | Due scheduled jobs and retries are promoted once however many nodes promote at once, and each promotion reports how soon the next one of its namespace falls due by the store's clock, within the look-ahead it is given and never beyond it. |
 | `QueryJobsConformance` | The jobs list reads newest first, page by page from a cursor, under every filter, matching what the store holds. |
 | `RecurringDefinitionConformance` | A recurring job's validity window and configuration origin are kept by every write. |
+| `RecurringHistoryConformance` | A recurring job's latest occurrences are read newest first by id, at most the count asked for, each as `GetOccurrencesAsync` gives it, with its job's state and the start and end of the job's latest attempt; no other name's or namespace's occurrences are read, and the read changes nothing. |
 | `RecurringTriggerConformance` | Triggers of one due instant from several nodes land once through the compare-and-set, a stale read or the maintenance pause makes a write lose, and the sweeps beside them do each piece of work once. |
 | `ResultConformance` | Results are stored by the success write, read back as written, and removed with the job. |
 | `SchemaConformance` | The schema is at the version the store expects, migrating again applies nothing however many nodes migrate at once, and the capabilities read the same every time. |

@@ -26,6 +26,7 @@ public sealed class ParameterTests : ParameterConformance { protected override T
 public sealed class PromotionTests : PromotionConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class QueryJobsTests : QueryJobsConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class RecurringDefinitionTests : RecurringDefinitionConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
+public sealed class RecurringHistoryTests : RecurringHistoryConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class RecurringTriggerTests : RecurringTriggerConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class ResultTests : ResultConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class SchemaTests : SchemaConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
