@@ -37,7 +37,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 61 | [ST-061 Keep runs, unique keys and the reset record consistent across a Redis reset](../completed/m2-1-0/061-redis-reset-recovery.md) | ST-060, ST-034 | 35 | done (2026-12-03) |
 | 62 | [ST-062 Prove the Redis store on Tier 1 servers and topologies](../completed/m2-1-0/062-redis-tier-1.md) | ST-061 | 36 | done (2026-12-03) |
 | 63 | [ST-063 Wake SQL-store nodes through Redis notifications](../completed/m2-1-0/063-redis-hybrid-notifications.md) | ST-058, ST-055 | 33 | done (2026-12-02) |
-| 64 | [ST-064 Shard the Redis store by queue on a Cluster](064-redis-shard-by-queue.md) | ST-061, ST-062 | 37 | blocked — open questions 1, 2 and 6 (TECH-130 record slot, TECH-58/TECH-65 tags, per-tag resets) |
+| 64 | [ST-064 Shard the Redis store by queue on a Cluster](064-redis-shard-by-queue.md) | ST-061, ST-062 | 37 | deferred until after 1.0 (owner, 2026-12-04) |
 | 65 | [ST-065 Grant dashboard permissions by role or claim](../completed/m2-1-0/065-dashboard-roles.md) | ST-031, ST-037 | 25 | done (2026-11-21) |
 | 66 | [ST-066 Authenticate scripts with dashboard API keys](../completed/m2-1-0/066-dashboard-api-keys.md) | ST-034, ST-055, ST-056, ST-062 | 37 | done (2026-12-03) |
 | 67 | [ST-067 Sign in to the dashboard with basic authentication](067-dashboard-basic-auth.md) | ST-066 | 38 | blocked — open question 1 (REQ-303: which permission a basic-auth user gets) |
@@ -49,7 +49,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 73 | [ST-073 Publish the 1.0 option reference, guides and samples](../completed/m2-1-0/073-docs-1-0.md) | ST-035, ST-041, ST-044, ST-055, ST-061, ST-062 | 37 | done (2026-12-03) |
 | 74 | [ST-074 Benchmark enqueue, scheduling, throughput and cron punctuality](../completed/m2-1-0/074-benchmarks.md) | ST-055, ST-062 | 37 | done (2026-12-03) |
 | 75 | [ST-075 Prove every cleanup and dashboard query is indexed and paged](075-query-plans.md) | ST-055, ST-056, ST-062, ST-068, ST-069, ST-070, ST-071, ST-072 | 40 | not started |
-| 76 | [ST-076 Prepare the 1.0 release: API compatibility, upgrades, changelog and package audit](076-release-1-0.md) | ST-052, ST-053, ST-064, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075 | 41 | not started |
+| 76 | [ST-076 Prepare the 1.0 release: API compatibility, upgrades, changelog and package audit](076-release-1-0.md) | ST-052, ST-053, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075 | 41 | not started |
 | 77 | [ST-077 Accept M2: run 1.0 end to end on every store](077-m2-acceptance.md) | ST-076 | 42 | not started |
 | 94 | [ST-094 Make the gate pass on a correct tree: fix the tests that fail intermittently](../completed/m2-1-0/094-flaky-tests.md) | ST-043 | 28 | done (2026-11-29) |
 | 95 | [ST-095 Stop Bellhop.Tests freezing under the gate's load, when tests hold pool threads](../completed/m2-1-0/095-thread-pool-freeze.md) | ST-094 | 28 | done (2026-11-30) |

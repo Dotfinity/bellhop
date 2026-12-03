@@ -142,4 +142,4 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: blocked — open questions 1, 2 and 6 (TECH-130 record slot, TECH-58/TECH-65 tags, per-tag resets)
+Status: deferred until after 1.0, by the owner on 2026-12-04. The owner put atomicity and correctness ahead of write throughput: every Redis key keeps the one store-wide hash tag ST-062 introduced, so every transition stays one Cluster-safe script, and a Cluster gives failover but not write scaling. ShardByQueue would need open questions 1, 2 and 6 answered and a redesign of the scripts that span queues, which is not worth it for 1.0's single use case. It is taken off ST-076's dependencies. When it is picked up, the key layout (frozen at 1.0 by NFR-20) changes as layout version 2 or a store setting chosen at creation, and TECH-65, INV-500, INV-306, TECH-64's note, TECH-68 and NFR-33 are to be reworded with refiner-requirements.

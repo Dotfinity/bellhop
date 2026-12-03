@@ -1,6 +1,6 @@
 # ST-076 — Prepare the 1.0 release: API compatibility, upgrades, changelog and package audit
 
-**Milestone:** M2 · **Epic:** m2-1-0 · **Priority:** must · **Depends on:** ST-052, ST-053, ST-064, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075
+**Milestone:** M2 · **Epic:** m2-1-0 · **Priority:** must · **Depends on:** ST-052, ST-053, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075
 
 ## Context
 
@@ -156,5 +156,7 @@ Every test carries one `Trait("Req", "<id>")` for each item it verifies.
 Answers go into the specs with refiner-requirements first. `stories.py scaffold --refresh ST-076` then re-quotes the changed items.
 
 ## Notes
+
+- **ST-064 is not a dependency any more:** the owner deferred ShardByQueue until after 1.0 on 2026-12-04, so the release ships the Redis store with one store-wide hash tag (ST-062), and the release notes say a Cluster gives failover, not write scaling. The final option set has no ShardByQueue option.
 
 Status: not started
