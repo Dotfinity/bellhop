@@ -84,6 +84,7 @@
     <Compile Include="..\Bellhop.Dashboard.Tests\StoreSnapshot.cs" Link="Shared\StoreSnapshot.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\TestAuth.cs" Link="Shared\TestAuth.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\Principal.cs" Link="Shared\Principal.cs" />
+    <Compile Include="..\Bellhop.Dashboard.Tests\ApiKeyNodeChecks.cs" Link="Shared\ApiKeyNodeChecks.cs" />
     <Compile Include="..\Bellhop.Docs.Tests\TestSupport\RoleAuth.cs" Link="Shared\RoleAuth.cs" />
   </ItemGroup>
 

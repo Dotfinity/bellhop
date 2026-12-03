@@ -49,6 +49,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _jobCountReads;
     private int _nodeReads;
     private int _jobReads;
+    private int _apiKeyLookups;
     private int _readsHeldNow;
     private int _notificationLeaseCalls;
     private int _dueDeliveryReads;
@@ -1490,15 +1491,38 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         await inner.RecordNodeStoppedAsync(node, ct);
     }
 
-    public Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct) => CallAsync(() => inner.CreateApiKeyAsync(key, ct), null);
+    /// <summary>Thrown by every API key call instead of reading or writing anything.</summary>
+    public Exception? ApiKeyFailure { get; set; }
 
-    public Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct) => CallAsync(() => inner.FindApiKeyAsync(keyHash, ct), null);
+    /// <summary>The FindApiKeyAsync calls that reached this store, failed ones included.</summary>
+    public int ApiKeyLookups => Volatile.Read(ref _apiKeyLookups);
 
-    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct) => CallAsync(() => inner.GetApiKeysAsync(ct), null);
+    /// <summary>Replaces each record FindApiKeyAsync finds, as a store that matches loosely or holds a newer value would.</summary>
+    public Func<ApiKeyInfo, ApiKeyInfo>? ChangeApiKey { get; set; }
 
-    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) => CallAsync(() => inner.RevokeApiKeyAsync(name, ct), null);
+    public Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct) =>
+        ApiKeyFailure is { } failure ? Task.FromException<bool>(failure) : CallAsync(() => inner.CreateApiKeyAsync(key, ct), null);
 
-    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => CallAsync(() => inner.ExpireApiKeysAsync(now, ct), null);
+    public async Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _apiKeyLookups);
+        if (ApiKeyFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var found = await CallAsync(() => inner.FindApiKeyAsync(keyHash, ct), null);
+        return found is not null && ChangeApiKey is { } change ? change(found) : found;
+    }
+
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct) =>
+        ApiKeyFailure is { } failure ? Task.FromException<IReadOnlyList<ApiKeyInfo>>(failure) : CallAsync(() => inner.GetApiKeysAsync(ct), null);
+
+    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) =>
+        ApiKeyFailure is { } failure ? Task.FromException<ApiKeyRevocationOutcome>(failure) : CallAsync(() => inner.RevokeApiKeyAsync(name, ct), null);
+
+    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) =>
+        ApiKeyFailure is { } failure ? Task.FromException<int>(failure) : CallAsync(() => inner.ExpireApiKeysAsync(now, ct), null);
 
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));

@@ -26,13 +26,14 @@ public sealed class DashboardAccessTests
 
     private static readonly (string Index, string Value) ProbeEntry = (Probes.Index, Probes.Value);
 
-    public static TheoryData<string, bool> Setups()
+    /// <summary>Each setup with ReadOnly() off and on, and RequireApiKey() on for one of the two, so each setup runs with and without it.</summary>
+    public static TheoryData<string, bool, bool> Setups()
     {
-        var data = new TheoryData<string, bool>();
-        foreach (var setup in Setup.All)
+        var data = new TheoryData<string, bool, bool>();
+        for (var i = 0; i < Setup.All.Length; i++)
         {
-            data.Add(setup.Name, false);
-            data.Add(setup.Name, true);
+            data.Add(Setup.All[i].Name, false, i % 2 == 1);
+            data.Add(Setup.All[i].Name, true, i % 2 == 0);
         }
 
         return data;
@@ -47,20 +48,29 @@ public sealed class DashboardAccessTests
     [Trait("Req", "REQ-300")]
     [Trait("Req", "REQ-342")]
     [Trait("Req", "REQ-306")]
+    [Trait("Req", "REQ-305")]
+    [Trait("Req", "REQ-337")]
+    [Trait("Req", "REQ-338")]
     [Trait("Req", "NFR-41")]
-    public async Task EveryEndpoint_ServesExactlyWhatThePermissionAllows(string setupName, bool readOnly)
+    public async Task EveryEndpoint_ServesExactlyWhatThePermissionAllows(string setupName, bool readOnly, bool apiKeys)
     {
         var setup = Setup.All.Single(s => s.Name == setupName);
         await using var app = TestApp.Create(setup.Environment, a =>
         {
             var dashboard = setup.Map(a.MapBellhopDashboard(TestApp.Path)).WithOperateProbe();
+            dashboard = apiKeys ? dashboard.RequireApiKey() : dashboard;
             return readOnly ? dashboard.ReadOnly() : dashboard;
         }, SampleRegistrations, recordingStore: false);
         await app.StartAsync();
 
         var routeValues = await SampleRouteValuesAsync(app);
         var bodies = await SampleBodiesAsync(app);
+
+        // Creating a key, which Classify leaves out, with a new name each time; RequireApiKey() off, it is served with 409.
         var endpoints = Classify(app.DashboardEndpoints(), routeValues, bodies);
+        endpoints.Add(new ClassifiedEndpoint(
+            HttpMethod.Post, TestApp.Path + KeyCreate, DashboardPermission.Operate, "", apiKeys ? StatusCodes.Status200OK : StatusCodes.Status409Conflict));
+        var created = 0;
         endpoints.Should().Contain(e => e.Needs == DashboardPermission.Operate).And.Contain(e => e.Needs == DashboardPermission.View);
         endpoints.Select(e => e.Path).Should().Contain(
             [TestApp.Path + "/api/jobs", $"{TestApp.Path}/api/jobs/{routeValues[DashboardJobs.IdParameter]}"],
@@ -76,11 +86,15 @@ public sealed class DashboardAccessTests
             var level = setup.Level(principal);
             foreach (var endpoint in endpoints)
             {
+                var body = endpoint.Path.EndsWith(KeyCreate, StringComparison.Ordinal)
+                    ? OperateApiChecks.Body(("name", $"run-key-{++created}"), ("scope", created % 2 == 0 ? "view" : "operate"))
+                    : endpoint.Body;
+
                 // Disposed, so a stream the endpoint opened ends rather than staying open for the rest of the run.
-                using var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal, body: endpoint.Body);
+                using var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal, body: body);
                 var after = await StoreSnapshot.TakeAsync(store, ProbeEntry);
                 var status = (int)response.StatusCode;
-                var served = status is >= 200 and < 300;
+                var served = status is >= 200 and < 300 || status == endpoint.Success;
                 var because = $"{setup.Name}{(readOnly ? " read-only" : "")}: {principal} -> {endpoint.Method} {endpoint.Path} answered {status}";
                 var expected = setup.Expected(principal, endpoint.Needs, readOnly);
 
@@ -126,6 +140,7 @@ public sealed class DashboardAccessTests
                 var access = await Json.ReadAsync(await app.GetAsync("/jobs/api/access", principal));
                 access.GetProperty("permission").GetString().Should().Be(level.ToText());
                 access.GetProperty("readOnly").GetBoolean().Should().Be(readOnly);
+                access.GetProperty("apiKeys").GetBoolean().Should().Be(apiKeys);
                 access.GetProperty("authenticated").GetBoolean().Should().Be(principal.IsAuthenticated);
                 access.GetProperty("principal").GetString().Should().Be(principal.Name ?? (setup.OpenInDevelopment ? "anonymous" : null));
             }
@@ -395,7 +410,8 @@ public sealed class DashboardAccessTests
                 path = path.Replace("{" + parameter.Name + "}", value, StringComparison.Ordinal);
             }
 
-            // Creating a key cannot be performed again and again, since a key's name is never reused; its own tests cover it.
+            // Creating a key cannot be performed again and again with one body, since a key's name is never reused; the
+            // access run gives it a new name each time.
             if (path.EndsWith(KeyCreate, StringComparison.Ordinal))
             {
                 continue;

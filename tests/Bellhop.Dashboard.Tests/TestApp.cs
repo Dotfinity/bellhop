@@ -15,7 +15,8 @@ namespace Bellhop.Dashboard.Tests;
 /// <summary>
 /// A web application in an in-process test server, built the way the core's test hosts are: only the configuration a
 /// test adds besides the canary secrets, every log entry and every response scanned for them (an event stream by the
-/// <see cref="EventStream"/> that reads it), and Bellhop's events and the recording store's calls in one ordered list.
+/// <see cref="EventStream"/> that reads it), and for every API key a dashboard created (<see cref="ApiKeySecrets"/>), and
+/// Bellhop's events and the recording store's calls in one ordered list.
 /// </summary>
 internal sealed class TestApp : IAsyncDisposable
 {
@@ -210,6 +211,9 @@ internal sealed class TestApp : IAsyncDisposable
     {
         _client?.Dispose();
         await App.DisposeAsync();
+
+        // Last, so it sees what stopping logged, and every key the run created by then.
+        ApiKeySecrets.Scan(Logs.Entries);
     }
 
     private sealed class ResponseScanningHandler : DelegatingHandler
@@ -227,7 +231,30 @@ internal sealed class TestApp : IAsyncDisposable
 
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             SecretScan.Scan(body, $"The dashboard's response to {request.Method} {request.RequestUri}");
+
+            // The one answer that may show a key is the create answer, and only the key it created.
+            var created = CreatedKey(request, response, body);
+            if (created is not null)
+            {
+                ApiKeySecrets.Add(created);
+            }
+
+            ApiKeySecrets.Scan(body, $"The dashboard's response to {request.Method} {request.RequestUri}", created);
+            ApiKeySecrets.Scan(response.Headers.ToString(), $"The headers of the response to {request.Method} {request.RequestUri}");
             return response;
+        }
+
+        private static string? CreatedKey(HttpRequestMessage request, HttpResponseMessage response, string body)
+        {
+            if (request.Method != HttpMethod.Post
+                || response.StatusCode != HttpStatusCode.OK
+                || request.RequestUri?.AbsolutePath.EndsWith("/api/keys/create", StringComparison.Ordinal) != true)
+            {
+                return null;
+            }
+
+            using var document = System.Text.Json.JsonDocument.Parse(body);
+            return document.RootElement.GetProperty("key").GetString();
         }
     }
 }
