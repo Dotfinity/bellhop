@@ -44,6 +44,20 @@ if [[ "${1:-}" == "--list" ]]; then
 fi
 
 wanted=("$@")
+for name in "${wanted[@]}"; do
+  known=false
+  for target in "${self_hosted[@]}" "${hosted[@]}"; do [[ "${target%%|*}" == "$name" ]] && known=true; done
+  $known || { echo "unknown target: $name (see --list)"; exit 2; }
+done
+
+# A run that was killed leaves its containers; they would hold ports and memory through the next one.
+leftovers="$(docker ps -q --filter label=bellhop-tests=redis 2>/dev/null)"
+if [[ -n "$leftovers" ]]; then
+  echo "== containers of an earlier Redis test run are still running; remove them first: docker rm -f $(echo $leftovers)"
+  exit 2
+fi
+
+ran=0
 selected() {
   [[ ${#wanted[@]} -eq 0 ]] && return 0
   local name
@@ -59,6 +73,7 @@ for target in "${self_hosted[@]}"; do
   IFS='|' read -r name image topology tls acl <<< "$target"
   selected "$name" || continue
   echo "== $name: $image, $topology, TLS ${tls:-off}, ACL user ${acl:-off}"
+  ran=$((ran + 1))
   if BELLHOP_REDIS_IMAGE="$image" BELLHOP_REDIS_TOPOLOGY="$topology" BELLHOP_REDIS_TLS="$tls" BELLHOP_REDIS_ACL="$acl" \
       dotnet test --project tests/Bellhop.Redis.Tests --no-build -c "$configuration" > "$logs/$name.log" 2>&1; then
     tail -3 "$logs/$name.log"
@@ -78,6 +93,7 @@ for target in "${hosted[@]}"; do
   fi
 
   echo "== $name: the conformance suites, $topology, MONITOR off"
+  ran=$((ran + 1))
   if BELLHOP_REDIS="$connection" BELLHOP_REDIS_TOPOLOGY="$topology" BELLHOP_REDIS_MONITOR=0 \
       dotnet test --project tests/Bellhop.Redis.Tests --no-build -c "$configuration" -- --filter-trait "Req=TECH-105" > "$logs/$name.log" 2>&1; then
     tail -3 "$logs/$name.log"
@@ -86,6 +102,11 @@ for target in "${hosted[@]}"; do
     tail -30 "$logs/$name.log"
   fi
 done
+
+if [[ $ran -eq 0 && ${#failed[@]} -eq 0 ]]; then
+  echo "== no target ran"
+  exit 1
+fi
 
 if [[ ${#failed[@]} -gt 0 ]]; then
   echo "== failed: ${failed[*]} (logs in $logs)"
