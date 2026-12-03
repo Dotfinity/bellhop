@@ -39,7 +39,7 @@ The coordinator therefore narrowed the story (2026-12-03) to what the owner want
 
 ## Notes
 
-Status: in progress
+Status: done (2026-12-03)
 
 ### What was built
 
@@ -82,7 +82,10 @@ No production code changed. Three tests:
 - Targeted runs, one at a time, by method, after the review fixes: the SCN-510 host test 2/2 (Redis); the conformance check 1/1 on each of the in-memory store, SQLite, Redis and PostgreSQL; the race pin 1/1; the mutation test 1/1. Every touched project builds with 0 warnings.
 - Code review (`main...HEAD`): no must-fix; the four should-fix items and the nits are fixed in their own commits (9b10317a, 994fc04c, 186687b7, a84df2ea).
 - Security review (`main...HEAD`): nothing found; the diff is tests, the conformance check (constants only, store contract calls only) and story files.
-- Gate: not yet run (night; after 08:00 with the coordinator's go-ahead). SQL Server not yet run.
+- **Gate** (`bash eng/gate.sh`, tip 368a05ac on main ba07d9b1, after ST-062; log `artifacts/gate-final.log`): 11521 tests, 11471 passed, 50 skipped (the existing capability and opt-in skips), 0 failed. It was the conformance check's first SQL Server run (both isolation suites); it passed.
+- **After ST-062's `{_shared}` keys**, before the gate: the SCN-510 host test 2/2, the race pin 1/1 and the Redis conformance check 1/1, filtered.
+- **Every commit builds on its own:** `git rebase main --exec "dotnet build Bellhop.slnx -c Release -m:4"`, all 9 commits, each with 0 warnings and 0 errors (`artifacts/st097-commit-builds.log`).
+- **Containers:** none of this story's runs is left; `docker ps` is empty.
 
 ### Spec wording for the owner (refiner-requirements)
 
