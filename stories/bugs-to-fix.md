@@ -170,3 +170,12 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Failure:** "Expected acknowledged.Select(r => r.Status) to be equal to {HealthStatus.Degraded, HealthStatus.Degraded, HealthStatus.Healthy} because the node recovers through HealthyAfterPasses passing runs, but {HealthStatus.Unhealthy, HealthStatus.Unhealthy, HealthStatus.Unhealthy} differs at index 0" (`FlushallScenarioTests.cs:100`). The health stayed Unhealthy after the reset was acknowledged.
 - **Known:** reset health belongs to ST-061. ST-072 changes no Redis health, reset or reconciliation code; its only Redis change is the read-only `GetLatestOccurrencesAsync`. Not re-run (it needs a container) and not investigated.
 - **If it comes back:** log each health check's result and its reason across the acknowledgement, and check what kept the node Unhealthy rather than Degraded: the store's state, a failed check, or the run order of the health passes.
+
+### Acceptance: `DashboardBrowser.cs` expects an outdated dashboard
+
+- **Seen:** on 2026-12-04, while ST-070 added the tags and throttles pages; not as a failing run.
+- **Known:**
+  - `tests/Bellhop.Acceptance.Tests/TestSupport/DashboardBrowser.cs` expects 6 navigation links. Main already had 8 before ST-070 (Overview, Jobs, Recurring, Dead letters, Queues, Nodes, Notifications, Launch, and API keys where keys are accepted); ST-070 makes it 10.
+  - Its `Ready` selector also lacks the markers of the nodes, launch, tags and throttles pages, so changing the count alone would not fix it.
+  - It runs only with `BELLHOP_ACCEPTANCE=1`, and CI sets that only for the traits NFR-57, TECH-105 and NFR-18, which DashboardRunTests does not carry; so neither the gate nor CI runs it. It was not run here.
+- **Next step:** take the links and the Ready markers from `tests/Bellhop.Dashboard.Tests/Browser/DashboardPages.cs`, which the dashboard's own browser tests keep up to date, and run the acceptance dashboard tests once with Docker.
