@@ -30,7 +30,7 @@ public sealed class NodeSampleMigrationTests
 
         var applied = await store.MigrateAsync(Ct);
 
-        applied.Select(m => m.Version).Should().Equal(3, 4);
+        applied.Select(m => m.Version).Should().Equal(3, 4, 5);
         applied[0].Should().Be(new SchemaMigration(3, "adds the table of node metrics samples"));
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(before, Ct))!.State.Should().Be(JobState.Enqueued, "the migration only adds a table");

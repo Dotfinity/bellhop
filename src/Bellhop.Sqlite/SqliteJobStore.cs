@@ -231,7 +231,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.Sqlite}\", fromVersion: {stored}, tablePrefix: \"{_tablePrefix}\") in the Bellhop.Sqlite package");
         // The API key statements need version 2's table, every running node writes a sample to version 3's every
-        // interval, and the launch statements need version 4's, so a node never runs on an older version.
+        // interval, and the launch statements need version 4's, so a node never runs on an older version. Version 5 only
+        // adds an index: on 4 retention finds the same jobs, reading more of the table.
         return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 4);
     }
 
@@ -1398,8 +1399,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One write transaction: the expired jobs, lowest id first, are removed with their history, log lines and index
-    /// entries, and their awaiting continuations cancelled.
+    /// One write transaction: the expired jobs, those that finished longest ago first, are removed with their history,
+    /// log lines and index entries, and their awaiting continuations cancelled.
     /// </remarks>
     public Task<JobRemoval> RemoveExpiredJobsAsync(
         TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)

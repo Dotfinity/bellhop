@@ -125,19 +125,22 @@ public sealed class RetentionStoreTests(PostgresServer server)
     [Trait("Req", "REQ-145")]
     [Trait("Req", "REQ-109")]
     [Trait("Req", "TECH-37")]
-    public async Task Call_RemovesAtMostMaxCount_InAscendingIdOrder_AndTheRestOnTheNextCalls()
+    public async Task Call_RemovesAtMostMaxCount_ThoseThatFinishedLongestAgoFirst_WhateverTheirState_AndTheRestOnTheNextCalls()
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var ids = new List<JobId>();
-        for (var i = 0; i < 5; i++)
-        {
-            ids.Add(await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(1)));
-        }
+        var succeededEightDaysAgo = await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(1));
+        var cancelledNineDaysAgo = await FinishedAsync(db, store, JobState.Cancelled, Week + TimeSpan.FromDays(2));
+        var succeededTenDaysAgo = await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(3));
+        var deadLetteredThirtyOneDaysAgo = await FinishedAsync(db, store, JobState.DeadLettered, Month + TimeSpan.FromDays(1));
+        var succeededElevenDaysAgo = await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(4));
 
-        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id).Should().Equal(ids.Take(2));
-        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id).Should().Equal(ids.Skip(2).Take(2));
-        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id).Should().Equal(ids.Skip(4));
+        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id)
+            .Should().BeEquivalentTo([deadLetteredThirtyOneDaysAgo, succeededElevenDaysAgo]);
+        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id)
+            .Should().BeEquivalentTo([succeededTenDaysAgo, cancelledNineDaysAgo]);
+        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id)
+            .Should().Equal(succeededEightDaysAgo);
         (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, "cleaner", Ct)).Jobs.Should().BeEmpty();
     }
 
@@ -220,8 +223,10 @@ public sealed class RetentionStoreTests(PostgresServer server)
             ids.Add((await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId);
         }
 
+        // Each job's one transition becomes its finish, as a run would record it.
         await db.ExecuteAsync(FormattableString.Invariant($"UPDATE bellhop.jobs SET state = {(int)JobState.Succeeded}"));
-        await db.ExecuteAsync("UPDATE bellhop.job_transitions SET at = at - interval '8 days'");
+        await db.ExecuteAsync(FormattableString.Invariant(
+            $"UPDATE bellhop.job_transitions SET to_state = {(int)JobState.Succeeded}, at = at - interval '8 days'"));
         await using var second = db.CreateStore();
         await using var third = db.CreateStore();
         IJobStore[] stores = [store, second, third];

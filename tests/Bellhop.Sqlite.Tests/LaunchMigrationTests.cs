@@ -27,8 +27,9 @@ public sealed class LaunchMigrationTests
 
         var applied = await store.MigrateAsync(Ct);
 
-        applied.Should().ContainSingle().Which.Should().Be(new SchemaMigration(4, "adds the table of dashboard launches"));
-        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(4);
+        applied.Select(m => m.Version).Should().Equal(4, 5);
+        applied[0].Should().Be(new SchemaMigration(4, "adds the table of dashboard launches"));
+        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(before, Ct))!.State.Should().Be(JobState.Enqueued, "the migration only adds a table");
         (await SchemaAsync(db)).Should().Equal(await SchemaAsync(reference), "a file migrated from version 3 has the schema of one migrated from 0");
         (await store.GetLaunchesAsync(10, Ct)).Should().BeEmpty();
@@ -51,7 +52,7 @@ public sealed class LaunchMigrationTests
         await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", 3, "orders_jobs"));
 
         (await db.SnapshotAsync("orders_jobs")).Should().Equal(await reference.SnapshotAsync("orders_jobs"))
-            .And.Contain("state version=4 maintenance=0");
+            .And.Contain($"state version={EmbeddedMigrations.ExpectedVersion} maintenance=0");
     }
 
     [Fact]

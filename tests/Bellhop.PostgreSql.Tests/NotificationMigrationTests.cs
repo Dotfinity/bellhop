@@ -6,10 +6,13 @@ namespace Bellhop.PostgreSql.Tests;
 /// <summary>
 /// A database the release before left at schema version 4, migrated to the notification tables of version 5: they are
 /// added empty, the lease and the deliveries work on them at once, and migrating again changes nothing. With AutoMigrate
-/// off, an alerts node of this release refuses a schema without the newest migration.
+/// off, an alerts node of this release refuses a schema older than the one it needs.
 /// </summary>
 public sealed class NotificationMigrationTests(PostgresServer server)
 {
+    /// <summary>The version of the dashboard launches, the oldest schema this release runs on.</summary>
+    private const int Launches = 19;
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -27,7 +30,7 @@ public sealed class NotificationMigrationTests(PostgresServer server)
 
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var columns = await db.ColumnTypesAsync();
@@ -49,18 +52,18 @@ public sealed class NotificationMigrationTests(PostgresServer server)
 
     // Every alerts pass of this release evaluates its rules on the rule versions and marks of 16, every heartbeat clears
     // 16's stop mark, a dashboard that requires API keys reads 17's keys, every running node writes its samples to 18's
-    // table, and a dashboard's launches go to 19's table, so with AutoMigrate off a node refuses the schema one version
-    // back, though it has the notification tables, and takes no lease there; a node started once the newest migration is
-    // applied runs and takes it.
+    // table, and a dashboard's launches go to 19's table, so with AutoMigrate off a node refuses the schema before 19,
+    // though it has the notification tables, and takes no lease there; a node started once the migrations are applied
+    // runs and takes it.
     [Fact]
     [Trait("Req", "REQ-438")]
     [Trait("Req", "REQ-43")]
     [Trait("Req", "REQ-23")]
     [Trait("Req", "TECH-46")]
-    public async Task AnAlertsNodeOnTheSchemaOneVersionBack_WithAutoMigrateOff_RefusesToStart_NamingTheVersions_AndRunsAndTakesTheLeaseOnceTheMigrationIsApplied()
+    public async Task AnAlertsNodeOnTheSchemaBeforeTheLaunches_WithAutoMigrateOff_RefusesToStart_NamingTheVersions_AndRunsAndTakesTheLeaseOnceTheMigrationsAreApplied()
     {
         await using var db = await server.CreateDatabaseAsync();
-        foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version < EmbeddedMigrations.ExpectedVersion))
+        foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version < Launches))
         {
             await db.ExecuteAsync($"BEGIN;\n{migration.Render("bellhop")}\nCOMMIT;");
         }
@@ -69,22 +72,26 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         await using (var refused = AlertsNode(refusedStore))
         {
             var schema = await refusedStore.GetSchemaAsync(Ct);
-            (schema.StoredVersion, schema.MinimumVersion).Should().Be((EmbeddedMigrations.ExpectedVersion - 1, 19), "this release needs the launches of 19");
+            (schema.StoredVersion, schema.MinimumVersion).Should().Be((Launches - 1, Launches), "this release needs the launches of 19");
 
             await FluentActions.Awaiting(() => refused.Host.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>()
-                .WithMessage($"The store's schema is version {EmbeddedMigrations.ExpectedVersion - 1}, but this version of Bellhop needs version {EmbeddedMigrations.ExpectedVersion}, and Bellhop:AutoMigrate is false.*");
+                .WithMessage($"The store's schema is version {Launches - 1}, but this version of Bellhop needs version {EmbeddedMigrations.ExpectedVersion} or {Launches}, and Bellhop:AutoMigrate is false.*");
             refused.Host.Node().State.Should().Be(NodeState.StartupFailed);
             refused.Logged("NotificationLeaseTaken").Should().BeEmpty();
             (await refusedStore.GetNotificationLeaseAsync(Ct)).Should().BeNull("the refused node took no lease");
         }
 
-        await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[^1].Render("bellhop")}\nCOMMIT;");
+        foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version >= Launches))
+        {
+            await db.ExecuteAsync($"BEGIN;\n{migration.Render("bellhop")}\nCOMMIT;");
+        }
+
         await using var store = db.CreateStore();
         await using var node = AlertsNode(store);
         await node.Host.StartAsync(Ct);
         await Eventually.Async(() => node.Timers!.StartsOf(TimeSpan.FromSeconds(20)).Count >= 1, "the node's first notification check was done");
 
-        node.Host.Node().State.Should().Be(NodeState.Running, "the node runs once the newest migration is applied");
+        node.Host.Node().State.Should().Be(NodeState.Running, "the node runs once the migrations are applied");
         node.Logged("NotificationCheckFailed").Should().BeEmpty();
         node.Logged("NotificationRulesEvaluated").Should().ContainSingle("the first check evaluated the rules, digest pass included");
         node.Logged("NotificationLeaseTaken").Should().ContainSingle();

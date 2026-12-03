@@ -23,7 +23,7 @@ public sealed class SchemaMigrationTests
 
         schema.Should().Be(new StoreSchema(
             0,
-            4,
+            5,
             "BellhopSchema.GetScript(\"sqlite\", fromVersion: 0, tablePrefix: \"orders_jobs\") in the Bellhop.Sqlite package",
             minimumVersion: 4));
         (await db.SnapshotAsync()).Should().BeEmpty("reading the version creates nothing");
@@ -39,12 +39,12 @@ public sealed class SchemaMigrationTests
 
         var applied = await store.MigrateAsync(Ct);
 
-        applied.Select(m => m.Version).Should().Equal(1, 2, 3, 4);
+        applied.Select(m => m.Version).Should().Equal(1, 2, 3, 4, 5);
         applied.Should().OnlyContain(m => !string.IsNullOrWhiteSpace(m.Description));
         var schema = await store.GetSchemaAsync(Ct);
-        (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((4, 4, 4));
-        schema.MigrationScript.Should().Contain("fromVersion: 4, tablePrefix: \"bellhop\"");
-        (await db.SnapshotAsync()).Should().Contain("state version=4 maintenance=0");
+        (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((5, 5, 4));
+        schema.MigrationScript.Should().Contain("fromVersion: 5, tablePrefix: \"bellhop\"");
+        (await db.SnapshotAsync()).Should().Contain("state version=5 maintenance=0");
     }
 
     [Fact]
@@ -94,10 +94,10 @@ public sealed class SchemaMigrationTests
 
         var applied = await db.CreateStore(o => o.TablePrefix = "orders").MigrateAsync(Ct);
 
-        applied.Select(m => m.Version).Should().Equal([1, 2, 3, 4], "the version is read from the prefix's own tables");
+        applied.Select(m => m.Version).Should().Equal([1, 2, 3, 4, 5], "the version is read from the prefix's own tables");
         (await db.SnapshotAsync()).Where(l => !l.Contains(" orders_", StringComparison.Ordinal))
             .Should().Equal(before, "the bellhop tables are untouched");
-        (await first.GetSchemaAsync(Ct)).StoredVersion.Should().Be(4);
+        (await first.GetSchemaAsync(Ct)).StoredVersion.Should().Be(5);
     }
 
     [Fact]

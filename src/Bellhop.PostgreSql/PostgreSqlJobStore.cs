@@ -218,7 +218,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         // failures and checks. A dashboard that requires API keys reads 0017's table on every request with a key, so on
         // 16 it would fail each one. Every running node writes a sample to 0018's table every interval, so on 17 each of
         // its samples would fail, and a dashboard's launch page reads and writes 0019's table, so on 18 it would fail
-        // every launch's record and every read of the list.
+        // every launch's record and every read of the list. 0020 only adds an index: on 19 retention finds the same jobs,
+        // reading more of the table.
         return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 19);
     }
 
@@ -1460,7 +1461,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// One transaction of three statements: the first locks the expired jobs with <c>FOR UPDATE SKIP LOCKED</c>, so a job
     /// another session holds, such as one being requeued, claimed or removed by another node, or getting a continuation,
     /// is left for a later call; the second removes those still expired by what is committed once they are locked, and
-    /// the third, in the same round trip, cancels the awaiting continuations of those removed. The jobs go in ascending
+    /// the third, in the same round trip, cancels the awaiting continuations of those removed. The jobs that finished
+    /// longest ago go first, found through the index of transitions into a finished state, and are returned in ascending
     /// id order. Their captured log lines go with their rows, by the foreign key's cascade.
     /// </remarks>
     public async Task<JobRemoval> RemoveExpiredJobsAsync(

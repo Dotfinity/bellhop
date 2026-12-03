@@ -871,15 +871,37 @@ internal sealed class SqliteStoreSql
                     ELSE @dead_lettered_before END
             """;
 
-        // A member of a batch that is open or completed is kept, so the batch can still complete or succeed; removing
-        // the batch takes it. A batch continuation is no member, and a job whose batch is gone is a member of nothing.
+        // One state's expired jobs, oldest finished first: a walk of job_transitions_finished from the state's oldest
+        // transition up to its cutoff, keeping each transition that is its job's latest while the job is still in that
+        // state, which is when Expired holds. A job with no transition, which no write leaves, is not found. The index's
+        // own term comes first, as SQLite uses a partial index only for a query that has it. A member of a batch that is
+        // open or completed is kept, so the batch can still complete or succeed; removing the batch takes it. A batch
+        // continuation is no member, and a job whose batch is gone is a member of nothing. The limit applies after every
+        // filter, so the walk stops at @max_count jobs, or at the cutoff; when no job has expired it reads only the
+        // index's edge, however many finished jobs are kept.
+        string ExpiredIn(string state, string before) => $"""
+            SELECT * FROM (
+                SELECT j.id, t.at
+                FROM {JobTransitions} AS t
+                JOIN {jobs} AS j ON j.id = t.job_id
+                WHERE t.to_state IN ({finished}) AND t.to_state = {state} AND t.at < {before}
+                    AND j.state = {state} AND j.namespace = @namespace
+                    AND t.id = (SELECT l.id FROM {JobTransitions} AS l WHERE l.job_id = j.id ORDER BY l.id DESC LIMIT 1)
+                    AND CASE WHEN j.batch_id IS NULL OR j.continuation_condition IS NOT NULL THEN 1
+                        ELSE coalesce((SELECT b.state = {batchSucceeded} FROM {Batches} AS b WHERE b.id = j.batch_id), 1) END
+                ORDER BY t.at, t.job_id
+                LIMIT @max_count)
+            """;
+
+        // The expired jobs, oldest finished first: each state walked on its own, and the oldest of the three walks' jobs.
         GetExpiredJobs = $"""
-            SELECT j.id
-            FROM {jobs} AS j
-            WHERE j.namespace = @namespace AND {Expired("j")}
-                AND CASE WHEN j.batch_id IS NULL OR j.continuation_condition IS NOT NULL THEN 1
-                    ELSE coalesce((SELECT b.state = {batchSucceeded} FROM {Batches} AS b WHERE b.id = j.batch_id), 1) END
-            ORDER BY j.id
+            SELECT id FROM (
+                {ExpiredIn(succeeded, "@succeeded_before")}
+                UNION ALL
+                {ExpiredIn(cancelled, "@cancelled_before")}
+                UNION ALL
+                {ExpiredIn(deadLettered, "@dead_lettered_before")})
+            ORDER BY at, id
             LIMIT @max_count
             """;
 

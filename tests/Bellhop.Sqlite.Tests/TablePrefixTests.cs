@@ -71,8 +71,8 @@ public sealed class TablePrefixTests
 
         var applied = await store.MigrateAsync(Ct);
 
-        applied.Select(m => m.Version).Should().Equal(1, 2, 3, 4);
-        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(4);
+        applied.Select(m => m.Version).Should().Equal(1, 2, 3, 4, 5);
+        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(5);
         var names = await db.ObjectNamesAsync();
         names.Should().NotBeEmpty().And.OnlyContain(n => n.StartsWith(prefix + "_", StringComparison.Ordinal));
         names.Should().Contain($"{prefix}_jobs");

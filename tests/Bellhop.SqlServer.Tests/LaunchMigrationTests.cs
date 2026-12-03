@@ -30,7 +30,7 @@ public sealed class LaunchMigrationTests(SqlServerServer server)
         var old = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var atVersionThree = await store.GetSchemaAsync(Ct);
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(4);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(4, 5);
 
         (atVersionThree.StoredVersion, atVersionThree.MinimumVersion).Should().Be((3, 4), "this release's launch statements need version 4");
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);

@@ -28,7 +28,7 @@ public sealed class ApiKeyMigrationTests(PostgresServer server)
         (await db.ScalarAsync<int>("SELECT schema_version FROM bellhop.store_state")).Should().Be(16);
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(17, 18, 19);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(17, 18, 19, 20);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(old, Ct))!.State.Should().Be(JobState.Enqueued, "the old job reads as it was");

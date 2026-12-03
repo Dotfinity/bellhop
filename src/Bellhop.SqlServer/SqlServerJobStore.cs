@@ -224,7 +224,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.SqlServer}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.SqlServer package");
         // The API key statements need migration 2's table, every running node writes a sample to migration 3's every
-        // interval, and the launch statements need migration 4's, so this release runs on no older schema.
+        // interval, and the launch statements need migration 4's, so this release runs on no older schema. Migration 5
+        // only adds an index: on 4 retention finds the same jobs, reading more of the table.
         return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 4);
     }
 
@@ -1686,7 +1687,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// One batch in one transaction: it finds the expired jobs, passing over rows another session holds, locks them, and
     /// removes those still expired by their latest committed versions once locked, then cancels the awaiting
     /// continuations of those removed. A job another session holds, such as one being requeued, claimed or removed by
-    /// another node, or getting a continuation, is left for a later call. The jobs go in ascending id order. Their
+    /// another node, or getting a continuation, is left for a later call. The jobs that finished longest ago go first,
+    /// found through the index of transitions into a finished state, and are returned in ascending id order. Their
     /// captured log lines go with their rows, by the foreign key's cascade.
     /// </remarks>
     public Task<JobRemoval> RemoveExpiredJobsAsync(

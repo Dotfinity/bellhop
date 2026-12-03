@@ -1352,22 +1352,58 @@ internal sealed class StoreSql
         // the batch takes it (RemoveBatches). A batch continuation is no member, and a job whose batch is gone is a
         // member of nothing. A scalar subquery behind CASE, so each member costs one probe of the batches' key: an EXISTS
         // here is planned as a hashed subplan that reads every batch.
+        var releasedByBatch = $"""
+            CASE WHEN j.batch_id IS NULL OR j.continuation_condition IS NOT NULL THEN true
+                ELSE coalesce((SELECT b.state = {batchSucceeded} FROM {s}.batches AS b WHERE b.id = j.batch_id), true) END
+            """;
         var expired = $"""
             {Expired("j")}
-                AND CASE WHEN j.batch_id IS NULL OR j.continuation_condition IS NOT NULL THEN true
-                    ELSE coalesce((SELECT b.state = {batchSucceeded} FROM {s}.batches AS b WHERE b.id = j.batch_id), true) END
+                AND {releasedByBatch}
             """;
 
-        // Locks the expired jobs, skipping those another session holds, so nodes cleaning up at once never take the same
-        // job. A job changed and committed after this statement's snapshot may still look expired by its old history,
-        // so RemoveExpiredJobs, a later statement of the same transaction, decides again on what is committed by then.
-        LockExpiredJobs = $"""
-            SELECT j.id
-            FROM {s}.jobs AS j
-            WHERE j.namespace = @namespace AND {expired}
-            ORDER BY j.id
+        // One state's expired jobs, oldest finished first, locked as they are found: a walk of job_transitions_finished
+        // from the state's oldest transition up to its cutoff, keeping each transition that is its job's latest while the
+        // job is still in that state, which is when Expired holds. A job with no transition, which no write leaves, is
+        // not found. The limit applies after every filter, so the walk stops at @max_count jobs it locked, or at the
+        // cutoff; when no job has expired it reads only the index's edge, however many finished jobs are kept.
+        string ExpiredIn(string state, string retention) => $"""
+            SELECT j.id, t.at, t.id AS transition_id
+            FROM {s}.job_transitions AS t
+            JOIN {s}.jobs AS j ON j.id = t.job_id
+            WHERE t.to_state = {state} AND t.at < now() - {retention}
+                AND j.state = {state} AND j.namespace = @namespace
+                AND t.id = (SELECT l.id FROM {s}.job_transitions AS l WHERE l.job_id = j.id ORDER BY l.id DESC LIMIT 1)
+                AND {releasedByBatch}
+            ORDER BY t.at, t.id
             LIMIT @max_count
-            FOR UPDATE SKIP LOCKED
+            FOR UPDATE OF j SKIP LOCKED
+            """;
+
+        // Locks the expired jobs, oldest finished first, skipping those another session holds, so nodes cleaning up at
+        // once never take the same job; fewer than @max_count means no more have expired. Each state is walked on its own,
+        // as one walk of the three merged in time order is planned as a sort of every expired transition, and the oldest
+        // of the three walks' jobs are taken. A job a walk locked that is not taken stays locked only until this
+        // transaction ends. A job changed and committed after this statement's snapshot may still look expired by its old
+        // history, so RemoveExpiredJobs, a later statement of the same transaction, decides again on what is committed
+        // by then.
+        LockExpiredJobs = $"""
+            WITH succeeded AS MATERIALIZED (
+                {ExpiredIn(succeeded, "@succeeded_retention")}
+            ), cancelled AS MATERIALIZED (
+                {ExpiredIn(cancelled, "@cancelled_retention")}
+            ), dead_lettered AS MATERIALIZED (
+                {ExpiredIn(deadLettered, "@dead_lettered_retention")}
+            )
+            SELECT e.id
+            FROM (
+                SELECT * FROM succeeded
+                UNION ALL
+                SELECT * FROM cancelled
+                UNION ALL
+                SELECT * FROM dead_lettered
+            ) AS e
+            ORDER BY e.at, e.transition_id
+            LIMIT @max_count
             """;
 
         // History goes with each job by its foreign key; index entries are removed by the jobs' ids.
@@ -2097,7 +2133,7 @@ internal sealed class StoreSql
 
     public string CountIndex { get; }
 
-    /// <summary>Locks the expired jobs for <see cref="RemoveExpiredJobs"/>, in the same transaction.</summary>
+    /// <summary>Locks the expired jobs, oldest finished first, for <see cref="RemoveExpiredJobs"/>, in the same transaction.</summary>
     public string LockExpiredJobs { get; }
 
     public string RemoveExpiredJobs { get; }

@@ -1442,17 +1442,43 @@ internal sealed class StoreSql
         // A member of a batch that is open or completed is kept, so the batch can still complete or succeed; removing the
         // batch takes it (RemoveBatches). A batch continuation is no member, and a job whose batch is gone is a member of
         // nothing.
+        var releasedByBatch = $"""
+            (j.batch_id IS NULL OR j.continuation_condition IS NOT NULL
+                OR COALESCE((SELECT CASE WHEN b.state = {batchSucceeded} THEN 1 ELSE 0 END FROM {s}.batches AS b WHERE b.id = j.batch_id), 1) = 1)
+            """;
         var expired = $"""
             {Expired("j")}
-                            AND (j.batch_id IS NULL OR j.continuation_condition IS NOT NULL
-                                OR COALESCE((SELECT CASE WHEN b.state = {batchSucceeded} THEN 1 ELSE 0 END FROM {s}.batches AS b WHERE b.id = j.batch_id), 1) = 1)
+                            AND {releasedByBatch}
+            """;
+
+        // One state's expired jobs, oldest finished first: a walk of job_transitions_finished from the state's oldest
+        // transition up to its cutoff, keeping each transition that is its job's latest while the job is still in that
+        // state, which is when Expired holds. A job with no transition, which no write leaves, is not found. The index's
+        // filter is repeated so the optimizer matches it. A transition or job another session holds is passed over: its
+        // job is being written, as by a finish not yet committed, a requeue, a claim or another node's removal. The TOP
+        // applies after every filter, so the walk stops at @max_count jobs, or at the cutoff; when no job has expired it
+        // reads only the index's edge, however many finished jobs are kept.
+        string ExpiredIn(string state, string before) => $"""
+            SELECT TOP (@max_count) j.id, t.at, t.id AS transition_id
+            FROM {s}.job_transitions AS t WITH (READPAST)
+            JOIN {s}.jobs AS j WITH (READPAST) ON j.id = t.job_id
+            WHERE t.to_state IN ({finished}) AND t.to_state = {state} AND t.at < {before}
+                AND j.state = {state} AND j.namespace = @namespace
+                AND t.id = (SELECT TOP (1) l.id FROM {s}.job_transitions AS l WHERE l.job_id = j.id ORDER BY l.id DESC)
+                AND {releasedByBatch}
+            ORDER BY t.at, t.id
             """;
 
         // The expired jobs are found passing over rows another session holds, then locked, the read deciding again on
         // the latest committed version once each row is locked: a job another session holds, such as one being requeued,
-        // claimed or removed by another node, or getting a continuation, is left for a later call. The jobs go in
-        // ascending id order. History and log lines go with each job by their foreign keys; index entries are removed
-        // by the jobs' ids. Two results: the jobs removed, then the continuations their removal cancelled.
+        // claimed or removed by another node, or getting a continuation, is left for a later call. The jobs that finished
+        // longest ago go first: each state is walked on its own, and the oldest of the three walks' jobs are taken. The
+        // cutoffs are local variables, whose values the optimizer would guess at, planning for a third of the
+        // transitions and a scan; RECOMPILE plans the walk for the cutoffs of the run, and, unlike a hint naming the
+        // index, still runs on a schema from before the index. Retention runs once a minute on each worker node, so the
+        // compile costs little. History and log lines go with each job by their foreign keys; index entries are removed by
+        // the jobs' ids. Two results: the jobs removed, in ascending id order, then the continuations their removal
+        // cancelled.
         RemoveExpiredJobs = $"""
             {retentionCutoffs}
             DECLARE @candidates TABLE (id bigint NOT NULL PRIMARY KEY);
@@ -1460,10 +1486,16 @@ internal sealed class StoreSql
             DECLARE @orphan_batches TABLE (id bigint NOT NULL PRIMARY KEY);
             BEGIN TRY
                 INSERT INTO @candidates (id)
-                SELECT TOP (@max_count) j.id
-                FROM {s}.jobs AS j WITH (READPAST)
-                WHERE j.namespace = @namespace AND {expired}
-                ORDER BY j.id;
+                SELECT TOP (@max_count) e.id
+                FROM (
+                    SELECT * FROM ({ExpiredIn(succeeded, "@succeeded_before")}) AS succeeded
+                    UNION ALL
+                    SELECT * FROM ({ExpiredIn(cancelled, "@cancelled_before")}) AS cancelled
+                    UNION ALL
+                    SELECT * FROM ({ExpiredIn(deadLettered, "@dead_lettered_before")}) AS dead_lettered
+                ) AS e
+                ORDER BY e.at, e.transition_id
+                OPTION (RECOMPILE);
 
                 INSERT INTO @parent_ids (id)
                 SELECT j.id
