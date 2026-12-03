@@ -23,9 +23,9 @@ namespace Bellhop.Dashboard;
 /// lists no other member since a payload is read tolerantly, and gives a string that may not be empty <c>minLength</c> 1;
 /// [Range] gives <c>minimum</c> and <c>maximum</c> (exclusive when the attribute says so) of a number; [StringLength], [MinLength], [MaxLength] and [Length] give <c>minLength</c> and
 /// <c>maxLength</c> of a string, or <c>minItems</c> and <c>maxItems</c> of a collection; [DataType], [EmailAddress] and
-/// [Url] give a string's <c>format</c>; [Sensitive] gives <c>writeOnly</c>. An enum written as a number gets a
-/// <c>oneOf</c> of its values, each a <c>const</c> with its name as <c>title</c>. A DateTime, written without an offset,
-/// has the format <c>local-date-time</c>; a DateTimeOffset keeps <c>date-time</c>.
+/// [Url] give a string's <c>format</c>; [Sensitive] gives <c>writeOnly</c> and leaves out the member's <c>default</c>.
+/// An enum written as a number gets a <c>oneOf</c> of its values, each a <c>const</c> with its name as <c>title</c>. A
+/// DateTime, written without an offset, has the format <c>local-date-time</c>; a DateTimeOffset keeps <c>date-time</c>.
 /// </para>
 /// <para>
 /// A type met again is a <c>$ref</c> to where it was first described, a JSON pointer from the root. A schema is made
@@ -205,7 +205,9 @@ internal sealed class LaunchSchemas(JsonSerializerOptions? options, string path,
                     node["format"] = format;
                     break;
                 case SensitiveAttribute:
+                    // The exporter writes a constructor parameter's default, which a viewer of the page could read.
                     node["writeOnly"] = true;
+                    node.Remove("default");
                     break;
             }
         }

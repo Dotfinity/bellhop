@@ -112,6 +112,9 @@ public sealed record LaunchForm(
 /// <summary>A job whose [Sensitive] member and open member both carry a rule that quotes the value it refuses.</summary>
 public sealed record QuotedSecret([Sensitive][Quoting] string Token, [Quoting] string Open) : IJob;
 
+/// <summary>A job whose [Sensitive] constructor parameter and open one both have a default value.</summary>
+public sealed record DefaultedSecret([Sensitive] string Token = SecretScan.CanaryPassword, string Open = "shown") : IJob;
+
 /// <summary>A job whose rule throws, and whose getter throws.</summary>
 public sealed record Faulty([Throwing] string Ruled) : IJob
 {
@@ -144,6 +147,7 @@ public sealed class ThrowingAttribute : ValidationAttribute
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(LaunchForm))]
 [JsonSerializable(typeof(QuotedSecret))]
+[JsonSerializable(typeof(DefaultedSecret))]
 [JsonSerializable(typeof(Faulty))]
 [JsonSerializable(typeof(string))]
 internal sealed partial class LaunchPayloadContext : JsonSerializerContext;

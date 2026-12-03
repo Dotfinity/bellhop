@@ -142,6 +142,20 @@ public sealed class LaunchSchemaTests
         new LaunchSchemas(null, TestApp.Path, logs.CreateLogger("test")).For(described).Should().BeNull("without metadata there is no schema");
     }
 
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    [Trait("Req", "TECH-95")]
+    public void ASensitiveMembersDefault_IsLeftOutOfTheSchema_WhileAnotherMembersDefaultIsShown(string kind)
+    {
+        var schema = LaunchSchemas.Describe(LaunchMetadata.Options(kind), typeof(DefaultedSecret)).ToJsonString();
+        var fields = JsonNode.Parse(schema)!["properties"]!;
+
+        Text(fields["open"], "default").Should().Be("shown", "the exporter writes a constructor parameter's default");
+        fields["token"]!.AsObject().ContainsKey("default").Should().BeFalse("a viewer could read a [Sensitive] default from the schema");
+        fields["token"]!["writeOnly"]!.GetValue<bool>().Should().BeTrue();
+        SecretScan.Find(schema).Should().BeEmpty();
+    }
+
     private static JsonObject Schema(string kind)
     {
         var schema = LaunchSchemas.Describe(LaunchMetadata.Options(kind), typeof(LaunchForm)).AsObject();
