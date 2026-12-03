@@ -399,6 +399,8 @@ internal sealed class StoreSql
                 END
 
                 -- Only a hint for pacing the next pass: a row another transaction holds is passed over, not waited for.
+                -- It may then report a later job than the earliest, or none; the wait is at most a PollInterval, and the
+                -- next pass finds the job.
                 SET @now_ticks = {Ticks("@now")};
                 SET @until = {FromTicks($"CASE WHEN @look_ahead >= {MaxTicks} - @now_ticks THEN {MaxTicks} ELSE @now_ticks + @look_ahead END")};
                 SET @next_scheduled = (
