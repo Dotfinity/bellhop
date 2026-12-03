@@ -197,14 +197,20 @@ internal static class ThrottleKeyStoreChecks
 
     public static async Task PagingByTheLastKey_ReturnsEveryKeyOnce_InOrdinalOrder_WhateverTheCountAsync(IJobStore store)
     {
-        string[] keys = ["B", "a1", "a2", "b3", "c", "é"];
+        // A key of U+E000 to U+FFFF and a held key outside the BMP: ordinally, by UTF-16 code unit, the surrogate pair
+        // comes first, where a store ordering by code point or by UTF-8 byte puts it last.
+        var fullWidth = ((char)0xFF21).ToString();
+        const string emoji = "\U0001F600";
+        string[] keys = ["B", "a1", "a2", "b3", "c", "é", fullWidth];
         foreach (var (key, i) in keys.Select((k, i) => (k, i)))
         {
             await store.SetConcurrencyKeyMaxAsync(key, i + 1, Ct);
         }
 
         await HolderAsync(store, "held");
-        var all = keys.Append("held").Order(StringComparer.Ordinal).ToList();
+        await HolderAsync(store, emoji);
+        var all = keys.Append("held").Append(emoji).Order(StringComparer.Ordinal).ToList();
+        all[^2..].Should().Equal([emoji, fullWidth], "a surrogate pair sorts below U+FF21 by code unit");
 
         foreach (var maxCount in new[] { 1, 2, 3, all.Count - 1, all.Count, all.Count + 1 })
         {
@@ -229,7 +235,9 @@ internal static class ThrottleKeyStoreChecks
 
         (await store.GetThrottleKeysAsync("b", 1000, Ct)).Select(k => k.Key).Should().Equal(
             all.Where(k => string.CompareOrdinal(k, "b") > 0), "a key need not be listed to read after it");
-        (await store.GetThrottleKeysAsync("é", 1000, Ct)).Should().BeEmpty("no key follows the last");
+        (await store.GetThrottleKeysAsync("é", 1000, Ct)).Select(k => k.Key).Should().Equal([emoji, fullWidth], "both follow U+00E9");
+        (await store.GetThrottleKeysAsync(emoji, 1000, Ct)).Select(k => k.Key).Should().Equal([fullWidth], "U+FF21 follows the surrogate pair");
+        (await store.GetThrottleKeysAsync(fullWidth, 1000, Ct)).Should().BeEmpty("no key follows the last");
     }
 
     public static async Task InvalidArguments_AndCancelledCalls_AreRefusedWithTheDocumentedException_AndChangeNothingAsync(IJobStore store)
