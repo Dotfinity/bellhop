@@ -29,16 +29,6 @@ public sealed partial class EventIdCatalogueTests
         ("Bellhop.Redis", 4300, 4399),
     ];
 
-    // Every project under src/ is a package, named after its project file, but one that ships inside another package
-    // (the analyzers, which log nothing) and opts out with IsPackable=false.
-    private static readonly string[] Packages =
-        [.. Directory.GetFiles(Path.Combine(Repository.Root, "src"), "*.csproj", SearchOption.AllDirectories)
-            .Where(path => !Path.GetRelativePath(Repository.Root, path).Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "node_modules"))
-            .Where(path => !File.ReadAllText(path).Contains("<IsPackable>false</IsPackable>", StringComparison.OrdinalIgnoreCase))
-            .Select(Path.GetFileNameWithoutExtension)
-            .OfType<string>()
-            .Order(StringComparer.Ordinal)];
-
     private static readonly Lazy<(IReadOnlyList<Assembly> Assemblies, IReadOnlyList<Event> Events)> Read = new(ReadEvents);
 
     private static IReadOnlyList<Event> Events => Read.Value.Events;
@@ -63,8 +53,8 @@ public sealed partial class EventIdCatalogueTests
     [Trait("Req", "NFR-51")]
     public void TheEventsRead_AreThoseOfExactlyThePackagesUnderSrc()
     {
-        Packages.Should().Contain(["Bellhop", "Bellhop.Dashboard", "Bellhop.PostgreSql", "Bellhop.Redis", "Bellhop.SqlServer", "Bellhop.Sqlite", "Bellhop.Testing"]);
-        Read.Value.Assemblies.Select(assembly => assembly.GetName().Name).Should().Equal(Packages);
+        SourcePackages.Names.Should().Contain(["Bellhop", "Bellhop.Dashboard", "Bellhop.PostgreSql", "Bellhop.Redis", "Bellhop.SqlServer", "Bellhop.Sqlite", "Bellhop.Testing"]);
+        Read.Value.Assemblies.Select(assembly => assembly.GetName().Name).Should().Equal(SourcePackages.Names);
     }
 
     [Fact]
@@ -185,19 +175,9 @@ public sealed partial class EventIdCatalogueTests
     {
         var assemblies = new List<Assembly>();
         var events = new List<Event>();
-        foreach (var package in Packages)
+        foreach (var package in SourcePackages.Names)
         {
-            Assembly assembly;
-            try
-            {
-                assembly = Assembly.Load(new AssemblyName(package));
-            }
-            catch (FileNotFoundException exception)
-            {
-                throw new InvalidOperationException(
-                    $"The package {package} under src/ is not referenced by Bellhop.Docs.Tests, so its events cannot be read; reference it.", exception);
-            }
-
+            var assembly = SourcePackages.Load(package, "events");
             assemblies.Add(assembly);
             foreach (var type in assembly.GetTypes())
             {
