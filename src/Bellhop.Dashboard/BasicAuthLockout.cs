@@ -5,6 +5,11 @@ namespace Bellhop.Dashboard;
 /// begin. A failure counts the failures within the window before it, itself included; the one that reaches the limit
 /// locks the key for one window from then. Kept in memory, per node; thread-safe.
 /// </summary>
+/// <remarks>
+/// A password check is slow on purpose, so a check is reserved with <see cref="TryBegin"/> before it starts and settled
+/// with <see cref="End"/> after: the checks in flight count against the limit with the failures, so parallel requests
+/// cannot all pass an unlocked key before any of them fails.
+/// </remarks>
 internal sealed class BasicAuthLockout(int maxFailures, TimeSpan window, int capacity)
 {
     /// <summary>The most keys one table tracks, so that a stream of new names or addresses cannot exhaust memory.</summary>
@@ -25,67 +30,141 @@ internal sealed class BasicAuthLockout(int maxFailures, TimeSpan window, int cap
     }
 
     /// <summary>
-    /// Counts a failure of <paramref name="key"/> at <paramref name="now"/>, unless it is locked out already.
+    /// Reserves one password check of <paramref name="key"/> at <paramref name="now"/>: false, reserving nothing, where
+    /// the key is locked out, or its failures within the window and the checks already in flight reach the limit.
+    /// Every true must be followed by one <see cref="End"/> with the same <paramref name="tracked"/>.
     /// </summary>
     /// <param name="key">The user name or client address.</param>
-    /// <param name="now">When the sign-in failed.</param>
+    /// <param name="now">When the check starts.</param>
+    /// <param name="tracked">
+    /// Whether the check was reserved in the table; false where the table is full, so the key is not counted here.
+    /// </param>
     /// <param name="reportFull">
     /// The table is full, so the key is not tracked, and this is the first time in a window that it was: log it.
     /// </param>
+    public bool TryBegin(string key, DateTimeOffset now, out bool tracked, out bool reportFull)
+    {
+        lock (_lock)
+        {
+            tracked = false;
+            if (Find(key, now, out reportFull) is not { } entry)
+            {
+                return true;
+            }
+
+            if (now < entry.LockedUntil)
+            {
+                return false;
+            }
+
+            DropOld(entry, now);
+            if (entry.Failures.Count + entry.Pending >= maxFailures)
+            {
+                return false;
+            }
+
+            entry.Pending++;
+            tracked = true;
+            return true;
+        }
+    }
+
+    /// <summary>Settles a check that <see cref="TryBegin"/> reserved, counting a failure where it failed.</summary>
+    /// <param name="key">The key given to <see cref="TryBegin"/>.</param>
+    /// <param name="now">When the check ended.</param>
+    /// <param name="tracked">What <see cref="TryBegin"/> gave.</param>
+    /// <param name="failed">Whether the password was wrong.</param>
+    /// <param name="reportFull">As for <see cref="TryBegin"/>, where an untracked failure still finds the table full.</param>
     /// <returns>When the lockout this failure began ends; null where it began none.</returns>
-    public DateTimeOffset? RecordFailure(string key, DateTimeOffset now, out bool reportFull)
+    public DateTimeOffset? End(string key, DateTimeOffset now, bool tracked, bool failed, out bool reportFull)
     {
         reportFull = false;
         lock (_lock)
         {
-            if (!_entries.TryGetValue(key, out var entry))
+            if (tracked && _entries.TryGetValue(key, out var reserved))
             {
-                if (_entries.Count >= capacity && now >= _nextPrune)
-                {
-                    Prune(now);
-                }
-
-                if (_entries.Count >= capacity)
-                {
-                    if (_fullReportedAt is not { } reported || now - reported >= window)
-                    {
-                        _fullReportedAt = now;
-                        reportFull = true;
-                    }
-
-                    return null;
-                }
-
-                entry = new Entry();
-                _entries.Add(key, entry);
+                reserved.Pending--;
+                return failed ? Fail(reserved, now) : null;
             }
 
-            // A request that found the key unlocked may fail after another locked it: that is no new failure.
-            if (now < entry.LockedUntil)
-            {
-                return null;
-            }
-
-            while (entry.Failures.Count > 0 && entry.Failures.Peek() <= now - window)
-            {
-                entry.Failures.Dequeue();
-            }
-
-            entry.Failures.Enqueue(now);
-            entry.LastFailure = now;
-            if (entry.Failures.Count < maxFailures)
-            {
-                return null;
-            }
-
-            entry.Failures.Clear();
-            entry.LockedUntil = now + window;
-            return entry.LockedUntil;
+            return failed && Find(key, now, out reportFull) is { } entry ? Fail(entry, now) : null;
         }
     }
 
-    // Drops the keys that are neither locked nor have a failure within the window, and notes when the next of the rest
-    // could go, so that a full table of live keys is not walked again for every new one.
+    /// <summary>
+    /// Counts a failure of <paramref name="key"/> at <paramref name="now"/> that needed no password check, unless it is
+    /// locked out already.
+    /// </summary>
+    /// <returns>When the lockout this failure began ends; null where it began none.</returns>
+    public DateTimeOffset? RecordFailure(string key, DateTimeOffset now, out bool reportFull)
+    {
+        lock (_lock)
+        {
+            return Find(key, now, out reportFull) is { } entry ? Fail(entry, now) : null;
+        }
+    }
+
+    // The key's entry, added where it has none; null where the table is full of live keys.
+    private Entry? Find(string key, DateTimeOffset now, out bool reportFull)
+    {
+        reportFull = false;
+        if (_entries.TryGetValue(key, out var entry))
+        {
+            return entry;
+        }
+
+        if (_entries.Count >= capacity && now >= _nextPrune)
+        {
+            Prune(now);
+        }
+
+        if (_entries.Count >= capacity)
+        {
+            if (_fullReportedAt is not { } reported || now - reported >= window)
+            {
+                _fullReportedAt = now;
+                reportFull = true;
+            }
+
+            return null;
+        }
+
+        entry = new Entry();
+        _entries.Add(key, entry);
+        return entry;
+    }
+
+    private DateTimeOffset? Fail(Entry entry, DateTimeOffset now)
+    {
+        // A check that found the key unlocked may fail after another locked it: that is no new failure.
+        if (now < entry.LockedUntil)
+        {
+            return null;
+        }
+
+        DropOld(entry, now);
+        entry.Failures.Enqueue(now);
+        entry.LastFailure = now;
+        if (entry.Failures.Count < maxFailures)
+        {
+            return null;
+        }
+
+        entry.Failures.Clear();
+        entry.LockedUntil = now + window;
+        return entry.LockedUntil;
+    }
+
+    private void DropOld(Entry entry, DateTimeOffset now)
+    {
+        while (entry.Failures.Count > 0 && entry.Failures.Peek() <= now - window)
+        {
+            entry.Failures.Dequeue();
+        }
+    }
+
+    // Drops the keys that are neither locked, nor checked right now, nor have a failure within the window, and notes when
+    // the next of the rest could go, so that a full table of live keys is not walked again for every new one.
     private void Prune(DateTimeOffset now)
     {
         var next = DateTimeOffset.MaxValue;
@@ -93,7 +172,12 @@ internal sealed class BasicAuthLockout(int maxFailures, TimeSpan window, int cap
         {
             var lastCounts = entry.LastFailure + window;
             var expires = lastCounts > entry.LockedUntil ? lastCounts : entry.LockedUntil;
-            if (expires <= now)
+            if (entry.Pending > 0)
+            {
+                // Settled soon; looked at again at the next prune.
+                next = now;
+            }
+            else if (expires <= now)
             {
                 _entries.Remove(key);
             }
@@ -109,6 +193,8 @@ internal sealed class BasicAuthLockout(int maxFailures, TimeSpan window, int cap
     private sealed class Entry
     {
         public Queue<DateTimeOffset> Failures { get; } = new();
+
+        public int Pending { get; set; }
 
         public DateTimeOffset LastFailure { get; set; } = DateTimeOffset.MinValue;
 

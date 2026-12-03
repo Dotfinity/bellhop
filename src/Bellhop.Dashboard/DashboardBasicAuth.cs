@@ -201,15 +201,57 @@ internal sealed class DashboardBasicAuth
             return null;
         }
 
-        if (Verify(user, credentials.Password, now))
+        if (user is not null && IsVerified(user, credentials.Password, now))
         {
             refusal = string.Empty;
             return user;
         }
 
-        var failedAt = _time.GetUtcNow();
-        Fail(_names, credentials.Name, user is null ? "a user name that is not configured" : $"the user \"{user.Name}\"", failedAt);
-        Fail(_addresses, address, AddressSubject(address), failedAt);
+        // Reserved before the slow check, so parallel requests cannot all pass an unlocked name or address before one of
+        // them fails. A request turned away here is not counted, as a locked one is not.
+        if (!Begin(_addresses, address, now, out var addressTracked))
+        {
+            refusal = $"the sign-ins already being checked for {AddressSubject(address)} reach the failures it may have";
+            return null;
+        }
+
+        // Whether the check ran and failed: only then is the address counted.
+        var failed = false;
+        bool matches;
+        try
+        {
+            if (!Begin(_names, credentials.Name, now, out var nameTracked))
+            {
+                refusal = user is null
+                    ? "the sign-ins already being checked for the request's user name, which is no user's, reach the failures it may have"
+                    : $"the sign-ins already being checked for the user \"{user.Name}\" reach the failures it may have";
+                return null;
+            }
+
+            // Pessimistic until the check returns, so a check that throws still counts as a failure.
+            failed = true;
+            try
+            {
+                matches = Verify(user, credentials.Password, now);
+                failed = !matches;
+            }
+            finally
+            {
+                End(_names, credentials.Name, nameTracked, failed,
+                    user is null ? "a user name that is not configured" : $"the user \"{user.Name}\"");
+            }
+        }
+        finally
+        {
+            End(_addresses, address, addressTracked, failed, AddressSubject(address));
+        }
+
+        if (matches)
+        {
+            refusal = string.Empty;
+            return user;
+        }
+
         refusal = user is null ? "the request's user name is no user's" : $"the password of the user \"{user.Name}\" is wrong";
         return null;
     }
@@ -255,8 +297,31 @@ internal sealed class DashboardBasicAuth
         : null;
 
     /// <summary>
-    /// Whether <paramref name="password"/> is <paramref name="user"/>'s. Every miss costs one derivation at the most
-    /// iterations any user's hash has, whether the name is a user's or not.
+    /// Whether <paramref name="password"/> is the one <paramref name="user"/> last signed in with, verified within
+    /// <see cref="VerificationLifetime"/>: a match is a success, so it needs no reservation against the lockout.
+    /// </summary>
+    private bool IsVerified(ConfiguredBasicAuthUser user, ReadOnlySpan<byte> password, DateTimeOffset now)
+    {
+        if (user.Verified is not { } verified || now - verified.VerifiedAt >= VerificationLifetime)
+        {
+            return false;
+        }
+
+        Span<byte> digest = stackalloc byte[HMACSHA256.HashSizeInBytes];
+        try
+        {
+            HMACSHA256.HashData(_digestKey, password, digest);
+            return CryptographicOperations.FixedTimeEquals(verified.Digest, digest);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(digest);
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="password"/> is <paramref name="user"/>'s, by PBKDF2. Every miss costs one derivation at the
+    /// most iterations any user's hash has, whether the name is a user's or not.
     /// </summary>
     private bool Verify(ConfiguredBasicAuthUser? user, ReadOnlySpan<byte> password, DateTimeOffset now)
     {
@@ -266,39 +331,50 @@ internal sealed class DashboardBasicAuth
             return false;
         }
 
-        Span<byte> digest = stackalloc byte[HMACSHA256.HashSizeInBytes];
-        try
+        var matches = DashboardPasswordHash.Verify(password, user.Hash);
+        DashboardPasswordHash.Spend(password, _unknownUserHash.Salt, _unknownUserHash.Iterations - user.Hash.Iterations);
+        if (matches)
         {
+            Span<byte> digest = stackalloc byte[HMACSHA256.HashSizeInBytes];
             HMACSHA256.HashData(_digestKey, password, digest);
-            if (user.Verified is { } verified
-                && now - verified.VerifiedAt < VerificationLifetime
-                && CryptographicOperations.FixedTimeEquals(verified.Digest, digest))
-            {
-                return true;
-            }
-
-            var matches = DashboardPasswordHash.Verify(password, user.Hash);
-            DashboardPasswordHash.Spend(password, _unknownUserHash.Salt, _unknownUserHash.Iterations - user.Hash.Iterations);
-            if (matches)
-            {
-                user.Verified = new BasicAuthVerification(digest.ToArray(), now);
-            }
-
-            return matches;
-        }
-        finally
-        {
+            user.Verified = new BasicAuthVerification(digest.ToArray(), now);
             CryptographicOperations.ZeroMemory(digest);
         }
+
+        return matches;
+    }
+
+    private bool Begin(BasicAuthLockout table, string key, DateTimeOffset now, out bool tracked)
+    {
+        var begun = table.TryBegin(key, now, out tracked, out var reportFull);
+        ReportFull(table, reportFull);
+        return begun;
+    }
+
+    private void End(BasicAuthLockout table, string key, bool tracked, bool failed, string subject)
+    {
+        var lockedUntil = table.End(key, _time.GetUtcNow(), tracked, failed, out var reportFull);
+        Report(table, subject, lockedUntil, reportFull);
     }
 
     private void Fail(BasicAuthLockout table, string key, string subject, DateTimeOffset at)
     {
-        if (table.RecordFailure(key, at, out var reportFull) is { } lockedUntil)
+        var lockedUntil = table.RecordFailure(key, at, out var reportFull);
+        Report(table, subject, lockedUntil, reportFull);
+    }
+
+    private void Report(BasicAuthLockout table, string subject, DateTimeOffset? lockedUntil, bool reportFull)
+    {
+        if (lockedUntil is { } until)
         {
-            DashboardLog.BasicAuthLockedOut(_logger, _path, subject, lockedUntil, _maxFailedLogins, _window);
+            DashboardLog.BasicAuthLockedOut(_logger, _path, subject, until, _maxFailedLogins, _window);
         }
 
+        ReportFull(table, reportFull);
+    }
+
+    private void ReportFull(BasicAuthLockout table, bool reportFull)
+    {
         if (reportFull)
         {
             var (tracked, other) = ReferenceEquals(table, _names) ? ("user names", "client addresses") : ("client addresses", "user names");
