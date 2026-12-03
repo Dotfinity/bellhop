@@ -33,7 +33,7 @@ public sealed class PostgresScope : IAsyncDisposable
 
     /// <summary>
     /// Waits up to 60 s for the server to accept a connection, as a container may still be starting, and reads its
-    /// version.
+    /// version; an error that is not transient, such as a wrong password, fails at once.
     /// </summary>
     /// <param name="shortName">Lowercase letters naming the measure in its schema's name.</param>
     public static async Task<PostgresScope> OpenAsync(string connectionString, string shortName, CancellationToken ct)
@@ -106,14 +106,21 @@ public sealed class PostgresScope : IAsyncDisposable
                 await using var command = dataSource.CreateCommand("SHOW server_version");
                 return (string?)await command.ExecuteScalarAsync(ct) ?? "unknown";
             }
-            catch (NpgsqlException) when (time.GetElapsedTime(waitStarted) < ServerWait)
+            catch (NpgsqlException exception) when (exception.IsTransient && time.GetElapsedTime(waitStarted) < ServerWait)
             {
                 await Task.Delay(RetryStep, time, ct);
             }
-            catch (NpgsqlException exception)
+            catch (NpgsqlException exception) when (exception.IsTransient)
             {
                 throw new InvalidOperationException(
                     $"The PostgreSQL server of {BenchmarkSettings.PostgresVariable} accepted no connection within {ServerWait.TotalSeconds:0} s.", exception);
+            }
+            catch (NpgsqlException exception)
+            {
+                // Such as a wrong password (28P01) or a missing database: waiting does not fix it. Npgsql's message
+                // names the error and the user, never the connection string.
+                throw new InvalidOperationException(
+                    $"The PostgreSQL server of {BenchmarkSettings.PostgresVariable} refused the connection with an error a retry does not fix.", exception);
             }
         }
     }
