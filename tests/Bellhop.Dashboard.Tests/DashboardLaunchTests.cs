@@ -9,6 +9,7 @@ using Bellhop.Serialization;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -444,6 +445,50 @@ public sealed class DashboardLaunchTests
 
     [Fact]
     [Trait("Req", "REQ-320")]
+    [Trait("Req", "REQ-323")]
+    public async Task AClientThatLeavesOnceTheJobIsCreated_LeavesTheLaunchRecorded_AndTheActionPerformed()
+    {
+        var launching = new TaskCompletionSource<HttpContext>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await StartAsync(pipeline: a => a.Use((HttpContext context, RequestDelegate next) =>
+        {
+            if (HttpMethods.IsPost(context.Request.Method) && context.Request.Path.Value!.EndsWith("/api/launch", StringComparison.Ordinal))
+            {
+                launching.TrySetResult(context);
+            }
+
+            return next(context);
+        }));
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Store.HoldLaunchRecord = hold.Task;
+        using var request = new HttpRequestMessage(HttpMethod.Post, TestApp.Path + "/api/launch")
+        {
+            Content = new StringContent(Now(LaunchFormName, LaunchForm.ValidJson), Encoding.UTF8, "application/json"),
+        };
+        Operator.Apply(request);
+        var sending = app.App.Client.SendAsync(request, Ct);
+        await Eventually.Async(() => app.Store.HeldLaunchRecords == 1, "the job is created and its launch is being recorded");
+
+        // As the server sees a browser closed once the job exists: the request is aborted while its launch is recorded.
+        var context = await launching.Task;
+        context.Abort();
+        context.RequestAborted.IsCancellationRequested.Should().BeTrue();
+        hold.SetResult();
+        await Eventually.Async(
+            () => app.App.Logged("DashboardActionPerformed").Count + app.App.Logged("DashboardActionFailed").Count > 0, "the launch ends");
+
+        var job = (await app.Memory.QueryJobsAsync(new JobQuery(), new JobIndexPage(10), Ct)).Should().ContainSingle().Subject;
+        (await app.Memory.GetLaunchesAsync(10, Ct)).Should().ContainSingle("the client's leaving does not cancel the record").Which.JobId.Should().Be(job.Id);
+        app.App.Logged("DashboardActionFailed").Should().BeEmpty();
+        app.App.Logged("DashboardActionPerformed").Should().ContainSingle().Which.Value("Result").Should().Be($"job {job.Id} enqueued");
+        var send = async () =>
+        {
+            using var response = await sending;
+        };
+        await send.Should().ThrowAsync<Exception>("the server aborted the request");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-320")]
     public async Task ABodyPastTheHardLimitPlus16KiB_AndAPayloadStoredPastTheHardLimit_Are413_CreatingNothing()
     {
         const int limit = 4 * 1024;
@@ -689,7 +734,7 @@ public sealed class DashboardLaunchTests
     /// client nor the worker, a serializer writing camel case unless one is given, and the dashboard behind the view and
     /// operate policies, accepting API keys, unless <paramref name="protect"/> maps it otherwise; on the clock and store of
     /// <paramref name="shared"/> when given, as a second node of the deployment; with what <paramref name="configure"/>
-    /// adds to Bellhop.
+    /// adds to Bellhop, and <paramref name="pipeline"/>'s middleware in front of the dashboard.
     /// </summary>
     private static Task<OverviewApp> StartAsync(
         Func<BellhopDashboardConventionBuilder, BellhopDashboardConventionBuilder>? protect = null,
@@ -698,7 +743,8 @@ public sealed class DashboardLaunchTests
         Action<BellhopOptions>? options = null,
         bool countJob = false,
         OverviewApp? shared = null,
-        Action<BellhopBuilder>? configure = null) =>
+        Action<BellhopBuilder>? configure = null,
+        Action<WebApplication>? pipeline = null) =>
         OverviewApp.StartAsync(
             b =>
             {
@@ -719,6 +765,7 @@ public sealed class DashboardLaunchTests
             options,
             protect: protect ?? (d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy).RequireApiKey()),
             environment: environment,
+            pipeline: pipeline,
             shared: shared);
 
     private static string CountName(OverviewApp app) =>

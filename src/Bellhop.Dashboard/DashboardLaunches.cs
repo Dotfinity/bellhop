@@ -157,10 +157,10 @@ internal sealed class DashboardLaunches(
         var launchedBy = DashboardActions.Access(context).Principal ?? DashboardActions.Unnamed;
         var limit = options.Value.PayloadHardLimit;
         var maxBytes = limit > long.MaxValue - BodyAllowance ? long.MaxValue : limit + BodyAllowance;
-        return actions.RunAsync(context, Action, maxBytes, TooLarge, body => Prepare(body, launchedBy, context.RequestAborted));
+        return actions.RunAsync(context, Action, maxBytes, TooLarge, body => Prepare(body, launchedBy));
     }
 
-    private DashboardAction Prepare(byte[] body, string launchedBy, CancellationToken aborted)
+    private DashboardAction Prepare(byte[] body, string launchedBy)
     {
         if (LaunchRequest.FindProblem(body, out var request) is { } bodyProblem)
         {
@@ -207,7 +207,7 @@ internal sealed class DashboardLaunches(
         }
 
         var target = $"job type {DashboardActions.Quote(registration.Name)}";
-        var launch = new Launch(registration, job!, launchedBy, aborted);
+        var launch = new Launch(registration, job!, launchedBy);
         var recurringOptions = new RecurringJobOptions { TimeMode = timeMode, TimeZone = timeZone };
         return new DashboardAction(
             target,
@@ -307,8 +307,7 @@ internal sealed class DashboardLaunches(
                 LaunchedBy = launch.LaunchedBy,
                 LaunchedAt = time.GetUtcNow(),
             },
-            launch,
-            ct).ConfigureAwait(false);
+            launch).ConfigureAwait(false);
         var logged = at is { } due
             ? string.Create(CultureInfo.InvariantCulture, $"job {jobId} scheduled for {due.UtcDateTime:O}")
             : $"job {jobId} enqueued";
@@ -338,8 +337,7 @@ internal sealed class DashboardLaunches(
                 LaunchedBy = launch.LaunchedBy,
                 LaunchedAt = time.GetUtcNow(),
             },
-            launch,
-            ct).ConfigureAwait(false);
+            launch).ConfigureAwait(false);
         return Answer(
             LaunchKind.Recurring, launch.Registration.Name, jobId: null, name, launchId, $"recurring job {DashboardActions.Quote(name)} added");
     }
@@ -359,15 +357,16 @@ internal sealed class DashboardLaunches(
 
     /// <summary>
     /// Records the launch, whose job or recurring job exists by now: a failure only leaves it out of the list, so it is
-    /// logged and the answer says so. Null when it was not recorded.
+    /// logged with what was launched and by whom, and the answer says so. Null when it was not recorded.
     /// </summary>
-    private async Task<long?> RecordAsync(IJobStore store, NewLaunch record, Launch launch, CancellationToken ct)
+    private async Task<long?> RecordAsync(IJobStore store, NewLaunch record, Launch launch)
     {
         try
         {
-            return await store.RecordLaunchAsync(record, Keep, ct).ConfigureAwait(false);
+            // Only the host's stop cancels it: a client that leaves once the job exists would otherwise leave it unlisted.
+            return await store.RecordLaunchAsync(record, Keep, reads.HostStopping).ConfigureAwait(false);
         }
-        catch (Exception exception) when (!launch.Aborted.IsCancellationRequested)
+        catch (Exception exception)
         {
             var launched = record.JobId is { } id ? $"job {id}" : $"recurring job {DashboardActions.Quote(record.RecurringJobName!)}";
             var principal = DashboardActions.Quote(launch.LaunchedBy);
@@ -421,6 +420,6 @@ internal sealed class DashboardLaunches(
         var other => throw new InvalidOperationException($"The store returned the launch kind {other}, which this dashboard has no name for."),
     };
 
-    /// <summary>A launch checked at the boundary: the job type, the payload read as it, who launched it, and the request's end.</summary>
-    private sealed record Launch(JobRegistration Registration, object Job, string LaunchedBy, CancellationToken Aborted);
+    /// <summary>A launch checked at the boundary: the job type, the payload read as it, and who launched it.</summary>
+    private sealed record Launch(JobRegistration Registration, object Job, string LaunchedBy);
 }

@@ -35,6 +35,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _heldOutcomes;
     private int _heldReleases;
     private int _heldClaims;
+    private int _heldLaunchRecords;
     private int _recurringReads;
     private int _failingRecurringReads;
     private Exception? _nextRecurringReadFailure;
@@ -300,6 +301,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>Thrown by RecordLaunchAsync instead of recording the launch.</summary>
     public Exception? LaunchFailure { get; set; }
+
+    /// <summary>Awaited by RecordLaunchAsync before the inner store records the launch; the call's token cancels the wait.</summary>
+    public Task? HoldLaunchRecord { get; set; }
+
+    /// <summary>How many launch records have started waiting on <see cref="HoldLaunchRecord"/>.</summary>
+    public int HeldLaunchRecords => Volatile.Read(ref _heldLaunchRecords);
 
     /// <summary>Replaces the inner store's answer to CreateJobAsync, as a store that breaks the contract would.</summary>
     public Func<JobCreation, JobCreation>? ChangeCreation { get; set; }
@@ -1574,8 +1581,21 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return CallAsync(() => inner.RemoveNodeSamplesAsync(before, maxCount, ct), null);
     }
 
-    public Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct) =>
-        LaunchFailure is { } failure ? Task.FromException<long>(failure) : CallAsync(() => inner.RecordLaunchAsync(launch, keep, ct), null);
+    public async Task<long> RecordLaunchAsync(NewLaunch launch, int keep, CancellationToken ct)
+    {
+        if (LaunchFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        if (HoldLaunchRecord is { } hold)
+        {
+            Interlocked.Increment(ref _heldLaunchRecords);
+            await hold.WaitAsync(ct);
+        }
+
+        return await CallAsync(() => inner.RecordLaunchAsync(launch, keep, ct), null);
+    }
 
     public Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct) => CallAsync(() => inner.GetLaunchesAsync(maxCount, ct), null);
 
