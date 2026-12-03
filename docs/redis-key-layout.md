@@ -259,16 +259,16 @@ The store never uses modules, FUNCTION or FCALL, Streams, keyspace notifications
 
 ### An ACL user for the store
 
-The store can connect as an ACL user other than `default` (the `user=` and `password=` of its connection string). The user needs the keys and channels under the store's prefix, the commands the store and its scripts send, and the few StackExchange.Redis sends to connect; nothing else. For the prefix `bellhop:`, create it on every server of a standalone setup:
+The store can connect as an ACL user other than `default` (the `user=` and `password=` of its connection string). The user needs the keys and channels under the store's prefix, the commands the store and its scripts send, and the few StackExchange.Redis sends to connect; nothing else. Its key and channel patterns end with `{_shared}`, the tag every key and channel of a store carries right after the prefix, so that a grant for one prefix never matches the keys of another prefix that starts with it (`app` and `apple:`); a prefix holding `*`, `?`, `[`, `]` or `\` needs those escaped with `\` in the pattern. For the prefix `bellhop:`, create it on every server of a standalone setup:
 
 ```
-ACL SETUSER bellhop reset on >password ~bellhop:* &bellhop:* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname
+ACL SETUSER bellhop reset on >password ~bellhop:{_shared}* &bellhop:{_shared}* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname
 ```
 
 On the primary and every replica of a Sentinel set, the same with ROLE, which StackExchange.Redis asks a server it reached through the Sentinel:
 
 ```
-ACL SETUSER bellhop reset on >password ~bellhop:* &bellhop:* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname +role
+ACL SETUSER bellhop reset on >password ~bellhop:{_shared}* &bellhop:{_shared}* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname +role
 ```
 
 and on every Sentinel, which the client asks for the primary and listens to for a new one (`+switch-master`) and for other Sentinels (`+sentinel`), with the same password, as the client connects to the Sentinels with the user and password of its connection string:
@@ -280,7 +280,7 @@ ACL SETUSER bellhop reset on >password &+switch-master &+sentinel +sentinel|get-
 On every server of a Cluster (ACL users are not shared between a Cluster's servers), the same as standalone with CLUSTER NODES, which the client reads the slot map with, and ASKING, which it sends before a command it sends again to the server an ASK redirect names while a slot moves: every key of a store is in one slot, so while a resharding moves that slot, a user without ASKING is refused every call on a key already moved.
 
 ```
-ACL SETUSER bellhop reset on >password ~bellhop:* &bellhop:* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname +cluster|nodes +asking
+ACL SETUSER bellhop reset on >password ~bellhop:{_shared}* &bellhop:{_shared}* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname +cluster|nodes +asking
 ```
 
 The list is what the store sends today, narrower than the baseline above: no RPOP, LMOVE, BLMOVE, MULTI, EXEC or SCRIPT LOAD. A script's commands are checked against the user too, so its data commands are on the list though the store sends them only inside EVALSHA. ECHO is required: StackExchange.Redis refuses a connection whose ECHO fails. CLIENT SETNAME gives the connection the `name=` of the connection string; without it the store runs, but its connections are unnamed in CLIENT LIST and MONITOR.

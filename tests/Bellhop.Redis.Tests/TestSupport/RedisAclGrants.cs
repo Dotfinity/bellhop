@@ -10,8 +10,11 @@ internal static class RedisAclGrants
     /// <summary>The ACL user the stores connect as when <see cref="RedisTarget.Acl"/> is on.</summary>
     public const string User = "bellhop-tests-store";
 
-    /// <summary>The key and channel prefixes of the suite's stores: the tests' own and the default one.</summary>
-    public static IReadOnlyList<string> Prefixes { get; } = ["bt-", "bellhop:"];
+    /// <summary>
+    /// The key and channel prefixes of the suite's stores, as glob patterns: the tests' own, each "bt-" and a GUID, and the
+    /// default one.
+    /// </summary>
+    public static IReadOnlyList<string> Prefixes { get; } = ["bt-*", "bellhop:"];
 
     /// <summary>The commands every data server grants, as ACL rules.</summary>
     public static IReadOnlyList<string> Server { get; } =
@@ -45,11 +48,15 @@ internal static class RedisAclGrants
 
     /// <summary>
     /// The rules of a data server of <paramref name="topology"/>: keys and channels under <paramref name="prefixes"/> (the
-    /// suite's when null), and its commands.
+    /// suite's when null) and the store's hash tag, and its commands.
     /// </summary>
+    /// <remarks>
+    /// The patterns end with the tag every key and channel of a store carries right after its prefix, so a grant for the
+    /// prefix "app" does not also match the keys of a store whose prefix is "apple:".
+    /// </remarks>
     public static IReadOnlyList<string> DataServerRules(RedisTopology topology, IReadOnlyList<string>? prefixes = null) =>
     [
-        .. (prefixes ?? Prefixes).Select(p => "~" + p + "*"), .. (prefixes ?? Prefixes).Select(p => "&" + p + "*"), .. Server,
+        .. (prefixes ?? Prefixes).Select(p => "~" + p + "{_shared}*"), .. (prefixes ?? Prefixes).Select(p => "&" + p + "{_shared}*"), .. Server,
         .. topology switch { RedisTopology.Cluster => Cluster, RedisTopology.Sentinel => SentinelSet, _ => [] },
     ];
 
