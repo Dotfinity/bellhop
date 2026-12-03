@@ -1,0 +1,426 @@
+using System.Text;
+using Bellhop.Jobs;
+using Bellhop.Nodes;
+using Bellhop.Queues;
+using Bellhop.Scheduling;
+
+namespace Bellhop.Storage.Conformance.Checks;
+
+/// <summary>
+/// The paged reads checked the same way on every store: each store's tests call these with a store of its own, empty and
+/// with its schema in place. Nodes, recurring jobs, dashboard API keys and queues are read a page at a time after a
+/// cursor, ascending by name in one order for every page, ordinal or by code point; walking the pages by the last name
+/// of each gives every record once, as the unpaged read gives it; the samples and last outcomes of a page's nodes and
+/// recurring jobs are read for the names given alone.
+/// </summary>
+internal static class PagedReadStoreChecks
+{
+    /// <summary>The job name of every job and heartbeat of the checks.</summary>
+    public const string Name = "PlainJob";
+
+    /// <summary>The largest count a paged read takes.</summary>
+    public const int MaxCount = 1000;
+
+    private static readonly TimeSpan Lease = TimeSpan.FromHours(1);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>
+    /// Names where ordinal order and code point order agree, and two where they do not: U+FF21 is above every other
+    /// character of the BMP here, and a surrogate pair is below it by code unit but above it by code point.
+    /// </summary>
+    public static IReadOnlyList<string> Names(string prefix) =>
+        [prefix + "B", prefix + "a1", prefix + "a2", prefix + "b3", prefix + "c", prefix + "é", prefix + "z-9", prefix + "Ａ", prefix + "\U0001F600"];
+
+    public static async Task Nodes_ArePagedByNode_EachOnce_InOneOrder_AsTheUnpagedReadGivesThemAsync(IJobStore store)
+    {
+        (await store.GetNodePageAsync(null, MaxCount, Ct)).Should().BeEmpty("no node has sent a heartbeat");
+        var nodes = Names("node-");
+        foreach (var node in nodes)
+        {
+            await store.RecordHeartbeatAsync(new NodeHeartbeat(node, [Name], new Dictionary<string, string> { ["hourly"] = "code:" + node }), Ct);
+        }
+
+        var unpaged = (await store.GetNodesAsync(Ct)).ToDictionary(n => n.Node, StringComparer.Ordinal);
+        await ShouldPageAsync(
+            (after, count) => store.GetNodePageAsync(after, count, Ct),
+            n => n.Node,
+            nodes,
+            "node-b",
+            (read, what) => read.Should().BeEquivalentTo(unpaged[read.Node], "{0} reads as GetNodesAsync reads it", what));
+    }
+
+    public static async Task RecurringJobs_ArePagedByName_EachOnce_InOneOrder_AsTheUnpagedReadGivesThemAsync(IJobStore store)
+    {
+        (await store.GetRecurringJobPageAsync(null, MaxCount, Ct)).Should().BeEmpty("no recurring job is stored");
+        var names = Names("job-");
+        var due = await WholeSecondNowAsync(store);
+        foreach (var name in names)
+        {
+            (await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(name, due.AddDays(1)), Ct)).Should().BeTrue("no recurring job has the name {0}", name);
+        }
+
+        // A removed job is not paged, and one written since its add pages in its current version.
+        await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly("job-gone", due.AddDays(1)), Ct);
+        await WriteAsync(store, "job-gone", _ => null);
+        await WriteAsync(store, "job-c", read => read with { State = RecurringJobState.Paused, NextRunAt = null });
+
+        var unpaged = (await store.GetRecurringJobsAsync(Ct)).ToDictionary(j => j.Name, StringComparer.Ordinal);
+        unpaged.Should().NotContainKey("job-gone");
+        await ShouldPageAsync(
+            (after, count) => store.GetRecurringJobPageAsync(after, count, Ct),
+            j => j.Name,
+            names,
+            "job-b",
+            (read, what) => read.Should().BeEquivalentTo(unpaged[read.Name], "{0} reads as GetRecurringJobsAsync reads it, version included", what));
+    }
+
+    public static async Task ApiKeys_ArePagedByName_EachOnce_Ordinally_AsTheUnpagedReadGivesThemAsync(IJobStore store)
+    {
+        (await store.GetApiKeyPageAsync(null, MaxCount, Ct)).Should().BeEmpty("no key is stored");
+        string[] names = ["0", "9-x", "a", "a.b", "a_b", "a-b", "ab", "b", "zz"];
+        foreach (var name in names)
+        {
+            (await store.CreateApiKeyAsync(ApiKeyStoreChecks.Key(name, expiresAt: ConformanceTime.Start.AddDays(1)), Ct)).Should().BeTrue();
+        }
+
+        (await store.RevokeApiKeyAsync("a.b", Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
+        await store.ExpireApiKeysAsync(ConformanceTime.Start.AddDays(2), Ct);
+
+        // Key names are ASCII, so ordinal order is the only order.
+        var unpaged = (await store.GetApiKeysAsync(Ct)).ToDictionary(k => k.Name, StringComparer.Ordinal);
+        var read = await ShouldPageAsync(
+            (after, count) => store.GetApiKeyPageAsync(after, count, Ct),
+            k => k.Name,
+            names,
+            "a-c",
+            (key, what) => key.Should().BeEquivalentTo(unpaged[key.Name], "{0} reads as GetApiKeysAsync reads it, in every state", what));
+        read.Should().Equal(names.Order(StringComparer.Ordinal), "key names are compared ordinally");
+    }
+
+    public static async Task Queues_ArePagedByName_WithTheirDepthsAndSettings_ThoseWithAnEnqueuedJobOrASettingAloneAsync(IJobStore store)
+    {
+        (await store.GetQueuesAsync(null, MaxCount, Ct)).Should().BeEmpty("no job is stored and no queue has a setting");
+
+        // Every queue of the names holds enqueued jobs: one each, and two in the first.
+        var queues = Names("q-");
+        foreach (var queue in queues)
+        {
+            await CreateAsync(store, queue);
+        }
+
+        await CreateAsync(store, queues[0]);
+        await store.SetQueuePausedAsync(queues[1], true, Ct);
+        await store.SetQueueConcurrencyLimitAsync(queues[2], 3, Ct);
+
+        // Listed for a setting alone: a paused queue that never held a job, and one with a limit whose job is processing.
+        await store.SetQueuePausedAsync("q-paused-only", true, Ct);
+        var held = await CreateAsync(store, "q-limited-only");
+        await store.SetQueueConcurrencyLimitAsync("q-limited-only", 2, Ct);
+        (await store.ClaimJobByIdAsync(held, "runner", Lease, Ct)).Claimed.Should().NotBeNull();
+
+        // Not listed: queues whose jobs are scheduled, processing or finished, and one whose setting was removed.
+        await store.CreateJobAsync(new NewJob(Name, "{}", "q-scheduled", delay: TimeSpan.FromDays(1)), "client", Ct);
+        var claimed = await CreateAsync(store, "q-processing");
+        (await store.ClaimJobByIdAsync(claimed, "runner", Lease, Ct)).Claimed.Should().NotBeNull();
+        var cancelled = await CreateAsync(store, "q-cancelled");
+        (await store.CancelJobAsync(cancelled, "operator", Ct))!.Changed.Should().BeTrue();
+        await store.SetQueuePausedAsync("q-resumed", true, Ct);
+        await store.SetQueuePausedAsync("q-resumed", false, Ct);
+
+        var depths = await store.GetQueueDepthsAsync(Ct);
+        var settings = (await store.GetProcessingControlsAsync(Ct)).Queues.ToDictionary(q => q.Name, StringComparer.Ordinal);
+        await ShouldPageAsync(
+            (after, count) => store.GetQueuesAsync(after, count, Ct),
+            q => q.Name,
+            [.. queues, "q-paused-only", "q-limited-only"],
+            "q-b",
+            (queue, what) => queue.Should().BeEquivalentTo(
+                new QueueSummary
+                {
+                    Name = queue.Name,
+                    Depth = depths.GetValueOrDefault(queue.Name),
+                    IsPaused = settings.GetValueOrDefault(queue.Name)?.IsPaused ?? false,
+                    ConcurrencyLimit = settings.GetValueOrDefault(queue.Name)?.ConcurrencyLimit,
+                },
+                "{0} has the depth GetQueueDepthsAsync counts and the settings GetProcessingControlsAsync reads",
+                what));
+        (await store.GetQueuesAsync(null, MaxCount, Ct)).Single(q => q.Name == queues[0]).Depth.Should().Be(2);
+    }
+
+    public static async Task SamplesOfNodes_AreTheUnpagedReadsSamplesOfTheNodesNamed_InItsOrderAsync(IJobStore store)
+    {
+        var at = ConformanceTime.Start;
+        var nodes = Names("worker-");
+        foreach (var (node, i) in nodes.Select((n, i) => (n, i)))
+        {
+            for (var minute = 0; minute < 3; minute++)
+            {
+                await store.WriteNodeSampleAsync(NodeSampleStoreChecks.Sample(node, at.AddMinutes(minute).AddSeconds(i)), Ct);
+            }
+        }
+
+        var since = at.AddMinutes(1);
+        var all = await store.GetNodeSamplesAsync(since, Ct);
+        all.Should().HaveCount(nodes.Count * 2);
+        string[][] reads = [[.. nodes], [nodes[3]], [nodes[^1], nodes[0], nodes[^1], nodes[2]], [nodes[7], "worker-never"]];
+        foreach (var named in reads)
+        {
+            var wanted = named.ToHashSet(StringComparer.Ordinal);
+            (await store.GetSamplesOfNodesAsync(since, named, Ct)).Should().BeEquivalentTo(
+                all.Where(s => wanted.Contains(s.Node)),
+                o => o.WithStrictOrdering(),
+                "the samples since the time of the nodes named are read, each once, in GetNodeSamplesAsync's order");
+        }
+
+        (await store.GetSamplesOfNodesAsync(since, [], Ct)).Should().BeEmpty("no node is named");
+        (await store.GetSamplesOfNodesAsync(at.AddMinutes(5), [.. nodes], Ct)).Should().BeEmpty("no sample is that recent");
+        (await store.GetSamplesOfNodesAsync(since, [.. Enumerable.Range(0, MaxCount - 1).Select(i => $"absent-{i}"), nodes[0]], Ct))
+            .Should().HaveCount(2, "a read of the most nodes it takes reads the samples of every one");
+    }
+
+    public static async Task LastOutcomes_AreTheOutcomesOfTheNamesGiven_AsTheSingleReadGivesEachAsync(IJobStore store)
+    {
+        var due = await WholeSecondNowAsync(store);
+        string[] names = ["succeeded", "failed", "running", "never-run"];
+        foreach (var name in names)
+        {
+            await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(name, due.AddDays(1)), Ct);
+        }
+
+        var succeeded = await StartAsync(store, "succeeded");
+        (await store.MarkJobSucceededAsync(succeeded.Id, succeeded.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        var failed = await StartAsync(store, "failed");
+        (await store.MarkJobFailedAsync(failed.Id, failed.LeaseToken, "runner", ContinuationStore.Failure, null, JobTransitionReason.PermanentFailure, null, Ct))
+            .Should().NotBeNull();
+        await StartAsync(store, "running");
+
+        // A name no longer stored keeps its outcome.
+        await WriteAsync(store, "succeeded", _ => null);
+
+        string[] asked = [.. names, "never-stored", "failed"];
+        var read = await store.GetLastOutcomesAsync(asked, Ct);
+        read.Keys.Should().BeEquivalentTo(["succeeded", "failed"], "only a name with an outcome recorded has an entry");
+        foreach (var name in asked.Distinct())
+        {
+            var single = await store.GetLastOutcomeAsync(name, Ct);
+            if (single is null)
+            {
+                read.Should().NotContainKey(name);
+            }
+            else
+            {
+                read[name].Should().BeEquivalentTo(single, "the outcome of {0} reads as GetLastOutcomeAsync reads it", name);
+            }
+        }
+
+        (await store.GetLastOutcomesAsync([], Ct)).Should().BeEmpty("no name is given");
+    }
+
+    public static async Task EachNamespace_PagesItsOwnRecords_AndTheSettingsEveryNamespaceSharesAsync(IJobStore a, IJobStore b)
+    {
+        var due = await WholeSecondNowAsync(a);
+        foreach (var (store, side) in new[] { (a, "a"), (b, "b") })
+        {
+            await store.RecordHeartbeatAsync(new NodeHeartbeat("node-" + side, [Name]), Ct);
+            await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly("job-" + side, due.AddDays(1)), Ct);
+            await store.CreateApiKeyAsync(ApiKeyStoreChecks.Key("key-" + side), Ct);
+            await store.WriteNodeSampleAsync(NodeSampleStoreChecks.Sample("node-shared", ConformanceTime.Start.AddSeconds(side == "a" ? 1 : 2)), Ct);
+            await CreateAsync(store, "queue-" + side);
+            await CreateAsync(store, "queue-both");
+        }
+
+        await CreateAsync(b, "queue-both");
+        await a.SetQueuePausedAsync("queue-set-by-a", true, Ct);
+        (await a.CreateApiKeyAsync(ApiKeyStoreChecks.Key("key-b"), Ct)).Should().BeTrue("a key name is held per namespace");
+
+        foreach (var (store, side, other) in new[] { (a, "a", "b"), (b, "b", "a") })
+        {
+            (await store.GetNodePageAsync(null, MaxCount, Ct)).Select(n => n.Node).Should().Equal(["node-" + side], "{0} pages its own nodes alone", side);
+            (await store.GetRecurringJobPageAsync(null, MaxCount, Ct)).Select(j => j.Name).Should().Equal(["job-" + side], "{0} pages its own recurring jobs", side);
+            (await store.GetApiKeyPageAsync("key-a", MaxCount, Ct)).Select(k => k.Name).Should().Equal(
+                ["key-b"], "{0}'s page after a name it holds or not starts past it", side);
+            (await store.GetApiKeyPageAsync(null, MaxCount, Ct)).Select(k => k.Name).Should().Equal(
+                side == "a" ? ["key-a", "key-b"] : ["key-b"], "{0} pages its own keys", side);
+            (await store.GetSamplesOfNodesAsync(ConformanceTime.Start, ["node-shared"], Ct)).Select(s => s.TakenAt.ToUniversalTime()).Should().Equal(
+                [ConformanceTime.Start.AddSeconds(side == "a" ? 1 : 2)], "{0} reads its own samples of a node id both namespaces use", side);
+            var listed = await store.GetQueuesAsync(null, MaxCount, Ct);
+            listed.Select(q => q.Name).Should().Equal(["queue-" + side, "queue-both", "queue-set-by-a"], "{0} lists its own queues and every queue with a setting; not {1}'s", side, other);
+            listed.Single(q => q.Name == "queue-both").Depth.Should().Be(side == "a" ? 1 : 2, "a depth counts the namespace's own jobs");
+            listed.Single(q => q.Name == "queue-set-by-a").Should().BeEquivalentTo(new QueueSummary { Name = "queue-set-by-a", Depth = 0, IsPaused = true });
+        }
+    }
+
+    public static async Task InvalidArguments_AndCancelledCalls_AreRefusedWithTheDocumentedException_AndChangeNothingAsync(IJobStore store)
+    {
+        await store.RecordHeartbeatAsync(new NodeHeartbeat("node", [Name]), Ct);
+        await CreateAsync(store, "queue");
+        var before = await SnapshotAsync(store);
+
+        foreach (var maxCount in new[] { 0, -1, int.MinValue, MaxCount + 1, int.MaxValue })
+        {
+            foreach (var (what, read) in Pages(store, null, maxCount, Ct))
+            {
+                (await FluentActions.Awaiting(read).Should().ThrowExactlyAsync<ArgumentOutOfRangeException>("{0} refuses a count of {1}", what, maxCount))
+                    .Which.ParamName.Should().Be("maxCount");
+            }
+        }
+
+        // No store keeps an id or a name with white space at an end or a control character; API key names are lowercase.
+        var tooLong = new string('k', Math.Max(Math.Max(NewJob.MaxNameLength, NewJob.MaxQueueLength), JobTransition.MaxNodeLength) + 1);
+        foreach (var after in new[] { "", " ", " k", "k ", "a\0b", "a\nb", tooLong })
+        {
+            foreach (var (what, read) in Pages(store, after, 10, Ct))
+            {
+                (await FluentActions.Awaiting(read).Should().ThrowExactlyAsync<ArgumentException>("{0} refuses a cursor no store can keep", what))
+                    .Which.ParamName.Should().Be("after");
+            }
+        }
+
+        (await FluentActions.Awaiting(() => store.GetApiKeyPageAsync("Upper", 10, Ct)).Should().ThrowExactlyAsync<ArgumentException>())
+            .Which.ParamName.Should().Be("after");
+
+        string[][] badNames = [[null!], ["ok", " x"], ["a\0b"], [.. Enumerable.Range(0, MaxCount + 1).Select(i => $"n-{i}")]];
+        foreach (var names in badNames)
+        {
+            (await FluentActions.Awaiting(() => store.GetSamplesOfNodesAsync(ConformanceTime.Start, names, Ct)).Should().ThrowExactlyAsync<ArgumentException>())
+                .Which.ParamName.Should().Be("nodes");
+            (await FluentActions.Awaiting(() => store.GetLastOutcomesAsync(names, Ct)).Should().ThrowExactlyAsync<ArgumentException>())
+                .Which.ParamName.Should().Be("recurringJobNames");
+        }
+
+        (await FluentActions.Awaiting(() => store.GetSamplesOfNodesAsync(ConformanceTime.Start, null!, Ct)).Should().ThrowExactlyAsync<ArgumentNullException>())
+            .Which.ParamName.Should().Be("nodes");
+        (await FluentActions.Awaiting(() => store.GetLastOutcomesAsync(null!, Ct)).Should().ThrowExactlyAsync<ArgumentNullException>())
+            .Which.ParamName.Should().Be("recurringJobNames");
+
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        foreach (var (what, read) in Pages(store, null, 10, cancelled.Token))
+        {
+            await FluentActions.Awaiting(read).Should().ThrowAsync<OperationCanceledException>("{0} is cancelled", what);
+        }
+
+        await FluentActions.Awaiting(() => store.GetSamplesOfNodesAsync(ConformanceTime.Start, ["node"], cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.GetLastOutcomesAsync(["job"], cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+
+        (await SnapshotAsync(store)).Should().BeEquivalentTo(before, "a refused read changes nothing");
+    }
+
+    /// <summary>
+    /// Walks a paged read with every page size from 1 to past the whole, by the last name of each page, and checks each
+    /// walk gives every expected record once in one order for every size, ordinal or by code point, each record as
+    /// <paramref name="check"/> expects; then that a page after a name that is no record's, <paramref name="between"/>,
+    /// starts past it in the same order. Returns the names in the order read.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> ShouldPageAsync<T>(
+        Func<string?, int, Task<IReadOnlyList<T>>> read, Func<T, string> nameOf, IReadOnlyCollection<string> expected, string between, Action<T, string> check)
+    {
+        IReadOnlyList<string>? order = null;
+        foreach (var maxCount in new[] { 1, 2, 3, expected.Count - 1, expected.Count, expected.Count + 1, MaxCount })
+        {
+            var walked = new List<T>();
+            string? after = null;
+            while (true)
+            {
+                var page = await read(after, maxCount);
+                page.Count.Should().BeLessThanOrEqualTo(maxCount, "a read holds at most its count");
+                walked.AddRange(page);
+                if (page.Count < maxCount)
+                {
+                    break;
+                }
+
+                after = nameOf(page[^1]);
+                walked.Count.Should().BeLessThanOrEqualTo(expected.Count, "paging by {0} ends", maxCount);
+            }
+
+            var names = walked.Select(nameOf).ToList();
+            names.Should().BeEquivalentTo(expected, "pages of {0} give every record once", maxCount);
+            if (order is null)
+            {
+                (IsAscending(names, string.CompareOrdinal) || IsAscending(names, ByCodePoint)).Should().BeTrue(
+                    "the names are ascending ordinally or by code point: {0}", string.Join(", ", names));
+                order = names;
+            }
+            else
+            {
+                names.Should().Equal(order, "every page size reads in one order");
+            }
+
+            foreach (var record in walked)
+            {
+                check(record, nameOf(record));
+            }
+        }
+
+        var walkedOrder = order ?? throw new InvalidOperationException("No page size was walked.");
+        var position = walkedOrder.TakeWhile(name => Compare(walkedOrder, name, between) <= 0).Count();
+        (await read(between, MaxCount)).Select(nameOf).Should().Equal(walkedOrder.Skip(position), "a cursor need not be a record's name");
+        (await read(walkedOrder[^1], MaxCount)).Should().BeEmpty("no record follows the last");
+        return walkedOrder;
+    }
+
+    /// <summary>Compares two names in the order <paramref name="order"/> was read in: ordinal, or by code point where the two differ.</summary>
+    private static int Compare(IReadOnlyList<string> order, string x, string y) =>
+        IsAscending(order, string.CompareOrdinal) ? string.CompareOrdinal(x, y) : ByCodePoint(x, y);
+
+    private static bool IsAscending(IReadOnlyList<string> names, Comparison<string> compare) =>
+        names.Zip(names.Skip(1)).All(pair => compare(pair.First, pair.Second) < 0);
+
+    private static int ByCodePoint(string x, string y) => Encoding.UTF8.GetBytes(x).AsSpan().SequenceCompareTo(Encoding.UTF8.GetBytes(y));
+
+    /// <summary>Every paged read with the cursor and count given, by its member's name.</summary>
+    private static IEnumerable<(string What, Func<Task> Read)> Pages(IJobStore store, string? after, int maxCount, CancellationToken ct) =>
+    [
+        (nameof(IJobStore.GetNodePageAsync), () => store.GetNodePageAsync(after, maxCount, ct)),
+        (nameof(IJobStore.GetRecurringJobPageAsync), () => store.GetRecurringJobPageAsync(after, maxCount, ct)),
+        (nameof(IJobStore.GetApiKeyPageAsync), () => store.GetApiKeyPageAsync(after, maxCount, ct)),
+        (nameof(IJobStore.GetQueuesAsync), () => store.GetQueuesAsync(after, maxCount, ct)),
+    ];
+
+    private static async Task<object> SnapshotAsync(IJobStore store) => new
+    {
+        Nodes = await store.GetNodesAsync(Ct),
+        Queues = await store.GetQueueDepthsAsync(Ct),
+        Controls = await store.GetProcessingControlsAsync(Ct),
+        Keys = await store.GetApiKeysAsync(Ct),
+        RecurringJobs = await store.GetRecurringJobsAsync(Ct),
+    };
+
+    private static async Task<JobId> CreateAsync(IJobStore store, string queue) =>
+        (await store.CreateJobAsync(new NewJob(Name, "{}", queue), "client", Ct)).JobId;
+
+    /// <summary>Starts an occurrence of the recurring job and claims its job.</summary>
+    private static async Task<(JobId Id, string LeaseToken)> StartAsync(IJobStore store, string name)
+    {
+        OccurrenceDecision started;
+        try
+        {
+            started = await store.CreateOccurrenceAsync(new NewOccurrence(name, new NewJob(Name, "{}", "recurring"), OverlapPolicy.Allow), "trigger", Ct);
+        }
+        catch (NotSupportedException)
+        {
+            Assert.Skip($"{store.GetType().Name} keeps no occurrences, so it records no last outcome for the check to read.");
+            throw;
+        }
+
+        var id = started.Job!.Id;
+        var claim = (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed;
+        claim.Should().NotBeNull("the occurrence's job {0} is enqueued", id);
+        return (id, claim!.LeaseToken);
+    }
+
+    private static async Task WriteAsync(IJobStore store, string name, Func<RecurringJobRecord, RecurringJobRecord?> change)
+    {
+        var read = (await store.GetRecurringJobsAsync(Ct)).Single(j => j.Name == name);
+        (await store.WriteRecurringJobAsync(new RecurringJobWrite(read, change(read)), RecurringWrites.Node, Ct)).Should().NotBeNull("nothing else writes {0}", name);
+    }
+
+    /// <summary>The store's time, to the whole second, so every store keeps it exactly.</summary>
+    private static async Task<DateTimeOffset> WholeSecondNowAsync(IJobStore store)
+    {
+        var now = await store.GetUtcNowAsync(Ct);
+        return new DateTimeOffset(now.UtcTicks - (now.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero);
+    }
+}

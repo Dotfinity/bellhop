@@ -22,6 +22,7 @@ public sealed class NotificationTests : NotificationConformance { protected over
 public sealed class NotificationCooldownTests : NotificationCooldownConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class NotificationEvaluationTests : NotificationEvaluationConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class NotificationEvaluationRaceTests : NotificationEvaluationRaceConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
+public sealed class PagedReadTests : PagedReadConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class ParameterTests : ParameterConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class PromotionTests : PromotionConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class QueryJobsTests : QueryJobsConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }

@@ -116,6 +116,12 @@ public sealed class ConformanceMutationTests
     public Task RunningCountedInOneNamespaceOnly_FailsTheThrottleKeySuite() =>
         BrokenStoreFailsAsync(inner => new NamespaceRunningStore(inner), typeof(ThrottleKeyConformance));
 
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "NFR-16")]
+    public Task PagesThatPassOverTheFirstRecordAfterTheCursor_FailThePagedReadSuite() =>
+        BrokenStoreFailsAsync(inner => new CursorSkippingStore(inner), typeof(PagedReadConformance));
+
     private static async Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites)
     {
         var sound = await ConformanceRun.RunAsync(suites, inner => new ForwardingJobStore(inner));
