@@ -30,7 +30,7 @@ public sealed class DashboardApiKeyAuthenticationTests
         var access = await app.AccessAsync(reports);
 
         access.ToString().Should().Be(
-            "{\"principal\":\"apikey:reports\",\"authenticated\":true,\"permission\":\"view\",\"readOnly\":false,\"apiKeys\":true}");
+            "{\"principal\":\"apikey:reports\",\"authenticated\":true,\"permission\":\"view\",\"readOnly\":false,\"apiKeys\":true,\"byApiKey\":true}");
         foreach (var read in new[] { "/api/overview", "/api/jobs", "/api/queues", "/api/keys", "/" })
         {
             (await app.GetAsync(read, key: reports)).Status.Should().Be(HttpStatusCode.OK, read);
@@ -58,6 +58,28 @@ public sealed class DashboardApiKeyAuthenticationTests
         var performed = app.App.Logged("DashboardActionPerformed")[^1];
         (performed.EventId.Id, performed.Value("Principal"), performed.Value("Action"), performed.Value("Target"))
             .Should().Be((3012, (object?)"\"apikey:ci\"", (object?)"pause queue", (object?)"queue \"reports\""));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-305")]
+    [Trait("Req", "INV-307")]
+    public async Task TheAccessSaysWhetherAKeyAuthenticatedTheRequest_NotTheNameOfASignedInUser()
+    {
+        await using var app = await ApiKeyApp.StartAsync();
+        var ci = await app.CreateKeyAsync("ci", "operate");
+        var lookalike = new Principal("apikey:ci", "operate");
+
+        (await app.AccessAsync(ci)).GetProperty("byApiKey").GetBoolean().Should().BeTrue();
+        foreach (var user in new[] { ApiKeyApp.Operator, ApiKeyApp.Viewer, lookalike })
+        {
+            var (status, body) = await app.GetAsync("/api/access", user);
+            status.Should().Be(HttpStatusCode.OK, body);
+            using var access = JsonDocument.Parse(body);
+            access.RootElement.GetProperty("byApiKey").GetBoolean().Should().BeFalse("{0} is signed in, whatever its name", user);
+        }
+
+        (await app.CreateAsync("by-lookalike", by: lookalike)).GetProperty("createdBy").GetString()
+            .Should().Be("apikey:ci", "a signed-in user may manage keys, whatever its name");
     }
 
     [Fact]

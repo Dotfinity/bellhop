@@ -330,7 +330,7 @@ public sealed partial class NotificationsPageBrowserTests(BrowserFixture browser
             {
                 Status = 200,
                 ContentType = "application/json",
-                Body = "{\"principal\":\"vic\",\"authenticated\":true,\"permission\":\"view\",\"readOnly\":false,\"apiKeys\":false}",
+                Body = "{\"principal\":\"vic\",\"authenticated\":true,\"permission\":\"view\",\"readOnly\":false,\"apiKeys\":false,\"byApiKey\":false}",
             }));
         }
 

@@ -174,7 +174,7 @@ export function acknowledgeStoreReset(resetAt: string): Promise<StoreResetRecord
 
 // Creating and revoking keys is for operators on the dashboard: a request authenticated by a key is refused both.
 export function canManageApiKeys(access: Access | null): boolean {
-  return canOperate(access) && !(access?.principal ?? "").startsWith("apikey:");
+  return canOperate(access) && access?.byApiKey === false;
 }
 
 export interface CreatedApiKey extends ApiKey {

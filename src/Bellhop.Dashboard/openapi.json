@@ -1239,7 +1239,8 @@
           "authenticated",
           "permission",
           "readOnly",
-          "apiKeys"
+          "apiKeys",
+          "byApiKey"
         ],
         "properties": {
           "principal": {
@@ -1268,6 +1269,10 @@
           "apiKeys": {
             "type": "boolean",
             "description": "Whether the dashboard accepts API keys (RequireApiKey()), so keys can be created on it."
+          },
+          "byApiKey": {
+            "type": "boolean",
+            "description": "Whether an API key authenticated the request, rather than a signed-in user or none. Such a request cannot create or revoke API keys."
           }
         }
       },

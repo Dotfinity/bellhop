@@ -406,6 +406,8 @@ export interface Access {
   readOnly: boolean;
   // Whether this dashboard accepts API keys: RequireApiKey() was called on it.
   apiKeys: boolean;
+  // Whether an API key authenticated the request, rather than a signed-in user or none.
+  byApiKey: boolean;
 }
 
 export const accessUrl = "api/access";

@@ -55,6 +55,41 @@ public sealed class ApiKeysPageBrowserTests(BrowserFixture browser)
         (await page.Locator("body").InnerTextAsync()).Should().NotContain(key);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Req", "REQ-337")]
+    [Trait("Req", "INV-307")]
+    public async Task ThePageOffersCreateAndRevoke_ByWhetherAKeyAuthenticatedTheSession_NotByThePrincipalsName(bool byApiKey)
+    {
+        await using var host = await BrowserHost.StartAsync(dashboard: d => d.RequireApiKey());
+        await using var context = await browser.NewContextAsync();
+
+        // The open Development host authenticates no one, so the session's access is answered as a user's whose name
+        // looks like a key's, or as a key's; the server's answers to both are proven over HTTP.
+        await context.RouteAsync("**/api/access", route => route.FulfillAsync(new RouteFulfillOptions
+        {
+            Status = 200,
+            ContentType = "application/json",
+            Body = "{\"principal\":\"apikey:ci\",\"authenticated\":true,\"permission\":\"operate\",\"readOnly\":false,\"apiKeys\":true," +
+                $"\"byApiKey\":{(byApiKey ? "true" : "false")}}}",
+        }));
+        var page = await context.NewPageAsync();
+        await page.GotoAsync(new Uri(host.DashboardUrl, "#/api-keys").ToString());
+        await Expect(page.GetByTestId("api-keys-empty")).ToBeVisibleAsync(DashboardPages.Visible);
+
+        if (byApiKey)
+        {
+            await Expect(page.GetByTestId("operate-note")).ToContainTextAsync("authenticated by an API key", new LocatorAssertionsToContainTextOptions { Timeout = DashboardPages.Timeout });
+            await Expect(page.GetByTestId("create-key")).ToHaveCountAsync(0);
+        }
+        else
+        {
+            await Expect(page.GetByTestId("create-key")).ToBeVisibleAsync(DashboardPages.Visible);
+            await Expect(page.GetByTestId("operate-note")).ToHaveCountAsync(0);
+        }
+    }
+
     [Fact]
     [Trait("Req", "REQ-337")]
     [Trait("Req", "REQ-339")]

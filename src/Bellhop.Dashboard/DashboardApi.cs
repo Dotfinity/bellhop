@@ -100,6 +100,7 @@ internal static class DashboardApi
             writer.WriteString("permission", access.Permission.ToText());
             writer.WriteBoolean("readOnly", access.ReadOnly);
             writer.WriteBoolean("apiKeys", dashboard.AcceptsApiKeys);
+            writer.WriteBoolean("byApiKey", access.ByApiKey);
             writer.WriteEndObject();
         });
     }
