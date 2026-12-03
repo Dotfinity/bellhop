@@ -26,7 +26,7 @@ public sealed class NodeSamplerLifecycleTests
 
         foreach (var node in nodes)
         {
-            await NodeSamplerTests.RunIntervalsAsync(node, 2);
+            await NodeSampling.RunIntervalsAsync(node, 2);
         }
 
         var stored = await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct);
@@ -68,7 +68,7 @@ public sealed class NodeSamplerLifecycleTests
         runningAt.Should().Be(JobNode.Start + TimeSpan.FromSeconds(31));
         observed.SampleWrites.Should().Be(0);
 
-        await NodeSamplerTests.RunIntervalsAsync(node, 2);
+        await NodeSampling.RunIntervalsAsync(node, 2);
 
         (await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Select(s => s.TakenAt)
             .Should().Equal(runningAt + Interval, runningAt + (2 * Interval));
@@ -95,7 +95,7 @@ public sealed class NodeSamplerLifecycleTests
     {
         var store = NodeSamplerTests.NewStore();
         await using var node = await JobNode.StartAsync(store, recordTimers: true);
-        await NodeSamplerTests.RunIntervalsAsync(node, 2);
+        await NodeSampling.RunIntervalsAsync(node, 2);
 
         await node.Host.StopAsync(Ct);
         node.Host.Node().State.Should().Be(NodeState.Stopped);
@@ -116,7 +116,7 @@ public sealed class NodeSamplerLifecycleTests
             store, worker: true, recordTimers: true, configure: b => b.AddWaitJobs(gate), configuration: ShutdownTesting.ShutdownTimeout(300));
         await node.Host.StartAsync(Ct);
         await Eventually.Async(() => gate.Running == 1, "the node runs the job");
-        await NodeSamplerTests.RunIntervalsAsync(node, 1);
+        await NodeSampling.RunIntervalsAsync(node, 1);
 
         var (stop, _) = await node.BeginStopAsync();
         await AdvanceIntervalsAsync(node, 8);

@@ -51,6 +51,8 @@
   <!-- The core's test host, store observer and secret scan, so nodes on PostgreSQL are driven as the core's tests drive them. -->
   <ItemGroup>
     <Compile Include="..\Bellhop.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\NodeSampling.cs" Link="Shared\NodeSampling.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\NodeSampleNodeChecks.cs" Link="Shared\NodeSampleNodeChecks.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\ObservedStore.cs" Link="Shared\ObservedStore.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\SharedSchema.cs" Link="Shared\SharedSchema.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
