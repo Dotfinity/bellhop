@@ -12,8 +12,16 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// </summary>
 internal sealed class NotificationRun : IAsyncDisposable
 {
-    /// <summary>A poll interval no test waits for: a node claims before it only when woken.</summary>
-    public static IDictionary<string, string?> DayLongPoll => new Dictionary<string, string?> { ["Bellhop:PollInterval"] = "1.00:00:00" };
+    /// <summary>
+    /// A poll interval no test waits for: a node claims before it only when woken. Each step of <see cref="DrainAsync"/>
+    /// moves the clocks on by it, so the job timeout is the longest allowed: with the default five minutes, a run the thread
+    /// pool had not finished when a step came timed out, and its history differed from the same run's elsewhere.
+    /// </summary>
+    public static IDictionary<string, string?> DayLongPoll => new Dictionary<string, string?>
+    {
+        ["Bellhop:PollInterval"] = "1.00:00:00",
+        ["Bellhop:DefaultJobTimeout"] = "30.00:00:00",
+    };
 
     private int _disposed;
 
