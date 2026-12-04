@@ -63,7 +63,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 103 | [ST-103 Prepare 1.0.0-rc.1 for the public release](../completed/m2-1-0/103-release-candidate.md) | ST-076 | 42 | done (2026-12-04) |
 | 104 | [ST-104 Stop concurrent job successes on SQL Server from deadlocking until their runs are lost](../completed/m2-1-0/104-sqlserver-success-deadlocks.md) | ST-055, ST-077 | 43 | done (2026-12-04) |
 | 105 | [ST-105 Keep a node stalled inside a SQL Server write from blocking every other node](../completed/m2-1-0/105-sqlserver-stalled-node-blocks-store.md) | ST-055, ST-077, ST-104 | 44 | done (2026-12-05) |
-| 106 | [ST-106 Give the dashboard package and its tests feature folders](106-dashboard-folders.md) | ST-103 | 45 | not started |
+| 106 | [ST-106 Give the dashboard package and its tests feature folders](../completed/m2-1-0/106-dashboard-folders.md) | ST-103 | 45 | done (2026-12-05) |
 | 107 | [ST-107 Group the store conformance suite's base classes by area](107-conformance-folders.md) | ST-103 | 45 | not started |
 | 108 | [ST-108 Give the packaging, acceptance and testing-package tests feature folders](108-tooling-tests-folders.md) | ST-103 | 45 | not started |
 | 109 | [ST-109 Give the Redis store and its tests feature folders](109-redis-folders.md) | ST-106, ST-107, ST-108 | 46 | not started |
