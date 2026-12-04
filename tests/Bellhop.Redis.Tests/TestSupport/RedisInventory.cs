@@ -268,7 +268,8 @@ public sealed class RedisInventory : IAsyncLifetime
     /// <summary>Writes the templates through the store and finds what lists each.</summary>
     private async Task<IReadOnlyList<JobClones.Template>> SeedTemplatesAsync()
     {
-        var parent = await CreateAsync('S', new NewJob("fan-out", "{}", "default"));
+        // Enqueued, so no cleanup case removes the parent before the cases that read its children run with every job.
+        var parent = await CreateAsync('E', new NewJob("fan-out", "{}", "default"));
         FanOutParent = new JobId(parent);
         var commonCopies = ((Jobs / 2) - (RareTemplates * RareCopies) - (2 * ChildCopies)) / BulkTemplates;
         var templates = new List<(string, int)>();

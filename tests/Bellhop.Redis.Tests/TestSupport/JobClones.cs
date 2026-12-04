@@ -84,6 +84,9 @@ internal static partial class JobClones
         return g
         """;
 
+    // The end of the name of a job's set of children.
+    private const string Children = ":children";
+
     /// <summary>A template's keys and every collection that lists it, as the copies need them.</summary>
     public sealed record Template(
         string Id,
@@ -114,8 +117,10 @@ internal static partial class JobClones
         foreach (var (id, copies) in templates)
         {
             var own = jobs + "job:" + id;
-            var suffixes = keys.Where(k => k.Key == own || k.Key.StartsWith(own + ":", StringComparison.Ordinal)).Select(k => k.Key[own.Length..]).ToList();
-            var others = keys.Where(k => !k.Key.StartsWith(jobs + "job:", StringComparison.Ordinal)).ToList();
+            // A job's set of children lists other jobs: the copies of a child enter their parent's, and a copy has none of its own.
+            var suffixes = keys.Where(k => (k.Key == own || k.Key.StartsWith(own + ":", StringComparison.Ordinal)) && !k.Key.EndsWith(Children, StringComparison.Ordinal))
+                .Select(k => k.Key[own.Length..]).ToList();
+            var others = keys.Where(k => !k.Key.StartsWith(jobs + "job:", StringComparison.Ordinal) || k.Key.EndsWith(Children, StringComparison.Ordinal)).ToList();
             var scores = others.Where(k => k.Type == RedisType.SortedSet).Select(k => (k.Key, Score: admin.SortedSetScoreAsync(k.Key, id))).ToList();
             var positions = others.Where(k => k.Type == RedisType.List).Select(k => (k.Key, At: admin.ExecuteAsync("LPOS", k.Key, id))).ToList();
             var members = others.Where(k => k.Type == RedisType.Set).Select(k => (k.Key, In: admin.SetContainsAsync(k.Key, id))).ToList();

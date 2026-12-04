@@ -12,25 +12,17 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// </summary>
 internal static class InventoryCases
 {
-    /// <summary>Why a page of the jobs list by parent alone, and the job page, are not run on Redis.</summary>
-    public const string NoParentIndex =
-        "Blocked by a defect of the Redis store: no index lists a job's children, so a page of jobs by parent with no indexed filter " +
-        "(state, name, queue, tag, correlation id) walks the index of every job of the namespace from the newest, reading each job's " +
-        "hash, until the page fills or the index ends (RedisJobStore.QueryJobsAsync), and with an indexed filter walks that filter's " +
-        "index so: every dead-lettered job for a parent's dead-lettered children. The job page reads its children so " +
-        "(DashboardJobs: JobQuery(parentId)), so each view of a job with fewer than 51 children reads every job.";
-
     /// <summary>Why a page of the jobs list created before a time is not run on Redis.</summary>
     public const string NoCreatedIndex =
-        "Blocked by a defect of the Redis store: no index orders jobs by creation time, so a page of jobs created before a time, " +
-        "or within a range below a cursor, walks every newer job's hash of the index it reads, every job's with no indexed filter, " +
-        "from the newest (RedisJobStore.QueryJobsAsync, QueryDeadLetteredJobsAsync).";
+        "The Redis store has no created-time index: a page filtered by `before` walks every newer job of its driving index, reading " +
+        "each job's hash (RedisJobStore.QueryJobsAsync, QueryDeadLetteredJobsAsync): 201k entries and 102k commands for one page " +
+        "at 1M jobs. Left to the owner.";
 
     /// <summary>Why the tags page is not run on Redis.</summary>
     public const string TagOutcomesReadEveryJob =
-        "Blocked by a defect of the Redis store: the tags page counts each listed tag's Succeeded and DeadLettered jobs by reading the " +
-        "state of every job the tag's set lists, in ZRANGEBYSCORE ... LIMIT 100 steps with an HGET a job (RedisJobStore.GetTagSummariesAsync, " +
-        "CountOutcomesAsync), so a page of tags reads every job of its tags: 37,442 commands with 50,000 jobs stored, 73,943 with 100,000.";
+        "The Redis store counts each listed tag's Succeeded and DeadLettered jobs by reading the state of every job of the tag, one " +
+        "HGET per job of each listed tag (RedisJobStore.GetTagSummariesAsync, CountOutcomesAsync): 74k commands for one page of tags " +
+        "at 100k jobs. Left to the owner.";
 
     // A page of the list asks for a page and one more, from one index, and reads each job's hash: about three times the
     // page, and a few hundred more for a filter whose jobs are spread through its index.
@@ -65,9 +57,14 @@ internal static class InventoryCases
         Jobs("jobs, a correlation id", "?correlationId=flow-1", JobsPage),
         new("jobs, created from a time", i => Page(i, $"/api/jobs?from={Time(i.Anchor.AddDays(-2))}"), JobsPage),
         Jobs("jobs, every indexed filter", $"?state=deadLettered&name=task-7&queue={InventoryValues.SmallQueue(7)}&tag={InventoryValues.RareTag(7)}", JobsPage),
-        new("jobs, a parent", i => Page(i, $"/api/jobs?parent={i.FanOutParent.Value}"), JobsPage, Skip: NoParentIndex),
+        new("jobs, a parent", i => Page(i, $"/api/jobs?parent={i.FanOutParent.Value}", atLeast: 50), JobsPage),
         new("jobs, created before a time", i => Page(i, $"/api/jobs?before={Time(i.Anchor.AddDays(-1))}"), JobsPage, Skip: NoCreatedIndex),
-        new("job page", i => i.GetAsync($"/api/jobs/{i.FanOutParent.Value}"), 500, Skip: NoParentIndex),
+        new("job page", async i =>
+        {
+            var page = await i.GetAsync($"/api/jobs/{i.FanOutParent.Value}");
+            page.GetProperty("children").GetArrayLength().Should().Be(50, "the parent has hundreds of children, of which the page lists 50");
+            page.GetProperty("moreChildren").GetBoolean().Should().BeTrue();
+        }, 500),
         new("dead letters to requeue", async i =>
             (await i.Store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(), new JobIndexPage(100), TestContext.Current.CancellationToken)).Should().HaveCount(100), 2 * JobsPage),
         new("recurring jobs", i => Page(i, "/api/recurring", "jobs"), 600),
@@ -106,11 +103,11 @@ internal static class InventoryCases
 
     private static InventoryCase Jobs(string name, string query, long maxEntries) => new(name, i => Page(i, "/api/jobs" + query), maxEntries);
 
-    /// <summary>Reads a paged list's first page, which holds at most a page.</summary>
-    private static async Task Page(RedisInventory inventory, string path, string items = "jobs")
+    /// <summary>Reads a paged list's first page, which holds at most a page and, when given, at least <paramref name="atLeast"/> items.</summary>
+    private static async Task Page(RedisInventory inventory, string path, string items = "jobs", int atLeast = 0)
     {
         var page = await inventory.GetAsync(path);
-        page.GetProperty(items).GetArrayLength().Should().BeLessThanOrEqualTo(100, "{0} answers one page", path);
+        page.GetProperty(items).GetArrayLength().Should().BeLessThanOrEqualTo(100, "{0} answers one page", path).And.BeGreaterThanOrEqualTo(atLeast, "{0} lists what it matches", path);
     }
 
     private static string Time(DateTimeOffset time) => Uri.EscapeDataString(time.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));

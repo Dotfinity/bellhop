@@ -24,8 +24,8 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
     private const double Slack = 50;
     private const int PageSize = 51;
 
-    // A filter's index of more jobs than this is a common one, which a parent or a created time before, checked on each
-    // job's hash, walks through for a page: the defects the cases name.
+    // A filter's index of more jobs than this is a common one, which a created time before, checked on each job's hash,
+    // walks through for a page: the gap InventoryCases.NoCreatedIndex names.
     private const long CommonIndex = 10_000;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -71,9 +71,9 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
     /// <summary>
     /// A page of the jobs list for every combination of its filters, through the store as the list reads it: it is read
     /// from the index set of the filter with the fewest jobs, a page of entries at a time with ZRANGE ... BYSCORE ...
-    /// LIMIT, and reads about that filter's jobs at most, never every job. The combinations with a parent or a created
-    /// time before and no indexed filter of fewer than <see cref="CommonIndex"/> jobs are left out, as
-    /// <see cref="InventoryCases.NoParentIndex"/> and <see cref="InventoryCases.NoCreatedIndex"/> say.
+    /// LIMIT, and reads about that filter's jobs at most, never every job; a parent's children are one such index. The
+    /// combinations with a created time before and no indexed filter of fewer than <see cref="CommonIndex"/> jobs are
+    /// left out, as <see cref="InventoryCases.NoCreatedIndex"/> says.
     /// </summary>
     [Fact]
     [Trait("Req", "NFR-16")]
@@ -108,7 +108,7 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
             }
         }
 
-        TestContext.Current.TestOutputHelper?.WriteLine($"{measured} combinations measured, {skipped} with a parent or a time before and no indexed filter of fewer than {CommonIndex} jobs left out{Environment.NewLine}{report}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"{measured} combinations measured, {skipped} with a time before and no indexed filter of fewer than {CommonIndex} jobs left out{Environment.NewLine}{report}");
         string.Join(Environment.NewLine, failures).Should().BeEmpty("each page is read from the index of its fewest jobs, a page of entries at a time");
     }
 
@@ -348,6 +348,11 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
             counts.Add(await admin.SortedSetLengthAsync(keys.Index(IJobIndex.CorrelationIdIndex, correlationId)));
         }
 
+        if (query.ParentId is { } parentId)
+        {
+            counts.Add(await admin.SortedSetLengthAsync(keys.Children(parentId.Value)));
+        }
+
         return counts.Count == 0 ? long.MaxValue : counts.Min();
     }
 
@@ -405,9 +410,9 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
     {
         /// <summary>
         /// Whether the page has a filter the store checks on each job's hash, which may pass over every newer job of the
-        /// index it reads: a parent, or a created time before.
+        /// index it reads: a created time before.
         /// </summary>
-        public bool ChecksEachJob => Query.ParentId is not null || Query.CreatedBefore is not null;
+        public bool ChecksEachJob => Query.CreatedBefore is not null;
 
         public override string ToString() => FormattableString.Invariant(
             $"state {Query.State}, names {Text(Query.Names?.ToArray())}, queue {Query.Queue}, tag {Query.Tag}, correlation {Query.CorrelationId}, parent {Query.ParentId?.Value}, from {Query.CreatedFrom:O}, before {Query.CreatedBefore:O}, after {After?.Value}");
