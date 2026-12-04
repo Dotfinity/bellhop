@@ -1478,17 +1478,19 @@ internal sealed class StoreSql
             """;
 
         // One state's expired jobs, oldest finished first: its transitions up to the cutoff in time order (w), each kept
-        // when it is its job's latest and the job is still in that state, which is when Expired holds. w's ORDER BY keeps
-        // it a subquery, so the order is fixed before anything is locked, whether w walks job_transitions_finished or, on
-        // version 19, sorts; the LATERAL, which its row lock keeps from being pulled up into a join, locks the job of each
-        // transition reached, and the limit stops the walk at @max_count jobs locked. job_transitions_finished holds every
-        // namespace's transitions, so the walk also passes over other namespaces' jobs that a longer retention keeps.
+        // when it is its job's latest and the job is still in that state, which is when Expired holds. OFFSET 0 keeps w
+        // from being pulled up, so its order is fixed before anything is locked, whether w walks job_transitions_finished
+        // or, on version 19, sorts; the LATERAL, which its row lock keeps from being pulled up into a join, locks the job
+        // of each transition reached, and the limit stops the walk at @max_count jobs locked. job_transitions_finished
+        // holds every namespace's transitions, so the walk also passes over other namespaces' jobs that a longer
+        // retention keeps.
         string ExpiredIn(string state, string retention) => $"""
             SELECT k.id, w.at, w.id AS transition_id
             FROM (
                 SELECT t.job_id, t.at, t.id FROM {s}.job_transitions AS t
                 WHERE t.to_state = {state} AND t.at < now() - {retention}
                 ORDER BY t.at, t.id
+                OFFSET 0
             ) AS w
             CROSS JOIN LATERAL (
                 SELECT j.id FROM {s}.jobs AS j
