@@ -679,6 +679,7 @@ public sealed class ClaimAndRunTests
 
                 var abandoned = node.Logged("JobCompletionAbandoned").Should().ContainSingle().Subject;
                 (abandoned.EventId.Id, abandoned.Level).Should().Be((2033, LogLevel.Error));
+                node.Logged("JobCompletionLeaseRenewed").Should().ContainSingle();
                 abandoned.Message.Should().Contain(id.Value);
                 unexpiredAtClaims.Should().OnlyContain(held => held <= 1, "the slot comes back only once the store's lease on the abandoned job has ended");
                 // Lease recovery takes the job back one PollInterval after its lease ends, and the test's clock can get there
