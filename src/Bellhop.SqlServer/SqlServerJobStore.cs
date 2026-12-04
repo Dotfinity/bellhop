@@ -2384,7 +2384,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    /// <remarks>One statement through the primary key.</remarks>
+    /// <remarks>One statement through the index of keys by namespace, dashboard and name.</remarks>
     public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
         StorePages.ValidateApiKeyPage(dashboard, after, maxCount);
@@ -4099,7 +4099,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         Dashboard = reader.GetString(7),
     };
 
-    /// <summary>A node sample from the columns of <see cref="StoreSql.GetNodeSamples"/>.</summary>
+    /// <summary>A node's record from the columns of <see cref="StoreSql.GetNodes"/>.</summary>
     private static NodeRecord ReadNode(SqlDataReader reader)
     {
         var recurring = JsonText.ReadObject(reader.GetString(2));
@@ -4114,6 +4114,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         };
     }
 
+    /// <summary>A node sample from the columns of <see cref="StoreSql.GetNodeSamples"/>.</summary>
     private static NodeSample ReadNodeSample(SqlDataReader reader) => new()
     {
         Node = reader.GetString(0),
