@@ -846,7 +846,8 @@ internal sealed class StoreSql
         // locks the row before it locks the jobs of the name's open occurrences: read after the job, the two took the
         // locks in opposite orders, and SQL Server ended one as a deadlock's victim. The occurrence's name never changes,
         // so the job and the occurrence are read without a lock. With no recurring job of the name, the range lock keeps
-        // one from being added until the write ends, which is what RecordOutcomes' read of the holder decides by.
+        // one from being added until the write ends, which is what RecordOutcomes' read of the holder decides by. The read
+        // is sought: a scan, as a plan made on a small table is, would range-lock every recurring job until the write ends.
         string LockOutcomeHolder() => $"""
             DECLARE @holder_name nvarchar(200);
                     SELECT @holder_name = o.name
@@ -854,7 +855,7 @@ internal sealed class StoreSql
                     JOIN {s}.recurring_occurrences AS o WITH (FORCESEEK) ON o.id = j.occurrence_id
                     WHERE j.id = @id AND j.namespace = @namespace AND j.occurrence_id IS NOT NULL;
                     IF @holder_name IS NOT NULL
-                        SELECT @holder_name = r.name FROM {s}.recurring_jobs AS r WITH (HOLDLOCK, ROWLOCK) WHERE r.name = @holder_name;
+                        SELECT @holder_name = r.name FROM {s}.recurring_jobs AS r WITH (HOLDLOCK, ROWLOCK, FORCESEEK) WHERE r.name = @holder_name;
             """;
 
         // Resolves the awaiting continuations of the jobs the table @ids names by each one's current state, so running it
@@ -2635,12 +2636,13 @@ internal sealed class StoreSql
         // reads the index of open occurrences alone, its filter the predicate, and leaves the namespace to the locking:
         // a lookup of the job's row would hold the index's key while it waited for a write finishing that job, which
         // needs the key to move the job out of the index, and SQL Server would end one of the two as a deadlock's victim.
+        // Every read is sought, so a plan made on small tables touches no other name's rows, which a stalled write may hold.
         GetOpenOccurrences = $"""
             DECLARE @candidates TABLE (id bigint NOT NULL PRIMARY KEY);
             DECLARE @started TABLE (job_id bigint NOT NULL PRIMARY KEY, id bigint NOT NULL, state int NOT NULL, job_state int NOT NULL);
             INSERT INTO @candidates (id)
             SELECT j.id
-            FROM {s}.recurring_occurrences AS o
+            FROM {s}.recurring_occurrences AS o WITH (FORCESEEK)
             JOIN {s}.jobs AS j WITH (INDEX(jobs_open_occurrence), FORCESEEK) ON j.occurrence_id = o.id
             WHERE o.name = @name AND o.namespace = @namespace
                 AND j.occurrence_id IS NOT NULL AND j.state IN ({active});
@@ -2648,14 +2650,14 @@ internal sealed class StoreSql
             INSERT INTO @started (job_id, id, state, job_state)
             SELECT j.id, o.id, o.state, j.state
             FROM @candidates AS c
-            JOIN {s}.jobs AS j WITH (UPDLOCK, ROWLOCK) ON j.id = c.id
-            JOIN {s}.recurring_occurrences AS o ON o.id = j.occurrence_id
+            JOIN {s}.jobs AS j WITH (UPDLOCK, ROWLOCK, FORCESEEK) ON j.id = c.id
+            JOIN {s}.recurring_occurrences AS o WITH (FORCESEEK) ON o.id = j.occurrence_id
             WHERE j.state IN ({active}) AND j.namespace = @namespace;
 
             SELECT st.id, st.state, st.job_id, st.job_state FROM @started AS st
             UNION ALL
             SELECT o.id, o.state, NULL, NULL
-            FROM {s}.recurring_occurrences AS o
+            FROM {s}.recurring_occurrences AS o WITH (FORCESEEK)
             WHERE o.name = @name AND o.namespace = @namespace AND o.state = {waiting}
             ORDER BY 1;
             """;

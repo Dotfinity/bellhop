@@ -13,8 +13,8 @@ namespace Bellhop.SqlServer.Tests;
 /// wakes. On a durable database with READ_COMMITTED_SNAPSHOT off, SQL Server's defaults, the other nodes' lease recovery,
 /// claims, recurring triggers, retention and successes still finish without waiting for it: only the stalled job's own
 /// rows wait. A session of the test holds the store's own success statement open for an occurrence's job. Every pass
-/// runs once on the empty store first, as a node's passes do from its start, so their plans are those made on small
-/// tables: those scanned the jobs and job_transitions tables and waited on the stalled rows.
+/// runs once before the stalled node's jobs are stored, as a node's passes do from its start, so their plans are those
+/// made on small tables: those scanned the jobs and job_transitions tables and waited on the stalled rows.
 /// </summary>
 public sealed class StalledSuccessWriteTests(SqlServerServer server)
 {
@@ -32,7 +32,7 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public static TheoryData<string> Passes =>
-        ["lease recovery", "claim", "limited claim", "retention", "batch retention", "promotion", "unroutable", "success"];
+        ["lease recovery", "claim", "limited claim", "trigger", "retention", "batch retention", "promotion", "unroutable", "success"];
 
     [Theory]
     [MemberData(nameof(Passes))]
@@ -58,9 +58,9 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
             $"the {pass} ends or waits for the stalled success");
         var finished = run.IsCompleted;
         await holding.RollbackAsync(Ct);
-        await run;
 
         finished.Should().BeTrue($"the {pass} needs no row the stalled success holds");
+        await run;
         if (pass == "lease recovery")
         {
             // The stalled job was passed over, not lost: once its node gives up the write, the next pass takes it back,
@@ -85,7 +85,7 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
                 break;
             case "trigger":
                 (await TriggerAsync(other, Other)).Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
-                (await TriggerAsync(other, Skipper)).Occurrence.State.Should().Be(RecurringOccurrenceState.Skipped, "its own occurrence's job is still enqueued");
+                (await TriggerAsync(other, Skipper)).Occurrence.State.Should().Be(RecurringOccurrenceState.Skipped, "its own occurrence's job is still active");
                 break;
             case "retention":
                 (await RemoveAsync(other)).Jobs.Select(j => j.Id).Should().Contain(scene.Finished);
@@ -108,7 +108,7 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
 
     private sealed record Scene(ClaimedJob Stalled, JobId Expired, JobId Waiting, JobId WaitingLimited, JobId Finished, string Batch, JobId Due);
 
-    // The recurring jobs, then every pass once on the empty store; then the stalled node's jobs: an earlier occurrence's
+    // The recurring jobs, then every pass once before the stalled node's jobs are stored; then the stalled node's jobs: an earlier occurrence's
     // job succeeded, so the stalled success replaces the name's outcome, and the one whose success stalls; a finished job
     // and a finished batch for retention; one whose lease has ended, for recovery; one waiting in each queue for claims;
     // and a scheduled one that has come due.
