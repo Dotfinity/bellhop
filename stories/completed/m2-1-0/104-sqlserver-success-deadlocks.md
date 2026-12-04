@@ -36,7 +36,7 @@ Found by ST-077, the M2 acceptance run, on SQL Server only.
 
 ## Notes
 
-Status: in progress: everything but the acceptance rerun (criterion 5), which waits for ST-077 on main
+Status: done (2026-12-04)
 
 ### What the deadlock graphs show
 
@@ -46,7 +46,7 @@ Status: in progress: everything but the acceptance rerun (criterion 5), which wa
   - **Lock order.** The success held X on its job's row and then wanted S on the `recurring_jobs` row, read by `RecordOutcomes`' holder check (`NOT EXISTS (... recurring_jobs AS holder ...)`) when the outcome replaces the name's last one. The trigger held X on that `recurring_jobs` row (its compare-and-set write) and then wanted U on the job's row.
   - **Key lookup.** The trigger found the open occurrences' jobs through the filtered index `jobs_open_occurrence` and looked up each row for its namespace. It held S on the index key while it waited for the row, which the success held X; the success needed X on that index key to move the job out of the filtered index.
 - **The 43rd** had three parties: the same pair, plus `GetDueRecurringJobs` (victim) taking the `recurring_jobs_next_run` key and then the row, against `ReplaceRecurringJob` taking the row and then the key. That read is retried at once and holds no lease, so it is left alone (see below).
-- **Not reproduced:** a deadlock between plain successes, or one with lease recovery as a party. With full durability, plain-against-plain successes of one node never deadlocked in any capture, and probes showed a plain success is not blocked by other jobs' rows. So the fix covers only what the graphs prove. Whether the incident's plain-success and lease-recovery retries had another cause is for the acceptance rerun to show; if they remain, capture graphs from that run.
+- **Not reproduced:** a deadlock between plain successes, or one with lease recovery as a party. With full durability, plain-against-plain successes of one node never deadlocked in any capture, and probes showed a plain success is not blocked by other jobs' rows. So the fix covers only what the graphs prove. Whether the incident's plain-success and lease-recovery retries had another cause was left to the acceptance rerun to show. That rerun logged no 4101 at all (see below), so no graphs were captured.
 
 ### Root cause and fix
 
@@ -76,6 +76,23 @@ Status: in progress: everything but the acceptance rerun (criterion 5), which wa
 - **Touched SQL Server classes,** filtered: DeadlockRetryStoreTests, ClaimConformanceTests, ClaimConformanceReadCommittedSnapshotTests, ClaimByIdConformanceTests, ClaimLockingStoreTests, LeaseTokenStoreTests, OccurrenceLockingStoreTests, RecurringTriggerConformanceTests, RecurringHistoryConformanceTests, RecurringDefinitionConformanceTests, ContinuationConformanceTests, ResultConformanceTests, BatchConformanceTests, StoreTransactionDeadlockTests, LoneStatementDeadlockTests, AppLockDeadlockTests, NamespaceConformanceTests and TagSummaryStoreTests: 308 passed (`artifacts/st104-deadlocks/touched-classes.log`).
 - **Unit tests** (`ClaimAndRunTests`): the write renewed once and recorded; refused renewal abandoned with its reason; an applied try recognised when the renewal is refused; the two give-up reasons after the renewed lease (renewed, renewal failed with 2048); the stopping reason. The existing tests of the lease and slot (`SuccessWriteThatKeepsFailing_IsGivenUpWhenTheLeaseRunsOut_AndOnlyThenIsTheSlotFree`, `RenewalWhoseAnswerIsLost_CountsAsApplied_...`) pass unchanged.
 
+### Acceptance rerun (criterion 5)
+
+- **Run:** `BELLHOP_ACCEPTANCE=1 BELLHOP_ACCEPTANCE_STORES=SqlServer BELLHOP_PACKAGES_DIR=<worktree>/artifacts/st104-packages dotnet test --project tests/Bellhop.Acceptance.Tests -c Release --no-build -- --filter-class "*.NodeFailureTests"`, on 2026-12-04 at 20:59 UTC. It used SQL Server 2025 RTM-CU11 (17.0.5065.9) and the packages 1.0.0-rc.1, packed from this branch rebased on main 8ebd9baf (tip 071c2981, which has the same code as the final tip apart from the enum fix below). LeaseDuration was 10 s. Result: 2 of 2 passed, in 1 min 50 s (`artifacts/st104-acceptance-sqlserver.log`; records and node logs in `artifacts/acceptance/m2-node-failures-sqlserver/` and `m2-node-kills-sqlserver/`).
+- **Graceful stop: PASS.** worker-2 held 5 of the 6 `m2-hold` jobs and was stopped (exit 0; 1026, then 2088 for each of the 5). worker-3 claimed the 5 within 65 ms (20:59:45.904 to .969) and marked all 5 Succeeded within 61 ms (.933 to .994), each at attempt 1, with history Created, Claimed, Shutdown, Claimed, Succeeded.
+- **4101 by operation:** none, on any node of either test (worker-1 to 3, dashboard and alerts of the failure test; worker-1 to 6, dashboard and alerts of the kill test). That includes no job success and no lease recovery retries. There was also no 2033, 2019 or 2048. With nothing left to explain, no graphs were captured.
+- **Pause a worker past its lease: PASS in this run.** This is the step that is ST-105's known failure on SQL Server. One pass does not show ST-105 is gone; this story does not touch it.
+- **What one run shows.** The incident came from one run too, and ST-077's rc.1 run also passed this step with no deadlock. So this rerun agrees with the fix rather than proving it. The proof is `SuccessBurstDeadlockTests`, which fails on the old SQL and passed 10 runs in a row with the fix.
+
+### Gate
+
+- **Gate 1** (`bash eng/gate.sh`, tip f744f94e on main 8ebd9baf, `artifacts/gate-final.log`): 14,586 tests, 14,407 passed, 4 failed, 175 skipped.
+  - **This story's: `Packaging.Tests` `EnumRulesTests.EveryEnumUnderSrc_SetsEachMembersValue` and `Bellhop.Tests` `EnumValuesTests.EveryEnumInTheCore_IsPinned`.** The renewal's private enum `ClaimLoop.WriteRenewal` had implicit values and no pin. It is now `Execution/WriteRenewal.cs`, internal, with explicit values, and pinned like the other internal core enums (`NodeState`, `NodeStartupStage`). The fix was folded into the commit that added the enum.
+  - **Outside the story, both passing alone:**
+    - SQL Server `ClaimCostTests.ClaimingAndCompletingAJob_With60000JobsEnqueued_DoesAsManyLogicalReadsAsWith2000` failed on the claim's `UPDATE … SET state = 2`, with 569 reads at 2,000 and 671 at 60,000, the same numbers as its bugs-to-fix entry. This story does not change the claim. It passed 1 of 1 alone (`artifacts/st104-recheck-ClaimCostTests.log`).
+    - `Dashboard.Tests` `ThrottlesPageBrowserTests.TheList_IsReadAgainAsTheOverviewChanges_AtMostOnceEveryFifteenSeconds` failed with Playwright "Cannot fast-forward to the past", matching its bugs-to-fix entry. The class passed 3 of 3 alone (`artifacts/st104-recheck-ThrottlesPageBrowserTests.log`).
+- **After the enum fix** (decided with the owner: no second full gate, as the fix changes no behaviour): every commit builds in Release. At the final tip, `Bellhop.Tests` `EnumValuesTests` and `ClaimAndRunTests` passed 36 of 36, and `Packaging.Tests` `EnumRulesTests` passed 2 of 2. The docs event-ID catalogue (`Docs.Tests` `EventIdCatalogueTests`, which had not run since 2048 was added) passed 6 of 6 before the gate and again inside it.
+
 ### DELAYED_DURABILITY in the SQL Server tests
 
 - **Where and why.** `tests/Bellhop.SqlServer.Tests/TestSupport/SqlServerServer.CreateDatabaseAsync` sets `DELAYED_DURABILITY = FORCED` on every test database. It came with ST-055 (b31e5162), "as PostgreSQL's server runs with fsync off: no test survives the server, and the run writes far less".
@@ -84,7 +101,7 @@ Status: in progress: everything but the acceptance rerun (criterion 5), which wa
 
 ### Left alone, and where to look hardest
 
-- **Left alone, all retried and holding no lease:**
+- **Left alone, all retried and holding no lease** (recorded in `stories/bugs-to-fix.md`, "SQL Server: outcome paths that still lock an occurrence's job before its recurring job"):
   - `GetDueRecurringJobs` against `ReplaceRecurringJob` on `recurring_jobs_next_run` (the 43rd graph);
   - `CancelJob` and `RecoverExpiredLeases` still lock the job before `RecordOutcomes` reads the recurring job, so either can cross a trigger the old way when it finishes an occurrence's job. The burst's recovery found nothing expired, so no graph shows it.
 - **Side effects of the lock-order fix.** The holder lock also blocks on databases with READ_COMMITTED_SNAPSHOT on, where the old read did not (blocking, no cycle). For a removed name the range lock reaches the next name's row, so that name's trigger waits for the outcome write.
