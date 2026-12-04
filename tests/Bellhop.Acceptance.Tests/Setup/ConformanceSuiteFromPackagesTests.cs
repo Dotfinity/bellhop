@@ -15,9 +15,10 @@ namespace Bellhop.Acceptance.Tests.Setup;
 /// capability checks that do not apply to it.
 /// </summary>
 /// <remarks>
-/// The scenario run does the same on each store <see cref="ScenarioStores"/> selects: the in-memory store and PostgreSQL in that
-/// project, and SQL Server, SQLite and Redis each in a project that builds the store's own conformance classes against
-/// the packed packages (<see cref="StoreSuite"/>). It records what ran in the store's record.md.
+/// The theory below does the same on each store <see cref="ScenarioStores"/> selects: the in-memory store and
+/// PostgreSQL in that project, and SQL Server, SQLite and Redis each in a project that builds the store's own
+/// conformance classes against the packed packages (<see cref="StoreSuite"/>). It records what ran in the store's
+/// record.md.
 /// </remarks>
 public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
 {
@@ -110,7 +111,7 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
         var name = store.ToString();
         // Another Redis image's records go beside the default image's, which keep their names.
         var suffix = store == ScenarioStore.Redis && UpgradeStore.RedisImageSuffix is { } image ? "-" + image : "";
-        var records = AcceptanceRun.RecordsDirectory($"scenario-conformance-{name.ToLowerInvariant()}{suffix}");
+        var records = AcceptanceRun.RecordsDirectory($"conformance-suite-{name.ToLowerInvariant()}{suffix}");
         var shared = store is ScenarioStore.InMemory or ScenarioStore.Postgres;
         var app = shared ? await apps.GetConformanceAsync() : await apps.GetStoreSuiteAsync(store);
         var ns = shared ? $"{App}.{name}" : StoreSuite.For(store).Namespace;
@@ -124,7 +125,7 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
 
         var record = RunRecord.Start(
             records,
-            $"scenario-conformance on {name}",
+            $"conformance suite on {name}",
             [
                 $"Store: {name} ({server?.Description ?? (store == ScenarioStore.Sqlite ? "a database file of its own for each test, in the temporary folder" : "in the test process")})",
                 $"Bellhop: {apps.Version}, the packed packages",

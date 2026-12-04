@@ -8,10 +8,10 @@ using Microsoft.Extensions.Options;
 namespace AcceptanceScenarios;
 
 /// <summary>
-/// Signs in a request that carries <c>Authorization: Bearer &lt;token&gt;</c> as a user in the role the token stands for:
-/// Scenario:AdminToken for Admins, Scenario:OperatorToken for Operators and Scenario:ViewerToken for Viewers, each set by the harness to a
-/// random value for each cluster. A request without a bearer token signs in nobody, so another scheme, such as the
-/// dashboard's basic authentication, can judge it.
+/// Signs in a request that carries <c>Authorization: Bearer &lt;token&gt;</c> as a user in the role the token stands
+/// for: Scenario:AdminToken for Admins, Scenario:OperatorToken for Operators and Scenario:ViewerToken for Viewers, each
+/// set by the harness to a random value for each cluster. A request without a bearer token signs in nobody, so another
+/// scheme, such as the dashboard's basic authentication, can judge it.
 /// </summary>
 public sealed class AdminTokenHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, IConfiguration configuration)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)

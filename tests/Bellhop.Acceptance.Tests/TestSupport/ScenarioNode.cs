@@ -5,8 +5,9 @@ using Bellhop.Jobs;
 namespace Bellhop.Acceptance.Tests.TestSupport;
 
 /// <summary>
-/// The scenario app's commands (Apps/Scenarios/ScenarioCommands.cs) read into records, and the runs its handlers log. Its history and
-/// cancel commands answer as the upgrade app's, so <see cref="UpgradeNode"/> reads those, and its single-job creations.
+/// The scenario app's commands (Apps/Scenarios/ScenarioCommands.cs) read into records, and the runs its handlers log.
+/// Its history and cancel commands answer as the upgrade app's, so <see cref="UpgradeNode"/> reads those, and its
+/// single-job creations.
 /// </summary>
 internal static class ScenarioNode
 {

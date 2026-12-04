@@ -3,15 +3,15 @@ using Bellhop;
 using Bellhop.Dashboard.Security;
 
 // The samples' Program.cs with the store and the roles taken from configuration: Scenario:Store is InMemory, Postgres,
-// SqlServer, Sqlite or Redis; Scenario:Worker=false makes a client-only node; Scenario:Dashboard=true maps the dashboard;
-// Scenario:Alerts=true adds the alerts registration, whose rules and channels come from configuration.
-// Scenario:Recurring=false declares no recurring job in code, for a node of another namespace on the same store: recurring job
-// names are unique across the store. Scenario:ClockOffset, such as -00:02:00, moves this node's clock that far from the
-// machine's, as on a host whose clock is wrong.
-// The dashboard, at /jobs: Scenario:Dashboard:Access is Admins (the default: RequireAuthorization("Admins")), Roles (Admins and
-// Operators operate, Viewers view) or None (no requirement, which outside Development fails the start);
-// Scenario:Dashboard:ApiKeys=true adds RequireApiKey(); Scenario:Dashboard:BasicAuth=true maps a second dashboard at /basic with
-// RequireBasicAuth() and RequireApiKey(), its users read from Bellhop:Dashboard:BasicAuth.
+// SqlServer, Sqlite or Redis; Scenario:Worker=false makes a client-only node; Scenario:Dashboard=true maps the
+// dashboard; Scenario:Alerts=true adds the alerts registration, whose rules and channels come from configuration.
+// Scenario:Recurring=false declares no recurring job in code, for a node of another namespace on the same store:
+// recurring job names are unique across the store. Scenario:ClockOffset, such as -00:02:00, moves this node's clock
+// that far from the machine's, as on a host whose clock is wrong.
+// The dashboard, at /jobs: Scenario:Dashboard:Access is Admins (the default: RequireAuthorization("Admins")), Roles
+// (Admins and Operators operate, Viewers view) or None (no requirement, which outside Development fails the start);
+// Scenario:Dashboard:ApiKeys=true adds RequireApiKey(); Scenario:Dashboard:BasicAuth=true maps a second dashboard at
+// /basic with RequireBasicAuth() and RequireApiKey(), its users read from Bellhop:Dashboard:BasicAuth.
 var builder = WebApplication.CreateBuilder(args);
 builder.AddAcceptanceRun();
 

@@ -9,11 +9,11 @@ using Microsoft.Playwright;
 namespace Bellhop.Acceptance.Tests.TestSupport;
 
 /// <summary>
-/// One scenario test's store, empty at the start, and the nodes of the scenario app (Apps/Scenarios) that run on it, each a process of its
-/// own: on PostgreSQL, SQL Server and Redis two worker nodes, a dashboard node and an alerts node; on SQLite and the
-/// in-memory store one node with every role. Each process's output, and the run's <see cref="RunRecord"/>, are kept in
-/// artifacts/acceptance/&lt;test&gt;-&lt;store&gt;/, with the image's name after it for a Redis image other than the
-/// default. Disposing it kills what still runs and removes the store's container,
+/// One scenario test's store, empty at the start, and the nodes of the scenario app (Apps/Scenarios) that run on it,
+/// each a process of its own: on PostgreSQL, SQL Server and Redis two worker nodes, a dashboard node and an alerts
+/// node; on SQLite and the in-memory store one node with every role. Each process's output, and the run's
+/// <see cref="RunRecord"/>, are kept in artifacts/acceptance/&lt;test&gt;-&lt;store&gt;/, with the image's name after it
+/// for a Redis image other than the default. Disposing it kills what still runs and removes the store's container,
 /// also when the test was cancelled.
 /// </summary>
 /// <remarks>
