@@ -49,12 +49,19 @@ public sealed record ReleaseBaseline(string Reference, string Commit, string Ver
     /// <summary>The VersionPrefix and the baseline setting of a src/Directory.Build.props text.</summary>
     public static (string VersionPrefix, string? Baseline) ReadProps(string text)
     {
-        var properties = XDocument.Parse(text).Descendants().Where(e => e.Parent?.Name.LocalName == "PropertyGroup").ToList();
+        var properties = Properties(text);
         var version = properties.SingleOrDefault(e => e.Name.LocalName == "VersionPrefix")?.Value.Trim()
             ?? throw new InvalidDataException($"{PropsPath} sets no VersionPrefix.");
         var baseline = properties.SingleOrDefault(e => e.Name.LocalName == Property)?.Value.Trim();
         return (version, baseline);
     }
+
+    /// <summary>
+    /// The VersionSuffix of a src/Directory.Build.props text, such as preview.1, or null for a release build, which sets
+    /// none or an empty one.
+    /// </summary>
+    public static string? ReadVersionSuffix(string text) =>
+        Properties(text).SingleOrDefault(e => e.Name.LocalName == "VersionSuffix")?.Value.Trim() is { Length: > 0 } suffix ? suffix : null;
 
     private static ReleaseBaseline Read()
     {
@@ -80,6 +87,9 @@ public sealed record ReleaseBaseline(string Reference, string Commit, string Ver
         var (version, _) = ReadProps(Git("show", "--end-of-options", $"{commit}:{PropsPath}"));
         return new ReleaseBaseline(reference, commit, version, buildVersion);
     }
+
+    private static List<XElement> Properties(string text) =>
+        [.. XDocument.Parse(text).Descendants().Where(e => e.Parent?.Name.LocalName == "PropertyGroup")];
 
     private static string Git(params string[] arguments)
     {

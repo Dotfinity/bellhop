@@ -15,6 +15,8 @@ Start with [getting started](getting-started.md): a web application that runs jo
 11. [Proving a store with the conformance suite](store-conformance.md): for store authors, the Bellhop.Storage.Conformance suite and the adapter it needs
 12. [The Redis store](redis.md): what it can lose, the durable servers, and why it has no transactional enqueue
 13. [Redis key layout](redis-key-layout.md): the keys the Redis store keeps, its layout version, script rules and commands
+14. [Diagnostics](diagnostics.md): the analyzers' warnings and the ids of deprecated APIs
+15. [Upgrading](upgrading/README.md): what an upgrade within a major version promises, and the guide for each major release; the [changelog](../CHANGELOG.md) has every release
 
 ## How these pages are kept true
 

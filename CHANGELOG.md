@@ -1,0 +1,40 @@
+# Changelog
+
+Every release of the Bellhop packages has one entry here, newest first. All the packages ship at one version, so one entry covers them all. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): within a major version no release removes or narrows a public API, an option, a configuration key, a table, a Redis key or a JSON API field. A major release names its breaking changes, with an upgrade guide, in [docs/upgrading](docs/upgrading/README.md).
+
+## [1.0.0] - Unreleased
+
+The first supported release. The compatibility promises start here. The 0.1.0 preview builds of the first milestone were never published, so 1.0.0 has no upgrade guide or breaking-change list from them. Their APIs were also never deprecated before they changed.
+
+### Added
+
+- **Workflows:** continuations, chains and batches, with bulk results and waiting for them; inline continuations; transactional enqueue on the SQL stores and through Entity Framework Core (`Bellhop.EntityFrameworkCore`).
+- **Throttling:** concurrency keys and rate limits (`[Concurrency]`, `[RateLimit]`, `IThrottleManager`).
+- **Jobs:** tags and correlation ids, captured logs and progress, namespaces, HTTP jobs (`HttpRequestJob`, inside the core package), and recurring jobs configured from `appsettings.json` with validity windows.
+- **Alerts:** `AddAlerts()` with webhook, Slack, Teams and logger channels, cooldowns, digests and alert events.
+- **Analyzers:** `BELLHOP001` to `BELLHOP005` travel in the core package, listed in [docs/diagnostics.md](docs/diagnostics.md).
+- **Stores:** SQL Server (`Bellhop.SqlServer`), SQLite (`Bellhop.Sqlite`) and Redis (`Bellhop.Redis`, with Redis or Valkey pub/sub wake-ups for the SQL stores), beside PostgreSQL and the in-memory store.
+- **The store conformance suite:** `Bellhop.Storage.Conformance`, the checks every store in this repository passes, for a store written outside it. Its `ConformanceStore.ClockStepBack` (zero by default) tells the time checks how far a store's clock can step back between two calls when the clock cannot be frozen, as SQL Server's `SYSUTCDATETIME()` cannot.
+- **Dashboard:** roles with view and operate permissions, API keys, basic authentication with lockout, launching jobs from the dashboard, job logs and the job graph, tags and throttles pages, the nodes page, and a recurring job builder. Every list is paged. The JSON API is described by an OpenAPI document served with it.
+- **The store contract:** `IJobStore` gains the members that the features above need. A store written outside this repository implements them, and the conformance suite checks them:
+  - workflows: `CreateContinuationAsync`, `CreateChainAsync`, `CreateBatchAsync`, `GetBatchAsync`, `RemoveExpiredBatchesAsync`, `CreateJobsAsync`, `CreateJobInTransactionAsync`, `MarkJobSucceededWithResultAsync`, `GetJobResultAsync`;
+  - throttling: `SetConcurrencyKeyMaxAsync`, `SetRateLimitAsync`, `GetThrottlesAsync`, `GetThrottleKeysAsync`;
+  - tags, logs and progress: `AddJobTagAsync`, `GetTagSummariesAsync`, `AppendJobLogAsync`, `GetJobLogAsync`, `SetJobProgressAsync`;
+  - alerts: `PublishNotificationRulesAsync`, `GetNotificationRulesAsync`, `EvaluateNotificationRuleAsync`, `TakeNotificationLeaseAsync`, `RenewNotificationLeaseAsync`, `ReleaseNotificationLeaseAsync`, `GetNotificationLeaseAsync`, `CreateNotificationDeliveryAsync`, `CreateRuleNotificationDeliveryAsync`, `CreateNotificationDigestsAsync`, `GetDueNotificationDeliveriesAsync`, `UpdateNotificationDeliveryAsync`, `GetNotificationDeliveriesAsync`, `GetLatestNotificationDeliveriesAsync`, `RequestNotificationTestAsync`;
+  - the dashboard: `CreateApiKeyAsync`, `FindApiKeyAsync`, `FindApiKeyByNameAsync`, `GetApiKeysAsync`, `GetApiKeyPageAsync`, `RevokeApiKeyAsync`, `ExpireApiKeysAsync`, `RecordLaunchAsync`, `GetLaunchesAsync`, `GetQueuesAsync`, `GetRecurringJobAsync`, `GetRecurringJobPageAsync`, `GetLatestOccurrencesAsync`, `GetLastOutcomesAsync`;
+  - nodes: `RecordNodeStoppedAsync`, `GetSeenNodePageAsync`, `GetLatestHeartbeatAsync`, `WriteNodeSampleAsync`, `GetNodeSamplesAsync`, `GetSamplesOfNodesAsync`, `RemoveNodeSamplesAsync`.
+- **Compatibility checks:** every release from 1.0.0 on is checked against the previous one. The checks cover the public API of every package, every SQL store's schema, the Redis key layout, the configuration keys, the dashboard's JSON API and its auth behaviour. They also run jobs that the previous release wrote, on every store that keeps jobs.
+
+### Changed
+
+- **The store contract, since the preview builds:** `PromoteDueJobsAsync` takes a look-ahead and returns a `JobPromotion`, whose `NextDueIn` paces the next promotion to the next due job. A store written against the preview's source must change. The conformance suite's `PromotionConformance` checks the new contract.
+
+### Known limitations
+
+- **The Redis store keeps one store-wide hash tag.** A Redis Cluster gives it failover, not write scaling. Every key shares one hash slot so that every transition stays one Cluster-safe script. Sharding by queue was deferred until after 1.0.
+- **Some Redis indexes are not backfilled.** They came within layout version 1, after the keys they list, and the store does not fill them in for data an earlier build wrote in place. A store written only by released versions never lacks them, since Bellhop.Redis was first released with them. On a store that a pre-release build wrote, these keys show the gap, as [the key layout](docs/redis-key-layout.md) says for each:
+  - the API keys by dashboard;
+  - the throttle keys' holders and waiting jobs;
+  - the recurring jobs' occurrences by id;
+  - each node's samples;
+  - a parent's children.
