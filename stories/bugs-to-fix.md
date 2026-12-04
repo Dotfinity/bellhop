@@ -189,3 +189,25 @@ Reads of the Redis store that ST-075's inventory at 1M jobs found to grow with t
   - The gate sets BELLHOP_PACKAGES_DIR and is not exposed. CLAUDE.md's `dotnet test` of the project without it is.
   - With the packages packed first, as eng/gate.sh does, the same build passed 185 of 185.
 - **If it comes back:** share one fixture between the two classes (an `ICollectionFixture` in one collection), or serialise the packs.
+
+### Redis: `ResetRecoveryScenarioTests.Scn509_ASecondFlushDuringReconciliation_RestartsTheWait` reads Ready before the wait
+
+- **Seen:** once, in ST-101's gate on 2026-12-04 (`story/st-101`, tip 0b72c51b). The log is `.claude/worktrees/st-101/artifacts/gate-final.log`. The test took 16.6 s.
+- **Failure:** "Expected readsBeforeTheWait[1] to be equal to {Reconciling, Reconciling} because finishing a re-seed does not clear the flag on T2 at once, but {Reconciling, Ready} differs at index 1." (ResetRecoveryScenarioTests.cs:287)
+- **Known:**
+  - From reading the test, not proven by a forced run.
+  - The flag on T2 ends one LeaseDuration (3 s) after T2 by the server's clock, which runs in real time.
+  - Between T2 and the second read, the test makes several Redis calls under CallRecording. If those take longer than 3 s on a loaded machine, the flag has legitimately cleared and n1 reads Ready.
+  - ST-101 did not change this class or the helpers this part uses.
+- **If it comes back:** time T2 against the second read in the failing run. If more than a LeaseDuration passed, the test needs a lease that its real-time steps cannot outlast.
+
+### Redis: `ResetHealthTests.WithNoRunningNodeThatRemembersTheReset_NothingWritesADeletedRecordBack("acknowledged")` misses the acknowledged log line
+
+- **Seen:** once, in ST-101's gate on 2026-12-04 (`story/st-101`, tip 0b72c51b). The log is `.claude/worktrees/st-101/artifacts/gate-final.log`.
+- **Failure:** "Expected detectingHost.Logged("StoreResetAcknowledged") to contain a single item, but the collection is empty." (ResetHealthTests.cs:173)
+- **Known:**
+  - From reading the code, not proven by a forced run.
+  - The test waits until `detector.Generation.RememberedReset is null`, then asserts the log line at once.
+  - `RedisJobStore.CheckResetRecordAsync` clears the remembered reset (`ForgetReset`) and only afterwards calls `RedisLog.StoreResetAcknowledged`. The test thread can see the cleared value in between, before the line is logged.
+  - The product is right: the node forgets and then logs. The race is in the test's wait.
+- **If it comes back:** wait for the log line (or for both) instead of the cleared value. Forcing it takes a delay between `ForgetReset` and the log call.
