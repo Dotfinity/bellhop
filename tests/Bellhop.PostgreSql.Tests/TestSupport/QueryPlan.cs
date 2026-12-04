@@ -32,6 +32,32 @@ internal sealed class QueryPlan
     public long Buffers => Root.GetProperty("Shared Hit Blocks").GetInt64() + Root.GetProperty("Shared Read Blocks").GetInt64();
 
     /// <summary>
+    /// The shared buffers the statement hit or read: the top node's, and those of each data-modifying CTE no node scans,
+    /// whose execution the top node does not include (ANALYZE and BUFFERS only).
+    /// </summary>
+    public long AllBuffers
+    {
+        get
+        {
+            var scanned = Nodes.Where(static n => Text(n, "Node Type") == "CTE Scan").Select(static n => Text(n, "CTE Name")).ToHashSet(StringComparer.Ordinal);
+            return BuffersOf(Root) + Nodes
+                .Where(n => Text(n, "Subplan Name") is { } name && name.StartsWith("CTE ", StringComparison.Ordinal) && !scanned.Contains(name[4..]))
+                .Sum(BuffersOf);
+        }
+    }
+
+    /// <summary>The rows every scan of the statement read, of any table: see <see cref="RowsRead(string)"/>.</summary>
+    public double AllRowsRead => Nodes
+        .Where(static n => Text(n, "Relation Name") is not null && Text(n, "Node Type") is not ("ModifyTable" or "LockRows"))
+        .Sum(RowsOf);
+
+    /// <summary>
+    /// The rows the statement's scans of <paramref name="relation"/> read: those each returned and each filtered out, in
+    /// every loop (ANALYZE only).
+    /// </summary>
+    public double RowsRead(string relation) => ScansOf(relation).Where(static n => Text(n, "Node Type") != "ModifyTable").Sum(RowsOf);
+
+    /// <summary>
     /// Runs <c>EXPLAIN (<paramref name="options"/>, FORMAT JSON)</c> of <paramref name="sql"/> on the connection, in the
     /// default namespace unless <paramref name="parameters"/> gives <c>namespace</c>, as the store gives every statement.
     /// </summary>
@@ -66,6 +92,16 @@ internal sealed class QueryPlan
         Describe(Root, 0, text);
         return text.ToString();
     }
+
+    private static long BuffersOf(JsonElement node) =>
+        node.TryGetProperty("Shared Hit Blocks", out var hit) ? hit.GetInt64() + node.GetProperty("Shared Read Blocks").GetInt64() : 0;
+
+    private static double RowsOf(JsonElement node) =>
+        (Number(node, "Actual Rows") + Number(node, "Rows Removed by Filter") + Number(node, "Rows Removed by Index Recheck"))
+        * Number(node, "Actual Loops");
+
+    private static double Number(JsonElement node, string property) =>
+        node.TryGetProperty(property, out var value) ? value.GetDouble() : 0;
 
     private static void Collect(JsonElement node, List<JsonElement> nodes)
     {
