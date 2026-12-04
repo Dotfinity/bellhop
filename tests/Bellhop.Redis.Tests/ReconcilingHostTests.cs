@@ -60,7 +60,7 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
             b => b.AddJob<HeldJob, HeldJobHandler>().Services.AddSingleton(hold), o => o.Concurrency = 1, pollInterval: TimeSpan.FromDays(1));
         await host.StartAsync();
         await host.Client.EnqueueAsync(new HeldJob(), ct: Ct);
-        await DriveUntilAsync(host, () => Task.FromResult(hold.Started.Task.IsCompleted), "the held job started");
+        await Pacing.HostsUntilAsync([host], () => Task.FromResult(hold.Started.Task.IsCompleted), "the held job started");
         var step = TimeSpan.FromMilliseconds(50);
 
         // Removed inside the recording: a renewal the earlier steps left due can run at once and write the marker again.
@@ -88,12 +88,12 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         await using var host = WorkerHost(b => b.AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
         await host.StartAsync();
         var store = (RedisJobStore)host.Store;
-        await DriveUntilAsync(host, async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1 && store.Generation.LastSeen is not null, "the node stored its recurring job");
+        await Pacing.HostsUntilAsync([host], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1 && store.Generation.LastSeen is not null, "the node stored its recurring job");
 
         await Scope.FlushAsync();
         var id = (await host.Client.EnqueueAsync(new PlainJob("bob@example.com", 2), ct: Ct)).JobId;
-        await DriveUntilAsync(
-            host,
+        await Pacing.HostsUntilAsync(
+            [host],
             async () =>
             {
                 var state = (await store.GetJobAsync(id, Ct))!.State;
@@ -124,11 +124,11 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         await using var host = WorkerHost(b => b.AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
         await host.StartAsync();
         var store = (RedisJobStore)host.Store;
-        await DriveUntilAsync(host, async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "the node stored its recurring job");
+        await Pacing.HostsUntilAsync([host], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "the node stored its recurring job");
         await RemoveAsync();
         var removedAt = host.Clock.GetUtcNow();
 
-        await DriveUntilAsync(host, async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "the node stored its recurring job again");
+        await Pacing.HostsUntilAsync([host], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "the node stored its recurring job again");
 
         (host.Clock.GetUtcNow() - removedAt).Should().BeLessThan(RedisStoreOptions.DefaultRecurringReconcileInterval);
     }
@@ -143,10 +143,10 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         await first.StartAsync();
         await second.StartAsync();
         var store = (RedisJobStore)first.Store;
-        await DriveUntilAsync([first, second], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "the nodes stored their recurring job");
+        await Pacing.HostsUntilAsync([first, second], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "the nodes stored their recurring job");
         await RemoveAsync();
 
-        await DriveUntilAsync([first, second], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "a node stored the recurring job again");
+        await Pacing.HostsUntilAsync([first, second], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "a node stored the recurring job again");
         for (var i = 0; i < 10; i++)
         {
             first.Clock.Advance(Step);
@@ -232,8 +232,6 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         return CallRecording.ScriptName(lines[write.Parent].Line);
     }
 
-    private static Task DriveUntilAsync(RedisHost host, Func<Task<bool>> done, string what) => DriveUntilAsync([host], done, what);
-
     /// <summary>
     /// Moves the host's clock on by <paramref name="step"/> at a time until the marker exists, giving the node a quarter
     /// of a second of real time after each step to make the call it fell due for; how far the clock moved.
@@ -260,25 +258,6 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         }
     }
 
-    /// <summary>Moves the hosts' clocks on a step at a time, letting real time pass between steps, until the condition holds.</summary>
-    private static Task DriveUntilAsync(IReadOnlyList<RedisHost> hosts, Func<Task<bool>> done, string what) =>
-        Polling.UntilAsync(
-            async () =>
-            {
-                if (await done())
-                {
-                    return true;
-                }
-
-                foreach (var host in hosts)
-                {
-                    host.Clock.Advance(Step);
-                }
-
-                await Task.Delay(20, TestContext.Current.CancellationToken);
-                return false;
-            },
-            what);
 }
 
 /// <summary>A job whose handler runs until the test releases it.</summary>

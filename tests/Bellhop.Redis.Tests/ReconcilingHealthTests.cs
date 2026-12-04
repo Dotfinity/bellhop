@@ -24,8 +24,6 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
 {
     private const string Reconciling = "reconciling after a reset or on a new server";
 
-    private static readonly TimeSpan Step = TimeSpan.FromMilliseconds(200);
-
     private static readonly TimeSpan StaleNodeAge = TimeSpan.FromMinutes(5);
 
     [Fact]
@@ -76,9 +74,9 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
             await Scope.RemoveGenerationAsync();
         }
 
-        await DriveUntilAsync(host, () => Task.FromResult(store.Readiness.State == RedisStoreState.Reconciling), "the node reconciles");
+        await Pacing.HostsUntilAsync([host], () => Task.FromResult(store.Readiness.State == RedisStoreState.Reconciling), "the node reconciles");
         var reconciling = await CheckAsync(host);
-        await DriveUntilAsync(host, () => Task.FromResult(store.Readiness.State == RedisStoreState.Ready), "the reconciliation ended");
+        await Pacing.HostsUntilAsync([host], () => Task.FromResult(store.Readiness.State == RedisStoreState.Ready), "the reconciliation ended");
         await AcknowledgeResetAsync(store);
         var after = await RunsAsync(host, 3);
 
@@ -98,14 +96,14 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
         await using var first = WorkerHost("00:00:30", minNodesAlive: 2);
         await first.StartAsync();
         var store = (RedisJobStore)first.Store;
-        await DriveUntilAsync(first, () => Task.FromResult(store.Generation.LastSeen is not null), "the node read the marker");
+        await Pacing.HostsUntilAsync([first], () => Task.FromResult(store.Generation.LastSeen is not null), "the node read the marker");
         await Scope.RemoveGenerationAsync();
-        await DriveUntilAsync(first, () => Task.FromResult(store.Readiness.State == RedisStoreState.Reconciling), "the node reconciles");
+        await Pacing.HostsUntilAsync([first], () => Task.FromResult(store.Readiness.State == RedisStoreState.Reconciling), "the node reconciles");
 
         var alone = await CheckAsync(first);
         await using var second = WorkerHost("00:00:30");
         await second.StartAsync();
-        await DriveUntilAsync(second, async () => (await store.GetNodesAsync(Ct)).Count == 2, "the second node sent its heartbeat");
+        await Pacing.HostsUntilAsync([second], async () => (await store.GetNodesAsync(Ct)).Count == 2, "the second node sent its heartbeat");
         var joined = await CheckAsync(first);
 
         alone.Status.Should().Be(HealthStatus.Unhealthy, "fewer worker nodes are alive than MinNodesAlive, which reports Unhealthy on the same run");
@@ -164,19 +162,4 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
             line.StartsWith("used_memory:", StringComparison.Ordinal) ? "used_memory:900"
             : line.StartsWith("maxmemory:", StringComparison.Ordinal) ? "maxmemory:1000"
             : line));
-
-    private static Task DriveUntilAsync(RedisHost host, Func<Task<bool>> done, string what) =>
-        Polling.UntilAsync(
-            async () =>
-            {
-                if (await done())
-                {
-                    return true;
-                }
-
-                host.Clock.Advance(Step);
-                await Task.Delay(20, TestContext.Current.CancellationToken);
-                return false;
-            },
-            what);
 }
