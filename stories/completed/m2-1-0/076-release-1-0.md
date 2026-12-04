@@ -159,4 +159,77 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 - **ST-064 is not a dependency any more:** the owner deferred ShardByQueue until after 1.0 on 2026-12-04, so the release ships the Redis store with one store-wide hash tag (ST-062), and the release notes say a Cluster gives failover, not write scaling. The final option set has no ShardByQueue option.
 
-Status: not started
+Status: done (2026-12-04)
+
+### Decisions
+
+1. **The preview does not count; 1.0.0 is the first baseline** (open question 1). The owner's answer on 2026-12-04: the M1 preview was never published, so the promises start at 1.0.0. There is no upgrade guide, breaking-change list or deprecation cycle from the preview, and 1.0 has no removals to list for NFR-21. The checks are still built and proven now, against a baseline built from a git ref: each passes on the unchanged tree and fails on deliberately breaking fixtures.
+2. **One baseline setting.** `BellhopReleaseBaseline` in `src/Directory.Build.props` is a git ref (commit or tag). Every comparison reads the baseline's files from that ref with `git show`/`git ls-tree`, or packs it in a temporary worktree. Until 1.0.0 is tagged it is main at the start of this story, 0a74904c. Every comparison skips itself when the build's major is above the baseline's, and `ReleaseBaselineTests` (never skipped) refuses a baseline above the build, or one a major behind once the build is past M.0.0, so the skip cannot hide a forgotten move.
+3. **Dashboard auth behaviour and the Redis layout** (open question 2).
+   - Auth: the existing dashboard auth tests are the contract. `AuthContract` reads each of the 26 classes' test methods and InlineData row counts from the baseline's source and requires the build to keep every test and every row. The classes: DashboardAccessTests, DashboardGrantTests, DashboardRoleAndClaimTests, DashboardStartupTests; DashboardBasicAuthTests, DashboardBasicAuthSignInTests, DashboardBasicAuthLockoutTests, DashboardBasicAuthOptionsTests, DashboardBasicAuthStartupTests, BasicAuthLockoutTests, BasicAuthCredentialsTests, BasicAuthConcurrentSignInTests, BasicAuthPropertyTests, ConfiguredBasicAuthUserTests, DashboardPasswordHashTests, PasswordCheckSlotsTests; DashboardApiKeyAuthenticationTests, DashboardApiKeyBindingTests, DashboardApiKeyCreateTests, DashboardApiKeyExpiryTests, DashboardApiKeyMintingTests, DashboardApiKeyRevokeTests, DashboardApiKeyStartupTests, DashboardApiKeyNodesTests, ApiKeyPropertyTests, ApiKeyTextTests.
+   - Redis: the layout version plus the documented key layout. `KeyLayoutCompatibility` accepts only added keys and fields within a major, and `JobHashAndChannelLayoutTests` checks that the store writes only documented job-hash fields and publishes only on documented channels.
+4. **A deprecation counts only with a Bellhop id** (open question 3). `[Obsolete(..., DiagnosticId = "BELLHOP9NN", UrlFormat = <docs/diagnostics.md anchor>)]`, with ids BELLHOP900 to BELLHOP999 kept apart from the analyzers' BELLHOP001 to 005. The compiler's plain CS0618 does not count. `DeprecationRulesTests` and `DeprecationWarningTests` check every `[Obsolete]` in the 9 packages; at 1.0 there are 0.
+5. **Where the documents live** (open question 4). `CHANGELOG.md` at the root (Keep a Changelog), and `docs/upgrading/`, one `vN.md` per major from 2.0 with "Upgrading from N-1.x" and "Breaking changes". The release checks run in Docs.Tests, so they run in `eng/gate.sh` and CI.
+6. **The API comparison is the SDK's package validation**, no new package. `src/Directory.Build.targets` turns it on only when `BellhopBaselinePackages` is set, with attribute and parameter-name rules. `src/ApiCompatExcludedAttributes.txt` leaves out xUnit's `Fact` and `Theory` (their caller-file arguments gave 308 false breaks on an unchanged tree) and `Obsolete` (a deprecation's message may be reworded). `PackageValidationSilencingTests` refuses a suppression file or a CP id in NoWarn; the exclusions file itself is not covered.
+7. **The API comparison packs HEAD and runs in CI only.** It packs the committed tip in a worktree, so it compares committed changes only, and it takes about a minute, so it runs in CI's new `compatibility` job with the upgrade test (BELLHOP_ACCEPTANCE=1, filters NFR-19 and NFR-20) and not in `eng/gate.sh`. The schema diff, OpenAPI, Redis layout, configuration-key, auth-contract, deprecation and changelog checks run in the gate.
+8. **The schema diff accepts only what an older node can live with.** Within a major: added tables, nullable or defaulted columns, widened types, plain indexes on added or existing columns, a unique key only over an existing non-partial unique key, a foreign key into a baseline table only with ON DELETE CASCADE or SET NULL, and no trigger on a baseline table. Any change to an existing index fails (ON CONFLICT targets). It reads the catalogs of PostgreSQL, SQL Server and SQLite.
+
+### What was built, per criterion
+
+- **AC-1 (TECH-112):** `CorePackageConsumerTests` builds and runs an application that references only Bellhop (plus Microsoft.Extensions.Hosting for its Generic Host, which TECH-8 allows) and uses each listed part against the in-memory store; BELLHOP001 reports in it.
+- **AC-2 (NFR-19):** `UpgradeTests`, one per store (PostgreSQL, SQL Server, SQLite, Redis). The baseline's client and worker leave jobs in all 9 states, the worker is killed mid-job, and the build's node migrates and carries every job on. Delayed jobs are due 120 s out, inside an asserted window; finished jobs are read before retention, which is sized from their measured age, removes them; each job is read when it first succeeds; run counts catch a second run; node ids are compared whole.
+- **AC-3 (NFR-20):** `ApiCompatibilityTests` (public API of all 9 packages), `SchemaCompatibilityTests` per SQL store, `OpenApiCompatibilityTests`, `KeyLayoutCompatibilityTests`, `OptionKeysTests` (configuration keys under Bellhop, sections checked against each type's `SectionName`, keyed sections read from source), `AuthContractTests`. Breaking fixtures fail each: a removed public member, a renamed option and a changed attribute constructor (CP0002 names each), dropped and narrowed columns, a removed JSON API field and schema.
+- **AC-4 (NFR-21):** the deprecation rule above; `docs/diagnostics.md` has the analyzer table and an empty "Deprecated APIs" table.
+- **AC-5, AC-6 (NFR-22, NFR-23):** `ChangelogTests` refuses a release without a dated entry for its version and a pre-release without an entry for its own version or a later unreleased one; `UpgradeGuidesTests` refuses a major release without its guide and breaking-change list.
+- **AC-8 support (NFR-39):** `NoOutboundConnectionTests` runs a host with the in-memory store, the worker and the dashboard, and fails on any outbound connection, DNS lookup or HTTP request it hears; a control connection first proves the listener hears one.
+
+### Verified
+
+Inspections:
+
+- **AC-1, package contents** (Bellhop 0.1.0-preview.1 as packed): `lib/net10.0/Bellhop.dll` and `Bellhop.xml`, `analyzers/dotnet/cs/Bellhop.Analyzers.dll`, `README.md`. The assembly holds the abstractions, engine, hosting integration, in-memory store, OpenTelemetry instrumentation, `AddBellhopHealthCheck()`, throttling, `AddAlerts()`, `HttpRequestJob` and `IJobContextAccessor`. Dependencies: Microsoft.Extensions.Configuration.Binder, DependencyInjection, DependencyInjection.Abstractions, Diagnostics.HealthChecks, Hosting.Abstractions, Http, Logging.Abstractions and Options, all 10.0.15; no ASP.NET Core, no EF Core. There is no Bellhop.Http package.
+- **AC-3, the gate's output:** the API comparison printed "API compared with ..." for every baseline package and passed (2/2: unchanged tree and breaking fixture); the schema diff found 0 breaking changes on all three SQL stores.
+- **AC-4:** 0 APIs deprecated in 9 assemblies; 0 removals at 1.0 (Decision 1).
+- **AC-5:** 1.0 needs no guide or list (Decision 1); `docs/upgrading/README.md` holds the rule for 2.0 on.
+- **AC-6:** `CHANGELOG.md` has one entry, `## [1.0.0] - Unreleased`, with Added, Changed (every store member the preview's contract changed) and Known limitations (the one store-wide Redis hash tag: a Cluster gives failover, not write scaling, ShardByQueue deferred; the Redis indexes with no backfill: API keys, throttles, occurrences, node samples, the children index), plus `ConformanceStore.ClockStepBack`.
+- **AC-7, NFR-38:** 0 licence-check code paths (no licence key, file, server or edition flag in any package).
+- **AC-8, NFR-39:** every outbound call site is the store's connection, a notification channel, an HTTP job, or the dashboard calling its own origin; 0 others. No OpenTelemetry exporter package is referenced; the dashboard loads nothing from a CDN.
+- **AC-9, NFR-40:** 0 features gated behind payment; continuations, chains, batches and throttling are in the MIT core; README and docs mention no paid tier.
+- **Option re-inspection (NFR-26, NFR-2):** 10 option types, 70 options, every one listed with its default and when to change it; 0 gaps. MaxFailedLogins, LoginLockoutWindow and Users are listed. ApiKeyDefaultExpiry is a fixed internal 90-day value, documented in production.md, not an option. ShardByQueue does not exist (deferred).
+
+Runs (Release, one class per invocation):
+
+| Class | Result |
+|---|---|
+| `UpgradeTests`, PostgreSQL / SQLite / Redis / SQL Server | passed, about 2m40s to 3m each |
+| `ApiCompatibilityTests` | 2/2 |
+| `SchemaCompatibilityTests`: Packaging rules / SQLite / PostgreSQL / SQL Server | 115 (with ReleaseBaseline and silencing) / 11 / 18 / 12 |
+| `OpenApiCompatibilityTests` | 102/102 |
+| `AuthContractTests` | 8/8 |
+| `KeyLayoutCompatibilityTests`, `JobHashAndChannelLayoutTests`, `KeyLayoutTests` | 28, 2, 66 |
+| Docs ReleaseChecks (changelog, upgrade guides, option keys) | 69 |
+| `CorePackageConsumerTests` with `AnalyzerPackageTests` | 16/16 |
+| `NoOutboundConnectionTests` | passed 3 times in a row |
+
+Gates (`bash eng/gate.sh`, every project in Release):
+
+- **Gate 1** (tip 0c429944, `artifacts/gate-final.log`): 14,496 tests, 1,015 failed, 61 skipped.
+  - 3 were this story's: `OptionKeysTests` fixtures matched raw strings against `"\n"`, and failed once the rebase checked the file out with CRLF. Fixed in the two commits that added them (`.ReplaceLineEndings("\n")`, as the other release checks do); the class passes 29/29.
+  - 1,008 were Bellhop.RedisNotifications.Tests on the known SQL Server container crash at start ("Reason: 0x00000002"), and 4 were classes this story does not touch, each passing alone straight after. All recorded in `stories/bugs-to-fix.md`.
+- **Gate 2** (tip 283aae7e, `artifacts/gate-final-2.log`): 14,496 tests, 14,428 passed, 3 failed, 65 skipped. The 3 are outside the story and passed alone straight after: Redis `ResetRecoveryScenarioTests.Scn504_…` and `RecurringScaleTests.APoll_…` (both also in gate 1) and Docs `HealthEndpointsTests.WithTheStoreReachable_…` (seen under load in ST-049). Added to the same bugs entry. Every ST-076 test passed.
+- Every commit builds (`git rebase main --exec` with the Release build).
+- `/security-review` of main...HEAD: no findings. CI permissions stay `contents: read` with no secrets in the new job; the validation wiring applies only when the tests set `BellhopBaselinePackages`; nothing new is packed.
+
+### For the owner
+
+- **Tag the baseline.** `BellhopReleaseBaseline` is 0a74904c, an untagged commit of main; a rewrite of main would orphan it. At the release, tag 1.0.0, point the setting at `v1.0.0`, and date the changelog entry; the changelog check refuses the release until then.
+- **The `compatibility` CI job's duration is not measured.** Its timeout is 60 minutes; locally the upgrade test takes about 3 minutes per store and the API comparison about a minute.
+- **`src/ApiCompatExcludedAttributes.txt`** can hide attribute changes and no check guards it; keep it to the three attributes.
+- **Agents wrote memory notes** under `.claude/agent-memory/` in the main checkout during this story.
+
+### Where to look hardest
+
+- `UpgradeTests` and `UpgradeStore`: the timing windows and retention sizing decide whether the test can pass for the wrong reason on a slow runner.
+- `SchemaCompatibility`'s rules (Decision 8): which additions are judged safe for an older node.
+- `src/Directory.Build.targets`: package validation is wired only when the tests pass `BellhopBaselinePackages`, and a GUID semaphore forces it to rerun.
+- `AuthContract`'s source reader, which parses test attributes from the baseline's files rather than compiling them.
