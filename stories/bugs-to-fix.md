@@ -23,6 +23,17 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ## To watch
 
+### Four tests that failed once in ST-076's gate 1 and passed alone
+
+- **Seen:** ST-076's gate 1, on 2026-12-04 (`story/st-076`, tip 0c429944 on main 0a74904c). The log is `.claude/worktrees/st-076/artifacts/gate-final.log`. ST-076 changes only tests, build files and docs, and none of these classes or what they test.
+- **Failures:**
+  - PostgreSQL `ThrottleRaceTests.SlotsOfTwoNodesClaimingRateLimitedJobs_NeverStartMoreThanTheLimitInAWindowOfDatabaseTime_RetriesIncluded(kind: Sliding, windowMs: 1500)`: "Expected (claims - distinct claimed jobs) to be positive because retries were promoted and started again, but found 0L" (`ThrottleRaceTests.cs:178`). No retry had started again by the check.
+  - Redis `ReplicationTests.PrimaryWithAReplica_NotesAsynchronousReplicationAfterEachConnection_ButNotOnLeavingReconciling`: "Expected store.Readiness.EnterReconciling()[0] to be True, but found False" (`ReplicationTests.cs:32`).
+  - Redis `ResetRecoveryScenarioTests.Scn504_ARunKeepsItsConcurrencyKeyHoldAcrossAFlush`: "Expected first to be JobState.Processing because j1's renewal re-created its record before the flag was cleared, but found <null>" (`ResetRecoveryScenarioTests.cs:74`).
+  - Redis `RecurringScaleTests.APoll_ReadsTheNextRunAtSetOnceAsABoundedRange_AndOnlyTheDueDefinitions_WhetherNoneOrSomeAreDue`: the poll returned more due definitions than the ten expected (`RecurringScaleTests.cs:35`).
+- **Known:** each class passed on its own straight after, at tip 2675105f: ReplicationTests 7/7, ResetRecoveryScenarioTests 7/7, RecurringScaleTests 1/1, ThrottleRaceTests 7/7. Not investigated. The three Redis ones ran under the full gate's load; the PostgreSQL one looks like a timing window where no retry had come due yet.
+- **If it comes back:** for the throttle test, check whether it waits for a retry's due time by the database's clock before counting claims; for the Redis ones, compare against their own earlier fixes in ST-101 (reset scenarios) and ST-059 (replication).
+
 ### Test support: `JobNode` declares an hourly recurring job by default
 
 - **Seen:** on 2026-12-03, as the cause of `TransactionalEnqueueNodeTests` finding one job more than committed in ST-073's gate 1. The same flake was then shown, by injection, in `BulkEnqueueTests`, `RecurringWriteStoreTests` and `ThrottleNodeTests`. All four are fixed.
@@ -88,6 +99,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
     - Docker Desktop has 63 GB and 24 CPUs (WSL2 kernel 6.18.58.1), so memory pressure is unlikely.
     - Both times, another worktree's postgres:18-alpine container was starting or running. This is a correlation only.
     - The logs are `.claude/worktrees/st-101/artifacts/st101-run-JobLogConformanceTests-10-crashed.log` and `st101-run-PromotionConformanceReadCommittedSnapshotTests-6-crashed.log` beside it.
+  - ST-076's gate 1, on 2026-12-04 at 14:55:48 (`story/st-076`, tip 0c429944 on main 0a74904c): 1,008 tests of Bellhop.RedisNotifications.Tests, while Bellhop.SqlServer.Tests ran with its own container and passed. The crash report again gave "Reason: 0x00000002" and a stack from lsass.exe through lsasrv.dll, samsrv.dll and ntdll.dll into sqlpal.dll. The log is `.claude/worktrees/st-076/artifacts/gate-final.log` (line 342 on).
 - **Failure:** "The SQL Server container for the tests stopped while it was starting … exited 1 false". The child sqlservr (process 11) core-dumps, and the image's crash handler runs. It is not killed for memory: OOMKilled is false, and Docker's VM has 24 CPUs and 63 GB.
 - **Known:**
   - Why sqlservr died was in none of the four messages. It writes its crash report (reason, signal, stack) to stderr, which the fixture did not read. On stdout, the crash handler's hundreds of lines filled the 30-line tail. The error log could not be read either ("Unable to read beyond the end of the stream").
