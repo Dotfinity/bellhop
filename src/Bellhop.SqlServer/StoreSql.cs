@@ -474,9 +474,12 @@ internal sealed class StoreSql
         //
         // The counts of a queue's and a key's processing jobs read their filtered index alone and pass over the keys
         // another session holds there. Under the limits lock no other claim of such a job is in flight, so a held key is a
-        // job leaving Processing, whose handler has ended: a success, failure, cancel, release or lease recovery being
-        // written. Counting it would wait for that write, and a node stalled inside it would hold every claim of the queue
-        // or key until it woke; passed over, the job counts as gone a moment early.
+        // job leaving Processing: a success, failure, cancel, release or lease recovery being written. Counting it would
+        // wait for that write, and a node stalled inside it would hold every claim of the queue or key until it woke;
+        // passed over, the job counts as gone a moment early. If that write rolls back, as a deadlock's victim's does, the
+        // stored count can pass the limit until it is written again, but no more jobs run: the job's handler has ended,
+        // or its lease has. The node's LongRunning count seeks its own keys in its filtered index, so it reads no other
+        // node's rows. The indexes are named in the statements: renaming one fails every claim.
         //
         // The queues are tried in the claim's order, each by one ordered seek of its waiting jobs, so a queue's backlog
         // is never sorted; the first job found is the first by queue order, priority and enqueue order, as on the other
@@ -546,7 +549,7 @@ internal sealed class StoreSql
 
                 IF @long_running_limit IS NOT NULL
                     SELECT @long_running_held = COUNT(*)
-                    FROM {s}.jobs AS p
+                    FROM {s}.jobs AS p WITH (INDEX(jobs_processing_long_running), FORCESEEK)
                     WHERE p.state = {processing} AND p.long_running = 1 AND p.lease_owner = @node;
 
                 WHILE @id IS NULL

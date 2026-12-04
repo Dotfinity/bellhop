@@ -29,6 +29,9 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
 
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
 
+    // A claim with a LongRunning limit, so it counts the node's own long-running jobs too.
+    private static readonly JobClaim LongRunningClaim = new(OtherNode, ["default"], ["PlainJob"], Lease, longRunningLimit: 5);
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public static TheoryData<string> Passes =>
@@ -78,10 +81,11 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
                     .Equal([scene.Expired], "the expired job is taken back, and the stalled one is left for a later pass");
                 break;
             case "claim":
-                (await other.ClaimJobAsync(new JobClaim(OtherNode, ["default"], ["PlainJob"], Lease), Ct))!.Job.Id.Should().Be(scene.Waiting);
+                (await other.ClaimJobAsync(LongRunningClaim, Ct))!.Job.Id.Should().Be(scene.Waiting);
                 break;
             case "limited claim":
-                (await other.ClaimJobAsync(new JobClaim(OtherNode, [Limited], ["PlainJob"], Lease), Ct))!.Job.Id.Should().Be(scene.WaitingLimited);
+                (await other.ClaimJobAsync(new JobClaim(OtherNode, [Limited], ["PlainJob"], Lease), Ct))!.Job.Id.Should()
+                    .Be(scene.WaitingLimited, "the job whose success is being written no longer counts against the limit of one");
                 break;
             case "trigger":
                 (await TriggerAsync(other, Other)).Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
@@ -120,10 +124,11 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
         (await stalled.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(Other, now.AddHours(-3)), Ct)).Should().BeTrue();
         (await stalled.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(Skipper, now.AddHours(-3), OverlapPolicy.Skip), Ct)).Should().BeTrue();
         (await stalled.CreateOccurrenceAsync(Occurrence(Skipper, OverlapPolicy.Skip, now.AddHours(-4)), "trigger", Ct)).Job.Should().NotBeNull();
-        (await stalled.SetQueueConcurrencyLimitAsync(Limited, 10, Ct)).Should().BeTrue();
+        (await stalled.SetQueueConcurrencyLimitAsync(Limited, 1, Ct)).Should().BeTrue();
 
         await other.RecoverExpiredLeasesAsync(100, OtherNode, Ct);
-        await other.ClaimJobAsync(new JobClaim(OtherNode, [Limited, "default"], ["PlainJob"], Lease), Ct);
+        await other.ClaimJobAsync(LongRunningClaim, Ct);
+        await other.ClaimJobAsync(new JobClaim(OtherNode, [Limited], ["PlainJob"], Lease), Ct);
         await RemoveAsync(other);
         await RemoveBatchesAsync(other);
         await other.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(5), OtherNode, Ct);
