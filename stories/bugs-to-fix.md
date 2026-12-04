@@ -79,6 +79,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - A targeted run of the ST-055 follow-up, on 2026-12-02.
   - ST-066's gate, on 2026-12-03: Bellhop.RedisNotifications.Tests again, while Bellhop.SqlServer.Tests started its own container. The log is `.claude/worktrees/st-066/artifacts/gate-final.log`.
   - ST-068's filtered run of `PostgreSqlLaunchConformanceTests` (Bellhop.RedisNotifications.Tests), on 2026-12-03, about 16:00. As far as is known, it was the only SQL Server run going, which would make this a single container start, not two at once. Its crash report gave "Reason: 0x00000002", but the stack frames were not kept. An immediate rerun passed.
+  - ST-075's filtered run of `PagedReadConformanceTests` (Bellhop.SqlServer.Tests), on 2026-12-04 at 07:11:08. The crash report's Reason and Stack were lost to an output filter on the run's log. The retry passed.
 - **Failure:** "The SQL Server container for the tests stopped while it was starting … exited 1 false". The child sqlservr (process 11) core-dumps, and the image's crash handler runs. It is not killed for memory: OOMKilled is false, and Docker's VM has 24 CPUs and 63 GB.
 - **Known:**
   - Why sqlservr died was in none of the four messages. It writes its crash report (reason, signal, stack) to stderr, which the fixture did not read. On stdout, the crash handler's hundreds of lines filled the 30-line tail. The error log could not be read either ("Unable to read beyond the end of the stream").
@@ -145,3 +146,21 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Failure:** Playwright: "Cannot fast-forward to the past".
 - **Known:** ST-070's test; ST-067 does not touch the throttles page. It passed 3/3 when its class ran alone. Not investigated.
 - **If it comes back:** check whether the test moves the browser clock to an instant the page's own clock has already passed under load.
+
+## Redis read costs, owner decision
+
+Reads of the Redis store that ST-075's inventory at 1M jobs found to grow with the store. Each needs a new index or counter in the key layout, so each is the owner's call. `InventoryCommandTests` skips their cases with the measured numbers (`InventoryCases.NoCreatedIndex` and `TagOutcomesReadEveryJob` in `tests/Bellhop.Redis.Tests/TestSupport`).
+
+### Redis: a jobs page filtered by `before` reads past every newer job
+
+- **Seen:** ST-075's `InventoryCommandTests` on Redis, at 1M jobs, on 2026-12-04.
+- **Cost:** Redis has no created-time index. A page of the jobs list or the dead letters filtered by `before` walks its driving index from the newest job and reads each job's hash to check the time (`RedisJobStore.QueryJobsAsync`, `QueryDeadLetteredJobsAsync`): 201k entries and 102k commands for one page at 1M jobs.
+- **Known:** a time index would not help on its own. Pages are ordered by sequence number, and node clocks do not follow that order, so a page cannot be read from a time-scored set and keep the list's order. The SQL stores have the same kind of trade for a range given alone (a broad range reads every job in it, docs/production.md).
+- **Decision needed:** whether to bound the walk, order such pages by time, or accept the cost and say so in production.md.
+
+### Redis: the tags page reads every job of each listed tag
+
+- **Seen:** ST-075's `InventoryCommandTests` on Redis, on 2026-12-04.
+- **Cost:** the page counts each listed tag's Succeeded and DeadLettered jobs by reading the state of every job of the tag, one HGET per job of each listed tag (`RedisJobStore.GetTagSummariesAsync`, `CountOutcomesAsync`): 74k commands for one page of tags at 100k jobs.
+- **Known:** the SQL stores also probe each tagged job of the page, through an index entry and a lookup of the job, but in one statement; Redis sends a command per job. The page reads its counts only when it opens, after its actions and on Refresh. Counters per tag and outcome, kept by the scripts that change a job's state, would make it a read per tag. That is the decision ST-070's Notes leave open (tag counts as counters, a write on every state change on every store), and the same one as counters for the overview's counts by state.
+- **Decision needed:** counters, or a cap on the jobs counted per tag, or accept the cost.
