@@ -11,8 +11,8 @@ updates:
     schedule:
       interval: weekly
 
-  # The dashboard's front end. The gate fails on a bump until ui/dist is rebuilt and, for a package the dashboard
-  # bundles, its entry in THIRD-PARTY-NOTICES.txt names the new version.
+  # The dashboard's front end. The gate fails on a bump until ui/dist is rebuilt and, for a package whose code the
+  # build puts into ui/dist, its entry in THIRD-PARTY-NOTICES.txt names the new version.
   - package-ecosystem: npm
     directory: /src/Bellhop.Dashboard/ui
     schedule:

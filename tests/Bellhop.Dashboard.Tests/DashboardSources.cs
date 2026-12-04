@@ -17,7 +17,7 @@ internal static class DashboardSources
     });
 
     /// <summary>THIRD-PARTY-NOTICES.txt at the repository's root, which the package ships.</summary>
-    public static string Notices => Path.Combine(RepositoryRoot.Value, "THIRD-PARTY-NOTICES.txt");
+    public static string Notices => Path.Combine(RepositoryRoot.Value, ThirdPartyNotices.FileName);
 
     /// <summary>src/Bellhop.Dashboard.</summary>
     public static string Project => Path.Combine(RepositoryRoot.Value, "src", "Bellhop.Dashboard");
