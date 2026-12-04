@@ -736,11 +736,11 @@ internal sealed class SqliteStoreSql
             LIMIT @max_count
             """;
 
-        // The dashboard's page of recurring jobs, through recurring_jobs_by_namespace from the cursor; the statement repeats
-        // the index's term. BINARY order is code point order.
         // One probe of the primary key.
         GetRecurringJob = $"SELECT {RecurringColumns} FROM {RecurringJobs} WHERE name = @name AND namespace = @namespace";
 
+        // The dashboard's page of recurring jobs, through recurring_jobs_by_namespace from the cursor; the statement repeats
+        // the index's term. BINARY order is code point order.
         GetRecurringJobPage = $"""
             SELECT {RecurringColumns} FROM {RecurringJobs}
             WHERE namespace = @namespace AND namespace <> '' AND name > coalesce(@after, '')

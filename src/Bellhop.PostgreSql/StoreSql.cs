@@ -1123,14 +1123,14 @@ internal sealed class StoreSql
             LIMIT @max_count
             """;
 
-        // The dashboard's page of recurring jobs, read through recurring_jobs_by_namespace from the cursor. It runs on a
-        // schema of this release only, unlike GetRecurringJobs.
         // One probe of the primary key.
         GetRecurringJob = $"""
             SELECT {RecurringColumns} FROM {s}.recurring_jobs
             WHERE name = @name AND namespace = @namespace
             """;
 
+        // The dashboard's page of recurring jobs, read through recurring_jobs_by_namespace from the cursor. Version 19 lacks
+        // the index, so there the page also reads past other namespaces' recurring jobs, which are defined in code and few.
         GetRecurringJobPage = $"""
             SELECT {RecurringColumns} FROM {s}.recurring_jobs
             WHERE namespace = @namespace AND name > coalesce(@after, '')
