@@ -195,6 +195,14 @@ The jobs list is checked for all 192 combinations of its filters on each SQL sto
 
 **Tests this branch broke, found while checking the keys filter:** five dashboard tests read every GET of the dashboard and expect 200 (`DashboardApiKeyCreateTests.OnceCreated_TheKeyAppearsInNoLaterResponse_NorInAnyLogLine`, `DashboardSensitivePayloadTests.AJobWithSensitiveMembers_RunAndDeadLettered_...`, `DashboardHttpJobTests.AJobRunRetriedAndDeadLettered_...`, `DashboardHttpJobUserInfoTests.AStoredUrlsUserInformation_...` and `SensitivePayloadPropertyTests.OverRandomPayloadsAndValues_...`). edd07eb7's new GET `/recurring/job?name=sample-recurring` answered 404 in them, as they stored no recurring job; the first passed on main and failed from edd07eb7 on (bisected). `DashboardAccessTests.StoreSampleRecurringJobAsync` now stores the job the sample query names, and every such test calls it; the fix was folded into edd07eb7.
 
+**Per-commit build:** `git rebase main --exec "bash -o pipefail -c 'dotnet build Bellhop.slnx -c Release -m:4 -v q'"`, with the fixups autosquashed: all 86 commits build on main 34a2a1dc, with no warning. Bellhop.Packaging.Tests: 185 of 185 (the analyzer class's fixture hit a file lock on a `.nuspec` once, from a build node of the rebase, and passed 15 of 15 when run again).
+
+**Gate** (`bash eng/gate.sh`, tip 6a7f3551 on main 34a2a1dc, log `artifacts/gate-final.log` in the worktree): 14,100 tests, 13,035 passed, 55 skipped, 1,010 failed:
+
+- 1,008 of Bellhop.RedisNotifications.Tests: its SQL Server container crashed while starting, the known flake in `stories/bugs-to-fix.md`, this time with its crash report kept (a stack into SQLPAL's LSA).
+- `Redis.Tests.MarkerAdvanceTests.AReadyWorker_AdvancesTheMarker_...`: a real-time reset test this story does not touch, recorded in `stories/bugs-to-fix.md` and handed to ST-101.
+- `PostgreSql.Tests.DashboardIdleLoadTests.NothingOpen_NoDashboardQuery_AStreamOpen_Queries_AndOnceItIsClosed_NoneAgain` was this branch's: it found the overview's counts by the text `WITH recent AS`, which d37c3b14's statement no longer starts with, so it never saw the open stream's reads. It now finds them by `recent.failed_attempts`, folded into that commit, and passes.
+
 **Security review** (`/security-review`, `main...HEAD`): no findings. The note that the keys page trusted the store's dashboard filter led to the defensive filter above.
 
 ### For the owner

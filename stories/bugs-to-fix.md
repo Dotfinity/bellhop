@@ -80,6 +80,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - ST-066's gate, on 2026-12-03: Bellhop.RedisNotifications.Tests again, while Bellhop.SqlServer.Tests started its own container. The log is `.claude/worktrees/st-066/artifacts/gate-final.log`.
   - ST-068's filtered run of `PostgreSqlLaunchConformanceTests` (Bellhop.RedisNotifications.Tests), on 2026-12-03, about 16:00. As far as is known, it was the only SQL Server run going, which would make this a single container start, not two at once. Its crash report gave "Reason: 0x00000002", but the stack frames were not kept. An immediate rerun passed.
   - ST-075's filtered run of `PagedReadConformanceTests` (Bellhop.SqlServer.Tests), on 2026-12-04 at 07:11:08. The crash report's Reason and Stack were lost to an output filter on the run's log. The retry passed.
+  - ST-075's gate, on 2026-12-04 at 11:29:18 (`story/st-075`, tip 6a7f3551 on main 34a2a1dc): 1,008 tests of Bellhop.RedisNotifications.Tests, while Bellhop.SqlServer.Tests ran with its own container and passed. The log is `.claude/worktrees/st-075/artifacts/gate-final.log` (line 221 on). The crash report was kept: "Reason: 0x00000002", parameter [0] 0x10010, thread 37 of process 11 (sqlservr), a stack through `sqlpal.dll` into `lsasrv.dll` and `lsass.exe`, SQLPAL's own LSA. The error log did not exist yet.
 - **Failure:** "The SQL Server container for the tests stopped while it was starting … exited 1 false". The child sqlservr (process 11) core-dumps, and the image's crash handler runs. It is not killed for memory: OOMKilled is false, and Docker's VM has 24 CPUs and 63 GB.
 - **Known:**
   - Why sqlservr died was in none of the four messages. It writes its crash report (reason, signal, stack) to stderr, which the fixture did not read. On stdout, the crash handler's hundreds of lines filled the 30-line tail. The error log could not be read either ("Unable to read beyond the end of the stream").
@@ -146,6 +147,12 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Failure:** Playwright: "Cannot fast-forward to the past".
 - **Known:** ST-070's test; ST-067 does not touch the throttles page. It passed 3/3 when its class ran alone. Not investigated.
 - **If it comes back:** check whether the test moves the browser clock to an instant the page's own clock has already passed under load.
+
+### Redis: `MarkerAdvanceTests.AReadyWorker_AdvancesTheMarker_OnceTheIntervalHasPassedSinceTheValueItSaw_AndLeavesTheLastResetAsItIs`
+
+- **Seen:** once, in ST-075's gate on 2026-12-04 (`story/st-075`, tip 6a7f3551 on main 34a2a1dc). The log is `.claude/worktrees/st-075/artifacts/gate-final.log`, line 1371. ST-101 was running filtered Redis tests on the same machine at the time.
+- **Failure:** "Expected (ClaimAsync(store)).Mode to be "read" because the next advance counts from the new value, but "advance"" (`MarkerAdvanceTests.cs:44`), after 18 s.
+- **Known:** one of the real-time reset tests ST-060 asked to watch; ST-075 does not touch the reset marker. Not investigated here; handed to ST-101, which covers the Redis reset flakes.
 
 ## Redis read costs, owner decision
 
