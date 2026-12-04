@@ -102,7 +102,10 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         host.Logged("StoreWasReset").Should().ContainSingle();
         host.Logged("StoreReconciled").Should().ContainSingle();
         (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Name.Should().Be(Recurring);
-        (await store.GetNodesAsync(Ct)).Should().ContainSingle();
+
+        // The registry itself: GetNodesAsync leaves out a registration StaleNodeAge (LeaseDuration here) old by the
+        // server's clock, which passes in real time once the test stops moving the node's clock to its next heartbeat.
+        (await Server.AdminDatabase.SortedSetLengthAsync(store.Keys.Nodes)).Should().Be(1, "the worker registered again after the flush");
         (await Scope.GenerationAsync()).IsFlagged.Should().BeFalse();
     }
 
