@@ -39,6 +39,15 @@ public sealed record Reporter(string Tag) : IJob;
 [JobName("m2-sized")]
 public sealed record Sized(string Tag, string Padding) : IJob;
 
+/// <summary>Runs until the run releases its tag on the node that runs it (<see cref="HoldGate"/>), whatever its token says.</summary>
+[JobName("m2-hold")]
+public sealed record Hold(string Tag) : IJob;
+
+/// <summary>Fails at its only attempt, so it is dead-lettered.</summary>
+[JobName("m2-doomed")]
+[Retry(1)]
+public sealed record Doomed(string Tag) : IJob;
+
 public sealed class PlainStepHandler(ILogger<PlainStepHandler> logger) : IJobHandler<PlainStep>
 {
     public Task HandleAsync(PlainStep job, JobContext ctx, CancellationToken ct)
@@ -116,5 +125,24 @@ public sealed class SizedHandler(ILogger<SizedHandler> logger) : IJobHandler<Siz
     {
         RunLog.Ran(logger, ctx.JobId.Value, ctx.Attempt, job.Tag);
         return Task.CompletedTask;
+    }
+}
+
+public sealed class HoldHandler(HoldGate gate, ILogger<HoldHandler> logger) : IJobHandler<Hold>
+{
+    // The token is ignored, as a handler stuck in a call that takes none would: a shutdown or a lost lease leaves it running.
+    public async Task HandleAsync(Hold job, JobContext ctx, CancellationToken ct)
+    {
+        RunLog.Ran(logger, ctx.JobId.Value, ctx.Attempt, job.Tag);
+        await gate.WaitAsync(job.Tag);
+    }
+}
+
+public sealed class DoomedHandler(ILogger<DoomedHandler> logger) : IJobHandler<Doomed>
+{
+    public Task HandleAsync(Doomed job, JobContext ctx, CancellationToken ct)
+    {
+        RunLog.Ran(logger, ctx.JobId.Value, ctx.Attempt, job.Tag);
+        throw new InvalidOperationException($"The doomed job {job.Tag} fails, as the run asks.");
     }
 }

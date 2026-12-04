@@ -92,6 +92,17 @@ internal static class M2Node
     public static async Task<IReadOnlyList<string>> QueryTaggedAsync(this NodeProcess node, string tag) =>
         (await node.AskForAsync($"query-tag {tag}", "ids")).Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
+    /// <summary>This node's time and the store's, as the node reads them at once.</summary>
+    public static async Task<(DateTimeOffset Node, DateTimeOffset Store)> ReadClocksAsync(this NodeProcess node)
+    {
+        var words = (await node.AskForAsync("clocks", "clocks ")).Split(' ');
+        return (DateTimeOffset.Parse(words[0], CultureInfo.InvariantCulture), DateTimeOffset.Parse(words[1], CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Lets this node's runs of the Hold jobs with the tag finish, now and later.</summary>
+    public static async Task ReleaseAsync(this NodeProcess node, string tag) =>
+        (await node.AskAsync($"release {tag}")).Should().Be($"released {tag}");
+
     /// <summary>Every handler run the node logged so far: the job, its attempt and the tag its handler read from the payload.</summary>
     public static IReadOnlyList<(string Job, int Attempt, string Tag)> M2Runs(this NodeProcess node) =>
         [.. node.Logs

@@ -9,7 +9,8 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// <summary>
 /// The store an upgrade test's or an M2 test's nodes share, empty at the start: PostgreSQL, SQL Server or Redis in a
 /// Docker container of the test's own, a SQLite file in its records folder, or the in-memory store, which has no server.
-/// Disposing it removes the container, also when the test was cancelled.
+/// Disposing it removes the container, also when the test was cancelled. A store on a server can be made unreachable
+/// and brought back with its data (<see cref="StopAsync"/>, <see cref="StartAgainAsync"/>).
 /// </summary>
 /// <remarks>
 /// The containers take the images the stores' own tests take, with the same variables to change them. Their passwords
@@ -30,14 +31,25 @@ internal sealed class UpgradeStore : IAsyncDisposable
     private static readonly TimeSpan RedisStartTimeout = TimeSpan.FromSeconds(60);
 
     private readonly Func<ValueTask> _remove;
+    private readonly Func<Task>? _stop;
+    private readonly Func<Task>? _startAgain;
 
-    private UpgradeStore(string kind, string connectionString, string? password, string description, Func<ValueTask> remove)
+    private UpgradeStore(
+        string kind,
+        string connectionString,
+        string? password,
+        string description,
+        Func<ValueTask> remove,
+        Func<Task>? stop = null,
+        Func<Task>? startAgain = null)
     {
         Kind = kind;
         ConnectionString = connectionString;
         Password = password;
         Description = description;
         _remove = remove;
+        _stop = stop;
+        _startAgain = startAgain;
     }
 
     /// <summary>The app's Upgrade:Store or M2:Store value for this store.</summary>
@@ -51,6 +63,18 @@ internal sealed class UpgradeStore : IAsyncDisposable
     /// <summary>The server's image, or the database file, for the test's record.</summary>
     public string Description { get; }
 
+    /// <summary>Whether <see cref="StopAsync"/> can make the store unreachable: not the in-memory store, which has no server.</summary>
+    public bool CanStop => _stop is not null;
+
+    /// <summary>
+    /// Makes the store unreachable until <see cref="StartAgainAsync"/>: the server's container is stopped, or the SQLite
+    /// file's folder moved away, as a volume not mounted yet would be.
+    /// </summary>
+    public Task StopAsync() => (_stop ?? throw new NotSupportedException($"The {Kind} store has no server to stop."))();
+
+    /// <summary>Brings the store back with its data, on the same address, and waits until it answers.</summary>
+    public Task StartAgainAsync() => (_startAgain ?? throw new NotSupportedException($"The {Kind} store has no server to start."))();
+
     /// <summary>A PostgreSQL server as the acceptance run starts one, with an empty database.</summary>
     public static async Task<UpgradeStore> StartPostgresAsync()
     {
@@ -58,7 +82,7 @@ internal sealed class UpgradeStore : IAsyncDisposable
         try
         {
             var connectionString = await postgres.CreateDatabaseAsync(Database);
-            return new UpgradeStore("Postgres", connectionString, postgres.Password, ClockedPostgres.BaseImage, postgres.DisposeAsync);
+            return new UpgradeStore("Postgres", connectionString, postgres.Password, ClockedPostgres.BaseImage, postgres.DisposeAsync, postgres.StopAsync, postgres.StartAgainAsync);
         }
         catch
         {
@@ -70,12 +94,21 @@ internal sealed class UpgradeStore : IAsyncDisposable
     /// <summary>The in-memory store: no server and no connection string, as the one node keeps its jobs in its process.</summary>
     public static UpgradeStore InMemory() => new("InMemory", "", null, "in the node's process", () => ValueTask.CompletedTask);
 
-    /// <summary>A new SQLite database file in <paramref name="records"/>, so it stays for the test's record.</summary>
+    /// <summary>A new SQLite database file in a folder of its own in <paramref name="records"/>, so it stays for the test's record.</summary>
     public static Task<UpgradeStore> StartSqliteAsync(string records)
     {
-        var file = Path.Combine(records, Database + ".db");
+        var folder = Directory.CreateDirectory(Path.Combine(records, "store")).FullName;
+        var away = folder + "-unreachable";
+        var file = Path.Combine(folder, Database + ".db");
         var connectionString = new DbConnectionStringBuilder { ["Data Source"] = file }.ConnectionString;
-        return Task.FromResult(new UpgradeStore("Sqlite", connectionString, null, file, () => ValueTask.CompletedTask));
+        return Task.FromResult(new UpgradeStore(
+            "Sqlite",
+            connectionString,
+            null,
+            file,
+            () => ValueTask.CompletedTask,
+            () => Task.Run(() => Directory.Move(folder, away)),
+            () => Task.Run(() => Directory.Move(away, folder))));
     }
 
     /// <summary>A Redis server in a container, keeping nothing on disk, with a password.</summary>
@@ -85,26 +118,33 @@ internal sealed class UpgradeStore : IAsyncDisposable
         var password = "upgrade-pw-" + RandomNumberGenerator.GetHexString(16, lowercase: true);
         var container = NewContainerName();
         var secret = new Dictionary<string, string> { ["REDIS_PASSWORD"] = password };
+        var port = ClockedPostgres.FreePort();
         try
         {
             // The password is named only, so docker reads it from its own environment and no command line holds it.
             await DockerAsync(
                 secret,
-                "run", "--detach", "--name", container, "--label", Label, "--publish", "127.0.0.1::6379", "--env", "REDIS_PASSWORD",
+                "run", "--detach", "--name", container, "--label", Label, "--publish", $"127.0.0.1:{port}:6379", "--env", "REDIS_PASSWORD",
                 image, "sh", "-c", """exec redis-server --save "" --appendonly no --requirepass "$REDIS_PASSWORD" """);
-            var port = await PortAsync(container, 6379);
-            var waited = Stopwatch.StartNew();
-            while (!await RedisAnswersAsync(container))
-            {
-                if (waited.Elapsed > RedisStartTimeout)
+            await WaitForRedisAsync(container, image);
+            return new UpgradeStore(
+                "Redis",
+                $"127.0.0.1:{port},password={password}",
+                password,
+                image,
+                () => RemoveAsync(container),
+                async () =>
                 {
-                    throw new TimeoutException($"The Redis container {container} ({image}) did not answer PING within {RedisStartTimeout}.");
-                }
-
-                await Task.Delay(250, AcceptanceRun.Ct);
-            }
-
-            return new UpgradeStore("Redis", $"127.0.0.1:{port},password={password}", password, image, () => RemoveAsync(container));
+                    // The server keeps nothing on disk by itself, so the stop saves a snapshot first, as a server with
+                    // persistence would at its shutdown, and the restart loads it.
+                    await DockerAsync(null, "exec", container, "sh", "-c", """REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli save""");
+                    await DockerAsync(null, "stop", "-t", "5", container);
+                },
+                async () =>
+                {
+                    await DockerAsync(null, "start", container);
+                    await WaitForRedisAsync(container, image);
+                });
         }
         catch
         {
@@ -120,16 +160,16 @@ internal sealed class UpgradeStore : IAsyncDisposable
         // Upper and lower case, a digit and a symbol, as SQL Server's password policy wants.
         var password = "Upgrade-" + RandomNumberGenerator.GetHexString(16, lowercase: true) + "-Aa1";
         var container = NewContainerName();
+        var port = ClockedPostgres.FreePort();
         try
         {
             await DockerAsync(
                 new Dictionary<string, string> { ["MSSQL_SA_PASSWORD"] = password },
-                "run", "--detach", "--name", container, "--label", Label, "--publish", "127.0.0.1::1433",
+                "run", "--detach", "--name", container, "--label", Label, "--publish", $"127.0.0.1:{port}:1433",
                 "--env", "ACCEPT_EULA=Y", "--env", "MSSQL_SA_PASSWORD",
                 // The server takes 80% of the machine's memory for its buffer pool by default.
                 "--env", "MSSQL_MEMORY_LIMIT_MB=2048",
                 image);
-            var port = await PortAsync(container, 1433);
             var master = new SqlConnectionStringBuilder
             {
                 DataSource = string.Create(CultureInfo.InvariantCulture, $"127.0.0.1,{port}"),
@@ -140,9 +180,24 @@ internal sealed class UpgradeStore : IAsyncDisposable
                 Encrypt = SqlConnectionEncryptOption.Mandatory,
                 TrustServerCertificate = true,
             };
-            await CreateSqlServerDatabaseAsync(master.ConnectionString, container);
+            await RunWhenSqlServerAnswersAsync(master.ConnectionString, $"CREATE DATABASE [{Database}]", container);
             var connectionString = new SqlConnectionStringBuilder(master.ConnectionString) { InitialCatalog = Database }.ConnectionString;
-            return new UpgradeStore("SqlServer", connectionString, password, image, () => RemoveSqlServerAsync(container));
+            return new UpgradeStore(
+                "SqlServer",
+                connectionString,
+                password,
+                image,
+                () => RemoveSqlServerAsync(container),
+                async () =>
+                {
+                    await DockerAsync(null, "stop", "-t", "10", container);
+                    SqlConnection.ClearAllPools();
+                },
+                async () =>
+                {
+                    await DockerAsync(null, "start", container);
+                    await RunWhenSqlServerAnswersAsync(connectionString, "SELECT 1", container);
+                });
         }
         catch
         {
@@ -154,9 +209,9 @@ internal sealed class UpgradeStore : IAsyncDisposable
     public ValueTask DisposeAsync() => _remove();
 
     // Each attempt opens a connection of its own: a pooled one that failed makes the next opens fail at once for a while.
-    private static async Task CreateSqlServerDatabaseAsync(string master, string container)
+    private static async Task RunWhenSqlServerAnswersAsync(string connectionString, string sql, string container)
     {
-        var probe = new SqlConnectionStringBuilder(master) { Pooling = false, ConnectTimeout = 15 }.ConnectionString;
+        var probe = new SqlConnectionStringBuilder(connectionString) { Pooling = false, ConnectTimeout = 15 }.ConnectionString;
         var waited = Stopwatch.StartNew();
         while (true)
         {
@@ -164,7 +219,7 @@ internal sealed class UpgradeStore : IAsyncDisposable
             {
                 await using var connection = new SqlConnection(probe);
                 await connection.OpenAsync(AcceptanceRun.Ct);
-                await using var command = new SqlCommand($"CREATE DATABASE [{Database}]", connection);
+                await using var command = new SqlCommand(sql, connection);
                 await command.ExecuteNonQueryAsync(AcceptanceRun.Ct);
                 return;
             }
@@ -178,6 +233,20 @@ internal sealed class UpgradeStore : IAsyncDisposable
                     $"The SQL Server container {container} accepted no login within {SqlServerStartTimeout}: {exception.GetType().Name} {exception.Number}.",
                     exception);
             }
+        }
+    }
+
+    private static async Task WaitForRedisAsync(string container, string image)
+    {
+        var waited = Stopwatch.StartNew();
+        while (!await RedisAnswersAsync(container))
+        {
+            if (waited.Elapsed > RedisStartTimeout)
+            {
+                throw new TimeoutException($"The Redis container {container} ({image}) did not answer PING within {RedisStartTimeout}.");
+            }
+
+            await Task.Delay(250, AcceptanceRun.Ct);
         }
     }
 
@@ -198,13 +267,6 @@ internal sealed class UpgradeStore : IAsyncDisposable
         Environment.GetEnvironmentVariable(variable) is { Length: > 0 } image ? image : fallback;
 
     private static string NewContainerName() => $"bellhop-upgrade-{Guid.NewGuid():N}"[..32];
-
-    // The host port Docker chose for the container's port.
-    private static async Task<int> PortAsync(string container, int port)
-    {
-        var mapped = (await DockerAsync(null, "port", container, $"{port}/tcp")).Split('\n')[0].Trim();
-        return int.Parse(mapped[(mapped.LastIndexOf(':') + 1)..], CultureInfo.InvariantCulture);
-    }
 
     private static Task<string> DockerAsync(IReadOnlyDictionary<string, string>? environment, params string[] arguments) =>
         CommandLine.RunAsync("docker", arguments, environment: environment, timeout: TimeSpan.FromMinutes(5));

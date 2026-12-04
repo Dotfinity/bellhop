@@ -6,6 +6,7 @@ using Bellhop.Http;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Throttling;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace AcceptanceM2;
 
@@ -33,13 +34,27 @@ namespace AcceptanceM2;
 /// <item><c>enqueue-http &lt;url&gt; &lt;tag&gt;</c> → an HTTP job that POSTs the tag and needs $.status to be ok: <c>created &lt;id&gt;</c></item>
 /// <item><c>enqueue-rolled-back &lt;tag&gt;</c> → a PlainStep enqueued in a transaction of the application's own (<see cref="StoreServer.Connection"/>), which is then rolled back: <c>created &lt;id&gt;</c>, or <c>refused &lt;exception type&gt; capability=&lt;named&gt; store=&lt;named&gt;</c></item>
 /// <item><c>recurring &lt;name&gt;</c> → <c>recurring &lt;JSON, or null&gt;</c>; <c>occurrences &lt;name&gt;</c> → <c>occurrences &lt;JSON&gt;</c></item>
+/// <item><c>recurring-names</c> → <c>names &lt;name&gt;...</c>, one per recurring job the store holds</item>
 /// <item><c>cancel &lt;id&gt;</c> → <c>cancelled &lt;the job's state after the call, or none&gt;</c></item>
 /// <item><c>server-version</c> → <c>version &lt;what the store's server reports&gt;</c></item>
+/// <item><c>schedule-to &lt;queue&gt; &lt;seconds&gt; &lt;tag&gt;</c> → a PlainStep in that queue, scheduled that far ahead: <c>created &lt;id&gt;</c></item>
+/// <item><c>hold &lt;queue&gt; &lt;tag&gt;</c> → a Hold in that queue: <c>created &lt;id&gt;</c>; <c>release &lt;tag&gt;</c> → this node's runs of the tag's Holds finish: <c>released &lt;tag&gt;</c></item>
+/// <item><c>doom &lt;tag&gt;</c> → a Doomed job, dead-lettered at its only attempt: <c>created &lt;id&gt;</c></item>
+/// <item><c>health</c> → <c>health &lt;status&gt; &lt;description&gt;...</c>, through HealthCheckService</item>
+/// <item><c>clocks</c> → <c>clocks &lt;this node's time&gt; &lt;the store's time&gt;</c>, both round-trip formatted</item>
 /// <item><c>stop</c> → no answer; the app stops its host and exits</item>
 /// </list>
 /// A command that fails answers <c>error &lt;exception type&gt;</c>, never its message, which could hold store details.
 /// </summary>
-public sealed class M2Commands(IJobClient jobs, IJobStore store, IJobIndex index, IThrottleManager throttles, StoreServer server)
+public sealed class M2Commands(
+    IJobClient jobs,
+    IJobStore store,
+    IJobIndex index,
+    IThrottleManager throttles,
+    StoreServer server,
+    HoldGate holds,
+    HealthCheckService health,
+    TimeProvider time)
 {
     /// <returns>False for <c>stop</c>, true for any other line.</returns>
     public async Task<bool> RunAsync(string line, TextWriter output, CancellationToken ct)
@@ -170,6 +185,8 @@ public sealed class M2Commands(IJobClient jobs, IJobStore store, IJobIndex index
                     recurring.ActiveFrom,
                     recurring.ActiveUntil,
                 }));
+            case ["recurring-names"]:
+                return string.Join(' ', ["names", .. (await store.GetRecurringJobsAsync(ct)).Select(r => r.Name)]);
             case ["occurrences", var name]:
                 var occurrences = await store.GetOccurrencesAsync(name, ct);
                 return "occurrences " + JsonSerializer.Serialize(occurrences.Select(o => new { o.ScheduledFor, JobId = o.JobId?.Value }));
@@ -177,6 +194,22 @@ public sealed class M2Commands(IJobClient jobs, IJobStore store, IJobIndex index
                 return $"cancelled {(await jobs.CancelAsync(new JobId(id), ct))?.ToString() ?? "none"}";
             case ["server-version"]:
                 return "version " + await server.VersionAsync(ct);
+            case ["schedule-to", var queue, var seconds, var tag]:
+                return Created(await jobs.ScheduleAsync(new PlainStep(tag), TimeSpan.FromSeconds(Number(seconds)), new EnqueueOptions { Queue = queue }, ct));
+            case ["hold", var queue, var tag]:
+                return Created(await jobs.EnqueueAsync(new Hold(tag), new EnqueueOptions { Queue = queue }, ct));
+            case ["release", var tag]:
+                holds.Release(tag);
+                return $"released {tag}";
+            case ["doom", var tag]:
+                return Created(await jobs.EnqueueAsync(new Doomed(tag), ct: ct));
+            case ["health"]:
+                var report = await health.CheckHealthAsync(ct);
+                return $"health {report.Status} {string.Join(" ", report.Entries.Values.Select(e => e.Description))}";
+            case ["clocks"]:
+                var nodeNow = time.GetUtcNow();
+                var storeNow = await store.GetUtcNowAsync(ct);
+                return string.Create(CultureInfo.InvariantCulture, $"clocks {nodeNow:O} {storeNow:O}");
             default:
                 return $"error unknown command \"{string.Join(' ', words)}\"";
         }

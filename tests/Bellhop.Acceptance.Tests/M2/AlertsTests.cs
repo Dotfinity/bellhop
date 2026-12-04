@@ -1,0 +1,246 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Bellhop.Jobs;
+
+namespace Bellhop.Acceptance.Tests.M2;
+
+/// <summary>
+/// The M2 run's alerts, per store, on the cluster's alerts node (AddAlerts with rules and channels from configuration):
+/// a dead-letter alerted once through each channel, the notification lease handed over mid-run without an alert
+/// repeated or lost, and the node-lost alert once the last worker is down. The webhook, Slack and Teams channels post to
+/// the test's loopback server, one path each; the Logger channel logs event 1065 on the node that sends.
+/// </summary>
+public sealed partial class AlertsTests(DemoApps apps)
+{
+    // Every rule's message names the rule, the subject and the delivery, so each request is matched to its delivery.
+    private const string Template = "alert {rule} {subject} {deliveryId}";
+
+    private static readonly (string Rule, string Channel)[] DeadLetterRules =
+        [("dead-webhook", "webhook"), ("dead-slack", "slack"), ("dead-teams", "teams"), ("dead-logger", "logger")];
+
+    private const string LostRule = "lost-worker";
+
+    // Short, so the lost worker is alerted within seconds; a heartbeat goes every NodeLostAfter / 3 at most.
+    private static readonly TimeSpan NodeLostAfter = TimeSpan.FromSeconds(15);
+
+    // A check every LeaseDuration / 3 and a send poll every 5 s: a wait past both, on a machine that may be loaded.
+    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan AlertTimeout = TimeSpan.FromSeconds(90);
+
+    [Theory(SkipTestWithoutData = true)]
+    [MemberData(nameof(M2Stores.Selected), MemberType = typeof(M2Stores))]
+    [Trait("Req", "TECH-129")]
+    [Trait("Req", "REQ-400")]
+    [Trait("Req", "REQ-407")]
+    [Trait("Req", "TECH-115")]
+    [Trait("Req", "TECH-116")]
+    [Trait("Req", "TECH-117")]
+    [Trait("Req", "TECH-118")]
+    [Trait("Req", "SCN-406")]
+    [Trait("Req", "REQ-438")]
+    [Trait("Req", "INV-412")]
+    [Trait("Req", "SCN-404")]
+    [Trait("Req", "REQ-404")]
+    public async Task DeadLettersAndALostWorker_AreAlertedOncePerRuleThroughEachChannel_AcrossALeaseHandover(M2Store store)
+    {
+        await using var server = LoopbackHttpServer.Start();
+        await using var cluster = await M2Cluster.StartAsync(apps, store, "m2-alerts", Settings(server.Address));
+        var record = cluster.Record;
+        // On SQLite and the in-memory store the one node is the worker, the client and the alerts node.
+        var client = cluster.Client;
+        var holder = cluster.Reader;
+
+        await record.StepAsync("Alerts through each channel", "TECH-129, REQ-400, REQ-407, TECH-115 to TECH-118: a dead-lettered job is alerted once by each rule, through the webhook, Slack, Teams and Logger channels, by the alerts node", async observed =>
+        {
+            var taken = await holder.WaitForEventAsync(1035, "takes the notification lease");
+            foreach (var rule in DeadLetterRules.Select(r => r.Rule).Append(LostRule))
+            {
+                await cluster.WaitForEventAsync(1078, $"starts rule {rule}", l => l.State.GetValueOrDefault("Rule") == rule);
+            }
+
+            var id = await DeadLetterAsync(client, "e0");
+            var alerts = await AlertedAsync(cluster, server, id);
+            observed.Add($"{holder.Name} logged {taken.EventId}: {taken.Message}; job {id} dead-lettered; {Describe(alerts)}");
+            ShouldBeOncePerRule(alerts, id);
+            alerts.Where(a => a.Channel == "logger").Should().OnlyContain(a => a.Node == holder.Name, "the lease holder sends");
+        });
+        record.NotRun("SMTP channel", "TECH-119: an alert through SMTP email", "1.0 offers no SMTP channel: it is ST-079, in M3 (TECH-119 is a should)");
+
+        const string HandoverStep = "Move the notification lease mid-run";
+        const string HandoverExpected = "SCN-406, REQ-438, INV-412: the lease holder alerts e1 and stops holding the lease; e2 is dead-lettered meanwhile; another alerts node takes the lease and alerts e2 once, and e1 is not alerted again";
+        const string LostStep = "Stop the last worker";
+        const string LostExpected = "SCN-404, REQ-404: once the last worker crashed and sent no heartbeat for NodeLostAfter, the alerts node alerts it once, though no worker runs; a worker that stopped cleanly is not alerted";
+        if (store == M2Store.InMemory)
+        {
+            const string Why = "the in-memory store lives in the one node's process, so no second node shares it and the store dies with its last worker";
+            record.NotRun(HandoverStep, HandoverExpected, Why);
+            record.NotRun(LostStep, LostExpected, Why);
+        }
+        else
+        {
+            NodeProcess lostWorker = null!;
+            NodeProcess? cleanWorker = null;
+            await record.StepAsync(HandoverStep, HandoverExpected, async observed =>
+            {
+                var e1 = await DeadLetterAsync(client, "e1");
+                var first = await AlertedAsync(cluster, server, e1);
+                string e2;
+                NodeProcess taker;
+                if (cluster.IsClustered)
+                {
+                    // The spec's handover: the holder pauses past the lease while another alerts node runs.
+                    taker = await cluster.StartNodeAsync("alerts-2", M2Roles.Alerts);
+                    await holder.SuspendAsync();
+                    e2 = await DeadLetterAsync(client, "e2");
+                    observed.Add($"e1 {e1} alerted, then {holder.Name} was paused and e2 {e2} dead-lettered");
+                    await taker.WaitForEventAsync(1035, "takes the notification lease", AlertTimeout);
+                    await AlertedAsync(cluster, server, e2);
+                    await holder.ResumeAsync();
+                    var lost = await holder.WaitForEventAsync(1036, "logs that it lost the notification lease");
+                    observed.Add($"{taker.Name} took the lease; {holder.Name} resumed and logged {lost.EventId}");
+                    lostWorker = cluster.Workers[0];
+                    cleanWorker = cluster.Workers[1];
+                }
+                else
+                {
+                    // One node at a time on SQLite: the holder crashes, a worker without the alerts registration
+                    // dead-letters e2 while no node can hold the lease, and an alerts node started after it takes it.
+                    await holder.KillAsync();
+                    var worker = await cluster.StartNodeAsync("worker-only", M2Roles.Worker);
+                    e2 = await DeadLetterAsync(worker, "e2");
+                    (await worker.StopAsync()).Should().Be(0);
+                    observed.Add($"e1 {e1} alerted, then {holder.Name} was killed; worker-only dead-lettered e2 {e2} and stopped");
+                    taker = await cluster.StartNodeAsync("alerts-only", M2Roles.Alerts);
+                    await taker.WaitForEventAsync(1035, "takes the notification lease", AlertTimeout);
+                    await AlertedAsync(cluster, server, e2);
+                    lostWorker = holder;
+                    cleanWorker = worker;
+                }
+
+                await Task.Delay(Settle, AcceptanceRun.Ct);
+                var alerts = Alerts(cluster, server);
+                observed.Add(Describe(alerts));
+                ShouldBeOncePerRule(alerts, e1);
+                ShouldBeOncePerRule(alerts, e2);
+                alerts.Where(a => a.Subject == e1).Select(a => a.DeliveryId).Should().BeEquivalentTo(first.Select(a => a.DeliveryId), "e1 is not alerted again after the handover");
+                alerts.Where(a => a.Subject == e2 && a.Channel == "logger").Should().OnlyContain(a => a.Node == taker.Name, "the node that took the lease alerts e2");
+            });
+
+            await record.StepAsync(LostStep, LostExpected, async observed =>
+            {
+                if (cluster.IsClustered)
+                {
+                    (await cleanWorker!.StopAsync()).Should().Be(0);
+                    await lostWorker.KillAsync();
+                }
+
+                observed.Add($"{cleanWorker?.Name} (pid {cleanWorker?.Id}) stopped cleanly; {lostWorker.Name} (pid {lostWorker.Id}) crashed");
+                var lost = await Poll.UntilAsync(
+                    () => Task.FromResult(Alerts(cluster, server).Where(a => a.Rule == LostRule).ToList()),
+                    a => a.Any(x => x.Subject.Contains($":{lostWorker.Id}:", StringComparison.Ordinal)),
+                    $"{LostRule} alerts {lostWorker.Name}",
+                    AlertTimeout);
+                var running = cluster.Nodes.Where(n => !n.HasExited).Select(n => n.Name).ToList();
+                await Task.Delay(Settle, AcceptanceRun.Ct);
+                lost = [.. Alerts(cluster, server).Where(a => a.Rule == LostRule)];
+                observed.Add($"running when alerted: {string.Join(", ", running)}; {Describe(lost)}");
+                lost.Should().ContainSingle("one worker crashed, and a clean stop is not a lost node")
+                    .Which.Subject.Should().Contain($":{lostWorker.Id}:");
+                cluster.Nodes.Where(n => n.Logs.Any(l => l.IsBellhop && l.EventId == 1004 && l.Message.Contains("worker yes", StringComparison.Ordinal)))
+                    .Should().OnlyContain(n => n.HasExited, "no worker runs when the alert fires");
+            });
+        }
+
+        cluster.ShouldNotHaveLeakedSecrets();
+        record.ShouldHavePassedEveryStep();
+    }
+
+    private static string Settings(Uri server)
+    {
+        var rules = DeadLetterRules.ToDictionary(r => r.Rule, r => (object)new { Trigger = "DeadLettered", r.Channel, Template });
+        rules[LostRule] = new { Trigger = "NodeLost", Channel = "webhook", Template };
+        return JsonSerializer.Serialize(new
+        {
+            Bellhop = new
+            {
+                NodeLostAfter = NodeLostAfter.ToString("c", CultureInfo.InvariantCulture),
+                Notifications = new
+                {
+                    Rules = rules,
+                    Channels = new Dictionary<string, object>
+                    {
+                        ["webhook"] = new { Type = "Webhook", Url = new Uri(server, "webhook") },
+                        ["slack"] = new { Type = "Slack", Url = new Uri(server, "slack") },
+                        ["teams"] = new { Type = "Teams", Url = new Uri(server, "teams") },
+                        ["logger"] = new { Type = "Logger" },
+                    },
+                },
+            },
+        });
+    }
+
+    private static async Task<string> DeadLetterAsync(NodeProcess node, string tag)
+    {
+        var id = await node.CreateJobAsync($"doom {tag}");
+        (await node.UntilFinishedAsync(id)).State.Should().Be(JobState.DeadLettered);
+        return id;
+    }
+
+    // Waits until every dead-letter rule has alerted the job, and returns those alerts.
+    private static async Task<List<(string Channel, string Rule, string Subject, string DeliveryId, string Node)>> AlertedAsync(
+        M2Cluster cluster, LoopbackHttpServer server, string job) =>
+        await Poll.UntilAsync(
+            () => Task.FromResult(Alerts(cluster, server).Where(a => a.Subject == job).ToList()),
+            alerts => DeadLetterRules.All(r => alerts.Any(a => a.Rule == r.Rule)),
+            $"every dead-letter rule alerts job {job}",
+            AlertTimeout);
+
+    // Every alert received so far: the loopback server's requests, by path, and the Logger channel's 1065 entries.
+    private static List<(string Channel, string Rule, string Subject, string DeliveryId, string Node)> Alerts(M2Cluster cluster, LoopbackHttpServer server)
+    {
+        var alerts = new List<(string Channel, string Rule, string Subject, string DeliveryId, string Node)>();
+        foreach (var request in server.Received)
+        {
+            using var body = JsonDocument.Parse(request.Body);
+            var message = Strings(body.RootElement).Select(s => AlertMessage().Match(s)).First(m => m.Success);
+            alerts.Add((request.Target.Trim('/'), message.Groups["rule"].Value, message.Groups["subject"].Value, message.Groups["delivery"].Value, "http"));
+        }
+
+        foreach (var node in cluster.Nodes)
+        {
+            alerts.AddRange(node.Logs
+                .Where(l => l.IsBellhop && l.EventId == 1065)
+                .Select(l => ("logger", l.State["Rule"], Plain(l.State["Subject"]), l.State["DeliveryId"], node.Name)));
+        }
+
+        return alerts;
+    }
+
+    private static void ShouldBeOncePerRule(List<(string Channel, string Rule, string Subject, string DeliveryId, string Node)> alerts, string job)
+    {
+        foreach (var (rule, channel) in DeadLetterRules)
+        {
+            alerts.Where(a => a.Subject == job && a.Rule == rule).Select(a => a.DeliveryId).Distinct()
+                .Should().ContainSingle("rule {0} alerts job {1} in one delivery", rule, job);
+            alerts.Where(a => a.Subject == job && a.Rule == rule).Should().OnlyContain(a => a.Channel == channel, "rule {0} sends through {1}", rule, channel);
+        }
+    }
+
+    private static string Describe(IEnumerable<(string Channel, string Rule, string Subject, string DeliveryId, string Node)> alerts) =>
+        "alerts: " + string.Join(", ", alerts.Select(a => $"{a.Channel} {a.Rule} {a.Subject} delivery {a.DeliveryId}{(a.Node == "http" ? "" : " on " + a.Node)}"));
+
+    private static IEnumerable<string> Strings(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.String => [Plain(element.GetString()!)],
+        JsonValueKind.Object => element.EnumerateObject().SelectMany(p => Strings(p.Value)),
+        JsonValueKind.Array => element.EnumerateArray().SelectMany(Strings),
+        _ => [],
+    };
+
+    // Slack and Teams defang every value with a zero-width space after each '.', ':' and '@'.
+    private static string Plain(string text) => text.Replace("​", "", StringComparison.Ordinal);
+
+    [GeneratedRegex(@"^alert (?<rule>\S+) (?<subject>\S+) (?<delivery>\d+)$")]
+    private static partial Regex AlertMessage();
+}

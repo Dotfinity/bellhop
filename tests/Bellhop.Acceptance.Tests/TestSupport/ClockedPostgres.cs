@@ -209,7 +209,8 @@ internal sealed partial class ClockedPostgres : IAsyncDisposable
         }
     }
 
-    private static int FreePort()
+    /// <summary>A loopback port free now, for a container published on a port that stays its own across a restart.</summary>
+    internal static int FreePort()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

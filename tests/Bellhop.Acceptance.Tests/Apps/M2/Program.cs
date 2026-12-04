@@ -2,13 +2,20 @@ using AcceptanceM2;
 using Bellhop;
 
 // The samples' Program.cs with the store and the roles taken from configuration: M2:Store is InMemory, Postgres,
-// SqlServer, Sqlite or Redis; M2:Worker=false makes a client-only node; M2:Dashboard=true maps the dashboard.
+// SqlServer, Sqlite or Redis; M2:Worker=false makes a client-only node; M2:Dashboard=true maps the dashboard;
+// M2:Alerts=true adds the alerts registration, whose rules and channels come from configuration.
 // M2:Recurring=false declares no recurring job in code, for a node of another namespace on the same store: recurring job
-// names are unique across the store.
+// names are unique across the store. M2:ClockOffset, such as -00:02:00, moves this node's clock that far from the
+// machine's, as on a host whose clock is wrong.
 var builder = WebApplication.CreateBuilder(args);
 builder.AddAcceptanceRun();
 
 var m2 = builder.Configuration.GetSection("M2");
+if (m2.GetValue<TimeSpan?>("ClockOffset") is { } offset)
+{
+    builder.Services.AddSingleton<TimeProvider>(new SkewedClock(offset));
+}
+
 string ConnectionString() => builder.Configuration.GetConnectionString("Bellhop")
     ?? throw new InvalidOperationException("Set the connection string ConnectionStrings:Bellhop.");
 
@@ -38,7 +45,13 @@ builder.Services.AddBellhop(bellhop =>
     {
         bellhop.AddClient();
     }
+
+    if (m2.GetValue("Alerts", defaultValue: false))
+    {
+        bellhop.AddAlerts();
+    }
 });
+builder.Services.AddHealthChecks().AddBellhopHealthCheck();
 builder.Services.AddAuthorization(options => options.AddPolicy("Admins", policy => policy.RequireRole("Admins")));
 
 var app = builder.Build();

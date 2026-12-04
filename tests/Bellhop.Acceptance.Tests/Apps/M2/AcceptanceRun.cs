@@ -19,6 +19,7 @@ public static class AcceptanceRun
         builder.Services.AddAuthentication(AdminTokenHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, AdminTokenHandler>(AdminTokenHandler.SchemeName, configureOptions: null);
         builder.Services.AddSingleton<StoreServer>();
+        builder.Services.AddSingleton<HoldGate>();
         builder.Services.AddSingleton<M2Commands>();
         builder.Services.AddHostedService<StdinCommands>();
         return builder;

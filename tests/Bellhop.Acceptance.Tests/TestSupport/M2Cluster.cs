@@ -20,10 +20,12 @@ internal sealed class M2Cluster : IAsyncDisposable
     /// <summary>The address on the allowlist of every node: the test's loopback HTTP server listens there.</summary>
     public const string AllowedHost = "127.0.0.1";
 
-    // A Redis store pauses claims for one lease when it starts on a new server, so the lease is short.
-    private const string LeaseDuration = "Bellhop:LeaseDuration=00:00:10";
+    /// <summary>Every node's LeaseDuration: short, as a Redis store pauses claims for one lease when it starts on a new server.</summary>
+    public static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(10);
 
-    private static readonly string[] Options = [$"--{LeaseDuration}", $"--Bellhop:DestinationAllowlist:0={AllowedHost}"];
+    private static readonly string LeaseOption = $"Bellhop:LeaseDuration={LeaseDuration:c}";
+
+    private static readonly string[] Options = [$"--{LeaseOption}", $"--Bellhop:DestinationAllowlist:0={AllowedHost}"];
 
     private static readonly (string Name, M2Roles Roles)[] Clustered =
     [
@@ -76,9 +78,10 @@ internal sealed class M2Cluster : IAsyncDisposable
     /// <summary>
     /// Starts the store and the nodes, the first worker alone so that it migrates the store, and writes the record's
     /// header. <paramref name="settings"/>, when given, is the JSON of a settings file every node reads with reload on
-    /// change (see <see cref="ChangeSettingsAsync"/>).
+    /// change (see <see cref="ChangeSettingsAsync"/>). <paramref name="simultaneous"/> starts every node at once instead,
+    /// on the empty store.
     /// </summary>
-    public static async Task<M2Cluster> StartAsync(DemoApps apps, M2Store store, string test, string? settings = null)
+    public static async Task<M2Cluster> StartAsync(DemoApps apps, M2Store store, string test, string? settings = null, bool simultaneous = false)
     {
         AcceptanceRun.RequireEnabled();
         var clock = Stopwatch.StartNew();
@@ -104,7 +107,7 @@ internal sealed class M2Cluster : IAsyncDisposable
         var cluster = new M2Cluster(store, app, server, records, settingsFile, clock);
         try
         {
-            await cluster.StartNodesAsync(apps.Version, test);
+            await cluster.StartNodesAsync(apps.Version, test, simultaneous);
             return cluster;
         }
         catch
@@ -114,8 +117,24 @@ internal sealed class M2Cluster : IAsyncDisposable
         }
     }
 
+    /// <summary>Whether <see cref="StopStoreAsync"/> can make the store unreachable: not the in-memory store.</summary>
+    public bool CanStopStore => _store.CanStop;
+
+    /// <summary>Makes the store unreachable until <see cref="StartStoreAgainAsync"/> (see <see cref="UpgradeStore.StopAsync"/>).</summary>
+    public Task StopStoreAsync() => _store.StopAsync();
+
+    public Task StartStoreAgainAsync() => _store.StartAgainAsync();
+
     /// <summary>Starts one more node of the app on the store, and waits until its Bellhop node runs.</summary>
     public async Task<NodeProcess> StartNodeAsync(string name, M2Roles roles, params string[] arguments)
+    {
+        var node = await LaunchNodeAsync(name, roles, arguments);
+        await node.WaitForEventAsync(1004, "logs that its Bellhop node runs");
+        return node;
+    }
+
+    /// <summary>Starts one more node of the app on the store, and waits only until its host has started.</summary>
+    public async Task<NodeProcess> LaunchNodeAsync(string name, M2Roles roles, params string[] arguments)
     {
         var environment = new Dictionary<string, string>
         {
@@ -138,14 +157,17 @@ internal sealed class M2Cluster : IAsyncDisposable
                 "--urls", "http://127.0.0.1:0",
                 $"--M2:Worker={roles.HasFlag(M2Roles.Worker)}",
                 $"--M2:Dashboard={roles.HasFlag(M2Roles.Dashboard)}",
-                // Read by the app's alerts registration once it has one; until then a node with Alerts alone is client-only.
                 $"--M2:Alerts={roles.HasFlag(M2Roles.Alerts)}",
                 .. Options,
                 .. settings,
                 .. arguments,
             ]);
-        _nodes.Add(node);
-        await node.WaitForEventAsync(1004, "logs that its Bellhop node runs");
+        // Nodes start concurrently.
+        lock (_nodes)
+        {
+            _nodes.Add(node);
+        }
+
         return node;
     }
 
@@ -211,12 +233,20 @@ internal sealed class M2Cluster : IAsyncDisposable
         }
     }
 
-    private async Task StartNodesAsync(string version, string test)
+    private async Task StartNodesAsync(string version, string test, bool simultaneous)
     {
         var topology = IsClustered ? Clustered : OneNode;
-        var first = await StartNodeAsync(topology[0].Name, topology[0].Roles);
-        var rest = await Task.WhenAll(topology.Skip(1).Select(n => StartNodeAsync(n.Name, n.Roles)));
-        NodeProcess[] nodes = [first, .. rest];
+        NodeProcess[] nodes;
+        if (simultaneous)
+        {
+            nodes = await Task.WhenAll(topology.Select(n => StartNodeAsync(n.Name, n.Roles)));
+        }
+        else
+        {
+            var first = await StartNodeAsync(topology[0].Name, topology[0].Roles);
+            nodes = [first, .. await Task.WhenAll(topology.Skip(1).Select(n => StartNodeAsync(n.Name, n.Roles)))];
+        }
+
         Workers = [.. nodes.Where((_, i) => topology[i].Roles.HasFlag(M2Roles.Worker))];
         Client = nodes[Array.FindIndex(topology, n => n.Roles.HasFlag(M2Roles.Dashboard))];
         Reader = nodes[Array.FindIndex(topology, n => n.Roles.HasFlag(M2Roles.Alerts))];
@@ -227,7 +257,7 @@ internal sealed class M2Cluster : IAsyncDisposable
             $"{test} on {Store}",
             [
                 $"Store: {Store} ({_store.Description}); server: {serverVersion}",
-                $"Bellhop: {version}, the packed packages; {LeaseDuration}",
+                $"Bellhop: {version}, the packed packages; {LeaseOption}",
                 $"OS: {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture}), {RuntimeInformation.FrameworkDescription}",
                 .. nodes.Select((n, i) => $"Node {n.Name} ({topology[i].Roles}): {n.Logs.First(l => l.IsBellhop && l.EventId == 1004).Message.ReplaceLineEndings(" ")}"),
                 $"Nodes running {_clock.Elapsed.TotalSeconds:0} s after the test started",

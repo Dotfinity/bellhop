@@ -185,6 +185,11 @@ internal sealed class NodeProcess : IAsyncDisposable
         await _process.WaitForExitAsync(AcceptanceRun.Ct);
     }
 
+    /// <summary>Freezes the process, as a long pause would, until <see cref="ResumeAsync"/>; commands wait in its input meanwhile.</summary>
+    public Task SuspendAsync() => ProcessSuspension.SuspendAsync(_process);
+
+    public Task ResumeAsync() => ProcessSuspension.ResumeAsync(_process);
+
     /// <summary>Stops a worker or console app through its <c>stop</c> command, so its host shuts down gracefully.</summary>
     /// <returns>The exit code; -1 when the app did not exit within a minute and was killed.</returns>
     public async Task<int> StopAsync()
