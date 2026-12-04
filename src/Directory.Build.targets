@@ -17,4 +17,27 @@
     </ItemGroup>
   </Target>
 
+  <!--
+    API compatibility with a release: given BellhopBaselinePackages, a folder of that release's packages, and
+    BellhopBaselineVersion, their version, the pack compares each package's public API with its own in the folder and
+    fails on a breaking change. A package the folder lacks is new, so it has nothing to compare with.
+  -->
+  <PropertyGroup Condition="'$(BellhopBaselinePackages)' != ''">
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <ApiCompatEnableRuleAttributesMustMatch>true</ApiCompatEnableRuleAttributesMustMatch>
+    <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
+  </PropertyGroup>
+
+  <Target Name="BellhopPackageValidationBaseline" BeforeTargets="RunPackageValidation" Condition="'$(BellhopBaselinePackages)' != '' and '$(IsPackable)' == 'true'">
+    <Error Condition="'$(BellhopBaselineVersion)' == ''" Text="BellhopBaselinePackages is set without BellhopBaselineVersion." />
+    <PropertyGroup>
+      <_BellhopBaselinePackage>$([MSBuild]::NormalizePath('$(BellhopBaselinePackages)', '$(PackageId).$(BellhopBaselineVersion).nupkg'))</_BellhopBaselinePackage>
+      <PackageValidationBaselinePath Condition="Exists('$(_BellhopBaselinePackage)')">$(_BellhopBaselinePackage)</PackageValidationBaselinePath>
+      <!-- The SDK skips a validation whose inputs have not changed since one passed, even against another baseline. -->
+      <_ApiCompatValidatePackageSemaphoreFile>$(IntermediateOutputPath)bellhop-validation-$([System.Guid]::NewGuid().ToString('N')).semaphore</_ApiCompatValidatePackageSemaphoreFile>
+    </PropertyGroup>
+    <Message Importance="high" Condition="'$(PackageValidationBaselinePath)' != ''" Text="$(PackageId): API compared with $(PackageValidationBaselinePath)" />
+    <Message Importance="high" Condition="'$(PackageValidationBaselinePath)' == ''" Text="$(PackageId): no package in $(BellhopBaselinePackages), so no API to compare with" />
+  </Target>
+
 </Project>
