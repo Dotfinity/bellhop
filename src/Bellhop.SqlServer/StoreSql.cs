@@ -3227,8 +3227,8 @@ internal sealed class StoreSql
     /// probe judges it. A creation time range is read in creation order and its ids below the cursor sorted, as ids rise
     /// with creation time, which the optimizer does not know; the derived table's TOP and order keep the cursor out of
     /// that read, making it a seek of jobs_by_created; a broad range reads every job in it. NO_PERFORMANCE_SPOOL: a spool
-    /// under the probe read every job below the cursor for each job walked. RECOMPILE plans each request for its values, as a dashboard read runs once per
-    /// request. A job another session holds when it is probed is passed over.
+    /// under the probe read every job below the cursor for each job walked. RECOMPILE plans each request for its values,
+    /// as a dashboard read runs once per request. A job another session holds when it is probed is passed over.
     /// </remarks>
     public string QueryJobs(JobQuery query, int nameCount, bool afterId)
     {

@@ -143,9 +143,8 @@ internal sealed partial class RedisJobStore
     /// <summary>
     /// The members of a set of nodes scored by time from <paramref name="since"/>, kept as whole microseconds, read in
     /// <c>ZRANGEBYSCORE ... LIMIT</c> steps of <see cref="SeenNodeStep"/>, each from above the last score the step before
-    /// read, after every member of that score. Skipping by count, a member a write moved on or removed between two steps
-    /// shifted the next one past the following step; now only a member of the very score a step ended on can, while
-    /// that score's members are read. A moved member may be read twice; the caller reads each node once.
+    /// read, after every member of that score, so a member a write moves on or removes between two steps cannot push an
+    /// unread one out of the next step. A moved member may be read twice; the caller reads each node once.
     /// </summary>
     private static async Task<List<string>> NodesSinceAsync(IDatabaseAsync database, RedisKey set, DateTimeOffset since, CancellationToken ct)
     {
