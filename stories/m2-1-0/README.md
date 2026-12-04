@@ -62,5 +62,5 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 102 | [ST-102 Fix the two Redis tests that still fail under the gate's load](../completed/m2-1-0/102-redis-gate-flakes.md) | ST-101 | 41 | done (2026-12-04) |
 | 103 | [ST-103 Prepare 1.0.0-rc.1 for the public release](../completed/m2-1-0/103-release-candidate.md) | ST-076 | 42 | done (2026-12-04) |
 | 104 | [ST-104 Stop concurrent job successes on SQL Server from deadlocking until their runs are lost](../completed/m2-1-0/104-sqlserver-success-deadlocks.md) | ST-055, ST-077 | 43 | done (2026-12-04) |
-| 105 | [ST-105 Keep a node stalled inside a SQL Server write from blocking every other node](105-sqlserver-stalled-node-blocks-store.md) | ST-055, ST-077, ST-104 | 44 | not started |
+| 105 | [ST-105 Keep a node stalled inside a SQL Server write from blocking every other node](../completed/m2-1-0/105-sqlserver-stalled-node-blocks-store.md) | ST-055, ST-077, ST-104 | 44 | done (2026-12-05) |
 <!-- refiner-stories:end stories -->

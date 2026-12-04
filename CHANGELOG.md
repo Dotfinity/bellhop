@@ -35,6 +35,7 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
   - `RemoveExpiredJobsAsync` takes the calling node and returns a `JobRemoval`.
   - `DeleteJobAsync` takes the calling node and returns a `JobDeletion?`.
 - **A run's outcome write can outlast its lease once.** When the write of a run's outcome is still failing as the lease runs out, for example because the store's own retries after SQL Server deadlocks used up the lease, the worker renews the lease once, if the store still holds the job under the run's claim (event 2019, `JobCompletionLeaseRenewed`), and tries the write until that lease runs out too. Event 2033 (`JobCompletionAbandoned`) now names why the write was given up.
+- **On SQL Server, a node stalled inside a write no longer holds up the other nodes.** With READ_COMMITTED_SNAPSHOT off, a node paused in the middle of a job's success write, for example by a long GC pause or a frozen VM, kept its locks. The other nodes' lease recovery, claims, recurring triggers, promotion and retention then waited on those locks until their commands timed out. The store's statements now seek only the rows they need, so only the stalled job's own rows wait. A claim at a queue's or concurrency key's limit counts a job whose finishing write is still open as already finished.
 
 ### Known limitations
 
