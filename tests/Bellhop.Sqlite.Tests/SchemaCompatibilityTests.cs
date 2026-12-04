@@ -39,6 +39,15 @@ public sealed class SchemaCompatibilityTests
     [InlineData("a dropped column", "ALTER TABLE \"bellhop_jobs\" DROP COLUMN trace_state;", "drops column jobs.trace_state")]
     [InlineData("a dropped table", "DROP TABLE \"bellhop_launches\";", "drops table launches")]
     [InlineData("a dropped index", "DROP INDEX \"bellhop_jobs_by_name\";", "drops index jobs.jobs_by_name")]
+    [InlineData("a foreign key that refuses the deletes of jobs",
+        "CREATE TABLE \"bellhop_notes\" (job_id INTEGER NOT NULL REFERENCES \"bellhop_jobs\" (id), note TEXT NULL);",
+        "adds foreign key notes.foreign key (job_id) referencing jobs without ON DELETE CASCADE or SET NULL")]
+    [InlineData("a trigger on the jobs table, named without the prefix",
+        "CREATE TRIGGER touch_jobs AFTER UPDATE ON \"bellhop_jobs\" BEGIN SELECT 1; END;",
+        "adds trigger jobs.touch_jobs to a table the baseline writes")]
+    [InlineData("a unique index over the jobs' names",
+        "CREATE UNIQUE INDEX \"bellhop_jobs_name_once\" ON \"bellhop_jobs\" (name);",
+        "adds unique index jobs.jobs_name_once")]
     public async Task ABreakingChange_AfterTheBuildsMigrations_IsReported(string what, string fixture, string expected)
     {
         var baseline = SameMajorBaseline();
@@ -83,6 +92,23 @@ public sealed class SchemaCompatibilityTests
         await RebuildAsync(db, $"{Prefix}_launches", sql => sql);
 
         (await SnapshotAsync(db)).Should().Equal(before, "the rebuild the fixtures above use changes nothing by itself");
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-20")]
+    [Trait("Req", "TECH-127")]
+    public async Task AnExpressionIndex_ChangedToAnotherExpression_IsReported()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        await db.CreateStore().MigrateAsync(Ct);
+        await db.ExecuteAsync("CREATE INDEX \"bellhop_jobs_lower_name\" ON \"bellhop_jobs\" (lower(name), id);");
+        var before = await SnapshotAsync(db);
+
+        await db.ExecuteAsync("DROP INDEX \"bellhop_jobs_lower_name\"; CREATE INDEX \"bellhop_jobs_lower_name\" ON \"bellhop_jobs\" (upper(name), id);");
+
+        before.Should().Contain("index jobs.jobs_lower_name | non-unique | lower(name), id | all rows");
+        SchemaCompatibility.Violations(before, await SnapshotAsync(db)).Should().ContainSingle()
+            .Which.Should().Contain("changes index jobs.jobs_lower_name").And.Contain("upper(name), id");
     }
 
     private static ReleaseBaseline SameMajorBaseline()

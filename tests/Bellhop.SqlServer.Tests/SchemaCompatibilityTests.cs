@@ -51,6 +51,9 @@ public sealed class SchemaCompatibilityTests(SqlServerServer server)
     [InlineData("DROP INDEX jobs_by_name ON bellhop.jobs;", "drops index jobs.jobs_by_name")]
     [InlineData("ALTER TABLE bellhop.throttles DROP CONSTRAINT throttles_rate_limit_check;", "drops constraint throttles.throttles_rate_limit_check")]
     [InlineData("CREATE UNIQUE INDEX jobs_name_once ON bellhop.jobs (name);", "adds unique index jobs.jobs_name_once")]
+    [InlineData("CREATE TABLE bellhop.job_notes (job_id bigint NOT NULL CONSTRAINT job_notes_job_fkey REFERENCES bellhop.jobs (id), note nvarchar(100) NULL);",
+        "adds foreign key job_notes.job_notes_job_fkey referencing jobs without ON DELETE CASCADE or SET NULL")]
+    [InlineData("CREATE TRIGGER bellhop.jobs_touch ON bellhop.jobs AFTER UPDATE AS SET NOCOUNT ON;", "adds trigger jobs.jobs_touch to a table the baseline writes")]
     public async Task ABreakingChange_AfterTheBuildsMigrations_IsReported(string fixture, string expected)
     {
         var baseline = SameMajorBaseline();

@@ -9,8 +9,9 @@ namespace Bellhop.Sqlite.Tests.TestSupport;
 /// <summary>
 /// The tables of one prefix read from SQLite's catalog (sqlite_master and the table, index and foreign key pragmas) as the
 /// lines <see cref="SchemaCompatibility"/> compares, names without the prefix. SQLite keeps no catalog of CHECK
-/// constraints, so they are read from each table's stored CREATE statement and named by their expression; a column's
-/// collation is not compared, since only that statement holds it.
+/// constraints, so they are read from each table's stored CREATE statement and named by their expression; nor do its
+/// pragmas name the expressions an index keys, which are read from the CREATE INDEX statement. A column's collation is
+/// not compared, since only the CREATE TABLE statement holds it. Triggers are named after their table.
 /// </summary>
 internal static partial class CompatibilitySnapshot
 {
@@ -19,7 +20,11 @@ internal static partial class CompatibilitySnapshot
         var lines = new List<string>();
         var objects = await RowsAsync(
             connection,
-            "SELECT type, name, sql FROM sqlite_master WHERE substr(name, 1, length($prefix) + 1) = $prefix || '_' ORDER BY type, name",
+            """
+            SELECT type, name, sql, tbl_name FROM sqlite_master
+            WHERE substr(name, 1, length($prefix) + 1) = $prefix || '_' OR (type = 'trigger' AND substr(tbl_name, 1, length($prefix) + 1) = $prefix || '_')
+            ORDER BY type, name
+            """,
             ct,
             ("$prefix", prefix));
         string Short(string name) => name.StartsWith(prefix + "_", StringComparison.Ordinal) ? name[(prefix.Length + 1)..] : name;
@@ -58,9 +63,9 @@ internal static partial class CompatibilitySnapshot
 
             foreach (var index in await RowsAsync(connection, "SELECT name, \"unique\", origin, partial FROM pragma_index_list($table) WHERE origin <> 'pk'", ct, ("$table", name)))
             {
-                var keys = string.Join(", ", (await RowsAsync(
-                    connection, "SELECT coalesce(name, '<expression>'), \"desc\", coll FROM pragma_index_xinfo($index) WHERE key = 1 ORDER BY seqno", ct, ("$index", index[0])))
-                    .Select(k => k[0] + (k[1] == "1" ? " DESC" : "") + (k[2] == "BINARY" ? "" : " COLLATE " + k[2])));
+                var keyRows = await RowsAsync(
+                    connection, "SELECT name, \"desc\", coll, cid FROM pragma_index_xinfo($index) WHERE key = 1 ORDER BY seqno", ct, ("$index", index[0]));
+                var keys = string.Join(", ", keyRows.Select(k => k[0] + (k[1] == "1" ? " DESC" : "") + (k[2] == "BINARY" ? "" : " COLLATE " + k[2])));
                 var unique = index[1] == "1" ? "unique" : "non-unique";
                 if (index[2] == "u")
                 {
@@ -69,7 +74,13 @@ internal static partial class CompatibilitySnapshot
                     continue;
                 }
 
+                // The pragma names no expression a key indexes: those keys are read as the CREATE INDEX statement writes them.
                 var indexSql = objects.Single(o => o[0] == "index" && o[1] == index[0])[2];
+                if (keyRows.Any(k => k[3] == "-2"))
+                {
+                    keys = KeyList(indexSql);
+                }
+
                 var predicate = Predicate().Match(indexSql);
                 lines.Add($"index {shortName}.{Short(index[0])} | {unique} | {keys} | {(index[3] == "1" && predicate.Success ? "where " + Fold(predicate.Groups["predicate"].Value) : "all rows")}");
             }
@@ -91,7 +102,8 @@ internal static partial class CompatibilitySnapshot
 
         foreach (var other in objects.Where(o => o[0] is "view" or "trigger"))
         {
-            lines.Add($"{other[0]} {Short(other[1])} | {Fold(other[2]).Replace(prefix + "_", "", StringComparison.Ordinal)}");
+            var objectName = other[0] == "trigger" ? $"{Short(other[3])}.{Short(other[1])}" : Short(other[1]);
+            lines.Add($"{other[0]} {objectName} | {Fold(other[2]).Replace(prefix + "_", "", StringComparison.Ordinal)}");
         }
 
         if (objects.Any(o => o[0] == "table" && o[1] == $"{prefix}_store_state"))
@@ -105,6 +117,20 @@ internal static partial class CompatibilitySnapshot
         }
 
         return [.. lines.Order(StringComparer.Ordinal)];
+    }
+
+    // The key list of a CREATE INDEX statement, between the parentheses after its table, white space folded.
+    private static string KeyList(string createIndex)
+    {
+        var start = IndexedTable().Match(createIndex);
+        var open = start.Index + start.Length;
+        var close = open;
+        for (var depth = 1; depth > 0; close++)
+        {
+            depth += createIndex[close] switch { '(' => 1, ')' => -1, _ => 0 };
+        }
+
+        return Fold(createIndex[open..(close - 1)]);
     }
 
     // The expression of every CHECK in a CREATE TABLE statement, comments left out and white space folded.
@@ -186,6 +212,9 @@ internal static partial class CompatibilitySnapshot
 
     [GeneratedRegex(@"\bAUTOINCREMENT\b", RegexOptions.IgnoreCase)]
     private static partial Regex Autoincrement();
+
+    [GeneratedRegex(@"\bON\s+(""[^""]*""|[^\s(]+)\s*\(", RegexOptions.IgnoreCase)]
+    private static partial Regex IndexedTable();
 
     [GeneratedRegex(@"\bCHECK\s*\(", RegexOptions.IgnoreCase)]
     private static partial Regex CheckKeyword();

@@ -55,20 +55,61 @@ public sealed class SchemaCompatibilityTests(PostgresServer server)
     [InlineData("DROP INDEX bellhop.jobs_by_name;", "drops index jobs.jobs_by_name")]
     [InlineData("ALTER TABLE bellhop.throttles DROP CONSTRAINT throttles_rate_limit_check;", "drops constraint throttles.throttles_rate_limit_check")]
     [InlineData("CREATE UNIQUE INDEX jobs_name_once ON bellhop.jobs (name);", "adds unique index jobs.jobs_name_once")]
+    [InlineData("ALTER TABLE bellhop.jobs ADD COLUMN shard integer NOT NULL DEFAULT 0;\nCREATE UNIQUE INDEX jobs_shard ON bellhop.jobs (shard);", "adds unique index jobs.jobs_shard")]
+    [InlineData("ALTER TABLE bellhop.queues ADD CONSTRAINT queues_is_paused_key UNIQUE (is_paused);", "adds unique constraint queues.queues_is_paused_key")]
+    [InlineData("CREATE TABLE bellhop.job_notes (job_id bigint NOT NULL REFERENCES bellhop.jobs (id), note text);",
+        "adds foreign key job_notes.job_notes_job_id_fkey referencing jobs without ON DELETE CASCADE or SET NULL")]
+    [InlineData(
+        "CREATE FUNCTION bellhop.touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;\n" +
+        "CREATE TRIGGER jobs_touch BEFORE UPDATE ON bellhop.jobs FOR EACH ROW EXECUTE FUNCTION bellhop.touch();",
+        "adds trigger jobs.jobs_touch to a table the baseline writes")]
     public async Task ABreakingChange_AfterTheBuildsMigrations_IsReported(string fixture, string expected)
     {
-        var baseline = SameMajorBaseline();
-        await using var db = await server.CreateDatabaseAsync();
-        await MigrateToBaselineAsync(db, baseline);
-        var before = await SnapshotAsync(db);
-        await using (var store = db.CreateStore())
+        var (db, before) = await BaselineThenBuildThenAsync(fixture);
+        await using (db)
         {
-            await store.MigrateAsync(Ct);
+            SchemaCompatibility.Violations(before, await SnapshotAsync(db)).Should().ContainSingle().Which.Should().Contain(expected);
         }
+    }
 
-        await db.ExecuteAsync(fixture);
+    [Theory]
+    [Trait("Req", "NFR-20")]
+    [Trait("Req", "TECH-127")]
+    [InlineData("CREATE TABLE bellhop.job_notes (job_id bigint NOT NULL REFERENCES bellhop.jobs (id) ON DELETE CASCADE, note text);")]
+    [InlineData("CREATE TABLE bellhop.job_notes (job_id bigint NULL REFERENCES bellhop.jobs (id) ON DELETE SET NULL, note text);")]
+    [InlineData("CREATE UNIQUE INDEX jobs_id_name ON bellhop.jobs (id, name);")]
+    [InlineData("ALTER TABLE bellhop.jobs ADD COLUMN weight integer NULL;\nCREATE INDEX jobs_weight ON bellhop.jobs (weight);")]
+    public async Task AnAdditionTheBaselinesWritesSurvive_AfterTheBuildsMigrations_IsAccepted(string fixture)
+    {
+        var (db, before) = await BaselineThenBuildThenAsync(fixture);
+        await using (db)
+        {
+            SchemaCompatibility.Violations(before, await SnapshotAsync(db)).Should().BeEmpty();
+        }
+    }
 
-        SchemaCompatibility.Violations(before, await SnapshotAsync(db)).Should().ContainSingle().Which.Should().Contain(expected);
+    // A database of its own with the baseline's schema, snapshotted, then the build's migrations and the fixture on it.
+    private async Task<(TestDatabase Db, IReadOnlyList<string> Baseline)> BaselineThenBuildThenAsync(string fixture)
+    {
+        var baseline = SameMajorBaseline();
+        var db = await server.CreateDatabaseAsync();
+        try
+        {
+            await MigrateToBaselineAsync(db, baseline);
+            var before = await SnapshotAsync(db);
+            await using (var store = db.CreateStore())
+            {
+                await store.MigrateAsync(Ct);
+            }
+
+            await db.ExecuteAsync(fixture);
+            return (db, before);
+        }
+        catch
+        {
+            await db.DisposeAsync();
+            throw;
+        }
     }
 
     private static ReleaseBaseline SameMajorBaseline()

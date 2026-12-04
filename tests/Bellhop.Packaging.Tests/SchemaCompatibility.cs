@@ -31,21 +31,28 @@ namespace Bellhop.Packaging.Tests;
 /// digits. Any other type change narrows or reinterprets what the baseline wrote.</item>
 /// <item>a NOT NULL column may become nullable, never the reverse; a column without a default may gain one, but a
 /// default may not change or go, since the baseline's inserts rely on it. Its other properties may not change.</item>
-/// <item>a unique index may be extended by columns the build adds as NOT NULL with a default after its old keys, with the
-/// rest of its definition unchanged, as the namespaces migration did: rows the old index accepted still differ in their
-/// old keys, and the baseline's rows all take the default, so they still collide where they did. Any other
-/// change of an index, including a unique index becoming non-unique, is a change the baseline's queries and conflict
-/// handling did not expect.</item>
+/// <item>an index may not change at all. The baseline's statements name a unique index's exact keys in their conflict
+/// clauses, so even a unique index extended by new columns makes them fail, and a non-unique one changed or gone changes
+/// what its queries read.</item>
 /// <item>a constraint, or any other object, may not change at all: whether a changed CHECK only loosens is not decided
 /// here, so it needs a major version or a change to this check that says why it is safe.</item>
 /// <item>the schema version may rise, never fall.</item>
 /// </list>
 /// <para>
-/// What the build adds must also leave the baseline's writes valid: a column added to one of the baseline's tables may
-/// not be NOT NULL without a default, unless the database fills it (an identity, generated, computed, autoincrement or
-/// rowversion column), and a unique index or a constraint added to one of the baseline's tables may cover only columns
-/// the build adds.
+/// What the build adds must also leave the baseline's writes valid:
 /// </para>
+/// <list type="bullet">
+/// <item>a column added to one of the baseline's tables may not be NOT NULL without a default, unless the database fills
+/// it (an identity, generated, computed, autoincrement or rowversion column);</item>
+/// <item>a unique index, unique constraint or primary key added to one of the baseline's tables must have among its keys
+/// every key of a unique key the table already had, one without a predicate: then no two rows the baseline can write
+/// collide in it. Over added columns alone it is refused, since the baseline's rows all take the same default (or, on
+/// SQL Server, the same NULL);</item>
+/// <item>any other constraint added to one of the baseline's tables may cover only columns the build adds;</item>
+/// <item>a foreign key added to any table that references one of the baseline's tables must delete with it (ON DELETE
+/// CASCADE or SET NULL), or it refuses the deletes the baseline's retention makes;</item>
+/// <item>no trigger may be added to one of the baseline's tables: it runs on the baseline's own writes.</item>
+/// </list>
 /// </remarks>
 public static partial class SchemaCompatibility
 {
@@ -85,10 +92,6 @@ public static partial class SchemaCompatibility
             .Where(i => i.Kind == "column" && !before.ContainsKey(KeyOf(i)))
             .Select(i => i.Name)
             .ToHashSet(StringComparer.Ordinal);
-        var filledColumns = after.Values
-            .Where(i => i.Kind == "column" && addedColumns.Contains(i.Name) && i.Fields[1] == "not null" && (i.Fields[2] != "no default" || FilledByDatabase(i)))
-            .Select(i => i.Name)
-            .ToHashSet(StringComparer.Ordinal);
         var droppedTables = baselineTables.Where(t => !after.ContainsKey($"table {t}")).ToHashSet(StringComparer.Ordinal);
         var violations = new List<string>();
 
@@ -119,26 +122,46 @@ public static partial class SchemaCompatibility
             violations.AddRange(old.Kind switch
             {
                 "column" => ColumnChanges(old, now),
-                "index" => IndexChanges(old, now, filledColumns),
                 _ => old.Fields.SequenceEqual(now.Fields, StringComparer.Ordinal)
                     ? []
                     : [$"changes {old.Kind} {old.Name} from \"{string.Join(" | ", old.Fields)}\" to \"{string.Join(" | ", now.Fields)}\""],
             });
         }
 
-        foreach (var added in after.Values.Where(i => !before.ContainsKey(KeyOf(i)) && baselineTables.Contains(TableOf(i.Name))))
+        foreach (var added in after.Values.Where(i => !before.ContainsKey(KeyOf(i))))
         {
+            if (added.Kind == "constraint" && ReferencedTable(added) is { } referenced && baselineTables.Contains(referenced)
+                && !DeletesWithItsRow().IsMatch(added.Fields[1]))
+            {
+                violations.Add(
+                    $"adds foreign key {added.Name} referencing {referenced} without ON DELETE CASCADE or SET NULL, which refuses the baseline's deletes of its rows");
+            }
+
+            if (!TableParts.Contains(added.Kind) || !baselineTables.Contains(TableOf(added.Name)))
+            {
+                continue;
+            }
+
+            var table = TableOf(added.Name);
             switch (added.Kind)
             {
-                case "column" when added.Fields[1] == "not null" && added.Fields[2] == "no default"
-                    && !FilledByDatabase(added):
+                case "column" when added.Fields[1] == "not null" && added.Fields[2] == "no default" && !FilledByDatabase(added):
                     violations.Add($"adds column {added.Name} as NOT NULL without a default, which the baseline's inserts leave empty");
                     break;
-                case "index" when added.Fields[0] == "unique" && !OnlyAdded(TableOf(added.Name), added.Fields[1], addedColumns):
-                    violations.Add($"adds unique index {added.Name} over columns the baseline writes ({added.Fields[1]}), which may refuse the baseline's rows");
+
+                // A unique constraint's own index is judged with the constraint.
+                case "index" when added.Fields[0] == "unique" && !after.ContainsKey($"constraint {added.Name}")
+                    && !CoversAUniqueKey(table, added.Fields[1], before.Values):
+                case "constraint" when IsUniqueKey(added) && !CoversAUniqueKey(table, added.Fields[0], before.Values):
+                    violations.Add(
+                        $"adds unique {added.Kind} {added.Name} ({(added.Kind == "index" ? added.Fields[1] : added.Fields[0])}), whose keys hold no unique key " +
+                        "the table had, so it may refuse the baseline's rows");
                     break;
-                case "constraint" when !OnlyAdded(TableOf(added.Name), added.Fields[0], addedColumns):
+                case "constraint" when !IsUniqueKey(added) && !OnlyAdded(table, added.Fields[0], addedColumns):
                     violations.Add($"adds constraint {added.Name} over columns the baseline writes ({added.Fields[0]}), which may refuse the baseline's rows");
+                    break;
+                case "trigger":
+                    violations.Add($"adds trigger {added.Name} to a table the baseline writes, which runs on the baseline's writes");
                     break;
             }
         }
@@ -236,23 +259,28 @@ public static partial class SchemaCompatibility
     private static bool FilledByDatabase(Item column) =>
         column.Fields.Length > 3 && FilledBy.Any(f => column.Fields[3].Contains(f, StringComparison.OrdinalIgnoreCase));
 
-    // A unique index extended only by added columns that every row, the baseline's too, fills.
-    private static IEnumerable<string> IndexChanges(Item old, Item now, HashSet<string> filledColumns)
-    {
-        if (old.Fields.SequenceEqual(now.Fields, StringComparer.Ordinal))
-        {
-            yield break;
-        }
+    private static bool IsUniqueKey(Item constraint) => UniqueKeyDefinition().IsMatch(constraint.Fields[1]);
 
-        var extended = old.Fields[0] == "unique" && now.Fields[0] == "unique"
-            && old.Fields[2] == now.Fields[2]
-            && now.Fields[1].StartsWith(old.Fields[1] + ", ", StringComparison.Ordinal)
-            && OnlyAdded(TableOf(old.Name), now.Fields[1][(old.Fields[1].Length + 2)..], filledColumns);
-        if (!extended)
-        {
-            yield return $"changes index {old.Name} from \"{string.Join(" | ", old.Fields)}\" to \"{string.Join(" | ", now.Fields)}\"";
-        }
+    private static string? ReferencedTable(Item constraint)
+    {
+        var match = References().Match(constraint.Fields[1]);
+        return match.Success ? match.Groups["table"].Value.Trim('"', '[', ']') : null;
     }
+
+    // Whether the keys hold every key of one of the table's unique keys in the baseline that has no predicate: a primary
+    // key, a unique constraint or a unique index over all rows.
+    private static bool CoversAUniqueKey(string table, string keys, IEnumerable<Item> baseline)
+    {
+        var names = KeyNames(keys);
+        return baseline
+            .Where(i => TableOf(i.Name) == table
+                && ((i.Kind == "index" && i.Fields[0] == "unique" && !Predicate().IsMatch(i.Fields[2])) || (i.Kind == "constraint" && IsUniqueKey(i))))
+            .Select(i => KeyNames(i.Kind == "index" ? i.Fields[1] : i.Fields[0]))
+            .Any(unique => unique.Count > 0 && !unique.Contains("") && unique.IsSubsetOf(names));
+    }
+
+    private static HashSet<string> KeyNames(string keys) =>
+        SplitTopLevel(keys).Select(k => FirstWord(k).Trim('"', '[', ']')).ToHashSet(StringComparer.Ordinal);
 
     // Whether every key or column of a list is a column the build adds to the table; an expression never is.
     private static bool OnlyAdded(string table, string columns, HashSet<string> addedColumns)
@@ -298,7 +326,7 @@ public static partial class SchemaCompatibility
         var parts = line[(space + 1)..].Split(" | ");
         Item item = (line[..space], parts[0], parts[1..]);
         var needed = item.Kind switch { "column" => 3, "index" => 3, "constraint" => 2, _ => 0 };
-        if (item.Fields.Length < needed || (item.Kind is "column" or "index" or "constraint" && !item.Name.Contains('.', StringComparison.Ordinal)))
+        if (item.Fields.Length < needed || (TableParts.Contains(item.Kind) && !item.Name.Contains('.', StringComparison.Ordinal)))
         {
             throw new InvalidDataException($"\"{line}\" is no {item.Kind} line: it needs <table>.<name> and {needed} fields.");
         }
@@ -336,4 +364,16 @@ public static partial class SchemaCompatibility
 
     [GeneratedRegex(@"^(?<name>[a-z0-9_ ]+?)\s*\((?<arguments>[^()]*)\)$")]
     private static partial Regex TypeWithArguments();
+
+    [GeneratedRegex(@"^\s*(UNIQUE|PRIMARY\s+KEY)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex UniqueKeyDefinition();
+
+    [GeneratedRegex(@"\bREFERENCES\s+(?<table>[^\s(]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex References();
+
+    [GeneratedRegex(@"\bON\s+DELETE\s+(CASCADE|SET[ _]NULL)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex DeletesWithItsRow();
+
+    [GeneratedRegex(@"\bwhere\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Predicate();
 }
