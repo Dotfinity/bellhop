@@ -1,3 +1,4 @@
+using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
@@ -50,7 +51,13 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
     public async Task AWorkerWithEverySlotBusy_WritesAMissingMarker_AtItsNextLeaseRenewal()
     {
         var hold = new JobHold();
-        await using var host = WorkerHost(b => b.AddJob<HeldJob, HeldJobHandler>().Services.AddSingleton(hold), o => o.Concurrency = 1);
+
+        // The steps below move the node's clock a fifth as fast as the server's, so the held job's lease, which ends by the
+        // server's clock, can end before its renewal falls due by the node's. A lease-recovery pass then would take the
+        // job back and read the marker first; with PollInterval at a day, none runs after the one at start, and the
+        // enqueue wakes the claim.
+        await using var host = WorkerHost(
+            b => b.AddJob<HeldJob, HeldJobHandler>().Services.AddSingleton(hold), o => o.Concurrency = 1, pollInterval: TimeSpan.FromDays(1));
         await host.StartAsync();
         await host.Client.EnqueueAsync(new HeldJob(), ct: Ct);
         await DriveUntilAsync(host, () => Task.FromResult(hold.Started.Task.IsCompleted), "the held job started");
@@ -190,14 +197,23 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         host.Logs.Entries.Where(e => e.EventId.Id is >= 4315 and <= 4318).Should().BeEmpty();
     }
 
-    private RedisHost WorkerHost(Action<BellhopBuilder>? configure = null, Action<BellhopWorkerOptions>? worker = null) =>
-        RedisHost.Create(
+    private RedisHost WorkerHost(
+        Action<BellhopBuilder>? configure = null, Action<BellhopWorkerOptions>? worker = null, TimeSpan? pollInterval = null)
+    {
+        var settings = new Dictionary<string, string?> { ["Bellhop:LeaseDuration"] = "00:00:01" };
+        if (pollInterval is { } interval)
+        {
+            settings["Bellhop:PollInterval"] = interval.ToString("c", CultureInfo.InvariantCulture);
+        }
+
+        return RedisHost.Create(
             b =>
             {
                 b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix).AddWorker(worker);
                 configure?.Invoke(b);
             },
-            new Dictionary<string, string?> { ["Bellhop:LeaseDuration"] = "00:00:01" });
+            settings);
+    }
 
     /// <summary>Removes the recurring job's definition as another node would, through a store of its own.</summary>
     private async Task RemoveAsync()
