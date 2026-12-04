@@ -18,7 +18,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\ApiKeyNodeChecks.cs" Link="Shared\ApiKeyNodeChecks.cs" />
+    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\ApiKeyNodeChecks.cs" Link="Shared\ApiKeyNodeChecks.cs" />
   </ItemGroup>
 
   <ItemGroup>

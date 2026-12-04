@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using Bellhop.Dashboard.Endpoints;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;

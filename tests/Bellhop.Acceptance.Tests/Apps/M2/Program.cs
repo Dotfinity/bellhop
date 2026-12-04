@@ -1,6 +1,6 @@
 using AcceptanceM2;
 using Bellhop;
-using Bellhop.Dashboard;
+using Bellhop.Dashboard.Security;
 
 // The samples' Program.cs with the store and the roles taken from configuration: M2:Store is InMemory, Postgres,
 // SqlServer, Sqlite or Redis; M2:Worker=false makes a client-only node; M2:Dashboard=true maps the dashboard;

@@ -1,4 +1,5 @@
 using System.Net;
+using Bellhop.Dashboard.Security;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using Bellhop.Dashboard.Security;
 
 namespace Bellhop.Dashboard.Tests;
 

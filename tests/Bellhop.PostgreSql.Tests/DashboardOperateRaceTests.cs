@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json;
-using Bellhop.Dashboard.Tests;
+using Bellhop.Dashboard.Tests.TestSupport;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Storage;

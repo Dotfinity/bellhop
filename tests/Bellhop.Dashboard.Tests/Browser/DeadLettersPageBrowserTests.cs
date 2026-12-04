@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Bellhop.Dashboard.Endpoints;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Microsoft.Playwright;

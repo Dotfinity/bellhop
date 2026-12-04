@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using Bellhop.Dashboard.Tests;
+using Bellhop.Dashboard.Tests.TestSupport;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Storage;

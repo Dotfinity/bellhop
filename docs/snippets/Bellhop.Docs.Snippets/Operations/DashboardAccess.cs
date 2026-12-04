@@ -1,4 +1,4 @@
-using Bellhop.Dashboard;
+using Bellhop.Dashboard.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -79,7 +79,7 @@ public static class DashboardAccess
     {
         #region dashboard-password-hash
         var password = Console.ReadLine() ?? throw new InvalidOperationException("Type the password, then press Enter.");
-        Console.WriteLine(Bellhop.Dashboard.DashboardPasswordHash.Create(password));
+        Console.WriteLine(Bellhop.Dashboard.Security.DashboardPasswordHash.Create(password));
         #endregion
     }
 

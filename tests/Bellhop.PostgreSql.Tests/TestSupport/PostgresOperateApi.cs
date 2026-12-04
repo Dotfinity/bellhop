@@ -1,4 +1,4 @@
-using Bellhop.Dashboard.Tests;
+using Bellhop.Dashboard.Tests.TestSupport;
 using Bellhop.Scheduling;
 using Microsoft.Extensions.DependencyInjection;
 

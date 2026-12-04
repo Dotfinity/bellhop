@@ -1,4 +1,5 @@
-using Bellhop.Dashboard.Tests;
+using Bellhop.Dashboard.Tests.TestSupport;
+
 
 namespace Bellhop.PostgreSql.Tests;
 

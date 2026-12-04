@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <Using Include="Bellhop.Storage.Conformance.Checks" />
+    <Using Include="Bellhop.Dashboard.Tests.TestSupport" />
   </ItemGroup>
 
   <!-- The suite-wide secret scan, the recording and observing stores, the jobs-list stores and the test helpers, shared with the core's tests. -->

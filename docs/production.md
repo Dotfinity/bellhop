@@ -108,7 +108,7 @@ Make each hash with `DashboardPasswordHash.Create` from the Bellhop.Dashboard pa
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/DashboardAccess.cs#dashboard-password-hash -->
 ```csharp
 var password = Console.ReadLine() ?? throw new InvalidOperationException("Type the password, then press Enter.");
-Console.WriteLine(Bellhop.Dashboard.DashboardPasswordHash.Create(password));
+Console.WriteLine(Bellhop.Dashboard.Security.DashboardPasswordHash.Create(password));
 ```
 
 - **A user has a name, a hash and a permission.** The name is what the user signs in with, matched exactly, and what the audit log records for the user's actions: 1 to 64 ASCII letters, digits, `.`, `_`, `-` and `@`, starting with a letter or digit, with no two names differing only in case, and neither `anonymous` nor `unnamed`. The permission is `View` or `Operate`; a user given none can only view, and where no user can operate the node warns when it starts (event 3025) unless the dashboard is `.ReadOnly()`. `.RequireBasicAuth(options => ...)` can change the options after they are read from configuration.
