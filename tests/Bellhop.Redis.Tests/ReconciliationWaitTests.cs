@@ -12,6 +12,10 @@ namespace Bellhop.Redis.Tests;
 /// wrote alone and joins it, makes no write when another node cleared first, and applies a reset instead when the clear
 /// finds the marker gone. The store becomes Ready without the server's warnings logged again.
 /// </summary>
+/// <remarks>
+/// A test that must call inside a wait waits a minute instead, which no real-time step of the test outlasts, and passes it
+/// on the stores' clock offset: a wait of a second or two can end during the calls before on a busy machine.
+/// </remarks>
 public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(server), IDisposable
 {
     private const string Node = "node-1";
@@ -29,8 +33,8 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
     [Trait("Req", "REQ-526")]
     public async Task AWorkerThatReseededAtOnce_ClearsTheFlag_OnlyOnceOneLeaseDurationHasPassedSinceItsStart_ThenClaims()
     {
-        // Three seconds, so claims surely run during the wait on a busy machine.
-        var leaseDuration = TimeSpan.FromSeconds(3);
+        // A minute, passed on the stores' clock offset, so the claim after re-seeding runs during the wait on a busy machine.
+        var leaseDuration = TimeSpan.FromMinutes(1);
         var lease = RedisText.Microseconds(leaseDuration);
         using var factory = Factory();
         var store = Scope.CreateStore(loggerFactory: factory, bellhop: new BellhopOptions { LeaseDuration = leaseDuration });
@@ -38,8 +42,6 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull();
         var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
 
-        // Unrecorded calls, so the claim that proves the wait follows the reset within a few round trips even on a busy
-        // machine, where each recorded call waits for the server's recording to catch up.
         await Scope.RemoveGenerationAsync();
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("the claim that finds the marker gone replaces it and claims nothing");
         store.Reseeded(store.ReseedPassStarting());
@@ -50,6 +52,7 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
         duringWait.Should().BeLessThan(reset.Marker!.Value + lease, "the claim after re-seeding ran during the wait");
         store.Readiness.State.Should().Be(RedisStoreState.Reconciling, "a re-seeded worker keeps the flag until the wait is over");
         var warnings = ServerWarnings();
+        Scope.PassTime(leaseDuration);
 
         var calls = await ClaimUntilReadyAsync(store);
 
@@ -93,30 +96,33 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
     [Trait("Req", "SCN-509")]
     public async Task ASecondFlushDuringTheWait_IsDetectedAgain_AndTheWaitCountsFromTheLastStart()
     {
-        // Two seconds, so the restarted wait outlasts the first one's end by a margin a busy machine keeps.
-        var leaseDuration = TimeSpan.FromSeconds(2);
+        // A minute, passed on the stores' clock offset half a wait at a time, so each call lands where the test puts it.
+        var leaseDuration = TimeSpan.FromMinutes(1);
         var lease = RedisText.Microseconds(leaseDuration);
         using var factory = Factory();
         var store = await ResetWorkerAsync(factory, leaseDuration);
         var first = (await Scope.GenerationAsync()).Marker!.Value;
         var stale = store.ReseedPassStarting();
         store.Reseeded(stale);
-        await Task.Delay(leaseDuration / 2, Ct);
+        Scope.PassTime(leaseDuration / 2);
 
         await Scope.RemoveGenerationAsync();
         var detected = await ClaimAsync(store);
         var second = await Scope.GenerationAsync();
         store.Reseeded(stale);
+        Scope.PassTime(leaseDuration / 2);
         var waited = await ClaimUntilAsync(store, c => c.Time >= first + lease);
         store.Reseeded(store.ReseedPassStarting());
-        var calls = await ClaimUntilReadyAsync(store);
+        List<(long Time, string Mode)> calls = [await ClaimAsync(store)];
+        Scope.PassTime(leaseDuration / 2);
+        calls.AddRange(await ClaimUntilReadyAsync(store));
 
         detected.Mode.Should().Be("read");
         second.Should().Be(new GenerationHash(detected.Time, detected.Time, detected.Time), "the second flush is replaced as the first was");
         _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Select(e => e.Value("Marker")).Should().Equal(first, detected.Time);
         waited.Should().AllSatisfy(c => c.Mode.Should().Be("read", "neither the first start's wait nor a pass stamped before the second start ends it"));
         calls.Where(c => c.Mode == "clear").Should().ContainSingle().Which.Time.Should().BeGreaterThanOrEqualTo(detected.Time + lease);
-        calls.Where(c => c.Time < detected.Time + lease).Should().AllSatisfy(
+        calls.Where(c => c.Time < detected.Time + lease).Should().NotBeEmpty().And.AllSatisfy(
             c => c.Mode.Should().Be("read", "re-seeded for the second start, the node still waits a LeaseDuration from that start, not from the first"));
         (await Scope.GenerationAsync()).Should().Be(second with { Reconciling = null });
     }
@@ -126,8 +132,10 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
     [Trait("Req", "REQ-530")]
     public async Task AnotherValueFlaggedDuringTheWait_IsLeftAlone_AndJoined_WhichRestartsTheWait()
     {
+        // A minute, passed on the stores' clock offset, so the join reads the other value inside the first wait.
+        var leaseDuration = TimeSpan.FromMinutes(1);
         using var factory = Factory();
-        var store = await ResetWorkerAsync(factory);
+        var store = await ResetWorkerAsync(factory, leaseDuration);
         var first = (await Scope.GenerationAsync()).Marker!.Value;
         store.Reseeded(store.ReseedPassStarting());
         var another = first + 10;
@@ -135,12 +143,13 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
 
         var joined = await ClaimAsync(store);
         store.Reseeded(store.ReseedPassStarting());
+        Scope.PassTime(leaseDuration);
         var calls = await ClaimUntilReadyAsync(store);
 
         joined.Mode.Should().Be("read");
         _logs.Entries.Where(e => e.EventId.Name == "StoreReconciliationJoined").Should().ContainSingle().Which.Value("Marker").Should().Be(another);
         _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().ContainSingle("joining another node's value reports nothing");
-        calls.Where(c => c.Mode == "clear").Should().ContainSingle().Which.Time.Should().BeGreaterThanOrEqualTo(joined.Time + LeaseMicroseconds);
+        calls.Where(c => c.Mode == "clear").Should().ContainSingle().Which.Time.Should().BeGreaterThanOrEqualTo(joined.Time + RedisText.Microseconds(leaseDuration));
         (await Scope.GenerationAsync()).Should().Be(new GenerationHash(another, null, another), "the node cleared the value it joined, not its own");
     }
 

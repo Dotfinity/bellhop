@@ -10,7 +10,8 @@ namespace Bellhop.Redis.Tests;
 
 /// <summary>
 /// The scenarios of a recovery from a reset, each named after it, with LeaseDuration lowered to a few seconds so the
-/// reconciliation's wait passes in real time on the server's clock: runs whose records a flush erased,
+/// reconciliation's wait passes in real time on the server's clock (Scn509, which reads inside the wait, waits a minute
+/// on the stores' clock offset instead): runs whose records a flush erased,
 /// which re-create them with their concurrency-key hold or unique key before claims resume, and cancel a duplicate that
 /// took the key during the pause; a second flush that restarts the wait; and a run whose lease expired during one
 /// reconciliation, which a later flush does not bring back; and a run whose lease expired during the reconciliation
@@ -235,7 +236,9 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
     [Trait("Req", "REQ-523")]
     public async Task Scn509_ASecondFlushDuringReconciliation_RestartsTheWait()
     {
-        var leaseDuration = TimeSpan.FromSeconds(3);
+        // A minute, passed on the stores' clock offset: the reads before the wait must fall inside the restarted wait,
+        // and a wait of a few seconds of real time can end during the calls before them on a busy machine.
+        var leaseDuration = TimeSpan.FromMinutes(1);
         var lease = RedisText.Microseconds(leaseDuration);
         var n1 = Node("n1", leaseDuration);
         var n2 = Node("n2", leaseDuration);
@@ -251,7 +254,7 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         var pass = n1.Store.ReseedPassStarting();
         (await n2.Store.RenewLeaseAsync(j1, token, Lease, Ct)).Should().NotBeNull("j1's renewal re-creates its record with its hold");
         (await ConcurrencyAsync(client)).Should().Be(1);
-        await Pacing.ServerTimeAsync(Server, t1 + lease);
+        Scope.PassTime(leaseDuration);
 
         long t2 = 0;
         JobId? waiting = null;
@@ -274,6 +277,7 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
             n1.Reseed();
             await n1.IdleClaimAsync();
             readsBeforeTheWait.Add(n1.Store.Readiness.State);
+            Scope.PassTime(leaseDuration);
             claims = await ClaimUntilReadyAsync([n1, n2], waiting!, free!);
         });
 
