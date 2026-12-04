@@ -1481,18 +1481,25 @@ internal sealed class StoreSql
         // from the state's oldest transition up to its cutoff, keeping each transition that is its job's latest while the
         // job is still in that state, which is when Expired holds. A job with no transition, which no write leaves, is
         // not found. The limit applies after every filter, so the walk stops at @max_count jobs it locked, or at the
-        // cutoff; when no job has expired it reads only the index's edge, however many finished jobs are kept.
+        // cutoff; when no job has expired it reads only the index's edge, however many finished jobs are kept. Each
+        // transition's job is checked and locked in a LATERAL subquery, which its row lock keeps the planner from
+        // pulling up into a join: as a join, a backlog was planned as a hash join of every job of the state with every
+        // expired transition, sorted, millions of rows a batch. The subquery answers at most one row per transition, so
+        // the planner expects the walk to stop within the limit and keeps the ordered walk of the index.
         string ExpiredIn(string state, string retention) => $"""
-            SELECT j.id, t.at, t.id AS transition_id
+            SELECT k.id, t.at, t.id AS transition_id
             FROM {s}.job_transitions AS t
-            JOIN {s}.jobs AS j ON j.id = t.job_id
+            CROSS JOIN LATERAL (
+                SELECT j.id FROM {s}.jobs AS j
+                WHERE j.id = t.job_id AND j.state = {state} AND j.namespace = @namespace
+                    AND t.id = (SELECT l.id FROM {s}.job_transitions AS l WHERE l.job_id = j.id ORDER BY l.id DESC LIMIT 1)
+                    AND {releasedByBatch}
+                LIMIT 1
+                FOR UPDATE OF j SKIP LOCKED
+            ) AS k
             WHERE t.to_state = {state} AND t.at < now() - {retention}
-                AND j.state = {state} AND j.namespace = @namespace
-                AND t.id = (SELECT l.id FROM {s}.job_transitions AS l WHERE l.job_id = j.id ORDER BY l.id DESC LIMIT 1)
-                AND {releasedByBatch}
             ORDER BY t.at, t.id
             LIMIT @max_count
-            FOR UPDATE OF j SKIP LOCKED
             """;
 
         // Locks the expired jobs, oldest finished first, skipping those another session holds, so nodes cleaning up at

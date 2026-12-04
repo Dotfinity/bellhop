@@ -23,11 +23,6 @@ internal static class InventoryCases
     /// <summary>The count the node's retention cleanup asks each call for: CleanupBatchSize.</summary>
     public const int CleanupBatch = Bellhop.Nodes.RetentionCleanupDuty.BatchSize;
 
-    private const string ExpiredBacklog = "a defect of StoreSql.LockExpiredJobs on PostgreSQL: with a backlog of expired jobs the planner " +
-        "joins every job of the state to every expired transition of it, read through jobs_by_state and a bitmap scan of " +
-        "job_transitions_finished, and sorts them: 2.3 million rows and 3.8 million buffers, about 2 seconds, for each batch at 1M " +
-        "jobs, instead of walking the index up to the batch";
-
     private const string QueueDepths = "the page counts each listed queue's enqueued jobs of the namespace from jobs_enqueued_namespace " +
         "alone, so it reads those queues' backlogs";
 
@@ -52,14 +47,8 @@ internal static class InventoryCases
     public static IReadOnlyList<InventoryCase> Cleanup { get; } =
     [
         new("expired jobs, none expired", _ => Task.FromResult(LockExpired(Forever, Forever, Forever, CleanupBatch))) { MaxRows = 50 },
-        new("expired jobs, a backlog", _ => Task.FromResult(LockExpired(Succeeded, Succeeded, DeadLettered, CleanupBatch)))
-        {
-            Blocked = ExpiredBacklog,
-        },
-        new("expired jobs, a backlog, a batch of 100", _ => Task.FromResult(LockExpired(Succeeded, Succeeded, DeadLettered, 100)))
-        {
-            Blocked = ExpiredBacklog,
-        },
+        new("expired jobs, a backlog", _ => Task.FromResult(LockExpired(Succeeded, Succeeded, DeadLettered, CleanupBatch))) { MaxRows = 2500 },
+        new("expired jobs, a backlog, a batch of 100", _ => Task.FromResult(LockExpired(Succeeded, Succeeded, DeadLettered, 100))) { MaxRows = 500 },
         new("removal of a batch of expired jobs, with their history, logs, parameters and index entries", async scope =>
         {
             var ids = await ExpiredAsync(scope);
