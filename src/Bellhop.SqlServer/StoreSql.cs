@@ -2278,21 +2278,25 @@ internal sealed class StoreSql
             """;
 
         // The dashboard's page of nodes: the namespace's and those that record none, each read through nodes_by_namespace
-        // from the cursor in node order, merged. Node ids hold neither white space at their end nor a control character,
-        // so the binary collation's padding with spaces changes no comparison, and every id is greater than the empty text.
-        const string NodeColumns = "node, names, recurring_jobs, last_heartbeat_at, namespace, stopped_at";
+        // from the cursor in node order, merged, then each node's record by its key. Read from the records alone, the
+        // optimizer walked the primary key in node order, filtering each by its namespace, which reads every node for a
+        // namespace that has few. LOOP JOIN keeps the records a probe each. Node ids hold neither white space at their end
+        // nor a control character, so the binary collation's padding with spaces changes no comparison, and every id is
+        // greater than the empty text.
         GetNodePage = $"""
-            SELECT TOP (@max_count) n.node, n.names, n.recurring_jobs, n.last_heartbeat_at, n.namespace, n.stopped_at
+            SELECT TOP (@max_count) r.node, r.names, r.recurring_jobs, r.last_heartbeat_at, r.namespace, r.stopped_at
             FROM (
-                SELECT a.* FROM (
-                    SELECT TOP (@max_count) {NodeColumns} FROM {s}.nodes
+                SELECT a.node FROM (
+                    SELECT TOP (@max_count) node FROM {s}.nodes
                     WHERE namespace = @namespace AND node > COALESCE(@after, N'') ORDER BY node) AS a
                 UNION ALL
-                SELECT b.* FROM (
-                    SELECT TOP (@max_count) {NodeColumns} FROM {s}.nodes
+                SELECT b.node FROM (
+                    SELECT TOP (@max_count) node FROM {s}.nodes
                     WHERE namespace IS NULL AND node > COALESCE(@after, N'') ORDER BY node) AS b
-            ) AS n
-            ORDER BY n.node
+            ) AS k
+            JOIN {s}.nodes AS r ON r.node = k.node
+            ORDER BY k.node
+            OPTION (LOOP JOIN)
             """;
 
         // The overview's latest heartbeat: one backward seek of nodes_by_heartbeat for the namespace and, in the default
@@ -2307,13 +2311,24 @@ internal sealed class StoreSql
         // primary key, each step one TOP (1) seek to the next node past the one before, and keeps a node when one probe of
         // the key finds a sample at or after @sample_since, until it has @max_count of them, so it reads no sample; a
         // recursive CTE cannot take the steps, as SQL Server allows no TOP in its recursive part. The nodes with a recent
-        // heartbeat come from nodes_by_heartbeat, the namespace's and, in the default namespace, those of a release before
-        // namespaces (@unnamed). Node ids hold neither white space at their end nor a control character, so the binary
-        // collation's padding with spaces changes no comparison, and every id is greater than the empty text.
+        // heartbeat come from a range seek of nodes_by_heartbeat, the namespace's and, in the default namespace, those of a
+        // release before namespaces (@unnamed): every node past the cursor that has beaten since @heartbeat_since, which is
+        // the nodes running in that window. Read in node order with the page's TOP, the optimizer walked the primary key
+        // instead, filtering each node by its heartbeat, which reads every node that ever ran. Node ids hold neither white
+        // space at their end nor a control character, so the binary collation's padding with spaces changes no
+        // comparison, and every id is greater than the empty text.
         GetSeenNodePage = $"""
             DECLARE @node nvarchar({JobTransition.MaxNodeLength}) = COALESCE(@after, N''), @next nvarchar({JobTransition.MaxNodeLength}), @found int = 0;
             DECLARE @page TABLE (node nvarchar({JobTransition.MaxNodeLength}) COLLATE {Binary} NOT NULL PRIMARY KEY);
+            DECLARE @recent TABLE (node nvarchar({JobTransition.MaxNodeLength}) COLLATE {Binary} NOT NULL PRIMARY KEY);
             BEGIN TRY
+                INSERT INTO @recent (node)
+                SELECT n.node FROM {s}.nodes AS n
+                WHERE n.namespace = @namespace AND n.last_heartbeat_at >= @heartbeat_since AND n.node > COALESCE(@after, N'');
+                IF @unnamed = 1
+                    INSERT INTO @recent (node)
+                    SELECT n.node FROM {s}.nodes AS n
+                    WHERE n.namespace IS NULL AND n.last_heartbeat_at >= @heartbeat_since AND n.node > COALESCE(@after, N'');
                 IF @sample_since IS NOT NULL
                 BEGIN
                     WHILE @found < @max_count
@@ -2341,15 +2356,7 @@ internal sealed class StoreSql
             FROM (
                 SELECT w.node FROM @page AS w
                 UNION
-                SELECT a.node FROM (
-                    SELECT TOP (@max_count) n.node FROM {s}.nodes AS n
-                    WHERE n.namespace = @namespace AND n.last_heartbeat_at >= @heartbeat_since AND n.node > COALESCE(@after, N'')
-                    ORDER BY n.node) AS a
-                UNION
-                SELECT b.node FROM (
-                    SELECT TOP (@max_count) n.node FROM {s}.nodes AS n
-                    WHERE @unnamed = 1 AND n.namespace IS NULL AND n.last_heartbeat_at >= @heartbeat_since AND n.node > COALESCE(@after, N'')
-                    ORDER BY n.node) AS b
+                SELECT h.node FROM @recent AS h
             ) AS p
             LEFT JOIN {s}.nodes AS r ON r.node = p.node AND (r.namespace = @namespace OR (@unnamed = 1 AND r.namespace IS NULL))
             ORDER BY p.node;
