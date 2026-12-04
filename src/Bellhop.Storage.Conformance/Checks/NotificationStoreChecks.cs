@@ -43,7 +43,7 @@ internal static class NotificationStoreChecks
     /// step back between two calls runs it on frozen time.
     /// </summary>
     public static async Task AFreeLease_IsTakenByOneNode_UntilItExpires_ThenAnotherTakesItWithANewTokenAsync(
-        IJobStore store, TimeSpan shortLease, Func<TimeSpan, Task> letPass)
+        IJobStore store, TimeSpan shortLease, TimeSpan clockStepBack, Func<TimeSpan, Task> letPass)
     {
         (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull("no node has taken the lease yet");
 
@@ -61,7 +61,7 @@ internal static class NotificationStoreChecks
         var a2 = await store.TakeNotificationLeaseAsync("a2", LongLease, Ct);
         a2.Should().NotBeNull("an expired lease is free");
         a2!.Token.Should().NotBe(a1.Token, "every take has a token of its own");
-        (a2.ExpiresAt - LongLease).Should().BeOnOrAfter(now, "the take is stamped from the store's time of the take, which is past a1's expiry");
+        (a2.ExpiresAt - LongLease).Should().BeOnOrAfter(now - clockStepBack, "the take is stamped from the store's time of the take, which is past a1's expiry");
         (await store.GetNotificationLeaseAsync(Ct))!.Node.Should().Be("a2");
     }
 
@@ -536,11 +536,12 @@ internal static class NotificationStoreChecks
     /// then by id, at most as many as asked for.
     /// </summary>
     /// <param name="store">The store.</param>
+    /// <param name="clockStepBack">The adapter's <see cref="ConformanceStore.ClockStepBack"/>.</param>
     /// <param name="passTime">
     /// Lets at least that much of the store's time pass, and no more than that plus a moment much shorter than a minute.
     /// </param>
     public static async Task DueDeliveries_ArePendingOnesDueByTheStoresClock_EarliestDueFirstThenById_UpToTheCountAsync(
-        IJobStore store, Func<TimeSpan, Task> passTime)
+        IJobStore store, TimeSpan clockStepBack, Func<TimeSpan, Task> passTime)
     {
         (await store.GetDueNotificationDeliveriesAsync(10, Ct)).Should().BeEmpty("the store has no deliveries");
         var lease = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
@@ -555,6 +556,7 @@ internal static class NotificationStoreChecks
         await UpdateAsync(store, lease, failed, NotificationDeliveryState.Failed, 1, "The channel answered 503.");
         await UpdateAsync(store, lease, inTwoHours, NotificationDeliveryState.Pending, 1, null, TimeSpan.FromHours(2));
         await UpdateAsync(store, lease, inAnHour, NotificationDeliveryState.Pending, 1, null, TimeSpan.FromHours(1));
+        await StepBackPass.RunAsync(clockStepBack, passTime);
         var before = await SnapshotAsync(store);
 
         (await DueIdsAsync(store, 10)).Should().Equal([first, second], "only pending deliveries that are due are read; sent, failed and suppressed ones never");
@@ -573,6 +575,7 @@ internal static class NotificationStoreChecks
         lease = await HeldOrTakenAsync(store);
         await UpdateAsync(store, lease, second, NotificationDeliveryState.Pending, 1, null);
         await UpdateAsync(store, lease, first, NotificationDeliveryState.Pending, 1, null);
+        await StepBackPass.RunAsync(clockStepBack, passTime);
         var due = await store.GetDueNotificationDeliveriesAsync(10, Ct);
         due.Select(d => d.Id).Should().BeEquivalentTo([first, second, inAnHour]);
         due.Should().Equal(EarliestDueFirst(due), "deliveries are read earliest due first, then by id");
@@ -589,7 +592,7 @@ internal static class NotificationStoreChecks
     /// pending, and creates a new one once that one is sent or failed. The lease holder writes it as any delivery.
     /// </summary>
     public static async Task ATestRequest_CreatesOnePendingTestDeliveryForAPublishedRule_WithoutTheLease_AndANewOneOnceItIsSentOrFailedAsync(
-        IJobStore store, TimeSpan shortLease, Func<TimeSpan, Task> letPass)
+        IJobStore store, TimeSpan shortLease, TimeSpan clockStepBack, Func<TimeSpan, Task> letPass)
     {
         var a1 = (await store.TakeNotificationLeaseAsync("a1", shortLease, Ct))!;
         (await store.PublishNotificationRulesAsync(a1.Token, [Published(Rule("dead-letters")), Published(Rule("queue-depth", NotificationTrigger.QueueDepth))], Ct))
@@ -613,6 +616,12 @@ internal static class NotificationStoreChecks
         });
         test.Id.Should().BeGreaterThan(real.Id, "the rule's real pending delivery is not a test delivery");
         (test.UpdatedAt, test.NextAttemptAt).Should().Be((test.CreatedAt, test.CreatedAt), "a test delivery is due at once");
+        if (clockStepBack > TimeSpan.Zero)
+        {
+            await StepBackPass.RunAsync(clockStepBack, letPass);
+            test = await ReadAsync(store, test.Id);
+        }
+
         (await DueIdsAsync(store, 10)).Should().Equal([real.Id, test.Id]);
         (await store.RequestNotificationTestAsync("dead-letters", "dash-2", Ct)).Should().Be(test, "a second request while one is pending returns that one");
 

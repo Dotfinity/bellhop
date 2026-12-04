@@ -518,7 +518,7 @@ internal static class NotificationCooldownStoreChecks
     /// due at once that is updated like any other.
     /// </summary>
     public static async Task ADigest_IsCreatedOnceWhenTheRuleCooldownEnds_SayingHowManyAndForWhichSubjects_AndIsSentLikeAnyDeliveryAsync(
-        IJobStore store, Func<TimeSpan, Task> passTime)
+        IJobStore store, TimeSpan clockStepBack, Func<TimeSpan, Task> passTime)
     {
         var lease = await TakeAsync(store);
         var cap = new BellhopOptions().NotificationMaxDeliveriesPerCooldown;
@@ -559,6 +559,13 @@ internal static class NotificationCooldownStoreChecks
         digest.Id.Should().BeGreaterThan(before.Max(d => d.Id));
         (await AllAsync(store)).Should().Equal([.. before, digest], "the pass wrote the digest and nothing else, read back as returned");
         (await DigestsAsync(store, lease)).Should().BeEmpty("a rule cooldown gets one digest");
+
+        if (clockStepBack > TimeSpan.Zero)
+        {
+            await StepBackPass.RunAsync(clockStepBack, passTime);
+            digest = (await AllAsync(store)).Single(d => d.Id == digest.Id);
+        }
+
         (await store.GetDueNotificationDeliveriesAsync(10, Ct)).Should().Equal([digest], "the digest is due like any pending delivery");
 
         var retried = (await store.UpdateNotificationDeliveryAsync(

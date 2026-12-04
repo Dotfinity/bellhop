@@ -12,8 +12,9 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// </summary>
 /// <remarks>
 /// The suite cannot read the time a promotion reads, so a check reads the store's time just before and just after the
-/// call, and the reported time must lie between the due time less each. On a clock that only <c>PassTimeAsync</c> moves
-/// the two are the same, and the check is exact. A look-ahead that ends exactly at a job's due time is taken from what an
+/// call, and the reported time must lie between the due time less each, widened by the store's ClockStepBack
+/// (<see cref="StoreTimeWindow"/>). On a clock that only <c>PassTimeAsync</c> moves the two are the same, and the check
+/// is exact. A look-ahead that ends exactly at a job's due time is taken from what an
 /// earlier call reported, so on such a clock it ends there exactly, and on a clock that moves it ends there or later.
 /// </remarks>
 internal static class PromotionStoreChecks
@@ -53,29 +54,29 @@ internal static class PromotionStoreChecks
             .Should().BeNull("an enqueued and a processing job are neither scheduled nor waiting for a retry");
     }
 
-    public static async Task TheNextDueTime_IsTheTimeUntilTheEarliestScheduledJob_ByTheStoresClockAsync(IJobStore store)
+    public static async Task TheNextDueTime_IsTheTimeUntilTheEarliestScheduledJob_ByTheStoresClockAsync(IJobStore store, TimeSpan clockStepBack)
     {
         await ScheduledAsync(store, TimeSpan.FromSeconds(40));
         var (earliest, _) = await ScheduledAsync(store, TimeSpan.FromSeconds(20));
         await ScheduledAsync(store, TimeSpan.FromSeconds(30));
         await ScheduledAsync(store, TimeSpan.FromHours(2));
 
-        var (promotion, before, after) = await TimedPromotionAsync(store, TimeSpan.FromMinutes(1));
+        var (promotion, window) = await TimedPromotionAsync(store, clockStepBack, TimeSpan.FromMinutes(1));
 
         promotion.Promoted.Should().BeEmpty("no job is due yet");
-        ShouldFallDueAt(promotion.NextDueIn, await DueAtAsync(store, earliest), before, after, "the job scheduled 20 s ahead is the earliest");
+        ShouldFallDueAt(promotion.NextDueIn, await DueAtAsync(store, earliest), window, "the job scheduled 20 s ahead is the earliest");
     }
 
-    public static async Task TheNextDueTime_IsTheEarlierOfTheNextScheduledJobAndTheNextRetryAsync(IJobStore store, bool retryFirst)
+    public static async Task TheNextDueTime_IsTheEarlierOfTheNextScheduledJobAndTheNextRetryAsync(IJobStore store, TimeSpan clockStepBack, bool retryFirst)
     {
         var (scheduled, _) = await ScheduledAsync(store, TimeSpan.FromSeconds(retryFirst ? 40 : 20));
         var (retried, _) = await FailedAsync(store, TimeSpan.FromSeconds(retryFirst ? 20 : 40));
         var earlier = retryFirst ? retried : scheduled;
 
-        var (promotion, before, after) = await TimedPromotionAsync(store, TimeSpan.FromMinutes(1));
+        var (promotion, window) = await TimedPromotionAsync(store, clockStepBack, TimeSpan.FromMinutes(1));
 
         promotion.Promoted.Should().BeEmpty();
-        ShouldFallDueAt(promotion.NextDueIn, await DueAtAsync(store, earlier), before, after, retryFirst ? "the retry comes first" : "the scheduled job comes first");
+        ShouldFallDueAt(promotion.NextDueIn, await DueAtAsync(store, earlier), window, retryFirst ? "the retry comes first" : "the scheduled job comes first");
     }
 
     public static async Task DueJobs_ArePromoted_AndTheNextDueTime_IsTheEarliestNotYetDue_AlsoOnceTheyHaveMovedAsync(ConformanceStore s)
@@ -88,14 +89,14 @@ internal static class PromotionStoreChecks
 
         await s.PassTimeAsync(TimeSpan.FromMinutes(2), Ct);
         var nextDueAt = await DueAtAsync(store, next);
-        var (promotion, before, after) = await TimedPromotionAsync(store, TimeSpan.FromHours(1));
+        var (promotion, window) = await TimedPromotionAsync(store, s.ClockStepBack, TimeSpan.FromHours(1));
 
         promotion.Promoted.Should().BeEquivalentTo([dueScheduled, dueRetry], "both were due once two minutes had passed");
-        ShouldFallDueAt(promotion.NextDueIn, nextDueAt, before, after, "the job scheduled ten minutes ahead is the earliest not yet due");
+        ShouldFallDueAt(promotion.NextDueIn, nextDueAt, window, "the job scheduled ten minutes ahead is the earliest not yet due");
 
-        (promotion, before, after) = await TimedPromotionAsync(store, TimeSpan.FromHours(1));
+        (promotion, window) = await TimedPromotionAsync(store, s.ClockStepBack, TimeSpan.FromHours(1));
         promotion.Promoted.Should().BeEmpty("each due job moved once");
-        ShouldFallDueAt(promotion.NextDueIn, nextDueAt, before, after, "the jobs that moved no longer count");
+        ShouldFallDueAt(promotion.NextDueIn, nextDueAt, window, "the jobs that moved no longer count");
     }
 
     public static async Task AFullBatch_LeavesJobsDue_AndEachCallStillReportsTheEarliestNotYetDueAsync(ConformanceStore s)
@@ -114,10 +115,10 @@ internal static class PromotionStoreChecks
         var moved = new List<JobId>();
         for (var call = 1; call <= due.Count; call++)
         {
-            var (promotion, before, after) = await TimedPromotionAsync(store, TimeSpan.FromHours(1), maxCount: 1);
+            var (promotion, window) = await TimedPromotionAsync(store, s.ClockStepBack, TimeSpan.FromHours(1), maxCount: 1);
             promotion.Promoted.Should().HaveCount(1, "call {0} moves one of the due jobs", call);
             moved.AddRange(promotion.Promoted);
-            ShouldFallDueAt(promotion.NextDueIn, nextDueAt, before, after, "the due jobs a full batch leaves are not the next due, call {0}", call);
+            ShouldFallDueAt(promotion.NextDueIn, nextDueAt, window, "the due jobs a full batch leaves are not the next due, call {0}", call);
         }
 
         moved.Should().BeEquivalentTo(due);
@@ -142,10 +143,10 @@ internal static class PromotionStoreChecks
         var moved = new List<JobId>();
         for (var call = 1; call <= due.Count; call++)
         {
-            var (promotion, before, after) = await TimedPromotionAsync(store, TimeSpan.FromHours(1), maxCount: 1);
+            var (promotion, window) = await TimedPromotionAsync(store, s.ClockStepBack, TimeSpan.FromHours(1), maxCount: 1);
             promotion.Promoted.Should().HaveCount(1, "call {0} moves one of the jobs due at the store's time", call);
             moved.AddRange(promotion.Promoted);
-            ShouldFallDueAt(promotion.NextDueIn, nextDueAt, before, after, "a job due at the store's time is due, not next, call {0}", call);
+            ShouldFallDueAt(promotion.NextDueIn, nextDueAt, window, "a job due at the store's time is due, not next, call {0}", call);
         }
 
         moved.Should().BeEquivalentTo(due);
@@ -159,15 +160,17 @@ internal static class PromotionStoreChecks
 
         (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(10), Promoter, Ct)).NextDueIn
             .Should().BeNull("the job falls due 30 s ahead, beyond a look-ahead of 10 s");
-        var (first, before, after) = await TimedPromotionAsync(store, TimeSpan.FromMinutes(1));
-        ShouldFallDueAt(first.NextDueIn, await DueAtAsync(store, id), before, after, "the job is within a minute");
+        var (first, window) = await TimedPromotionAsync(store, s.ClockStepBack, TimeSpan.FromMinutes(1));
+        ShouldFallDueAt(first.NextDueIn, await DueAtAsync(store, id), window, "the job is within a minute");
         var untilDue = first.NextDueIn!.Value;
 
-        // The store's time has not gone back since that call, so a look-ahead of what it reported ends at the due time or
-        // later, and one a resolution step shorter ends before it while the time stands still.
-        (await store.PromoteDueJobsAsync(100, untilDue, Promoter, Ct)).NextDueIn
+        // The store's time has gone back at most ClockStepBack since that call, so a look-ahead of what it reported and
+        // that much more ends at the due time or later, and one a resolution step shorter than what it reported ends
+        // before it while the time stands still.
+        var reach = untilDue + s.ClockStepBack;
+        (await store.PromoteDueJobsAsync(100, reach, Promoter, Ct)).NextDueIn
             .Should().NotBeNull("a job due exactly at the end of the look-ahead is within it")
-            .And.BeLessThanOrEqualTo(untilDue);
+            .And.BeLessThanOrEqualTo(reach);
         var shorter = untilDue - s.TimeResolution;
         if ((await store.PromoteDueJobsAsync(100, shorter, Promoter, Ct)).NextDueIn is { } reported)
         {
@@ -177,7 +180,7 @@ internal static class PromotionStoreChecks
         (await store.GetJobAsync(id, Ct))!.State.Should().Be(retry ? JobState.Failed : JobState.Scheduled, "reporting a job moves nothing");
     }
 
-    public static async Task TheLongestLookAhead_ReportsTheEarliestJob_HoweverFarAheadItIsAsync(IJobStore store)
+    public static async Task TheLongestLookAhead_ReportsTheEarliestJob_HoweverFarAheadItIsAsync(IJobStore store, TimeSpan clockStepBack)
     {
         await ScheduledAsync(store, TimeSpan.FromDays(400));
         (await store.PromoteDueJobsAsync(100, TimeSpan.MaxValue, Promoter, Ct)).NextDueIn
@@ -185,10 +188,10 @@ internal static class PromotionStoreChecks
 
         await ScheduledAsync(store, TimeSpan.FromHours(3));
         var (earliest, _) = await FailedAsync(store, TimeSpan.FromHours(2));
-        var (promotion, before, after) = await TimedPromotionAsync(store, TimeSpan.MaxValue);
+        var (promotion, window) = await TimedPromotionAsync(store, clockStepBack, TimeSpan.MaxValue);
 
         promotion.Promoted.Should().BeEmpty();
-        ShouldFallDueAt(promotion.NextDueIn, await DueAtAsync(store, earliest), before, after, "the retry two hours ahead is the earliest");
+        ShouldFallDueAt(promotion.NextDueIn, await DueAtAsync(store, earliest), window, "the retry two hours ahead is the earliest");
     }
 
     public static async Task ALookAheadOfZeroOrLess_IsRefused_AndPromotesNothingAsync(ConformanceStore s)
@@ -207,7 +210,7 @@ internal static class PromotionStoreChecks
         (await store.PromoteDueJobsAsync(100, TimeSpan.FromTicks(1), Promoter, Ct)).Promoted.Should().Equal(due);
     }
 
-    public static async Task CancelledRequeuedFinishedAndDeletedJobs_DoNotCount_ThoughTheirTimesAreAheadAsync(IJobStore store)
+    public static async Task CancelledRequeuedFinishedAndDeletedJobs_DoNotCount_ThoughTheirTimesAreAheadAsync(IJobStore store, TimeSpan clockStepBack)
     {
         var (cancelledScheduled, _) = await ScheduledAsync(store, TimeSpan.FromSeconds(20));
         (await store.CancelJobAsync(cancelledScheduled, Client, Ct))!.Job.State.Should().Be(JobState.Cancelled);
@@ -232,8 +235,8 @@ internal static class PromotionStoreChecks
         (none.Promoted.Count, none.NextDueIn).Should().Be((0, (TimeSpan?)null), "no job is scheduled or waiting for a retry");
 
         var (counted, _) = await ScheduledAsync(store, TimeSpan.FromMinutes(2));
-        var (promotion, before, after) = await TimedPromotionAsync(store, TimeSpan.FromHours(1));
-        ShouldFallDueAt(promotion.NextDueIn, await DueAtAsync(store, counted), before, after, "the scheduled job two minutes ahead is the only one that counts");
+        var (promotion, window) = await TimedPromotionAsync(store, clockStepBack, TimeSpan.FromHours(1));
+        ShouldFallDueAt(promotion.NextDueIn, await DueAtAsync(store, counted), window, "the scheduled job two minutes ahead is the only one that counts");
     }
 
     /// <summary>
@@ -275,20 +278,19 @@ internal static class PromotionStoreChecks
                     return calls;
                 });
 
-            var after = await store.GetUtcNowAsync(Ct);
+            var window = StoreTimeWindow.Between(before, await store.GetUtcNowAsync(Ct), s.ClockStepBack);
             var aheadAt = await DueAtAsync(store, ahead);
             var calls = answers.SelectMany(a => a).ToList();
             calls.SelectMany(p => p.Promoted).Should().OnlyHaveUniqueItems("round {0}: no job is promoted twice", round)
                 .And.BeEquivalentTo(due, "round {0}: every due job is promoted, and only those", round);
             foreach (var reported in calls.Select(p => p.NextDueIn).OfType<TimeSpan>())
             {
-                reported.Should().BeGreaterThanOrEqualTo(aheadAt - after, "round {0}: only job {1} is still ahead", round, ahead)
-                    .And.BeLessThanOrEqualTo(aheadAt - before, "round {0}: only job {1} is still ahead", round, ahead);
+                ShouldFallDueAt(reported, aheadAt, window, "round {0}: only job {1} is still ahead", round, ahead);
             }
 
-            var (settled, settledBefore, settledAfter) = await TimedPromotionAsync(store, lookAhead);
+            var (settled, settledWindow) = await TimedPromotionAsync(store, s.ClockStepBack, lookAhead);
             settled.Promoted.Should().BeEmpty("round {0}: the racing calls left no due job", round);
-            ShouldFallDueAt(settled.NextDueIn, aheadAt, settledBefore, settledAfter, "round {0}: job {1} is still ahead", round, ahead);
+            ShouldFallDueAt(settled.NextDueIn, aheadAt, settledWindow, "round {0}: job {1} is still ahead", round, ahead);
             foreach (var id in due)
             {
                 (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued, "round {0}: job {1} was due", round, id);
@@ -350,25 +352,24 @@ internal static class PromotionStoreChecks
         return dueAt!.Value;
     }
 
-    /// <summary>A promotion, with the store's time read just before and just after it.</summary>
-    private static async Task<(JobPromotion Promotion, DateTimeOffset Before, DateTimeOffset After)> TimedPromotionAsync(
-        IJobStore store, TimeSpan lookAhead, int maxCount = 100)
+    /// <summary>A promotion, with the window of the store's time it took its time in.</summary>
+    private static async Task<(JobPromotion Promotion, StoreTimeWindow Window)> TimedPromotionAsync(
+        IJobStore store, TimeSpan clockStepBack, TimeSpan lookAhead, int maxCount = 100)
     {
         var before = await store.GetUtcNowAsync(Ct);
         var promotion = await store.PromoteDueJobsAsync(maxCount, lookAhead, Promoter, Ct);
-        var after = await store.GetUtcNowAsync(Ct);
-        return (promotion, before, after);
+        return (promotion, StoreTimeWindow.Between(before, await store.GetUtcNowAsync(Ct), clockStepBack));
     }
 
     /// <summary>
-    /// The reported time until the next due job is the time from the call's reading of the store's clock, between
-    /// <paramref name="before"/> and <paramref name="after"/>, to <paramref name="dueAt"/>.
+    /// The reported time until the next due job is the time from the call's reading of the store's clock, within
+    /// <paramref name="window"/>, to <paramref name="dueAt"/>.
     /// </summary>
     private static void ShouldFallDueAt(
-        TimeSpan? nextDueIn, DateTimeOffset dueAt, DateTimeOffset before, DateTimeOffset after, string because, params object[] becauseArgs)
+        TimeSpan? nextDueIn, DateTimeOffset dueAt, StoreTimeWindow window, string because, params object[] becauseArgs)
     {
         nextDueIn.Should().NotBeNull(because, becauseArgs);
-        nextDueIn!.Value.Should().BeGreaterThanOrEqualTo(dueAt - after, because, becauseArgs)
-            .And.BeLessThanOrEqualTo(dueAt - before, because, becauseArgs);
+        nextDueIn!.Value.Should().BeGreaterThanOrEqualTo(dueAt - window.Latest, because, becauseArgs)
+            .And.BeLessThanOrEqualTo(dueAt - window.Earliest, because, becauseArgs);
     }
 }

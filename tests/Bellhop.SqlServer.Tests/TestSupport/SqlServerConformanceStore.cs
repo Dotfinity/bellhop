@@ -23,12 +23,19 @@ namespace Bellhop.SqlServer.Tests.TestSupport;
 /// <para>
 /// The store keeps datetime2(7), one tick, so <see cref="ConformanceStore.TimeResolution"/> keeps its default. Time is not
 /// frozen (<see cref="ConformanceStore.FreezeTimeAsync"/> keeps its default): PostgreSQL's adapter replaces now() for its
-/// own sessions, but SYSUTCDATETIME() is built in and cannot be replaced for some sessions, so a check that compares
-/// two times the store took in separate calls relies on the server's clock not stepping back.
+/// own sessions, but SYSUTCDATETIME() is built in and cannot be replaced for some sessions. The container's clock moves
+/// in ticks of about 4 ms and steps back 12 to 20 ms about every 30 s, in every session at once, so the adapter declares
+/// <see cref="StepBack"/> as its <see cref="ConformanceStore.ClockStepBack"/>.
 /// </para>
 /// </remarks>
 internal sealed partial class SqlServerConformanceStore : ConformanceStore
 {
+    /// <summary>
+    /// How far SYSUTCDATETIME() may step back between two calls, with room to spare: the clock checks allow it, and every
+    /// pass moves the stored times back this much more than asked.
+    /// </summary>
+    private static readonly TimeSpan StepBack = TimeSpan.FromSeconds(1);
+
     private readonly string _connectionString;
     private readonly IAsyncDisposable _database;
     private readonly ILoggerFactory? _loggerFactory;
@@ -56,6 +63,9 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
 
     /// <inheritdoc/>
     public override IJobStore Store => _store;
+
+    /// <inheritdoc/>
+    public override TimeSpan ClockStepBack => StepBack;
 
     /// <summary>Migrates the store's schema in an empty database and puts the store on it.</summary>
     /// <param name="connectionString">The empty database's connection string.</param>
@@ -301,10 +311,10 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
     // A column moved back by @seconds and @nanoseconds: DATEADD takes an int, which holds no long span in a finer unit.
     private static string Back(string column) => $"DATEADD(nanosecond, -@nanoseconds, DATEADD(second, -@seconds, {column}))";
 
-    // A second more than asked, as SYSUTCDATETIME() can step back a little between two statements.
+    // StepBack more than asked, as SYSUTCDATETIME() can step back between two statements.
     private static SqlParameter[] By(TimeSpan time)
     {
-        var ticks = (time + TimeSpan.FromSeconds(1)).Ticks;
+        var ticks = (time + StepBack).Ticks;
         return
         [
             new SqlParameter("@seconds", SqlDbType.Int) { Value = checked((int)(ticks / TimeSpan.TicksPerSecond)) },

@@ -37,6 +37,14 @@ public abstract class ConformanceStore : IAsyncDisposable
     public virtual TimeSpan TimeResolution => TimeSpan.FromTicks(1);
 
     /// <summary>
+    /// How far the store's clock can step back between two calls when <see cref="FreezeTimeAsync"/> cannot stop it: an
+    /// allowance for a test clock that cannot be frozen, not a promise about the order of the store's times. A check that
+    /// bounds the time a call took by the store's times read in other calls widens the bound by it, and one that reads as
+    /// due what an earlier call created first passes this much time. Zero by default, so those checks stay exact.
+    /// </summary>
+    public virtual TimeSpan ClockStepBack => TimeSpan.Zero;
+
+    /// <summary>
     /// The store bound to <paramref name="namespaceName"/> on the same storage, the default namespace's included. The
     /// suite asks it only of a store that reports <see cref="StoreCapabilities.Namespaces"/>. Stores it returns are this
     /// instance's to dispose.

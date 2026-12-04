@@ -25,7 +25,7 @@ public abstract class NotificationConformance : StoreConformance
         {
             // The check reads the store's time, then takes the lease, in separate calls.
             await s.FreezeTimeAsync(Ct);
-            await NotificationStoreChecks.AFreeLease_IsTakenByOneNode_UntilItExpires_ThenAnotherTakesItWithANewTokenAsync(s.Store, Lease, LetPass(s));
+            await NotificationStoreChecks.AFreeLease_IsTakenByOneNode_UntilItExpires_ThenAnotherTakesItWithANewTokenAsync(s.Store, Lease, s.ClockStepBack, LetPass(s));
         });
 
     /// <summary>A renewal extends the holder's lease, and is refused for any other or expired token.</summary>
@@ -163,7 +163,7 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "REQ-412")]
     [Trait("Req", "TECH-31")]
     public Task DueDeliveries_ArePendingOnesDueByTheStoresClock_EarliestDueFirstThenById_UpToTheCount() =>
-        StoreCheckAsync(s => NotificationStoreChecks.DueDeliveries_ArePendingOnesDueByTheStoresClock_EarliestDueFirstThenById_UpToTheCountAsync(s.Store, time => s.PassTimeAsync(time, Ct)));
+        StoreCheckAsync(s => NotificationStoreChecks.DueDeliveries_ArePendingOnesDueByTheStoresClock_EarliestDueFirstThenById_UpToTheCountAsync(s.Store, s.ClockStepBack, time => s.PassTimeAsync(time, Ct)));
 
     /// <summary>
     /// A test request needs no lease: it creates a pending test delivery for a published rule, or returns the one still
@@ -175,7 +175,7 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "INV-411")]
     [Trait("Req", "TECH-31")]
     public Task ATestRequest_CreatesOnePendingTestDeliveryForAPublishedRule_WithoutTheLease_AndANewOneOnceItIsSentOrFailed() =>
-        StoreCheckAsync(s => NotificationStoreChecks.ATestRequest_CreatesOnePendingTestDeliveryForAPublishedRule_WithoutTheLease_AndANewOneOnceItIsSentOrFailedAsync(s.Store, Lease, LetPass(s)));
+        StoreCheckAsync(s => NotificationStoreChecks.ATestRequest_CreatesOnePendingTestDeliveryForAPublishedRule_WithoutTheLease_AndANewOneOnceItIsSentOrFailedAsync(s.Store, Lease, s.ClockStepBack, LetPass(s)));
 
     /// <summary>A test request for a name no published rule has exactly returns null, and writes nothing.</summary>
     [Fact]

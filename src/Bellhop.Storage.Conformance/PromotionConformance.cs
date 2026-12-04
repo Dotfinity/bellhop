@@ -11,7 +11,8 @@ namespace Bellhop.Storage.Conformance;
 /// A check that compares the times the store took from its clock in separate calls asks the store to freeze its time
 /// first (<see cref="ConformanceStore.FreezeTimeAsync"/>), so a clock that steps back between two calls cannot fail it.
 /// A store that keeps the default, which freezes nothing, runs on its own clock: there the checks bound each reported
-/// time by readings of the store's clock taken just before and just after the call.
+/// time by readings of the store's clock taken just before and just after the call, widened by
+/// <see cref="ConformanceStore.ClockStepBack"/>.
 /// </remarks>
 public abstract class PromotionConformance : StoreConformance
 {
@@ -33,7 +34,7 @@ public abstract class PromotionConformance : StoreConformance
     [Trait("Req", "INV-105")]
     [Trait("Req", "TECH-31")]
     public Task TheNextDueTime_IsTheTimeUntilTheEarliestScheduledJob_ByTheStoresClock() =>
-        FrozenCheckAsync(s => TheNextDueTime_IsTheTimeUntilTheEarliestScheduledJob_ByTheStoresClockAsync(s.Store));
+        FrozenCheckAsync(s => TheNextDueTime_IsTheTimeUntilTheEarliestScheduledJob_ByTheStoresClockAsync(s.Store, s.ClockStepBack));
 
     /// <summary>The next due time is the earlier of the next scheduled job and the next retry, whichever comes first.</summary>
     [Theory]
@@ -43,7 +44,7 @@ public abstract class PromotionConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     [MemberData(nameof(Kinds), MemberType = typeof(PromotionConformance))]
     public Task TheNextDueTime_IsTheEarlierOfTheNextScheduledJobAndTheNextRetry(bool retryFirst) =>
-        FrozenCheckAsync(s => TheNextDueTime_IsTheEarlierOfTheNextScheduledJobAndTheNextRetryAsync(s.Store, retryFirst));
+        FrozenCheckAsync(s => TheNextDueTime_IsTheEarlierOfTheNextScheduledJobAndTheNextRetryAsync(s.Store, s.ClockStepBack, retryFirst));
 
     /// <summary>
     /// Due jobs are promoted and the next due time is the earliest job not yet due; once they have moved, they no longer
@@ -95,7 +96,7 @@ public abstract class PromotionConformance : StoreConformance
     [Trait("Req", "REQ-122")]
     [Trait("Req", "TECH-31")]
     public Task TheLongestLookAhead_ReportsTheEarliestJob_HoweverFarAheadItIs() =>
-        FrozenCheckAsync(s => TheLongestLookAhead_ReportsTheEarliestJob_HoweverFarAheadItIsAsync(s.Store));
+        FrozenCheckAsync(s => TheLongestLookAhead_ReportsTheEarliestJob_HoweverFarAheadItIsAsync(s.Store, s.ClockStepBack));
 
     /// <summary>A look-ahead of zero or less is refused with ArgumentOutOfRangeException, and a due job stays where it is.</summary>
     [Fact]
@@ -114,7 +115,7 @@ public abstract class PromotionConformance : StoreConformance
     [Trait("Req", "REQ-122")]
     [Trait("Req", "TECH-31")]
     public Task CancelledRequeuedFinishedAndDeletedJobs_DoNotCount_ThoughTheirTimesAreAhead() =>
-        FrozenCheckAsync(s => CancelledRequeuedFinishedAndDeletedJobs_DoNotCount_ThoughTheirTimesAreAheadAsync(s.Store));
+        FrozenCheckAsync(s => CancelledRequeuedFinishedAndDeletedJobs_DoNotCount_ThoughTheirTimesAreAheadAsync(s.Store, s.ClockStepBack));
 
     /// <summary>
     /// Promotions racing on several nodes move each due job once, recorded once, and report no next due time but the one

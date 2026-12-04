@@ -22,6 +22,8 @@ internal sealed class DecoratedConformanceStore(ConformanceStore inner, Func<IJo
 
     public override TimeSpan TimeResolution => inner.TimeResolution;
 
+    public override TimeSpan ClockStepBack => inner.ClockStepBack;
+
     public override async Task<IJobStore> ForNamespaceAsync(string namespaceName, CancellationToken ct) =>
         Decorated(await inner.ForNamespaceAsync(namespaceName, ct));
 

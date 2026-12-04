@@ -17,17 +17,18 @@ public abstract class NamespaceConformance : StoreConformance
         { "orders", StoreNamespace.Default },
     };
 
-    // A check that reads a delivery as due right after creating it, both by the store's time, runs on frozen time.
-    private Task NamespacesCheckAsync(string a, string b, Func<IJobStore, IJobStore, CancellationToken, Task> check, bool freezeTime = false) =>
+    private Task NamespacesCheckAsync(string a, string b, Func<IJobStore, IJobStore, CancellationToken, Task> check) =>
+        StoreCheckAsync(async s => await check(await s.ForNamespaceAsync(a, Ct), await s.ForNamespaceAsync(b, Ct), Ct), StoreCapabilities.Namespaces);
+
+    // A check that reads a delivery as due right after creating it, both by the store's time, runs on frozen time, and is
+    // given the store's ClockStepBack and a way to pass it for a clock that cannot be frozen.
+    private Task FrozenNamespacesCheckAsync(
+        string a, string b, Func<IJobStore, IJobStore, TimeSpan, Func<TimeSpan, Task>, CancellationToken, Task> check) =>
         StoreCheckAsync(
             async s =>
             {
-                if (freezeTime)
-                {
-                    await s.FreezeTimeAsync(Ct);
-                }
-
-                await check(await s.ForNamespaceAsync(a, Ct), await s.ForNamespaceAsync(b, Ct), Ct);
+                await s.FreezeTimeAsync(Ct);
+                await check(await s.ForNamespaceAsync(a, Ct), await s.ForNamespaceAsync(b, Ct), s.ClockStepBack, time => s.PassTimeAsync(time, Ct), Ct);
             },
             StoreCapabilities.Namespaces);
 
@@ -189,7 +190,7 @@ public abstract class NamespaceConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     [MemberData(nameof(Pairs), MemberType = typeof(NamespaceConformance))]
     public Task TheNotificationLease_RulesAndDeliveries_AreShared_SoALeaseHeldInOneBlocksTheOther(string a, string b) =>
-        NamespacesCheckAsync(a, b, TheNotificationLease_RulesAndDeliveries_AreShared_SoALeaseHeldInOneBlocksTheOtherAsync, freezeTime: true);
+        FrozenNamespacesCheckAsync(a, b, TheNotificationLease_RulesAndDeliveries_AreShared_SoALeaseHeldInOneBlocksTheOtherAsync);
 
     /// <summary>Recurring jobs are per namespace in reads, due times, occurrences, outcomes and writes, and their occurrences are jobs of their namespace.</summary>
     [Theory]

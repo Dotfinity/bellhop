@@ -509,7 +509,7 @@ internal static class NamespaceStoreChecks
     }
 
     public static async Task TheNotificationLease_RulesAndDeliveries_AreShared_SoALeaseHeldInOneBlocksTheOtherAsync(
-        IJobStore a, IJobStore b, CancellationToken ct)
+        IJobStore a, IJobStore b, TimeSpan clockStepBack, Func<TimeSpan, Task> passTime, CancellationToken ct)
     {
         var aLease = await a.TakeNotificationLeaseAsync("alerts-a", TimeSpan.FromMinutes(5), ct);
 
@@ -523,12 +523,14 @@ internal static class NamespaceStoreChecks
         (await b.GetNotificationRulesAsync(ct))!.Rules.Select(r => r.Rule.Name).Should().Equal(["dead-letters"], "the rules are the store's");
         var delivery = await a.CreateNotificationDeliveryAsync(aLease.Token, NotificationStoreChecks.Delivery("a-subject"), ct);
         delivery.Should().NotBeNull();
+        await StepBackPass.RunAsync(clockStepBack, passTime);
         (await b.GetNotificationDeliveriesAsync(0, 10, ct)).Select(d => (d.Id, d.Subject)).Should().Equal([(delivery!.Id, "a-subject")], "the deliveries are the store's");
         (await b.GetDueNotificationDeliveriesAsync(10, ct)).Select(d => d.Id).Should().Equal([delivery.Id], "a's pending delivery is due for the store's one sender");
         (await b.GetLatestNotificationDeliveriesAsync(NotificationDeliveryState.Pending, 10, ct)).Select(d => d.Id).Should().Equal(delivery.Id);
         var test = await b.RequestNotificationTestAsync("dead-letters", "dashboard-b", ct);
         test.Should().NotBeNull("b finds the rule a published");
         (await a.RequestNotificationTestAsync("dead-letters", "dashboard-a", ct))!.Id.Should().Be(test!.Id, "b's pending test delivery is the store's one for the rule");
+        await StepBackPass.RunAsync(clockStepBack, passTime);
         (await a.GetDueNotificationDeliveriesAsync(10, ct)).Select(d => d.Id).Should().Equal([delivery.Id, test.Id], "b's test is due for a's sender too");
         (await a.GetLatestNotificationDeliveriesAsync(null, 10, ct)).Select(d => d.Id).Should().Equal(test.Id, delivery.Id);
         (await b.UpdateNotificationDeliveryAsync(aLease.Token, new NotificationDeliveryUpdate { Id = test.Id, State = NotificationDeliveryState.Sent, Attempts = 1 }, ct))

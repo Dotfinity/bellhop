@@ -222,7 +222,7 @@ public abstract class NotificationCooldownConformance : StoreConformance
             // The check reads the digest as due right after creating it, both by the store's time.
             await s.FreezeTimeAsync(Ct);
             await NotificationCooldownStoreChecks.ADigest_IsCreatedOnceWhenTheRuleCooldownEnds_SayingHowManyAndForWhichSubjects_AndIsSentLikeAnyDeliveryAsync(
-                s.Store, PassTime(s));
+                s.Store, s.ClockStepBack, PassTime(s));
         });
 
     /// <summary>A rule cooldown with nothing capped ends without a digest even with duplicates.</summary>
