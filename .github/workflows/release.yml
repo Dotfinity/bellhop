@@ -24,6 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
+      # actions: read to find this commit's CI run.
+      actions: read
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -40,8 +42,11 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Check the tag names the committed version and is on main
+      - name: Check the tag names the committed version, is on main and passed CI
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           version="$(dotnet msbuild src/Bellhop/Bellhop.csproj -getProperty:Version -p:Configuration="$CONFIGURATION")"
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
@@ -50,6 +55,12 @@ jobs:
           fi
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::The tag $GITHUB_REF_NAME is not on main; tag a commit of main."
+            exit 1
+          fi
+          # Only the package and release checks run below, so the commit must have passed the whole of CI first.
+          passed="$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)"
+          if [ "$passed" = "0" ]; then
+            echo "::error::CI has not passed on $GITHUB_SHA. Wait for its run on main to succeed, then rerun this workflow."
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -73,7 +84,7 @@ jobs:
           dotnet test --project tests/Bellhop.Docs.Tests --no-build -c "$CONFIGURATION" -- --filter-namespace "Bellhop.Docs.Tests.ReleaseChecks"
 
       # The entry of the version's VersionPrefix: 1.0.0-rc.1 takes the notes of ## [1.0.0], up to the next entry or the
-      # link definitions at the end.
+      # link definitions at the end. A relative link would resolve under the release page, so it points at the tag.
       - name: Take the release notes from the changelog
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -82,7 +93,9 @@ jobs:
             index($0, heading) == 1 { found = 1; next }
             found && (/^## / || /^\[[^]]+\]: /) { exit }
             found { print }
-          ' CHANGELOG.md > artifacts/release/notes.md
+          ' CHANGELOG.md \
+            | sed -E "s|\]\(([^)/:#][^):]*)\)|](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/\1)|g" \
+            > artifacts/release/notes.md
           if ! grep -q '[^[:space:]]' artifacts/release/notes.md; then
             echo "::error::CHANGELOG.md has no entry for ${VERSION%%-*}."
             exit 1
@@ -94,6 +107,8 @@ jobs:
           name: release
           path: artifacts/release
           if-no-files-found: error
+          # A rerun of this job replaces the artifact, so the later jobs download one.
+          overwrite: true
 
   publish:
     name: Publish to nuget.org
@@ -110,6 +125,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      # gh, as actions/download-artifact is not among the actions ci.yml pins.
       - name: Download the packages
         env:
           GH_TOKEN: ${{ github.token }}
