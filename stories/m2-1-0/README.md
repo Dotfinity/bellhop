@@ -50,7 +50,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 74 | [ST-074 Benchmark enqueue, scheduling, throughput and cron punctuality](../completed/m2-1-0/074-benchmarks.md) | ST-055, ST-062 | 37 | done (2026-12-03) |
 | 75 | [ST-075 Prove every cleanup and dashboard query is indexed and paged](../completed/m2-1-0/075-query-plans.md) | ST-055, ST-056, ST-062, ST-068, ST-069, ST-070, ST-071, ST-072 | 40 | done (2026-12-04) |
 | 76 | [ST-076 Prepare the 1.0 release: API compatibility, upgrades, changelog and package audit](../completed/m2-1-0/076-release-1-0.md) | ST-052, ST-053, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075, ST-101 | 41 | done (2026-12-04) |
-| 77 | [ST-077 Accept M2: run 1.0 end to end on every store](077-m2-acceptance.md) | ST-076 | 42 | not started |
+| 77 | [ST-077 Accept M2: run 1.0 end to end on every store](../completed/m2-1-0/077-m2-acceptance.md) | ST-076 | 42 | done (2026-12-04) |
 | 94 | [ST-094 Make the gate pass on a correct tree: fix the tests that fail intermittently](../completed/m2-1-0/094-flaky-tests.md) | ST-043 | 28 | done (2026-11-29) |
 | 95 | [ST-095 Stop Bellhop.Tests freezing under the gate's load, when tests hold pool threads](../completed/m2-1-0/095-thread-pool-freeze.md) | ST-094 | 28 | done (2026-11-30) |
 | 96 | [ST-096 Make the core tests independent of the tests running beside them](../completed/m2-1-0/096-cross-test-flakes.md) | ST-095 | 31 | done (2026-12-02) |

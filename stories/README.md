@@ -108,7 +108,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 74 | [ST-074 Benchmark enqueue, scheduling, throughput and cron punctuality](completed/m2-1-0/074-benchmarks.md) | m2-1-0 | M2 | ST-055, ST-062 | 37 | done (2026-12-03) |
 | 75 | [ST-075 Prove every cleanup and dashboard query is indexed and paged](completed/m2-1-0/075-query-plans.md) | m2-1-0 | M2 | ST-055, ST-056, ST-062, ST-068, ST-069, ST-070, ST-071, ST-072 | 40 | done (2026-12-04) |
 | 76 | [ST-076 Prepare the 1.0 release: API compatibility, upgrades, changelog and package audit](completed/m2-1-0/076-release-1-0.md) | m2-1-0 | M2 | ST-052, ST-053, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075, ST-101 | 41 | done (2026-12-04) |
-| 77 | [ST-077 Accept M2: run 1.0 end to end on every store](m2-1-0/077-m2-acceptance.md) | m2-1-0 | M2 | ST-076 | 42 | not started |
+| 77 | [ST-077 Accept M2: run 1.0 end to end on every store](completed/m2-1-0/077-m2-acceptance.md) | m2-1-0 | M2 | ST-076 | 42 | done (2026-12-04) |
 | 78 | [ST-078 Relay jobs through an outbox in the application's database](m3-1-x/078-outbox.md) | m3-1-x | M3 | ST-041, ST-073, ST-077 | 43 | not started |
 | 79 | [ST-079 Send alerts by email over SMTP](m3-1-x/079-smtp-channel.md) | m3-1-x | M3 | ST-050, ST-077 | 43 | not started |
 | 80 | [ST-080 Show readable exception chains, branding and localised UI strings](m3-1-x/080-dashboard-polish.md) | m3-1-x | M3 | ST-069, ST-077 | 43 | not started |
