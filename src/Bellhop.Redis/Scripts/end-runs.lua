@@ -134,9 +134,9 @@ for j = 1, count do
       local holders = tonumber(ARGV[r + 31])
       redis.call('ZREM', KEYS[holders], id)
       if redis.call('DECR', KEYS[counter]) <= 0 then
-        local held = tonumber(ARGV[r + 32])
+        local heldKeys = tonumber(ARGV[r + 32])
         redis.call('DEL', KEYS[counter])
-        redis.call('SREM', KEYS[held], fields[9])
+        redis.call('SREM', KEYS[heldKeys], fields[9])
       end
       controls = true
     end
