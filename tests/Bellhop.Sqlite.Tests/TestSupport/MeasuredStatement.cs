@@ -3,9 +3,6 @@ using System.Text;
 
 namespace Bellhop.Sqlite.Tests.TestSupport;
 
-/// <summary>One step of SQLite's <c>EXPLAIN QUERY PLAN</c>: its id, its parent's id and its detail.</summary>
-internal sealed record PlanStep(int Id, int Parent, string Detail);
-
 /// <summary>
 /// A statement's plan, as SQLite gives it with the statement's values bound, and the work of one run of it: the steps of
 /// SQLite's virtual machine, which count every row and index entry the statement visits and do not depend on where the
