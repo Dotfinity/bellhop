@@ -15,7 +15,7 @@ namespace Bellhop.Acceptance.Tests.Setup;
 /// capability checks that do not apply to it.
 /// </summary>
 /// <remarks>
-/// The M2 run does the same on each store <see cref="M2Stores"/> selects: the in-memory store and PostgreSQL in that
+/// The scenario run does the same on each store <see cref="ScenarioStores"/> selects: the in-memory store and PostgreSQL in that
 /// project, and SQL Server, SQLite and Redis each in a project that builds the store's own conformance classes against
 /// the packed packages (<see cref="StoreSuite"/>). It records what ran in the store's record.md.
 /// </remarks>
@@ -94,7 +94,7 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
     // Not tagged with the item CI's acceptance job selects to run the fact above: this theory runs SQL Server too unless
     // BELLHOP_ACCEPTANCE_STORES leaves it out.
     [Theory(SkipTestWithoutData = true)]
-    [MemberData(nameof(M2Stores.Selected), MemberType = typeof(M2Stores))]
+    [MemberData(nameof(ScenarioStores.Selected), MemberType = typeof(ScenarioStores))]
     [Trait("Req", "TECH-31")]
     [Trait("Req", "TECH-32")]
     [Trait("Req", "TECH-45")]
@@ -103,30 +103,30 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
     [Trait("Req", "TECH-40")]
     [Trait("Req", "TECH-42")]
     [Trait("Req", "TECH-70")]
-    public async Task TheSuite_FromThePackedPackages_PassesOnTheStore(M2Store store)
+    public async Task TheSuite_FromThePackedPackages_PassesOnTheStore(ScenarioStore store)
     {
         AcceptanceRun.RequireEnabled();
         var clock = Stopwatch.StartNew();
         var name = store.ToString();
         // Another Redis image's records go beside the default image's, which keep their names.
-        var suffix = store == M2Store.Redis && UpgradeStore.RedisImageSuffix is { } image ? "-" + image : "";
-        var records = AcceptanceRun.RecordsDirectory($"m2-conformance-{name.ToLowerInvariant()}{suffix}");
-        var shared = store is M2Store.InMemory or M2Store.Postgres;
+        var suffix = store == ScenarioStore.Redis && UpgradeStore.RedisImageSuffix is { } image ? "-" + image : "";
+        var records = AcceptanceRun.RecordsDirectory($"scenario-conformance-{name.ToLowerInvariant()}{suffix}");
+        var shared = store is ScenarioStore.InMemory or ScenarioStore.Postgres;
         var app = shared ? await apps.GetConformanceAsync() : await apps.GetStoreSuiteAsync(store);
         var ns = shared ? $"{App}.{name}" : StoreSuite.For(store).Namespace;
         await using var server = store switch
         {
-            M2Store.Postgres => await UpgradeStore.StartPostgresAsync(),
-            M2Store.SqlServer => await UpgradeStore.StartSqlServerAsync(),
-            M2Store.Redis => await UpgradeStore.StartRedisAsync(),
+            ScenarioStore.Postgres => await UpgradeStore.StartPostgresAsync(),
+            ScenarioStore.SqlServer => await UpgradeStore.StartSqlServerAsync(),
+            ScenarioStore.Redis => await UpgradeStore.StartRedisAsync(),
             _ => null,
         };
 
         var record = RunRecord.Start(
             records,
-            $"m2-conformance on {name}",
+            $"scenario-conformance on {name}",
             [
-                $"Store: {name} ({server?.Description ?? (store == M2Store.Sqlite ? "a database file of its own for each test, in the temporary folder" : "in the test process")})",
+                $"Store: {name} ({server?.Description ?? (store == ScenarioStore.Sqlite ? "a database file of its own for each test, in the temporary folder" : "in the test process")})",
                 $"Bellhop: {apps.Version}, the packed packages",
                 $"App: {Path.GetFileNameWithoutExtension(app.Project)}, its suite classes in {ns}",
                 $"OS: {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture}), {RuntimeInformation.FrameworkDescription}",
@@ -135,9 +135,9 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
         {
             var package = store switch
             {
-                M2Store.SqlServer => "Bellhop.SqlServer",
-                M2Store.Sqlite => "Bellhop.Sqlite",
-                M2Store.Redis => "Bellhop.Redis",
+                ScenarioStore.SqlServer => "Bellhop.SqlServer",
+                ScenarioStore.Sqlite => "Bellhop.Sqlite",
+                ScenarioStore.Redis => "Bellhop.Redis",
                 _ => "Bellhop.PostgreSql",
             };
             await record.StepAsync("Packages", "TECH-105: the app references only the suite, the store's package and xUnit, and resolves the packed Bellhop packages", async observed =>
@@ -157,14 +157,14 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
                 var variables = new Dictionary<string, string>();
                 switch (store)
                 {
-                    case M2Store.Postgres:
+                    case ScenarioStore.Postgres:
                         variables[PostgresVariable] = server!.ConnectionString;
                         break;
-                    case M2Store.SqlServer:
+                    case ScenarioStore.SqlServer:
                         // A login that may create databases, on master, as the SQL Server tests' fixture takes it.
                         variables[SqlServerVariable] = new SqlConnectionStringBuilder(server!.ConnectionString) { InitialCatalog = "master" }.ConnectionString;
                         break;
-                    case M2Store.Redis:
+                    case ScenarioStore.Redis:
                         variables[RedisVariable] = server!.ConnectionString;
                         break;
                 }

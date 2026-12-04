@@ -23,7 +23,7 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// <see cref="StoreSuite"/>: a store's own conformance classes and the files they run on, from its tests. The worker app
 /// is also built a second time, in a run folder of its own, against the previous build's packages. <see cref="Upgrade"/>
 /// is built apart, once against the packages under test and once, in a run folder of its own, against the release
-/// baseline's. <see cref="M2"/>, the M2 run's host, is built apart too.
+/// baseline's. <see cref="Scenarios"/>, the scenario run's host, is built apart too.
 /// </remarks>
 public sealed partial class DemoApps : IAsyncDisposable
 {
@@ -42,8 +42,8 @@ public sealed partial class DemoApps : IAsyncDisposable
     /// <summary>The upgrade test's app; built by <see cref="GetUpgradeAsync"/> and <see cref="GetBaselineUpgradeAsync"/>.</summary>
     public const string Upgrade = "Upgrade";
 
-    /// <summary>The M2 acceptance run's app, which every node of its clusters runs; built by <see cref="GetM2Async"/>.</summary>
-    public const string M2 = "M2";
+    /// <summary>The scenario run's app, which every node of its clusters runs; built by <see cref="GetScenariosAsync"/>.</summary>
+    public const string Scenarios = "Scenarios";
 
     /// <summary>The version suffix the release baseline's packages are packed with.</summary>
     public const string BaselineSuffix = "baseline.1";
@@ -65,7 +65,7 @@ public sealed partial class DemoApps : IAsyncDisposable
         """;
 
     private readonly Lock _lock = new();
-    private readonly Dictionary<M2Store, Task<BuiltApp>> _storeSuites = [];
+    private readonly Dictionary<ScenarioStore, Task<BuiltApp>> _storeSuites = [];
     private PackedPackages? _packages;
     private string? _root;
     private Dictionary<string, string> _environment = [];
@@ -76,7 +76,7 @@ public sealed partial class DemoApps : IAsyncDisposable
     private Task<(PreviousPackages, BuiltApp)>? _previous;
     private string? _previousRoot;
     private Task<BuiltApp>? _upgrade;
-    private Task<BuiltApp>? _m2;
+    private Task<BuiltApp>? _scenarios;
     private Task<(PreviousPackages, BuiltApp)>? _baselineUpgrade;
     private Task<PreviousPackages>? _baselinePackages;
     private string? _baselineRoot;
@@ -128,7 +128,7 @@ public sealed partial class DemoApps : IAsyncDisposable
     /// The app that runs <paramref name="store"/>'s own conformance classes (<see cref="StoreSuite.For"/>), built the first
     /// time a test asks for it: a failed build fails only the tests that run it.
     /// </summary>
-    internal Task<BuiltApp> GetStoreSuiteAsync(M2Store store)
+    internal Task<BuiltApp> GetStoreSuiteAsync(ScenarioStore store)
     {
         var suite = StoreSuite.For(store);
         lock (_lock)
@@ -169,14 +169,14 @@ public sealed partial class DemoApps : IAsyncDisposable
     }
 
     /// <summary>
-    /// The M2 app built against the packages under test, the first time a test asks for it: a failed build fails only the
+    /// The scenario app built against the packages under test, the first time a test asks for it: a failed build fails only the
     /// tests that run it.
     /// </summary>
-    internal Task<BuiltApp> GetM2Async()
+    internal Task<BuiltApp> GetScenariosAsync()
     {
         lock (_lock)
         {
-            return _m2 ??= Task.Run(BuildM2Async);
+            return _scenarios ??= Task.Run(BuildScenariosAsync);
         }
     }
 
@@ -326,10 +326,10 @@ public sealed partial class DemoApps : IAsyncDisposable
         return await BuildAppAsync(Upgrade, Path.Combine(_root!, Upgrade), "AcceptanceUpgrade.csproj", _environment);
     }
 
-    private async Task<BuiltApp> BuildM2Async()
+    private async Task<BuiltApp> BuildScenariosAsync()
     {
         await PrepareAsync();
-        return await BuildAppAsync(M2, Path.Combine(_root!, M2), "AcceptanceM2.csproj", _environment);
+        return await BuildAppAsync(Scenarios, Path.Combine(_root!, Scenarios), "AcceptanceScenarios.csproj", _environment);
     }
 
     // The same sources as BuildUpgradeAsync's, so they must use only what both package sets offer.

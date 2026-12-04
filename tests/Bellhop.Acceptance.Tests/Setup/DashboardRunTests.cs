@@ -13,7 +13,7 @@ namespace Bellhop.Acceptance.Tests.Setup;
 /// <summary>
 /// The dashboard during the run, on PostgreSQL, in the installed browser the dashboard's own browser tests drive: the
 /// no-worker banner once the last worker has stopped and the pages the M1 run fills; and automated passes over every
-/// page and action of the full dashboard, on an M2 cluster (<see cref="M2DashboardRun"/>), for the three themes, the four
+/// page and action of the full dashboard, on a scenario cluster (<see cref="ScenarioDashboardRun"/>), for the three themes, the four
 /// widths and the keyboard. Each pass records a row per page and per group of actions in its record.md. These passes
 /// are scripted checks run by the test, not the manual pass of a person.
 /// </summary>
@@ -112,7 +112,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
     [Trait("Req", "NFR-50")]
     public async Task EveryPage_OffersTheLightDarkAndSystemThemes_SystemFollowsTheBrowser_AndAxeFindsNoViolationInAny()
     {
-        await using var run = await M2DashboardRun.StartAsync(apps, M2Store.Postgres, "dashboard-themes");
+        await using var run = await ScenarioDashboardRun.StartAsync(apps, ScenarioStore.Postgres, "dashboard-themes");
         var record = run.Cluster.Record;
         await using var context = await run.NewContextAsync(browser, new BrowserNewContextOptions { ColorScheme = ColorScheme.Light, ReducedMotion = ReducedMotion.Reduce });
         var scans = new List<string>();
@@ -160,7 +160,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
     [Trait("Req", "NFR-49")]
     public async Task EveryPageAndAction_IsUsableAtTheWidth(int width)
     {
-        await using var run = await M2DashboardRun.StartAsync(apps, M2Store.Postgres, $"dashboard-width-{width}");
+        await using var run = await ScenarioDashboardRun.StartAsync(apps, ScenarioStore.Postgres, $"dashboard-width-{width}");
         var record = run.Cluster.Record;
         var phone = width < 768;
         await using var context = await run.NewContextAsync(browser, new BrowserNewContextOptions
@@ -227,7 +227,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
     [Trait("Req", "NFR-50")]
     public async Task EveryPageAndAction_IsReachedAndOperatedWithTheKeyboardAlone_WithAVisibleFocus()
     {
-        await using var run = await M2DashboardRun.StartAsync(apps, M2Store.Postgres, "dashboard-keyboard");
+        await using var run = await ScenarioDashboardRun.StartAsync(apps, ScenarioStore.Postgres, "dashboard-keyboard");
         var record = run.Cluster.Record;
         await using var context = await run.NewContextAsync(browser, new BrowserNewContextOptions
         {
@@ -319,11 +319,11 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
     /// following its relations; launching with Run now and with Make recurring, whose schedule preview shows; refreshing
     /// the tags; setting a key's Max; and creating and revoking an API key.
     /// </summary>
-    private static async Task OperateAsync(M2DashboardRun run, IBrowserContext context, string how, Func<IPage, ILocator, Task> activate, Func<IPage, ILocator, string, Task> enter)
+    private static async Task OperateAsync(ScenarioDashboardRun run, IBrowserContext context, string how, Func<IPage, ILocator, Task> activate, Func<IPage, ILocator, string, Task> enter)
     {
         var record = run.Cluster.Record;
         var dashboard = run.Dashboard.ToString();
-        var recurring = M2DashboardRun.Recurring;
+        var recurring = ScenarioDashboardRun.Recurring;
         var timeout = new LocatorAssertionsToHaveTextOptions { Timeout = DashboardBrowser.Timeout };
 
         async Task ActAsync(string action, string fragment, Func<IPage, Task<string>> act) =>
@@ -392,7 +392,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
 
         await ActAsync("queue: pause, cancelled first, and resume", "#/queues", async page =>
         {
-            var name = M2DashboardRun.WaitingQueue;
+            var name = ScenarioDashboardRun.WaitingQueue;
             var queue = page.Locator($"tr[data-queue='{name}']");
             await activate(page, queue.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = $"Pause {name}" }));
             await Expect(queue.GetByTestId("confirm")).ToContainTextAsync($"Pause queue {name}?");
@@ -440,7 +440,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
 
         await ActAsync("launch with Run now", "#/launch", async page =>
         {
-            await enter(page, page.Locator("#launch-job-type"), "m2-step");
+            await enter(page, page.Locator("#launch-job-type"), "scenario-step");
             await enter(page, page.GetByTestId("launch-form").Locator("[data-field] input").First, "launched-now");
             await activate(page, page.GetByTestId("launch-submit"));
             var result = page.GetByTestId("launch-result");
@@ -450,7 +450,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
 
         await ActAsync("launch with Make recurring, its schedule previewed", "#/launch", async page =>
         {
-            await enter(page, page.Locator("#launch-job-type"), "m2-step");
+            await enter(page, page.Locator("#launch-job-type"), "scenario-step");
             await enter(page, page.GetByTestId("launch-form").Locator("[data-field] input").First, "launched-recurring");
             await activate(page, page.GetByTestId("launch-mode-recurring"));
             await enter(page, page.Locator("#launch-recurring-name"), "built-weekly");

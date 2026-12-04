@@ -7,7 +7,7 @@ using Microsoft.Data.SqlClient;
 namespace Bellhop.Acceptance.Tests.TestSupport;
 
 /// <summary>
-/// The store an upgrade test's or an M2 test's nodes share, empty at the start: PostgreSQL, SQL Server or Redis in a
+/// The store an upgrade test's or a scenario test's nodes share, empty at the start: PostgreSQL, SQL Server or Redis in a
 /// Docker container of the test's own, a SQLite file in its records folder, or the in-memory store, which has no server.
 /// Disposing it removes the container, also when the test was cancelled. A store on a server can be made unreachable
 /// and brought back with its data (<see cref="StopAsync"/>, <see cref="StartAgainAsync"/>). A Redis server also takes
@@ -59,7 +59,7 @@ internal sealed class UpgradeStore : IAsyncDisposable
         _redisContainer = redisContainer;
     }
 
-    /// <summary>The app's Upgrade:Store or M2:Store value for this store.</summary>
+    /// <summary>The app's Upgrade:Store or Scenario:Store value for this store.</summary>
     public string Kind { get; }
 
     public string ConnectionString { get; }

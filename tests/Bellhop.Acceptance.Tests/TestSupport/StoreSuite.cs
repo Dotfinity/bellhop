@@ -35,9 +35,9 @@ internal sealed record StoreSuite(
     public string TestProject => Path.GetFileNameWithoutExtension(Project);
 
     /// <summary>The suite of <paramref name="store"/>; the in-memory store and PostgreSQL have none, as the conformance app runs theirs.</summary>
-    public static StoreSuite For(M2Store store) => store switch
+    public static StoreSuite For(ScenarioStore store) => store switch
     {
-        M2Store.SqlServer => new(
+        ScenarioStore.SqlServer => new(
             "ConformanceSqlServer",
             "Bellhop.SqlServer.Tests.csproj",
             "SqlServerSuite",
@@ -47,7 +47,7 @@ internal sealed record StoreSuite(
             InTestSupport("Polling", "SchemaSnapshot", "SqlServerConformanceStore", "SqlServerConformanceStore.Server", "SqlServerServer", "TestDatabase"),
             SecretScan,
             []),
-        M2Store.Sqlite => new(
+        ScenarioStore.Sqlite => new(
             "ConformanceSqlite",
             "Bellhop.Sqlite.Tests.csproj",
             "SqliteSuite",
@@ -57,7 +57,7 @@ internal sealed record StoreSuite(
             InTestSupport("SqliteConformanceStore", "SqliteTestDatabase"),
             [],
             []),
-        M2Store.Redis => new(
+        ScenarioStore.Redis => new(
             "ConformanceRedis",
             "Bellhop.Redis.Tests.csproj",
             "RedisSuite",

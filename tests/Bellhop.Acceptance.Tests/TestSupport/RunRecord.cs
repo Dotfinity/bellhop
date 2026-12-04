@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace Bellhop.Acceptance.Tests.TestSupport;
 
 /// <summary>
-/// The record of one M2 test on one store, <c>record.md</c> in its records folder: a header with the store, its server's
+/// The record of one scenario test on one store, <c>record.md</c> in its records folder: a header with the store, its server's
 /// version, the Bellhop version and the OS, then one table row per step, appended as the step ends, with the item whose
 /// behaviour it expected, what was observed and PASS or FINDING. A step that throws is recorded as a FINDING and the next
 /// steps still run; <see cref="ShouldHavePassedEveryStep"/> then fails the test with every finding, and
