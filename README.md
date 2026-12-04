@@ -2,9 +2,9 @@
 
 Bellhop is a background-job and scheduling library for .NET 10 and later. It is built to be easy to set up, easy to use, and easy to configure when you need to, and to fix the things people complain about in Hangfire and TickerQ.
 
-> **Status:** building the M1 core preview. Nothing is released yet; see the [roadmap](ROADMAP.md).
+> **Status:** 1.0.0-rc.1, the release candidate of 1.0.0, is on nuget.org. 1.0.0 follows with no code changes, and the compatibility promises start there; see the [changelog](CHANGELOG.md) and the [roadmap](ROADMAP.md).
 
-## What it will do
+## What it does
 
 - Fire-and-forget, delayed and recurring jobs; continuations, chains and batches
 - Retries with backoff, dead-lettering, cancellation and timeouts
@@ -14,7 +14,19 @@ Bellhop is a background-job and scheduling library for .NET 10 and later. It is 
 - OpenTelemetry traces and metrics, health checks, and a testing package with a fake clock and inline execution
 - MIT licensed, with no paid tier and no runtime license checks
 
-## What it will look like
+## Install
+
+Bellhop runs on .NET 10 and later. Add the core package and the package of the store that keeps your jobs, and the dashboard if you want it:
+
+```bash
+dotnet add package Bellhop --prerelease
+dotnet add package Bellhop.PostgreSql --prerelease    # or Bellhop.SqlServer, Bellhop.Sqlite, Bellhop.Redis
+dotnet add package Bellhop.Dashboard --prerelease     # optional
+```
+
+`--prerelease` is needed while the version is a release candidate. The core package also holds the in-memory store. The other packages are `Bellhop.EntityFrameworkCore` (enqueue inside a DbContext's transaction), `Bellhop.Testing` (test jobs with a fake clock and inline execution) and `Bellhop.Storage.Conformance` (the checks for a store written outside this repository).
+
+## Quick start
 
 <!-- snippet: docs/snippets/Bellhop.Docs.GettingStarted/Program.cs -->
 ```csharp

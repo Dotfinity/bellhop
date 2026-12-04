@@ -2,7 +2,15 @@
 
 Background jobs and scheduling for .NET 10 and later: fire-and-forget, delayed and recurring jobs, with retries, dead letters, leases and crash recovery.
 
-> This is a preview of the M1 core. See the [roadmap](https://github.com/Dotfinity/bellhop/blob/main/ROADMAP.md).
+> 1.0.0-rc.1 is the release candidate of 1.0.0, which follows with no code changes. See the [changelog](https://github.com/Dotfinity/bellhop/blob/main/CHANGELOG.md).
+
+Bellhop runs on .NET 10 and later. Install the core package and the package of the store that keeps your jobs, and the dashboard if you want it:
+
+```bash
+dotnet add package Bellhop --prerelease
+dotnet add package Bellhop.PostgreSql --prerelease    # or Bellhop.SqlServer, Bellhop.Sqlite, Bellhop.Redis
+dotnet add package Bellhop.Dashboard --prerelease     # optional
+```
 
 <!-- snippet: docs/snippets/Bellhop.Docs.GettingStarted/Program.cs -->
 ```csharp
