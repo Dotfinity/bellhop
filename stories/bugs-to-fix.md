@@ -93,6 +93,16 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - An empty first read suggests the deliveries' due time was after the store's clock at the read, under the whole project's load.
 - **If it comes back:** compare the due time the create wrote with the TIME the read used; check whether the conformance store's time offset is applied to both.
 
+### Redis: `ReconcilingHostTests.AnIdleWorker_WritesAMissingMarker_WithinOnePollInterval`
+
+- **Seen:** once, in ST-077's gate on 2026-12-04 (`story/st-077`, tip 224154d3 on main f76e96c5). The log is `.claude/worktrees/st-077/artifacts/gate-final.log` (line 467).
+- **Failure:** "Expected elapsed to be less than or equal to 1s and 100ms because the claim loop reads the marker every PollInterval, but found 1s and 200ms" (`ReconcilingHostTests.cs:43`). The idle worker wrote the missing marker one 100 ms step later than the test allows.
+- **Known:**
+  - ST-077 changes nothing under `src/` and no Redis test.
+  - The class passed alone straight after the gate, 7 of 7, three times (`artifacts/gate-recheck-ReconcilingHostTests*.log` in that worktree).
+  - The bound is one PollInterval plus one step. A claim pass that starts just before the marker is removed, or a slow step under the gate's load, can take one step more.
+- **If it comes back:** decide whether LIV-501's "within one poll interval" allows one step of the test's stepping on top, and widen the bound by that step if so.
+
 ### PostgreSQL: `DashboardJobsTests.AShutdownRelease_IsReleasedAtShutdown_AndTheNextAttemptReusesItsNumber_AndARequeueStartsAgain`
 
 - **Seen:** ST-060's gate 1, on 2026-12-02. The log is `.claude/worktrees/st-060/artifacts/gate-final.log`.
