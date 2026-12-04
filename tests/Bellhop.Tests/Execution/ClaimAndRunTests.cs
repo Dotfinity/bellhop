@@ -704,6 +704,114 @@ public sealed class ClaimAndRunTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-127")]
+    [Trait("Req", "INV-106")]
+    public async Task SuccessWriteStillFailingWhenTheLeaseRunsOut_WhileTheStoreHoldsTheRun_RenewsTheLeaseOnce_AndTheJobSucceeds()
+    {
+        // The store's clock stands still, so the store holds the run however far the node's clock moves.
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start))) { CompletionFailure = new IOException("deadlock victim") };
+        await using var node = await JobNode.StartAsync(store, worker: true);
+        store.OnCompletion = _ =>
+        {
+            if (node.Logged("JobCompletionLeaseRenewed").Count == 1)
+            {
+                store.CompletionFailure = null;
+            }
+        };
+
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
+        await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded after its lease was renewed");
+
+        var renewed = node.Logged("JobCompletionLeaseRenewed").Should().ContainSingle().Subject;
+        (renewed.EventId.Id, renewed.Level).Should().Be((2019, LogLevel.Warning));
+        renewed.Message.Should().Contain(id.Value).And.Contain("succeeded");
+        node.Logged("JobCompletionAbandoned").Should().BeEmpty("the run was still live, so its outcome is recorded");
+        store.History(id).Select(t => t.Reason).Should().NotContain(JobTransitionReason.Interrupted, "the job is not run again");
+        store.Job(id).Attempt.Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-127")]
+    [Trait("Req", "INV-106")]
+    public async Task SuccessWriteStillFailingWhenTheLeaseRunsOut_WithTheJobNoLongerTheRuns_IsGivenUpSayingSo()
+    {
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start))) { CompletionFailure = new IOException("deadlock victim") };
+        var claims = new ConcurrentQueue<ClaimedJob>();
+        store.OnClaim = claimed =>
+        {
+            if (claimed is not null)
+            {
+                claims.Enqueue(claimed);
+            }
+        };
+        store.OnCompletion = id =>
+        {
+            if (store.CompletionCalls == 0)
+            {
+                store.Inner.MarkJobSucceededAsync(id, claims.Single().LeaseToken, "another-node", null, CancellationToken.None).GetAwaiter().GetResult()
+                    .Should().NotBeNull();
+            }
+        };
+        await using var node = await JobNode.StartAsync(store, worker: true);
+
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
+        await node.RunUntilAsync(() => node.Logged("JobCompletionAbandoned").Count == 1, "the write was given up");
+
+        var abandoned = node.Logged("JobCompletionAbandoned").Single();
+        (abandoned.EventId.Id, abandoned.Level).Should().Be((2033, LogLevel.Error));
+        abandoned.Message.Should().Contain(id.Value).And.Contain("the store no longer holds the job under this run's claim");
+        node.Logged("JobCompletionLeaseRenewed").Should().BeEmpty();
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-127")]
+    [Trait("Req", "INV-106")]
+    [InlineData(false, "the write still failed when the lease, renewed once for it, ran out again")]
+    [InlineData(true, "the write still failed when the lease ran out again, after a renewal for it that failed too")]
+    public async Task SuccessWriteThatNeverSucceeds_IsGivenUpWhenTheLeaseRenewedForItRunsOut_SayingWhy(bool renewalFails, string reason)
+    {
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start))) { CompletionFailure = new IOException("deadlock victim") };
+        await using var node = await JobNode.StartAsync(store, worker: true);
+        var lease = node.LeaseDuration;
+        store.OnCompletion = _ =>
+        {
+            if (renewalFails && store.CompletionCalls == 0)
+            {
+                store.RenewFailure = new IOException("connection reset");
+            }
+        };
+
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
+        var start = node.Clock.GetUtcNow();
+        await node.RunUntilAsync(() => node.Logged("JobCompletionAbandoned").Count == 1, "the write was given up");
+
+        node.Logged("JobCompletionAbandoned").Single().Message.Should().Contain(id.Value).And.Contain(reason);
+        node.Logged("JobCompletionLeaseRenewed").Should().HaveCount(renewalFails ? 0 : 1);
+        (node.Clock.GetUtcNow() - start).Should().BeGreaterThanOrEqualTo(2 * lease, "the write was tried for the claim's lease and one more");
+        store.Job(id).State.Should().Be(JobState.Processing, "the job is left to its lease");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-127")]
+    public async Task SuccessWriteThatFails_WhileTheWorkerStops_IsGivenUpSayingTheWorkerIsStopping()
+    {
+        var gate = new WaitGate();
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate));
+
+        var id = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
+        await node.RunUntilAsync(() => gate.Running == 1, "the job is running");
+        store.CompletionFailure = new IOException("deadlock victim");
+        var stopped = node.Host.StopAsync(Ct);
+        gate.ReleaseAll();
+        await stopped;
+
+        var abandoned = node.Logged("JobCompletionAbandoned").Should().ContainSingle().Subject;
+        abandoned.Message.Should().Contain(id.Value).And.Contain("the worker is stopping, so it tries no more");
+        node.Logged("JobCompletionLeaseRenewed").Should().BeEmpty();
+    }
+
+    [Fact]
     [Trait("Req", "REQ-126")]
     [Trait("Req", "REQ-127")]
     public async Task RunWhoseJobWasEndedElsewhere_StopsRenewing_AndItsSuccessIsRefused()

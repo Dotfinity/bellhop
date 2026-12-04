@@ -34,6 +34,7 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
   - `RecoverExpiredLeasesAsync` returns a `LeaseRecovery` instead of a list of jobs.
   - `RemoveExpiredJobsAsync` takes the calling node and returns a `JobRemoval`.
   - `DeleteJobAsync` takes the calling node and returns a `JobDeletion?`.
+- **A run's outcome write can outlast its lease once.** When the write of a run's outcome is still failing as the lease runs out, for example because the store's own retries after SQL Server deadlocks used up the lease, the worker renews the lease once, if the store still holds the job under the run's claim (event 2019, `JobCompletionLeaseRenewed`), and tries the write until that lease runs out too. Event 2033 (`JobCompletionAbandoned`) now names why the write was given up.
 
 ### Known limitations
 

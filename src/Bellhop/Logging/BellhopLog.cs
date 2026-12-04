@@ -461,6 +461,13 @@ internal static partial class BellhopLog
         Message = "Bellhop moves due jobs to enqueued again, after {FailedPasses} failed passes in a row.")]
     public static partial void PromotionRecovered(ILogger logger, int failedPasses);
 
+    [LoggerMessage(EventId = 2019, EventName = "JobCompletionLeaseRenewed", Level = LogLevel.Warning,
+        Message = "The lease of job {JobId} (\"{JobName}\") ran out while Bellhop still could not mark it {Outcome} " +
+            "(tries so far: {Attempts}), but the store still held the job under this run's claim, so Bellhop renewed the " +
+            "lease, to {LeaseExpiresAt:O}, and tries the write again until the renewed lease runs out.")]
+    public static partial void JobCompletionLeaseRenewed(
+        ILogger logger, JobId jobId, string jobName, string outcome, int attempts, DateTimeOffset leaseExpiresAt);
+
     [LoggerMessage(EventId = 2020, EventName = "JobClaimed", Level = LogLevel.Debug,
         Message = "Bellhop claimed job {JobId} (\"{JobName}\"), attempt {Attempt}; its lease ends at {LeaseExpiresAt:O} unless it is renewed.")]
     public static partial void JobClaimed(ILogger logger, JobId jobId, string jobName, int attempt, DateTimeOffset? leaseExpiresAt);
@@ -524,10 +531,11 @@ internal static partial class BellhopLog
     public static partial void JobCompletionStillFailing(ILogger logger, JobId jobId, string outcome, int attempts, Exception exception);
 
     [LoggerMessage(EventId = 2033, EventName = "JobCompletionAbandoned", Level = LogLevel.Error,
-        Message = "Bellhop gave up marking job {JobId} (\"{JobName}\") {Outcome} after {Attempts} tries, because its lease " +
-            "has run out or the worker is stopping. The job stays processing in the store, and may run again once its " +
-            "lease is recovered.")]
-    public static partial void JobCompletionAbandoned(ILogger logger, JobId jobId, string jobName, string outcome, int attempts, Exception exception);
+        Message = "Bellhop gave up marking job {JobId} (\"{JobName}\") {Outcome} after {Attempts} tries: {Reason}. The " +
+            "run's outcome is not recorded: the job runs again once its lease is recovered, unless a node has taken it " +
+            "back already.")]
+    public static partial void JobCompletionAbandoned(
+        ILogger logger, JobId jobId, string jobName, string outcome, int attempts, string reason, Exception exception);
 
     [LoggerMessage(EventId = 2034, EventName = "JobCompletionRefused", Level = LogLevel.Warning,
         Message = "The attempt of job {JobId} (\"{JobName}\") ended, but the store refused to mark it {Outcome}: it no " +

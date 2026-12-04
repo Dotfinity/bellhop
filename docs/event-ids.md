@@ -108,6 +108,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2016 | JobDeleted | Information | Job {JobId} ("{JobName}") was deleted from {State} by node {Node}, with its history, parameters, captured logs and tags. |
 | 2017 | JobDeleteRefused | Debug | Job {JobId} ("{JobName}") was not deleted because it is processing; it must be cancelled first. The call fails. |
 | 2018 | JobDeleteFailed | Error | Bellhop could not delete job {JobId}. The failure is thrown to the caller. When the store failed or did not answer, the job may still have been deleted; calling again is safe. |
+| 2019 | JobCompletionLeaseRenewed | Warning | The lease of job {JobId} ("{JobName}") ran out while Bellhop still could not mark it {Outcome} (tries so far: {Attempts}), but the store still held the job under this run's claim, so Bellhop renewed the lease, to {LeaseExpiresAt:O}, and tries the write again until the renewed lease runs out. |
 | 2020 | JobClaimed | Debug | Bellhop claimed job {JobId} ("{JobName}"), attempt {Attempt}; its lease ends at {LeaseExpiresAt:O} unless it is renewed. |
 | 2021 | JobSucceeded | Debug | Job {JobId} ("{JobName}") succeeded at attempt {Attempt}. |
 | 2022 | JobExecutionFailed | Warning | Job {JobId} ("{JobName}") failed at attempt {Attempt} of {MaxAttempts}: its handler or execution middleware threw, or could not be created or given the job. The job is retried or dead-lettered; the next entry for it says which. |
@@ -121,7 +122,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2030 | LeaseRenewalRecovered | Information | Bellhop renewed the lease of job {JobId} again, after failed renewals; it now ends at {LeaseExpiresAt:O}. |
 | 2031 | JobCompletionFailed | Warning | The attempt of job {JobId} ("{JobName}") ended, but Bellhop could not mark the job {Outcome}. It tries again every {Interval} while the job's lease lasts; further failures are logged at Debug as JobCompletionStillFailing. |
 | 2032 | JobCompletionStillFailing | Debug | Bellhop still could not mark job {JobId} {Outcome} (tries so far: {Attempts}). |
-| 2033 | JobCompletionAbandoned | Error | Bellhop gave up marking job {JobId} ("{JobName}") {Outcome} after {Attempts} tries, because its lease has run out or the worker is stopping. The job stays processing in the store, and may run again once its lease is recovered. |
+| 2033 | JobCompletionAbandoned | Error | Bellhop gave up marking job {JobId} ("{JobName}") {Outcome} after {Attempts} tries: {Reason}. The run's outcome is not recorded: the job runs again once its lease is recovered, unless a node has taken it back already. |
 | 2034 | JobCompletionRefused | Warning | The attempt of job {JobId} ("{JobName}") ended, but the store refused to mark it {Outcome}: it no longer has the job processing under this run's claim, for example because the lease ended and a node took the job back. This run is stale, so its result is discarded and the job is left as the store has it. |
 | 2035 | ExecutionScopeDisposalFailed | Error | A service of the execution of job {JobId} ("{JobName}") threw while its dependency-injection scope was disposed. The handler's outcome stands. |
 | 2036 | JobRunFailed | Error | Bellhop failed while running job {JobId} ("{JobName}"), outside its handler. Its slot is given back; the job is left as the store has it. |
