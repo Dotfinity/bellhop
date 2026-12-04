@@ -3388,12 +3388,12 @@ internal sealed class StoreSql
     /// <summary>The criterion of the jobs list whose index the page walks.</summary>
     private enum Lead
     {
-        None,
-        Parent,
-        Names,
-        Queue,
-        State,
-        Created,
+        None = 0,
+        Parent = 1,
+        Names = 2,
+        Queue = 3,
+        State = 4,
+        Created = 5,
     }
 
     /// <summary>
