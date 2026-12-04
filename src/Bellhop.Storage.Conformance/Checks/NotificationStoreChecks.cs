@@ -617,9 +617,8 @@ internal static class NotificationStoreChecks
         });
         test.Id.Should().BeGreaterThan(real.Id, "the rule's real pending delivery is not a test delivery");
         (test.UpdatedAt, test.NextAttemptAt).Should().Be((test.CreatedAt, test.CreatedAt), "a test delivery is due at once");
-        if (clockStepBack > TimeSpan.Zero)
+        if (await StepBackPass.RunAsync(clockStepBack, letPass))
         {
-            await StepBackPass.RunAsync(clockStepBack, letPass);
             test = await ReadAsync(store, test.Id);
         }
 

@@ -11,6 +11,15 @@ internal static class StepBackPass
     /// zero, so a store whose clock does not step back is checked exactly. A check reads again what it compares afterwards,
     /// as passing time may move the stored times back.
     /// </summary>
-    public static Task RunAsync(TimeSpan clockStepBack, Func<TimeSpan, Task> passTime) =>
-        clockStepBack > TimeSpan.Zero ? passTime(clockStepBack) : Task.CompletedTask;
+    /// <returns>Whether time passed, so what the check compares must be read again.</returns>
+    public static async Task<bool> RunAsync(TimeSpan clockStepBack, Func<TimeSpan, Task> passTime)
+    {
+        if (clockStepBack <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        await passTime(clockStepBack);
+        return true;
+    }
 }

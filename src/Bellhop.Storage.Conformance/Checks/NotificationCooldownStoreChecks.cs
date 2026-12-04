@@ -560,9 +560,8 @@ internal static class NotificationCooldownStoreChecks
         (await AllAsync(store)).Should().Equal([.. before, digest], "the pass wrote the digest and nothing else, read back as returned");
         (await DigestsAsync(store, lease)).Should().BeEmpty("a rule cooldown gets one digest");
 
-        if (clockStepBack > TimeSpan.Zero)
+        if (await StepBackPass.RunAsync(clockStepBack, passTime))
         {
-            await StepBackPass.RunAsync(clockStepBack, passTime);
             digest = (await AllAsync(store)).Single(d => d.Id == digest.Id);
         }
 
