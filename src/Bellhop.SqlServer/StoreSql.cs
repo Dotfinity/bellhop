@@ -2427,14 +2427,13 @@ internal sealed class StoreSql
         // read indexes, never a table: the window's successes and failed attempts are range seeks of
         // job_transitions_finished and job_transitions_failed_at, each repeating its index's filter, with a probe of its
         // job's namespace, as transitions carry none; the counts by state read jobs_by_state alone, one entry per stored
-        // job of the namespace. RECOMPILE plans the seeks for @since and @now's values: for a local variable the optimizer
-        // would guess a third of the table matches and read it all. LOOP JOIN keeps the namespace a probe of each
-        // transition's job, so that a window of many transitions is not joined to every job of the table.
+        // job of the namespace. The counts run in sp_executesql with @since and @now as its parameters, so the optimizer
+        // plans the seeks for their values, where for a local variable it would guess a third of the table matches and
+        // read it all; the overview polls the counts every second, so the plan is compiled once and cached rather than
+        // recompiled per call. LOOP JOIN keeps the namespace a probe of each transition's job, so that a window of many
+        // transitions is not joined to every job of the table.
         var failedAttemptReasons = string.Join(", ", JobCounts.FailedAttemptReasons.Order().Select(static reason => Number(reason)));
-        GetJobCounts = $"""
-            DECLARE @now datetime2(7) = SYSUTCDATETIME();
-            DECLARE @now_ticks bigint = {Ticks("@now")};
-            DECLARE @since datetime2(7) = CASE WHEN @window < @now_ticks THEN {FromTicks("@now_ticks - @window")} ELSE {TickZero} END;
+        var jobCounts = $"""
             SELECT @now, recent.succeeded, recent.failed_attempts, states.state, states.job_count
             FROM (
                 SELECT
@@ -2449,7 +2448,15 @@ internal sealed class StoreSql
                 SELECT j.state, COUNT_BIG(*) AS job_count FROM {s}.jobs AS j WITH (READPAST)
                 WHERE j.namespace = @namespace AND j.{DashboardFilter} GROUP BY j.state
             ) AS states ON 1 = 1
-            OPTION (RECOMPILE, LOOP JOIN);
+            OPTION (LOOP JOIN)
+            """;
+        GetJobCounts = $"""
+            DECLARE @now datetime2(7) = SYSUTCDATETIME();
+            DECLARE @now_ticks bigint = {Ticks("@now")};
+            DECLARE @since datetime2(7) = CASE WHEN @window < @now_ticks THEN {FromTicks("@now_ticks - @window")} ELSE {TickZero} END;
+            EXEC sp_executesql N'{jobCounts.Replace("'", "''", StringComparison.Ordinal)}',
+                N'@namespace nvarchar({StoreNamespace.MaxLength}), @since datetime2(7), @now datetime2(7)',
+                @namespace = @namespace, @since = @since, @now = @now;
             """;
 
         var queryFilters = $"""
