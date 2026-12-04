@@ -16,9 +16,12 @@ public sealed record PlainStep(string Tag) : IJob;
 [JobName("upgrade-holds-first-attempt")]
 public sealed record HoldsFirstAttempt(string Tag) : IJob;
 
-/// <summary>Fails its first attempt and succeeds its second, which waits 50 seconds: the job left Failed.</summary>
+/// <summary>
+/// Fails its first attempt and succeeds its second, which waits 120 seconds, less or more by the retry jitter: the job
+/// left Failed. The test's DueAfterSeconds is the same.
+/// </summary>
 [JobName("upgrade-fails-first-attempt")]
-[Retry(2, DelaySeconds = [50])]
+[Retry(2, DelaySeconds = [120])]
 public sealed record FailsFirstAttempt(string Tag) : IJob;
 
 /// <summary>Fails for good at once, so it is dead-lettered.</summary>

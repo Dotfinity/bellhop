@@ -139,11 +139,11 @@ internal sealed class UpgradeStore : IAsyncDisposable
             };
             await CreateSqlServerDatabaseAsync(master.ConnectionString, container);
             var connectionString = new SqlConnectionStringBuilder(master.ConnectionString) { InitialCatalog = Database }.ConnectionString;
-            return new UpgradeStore("SqlServer", connectionString, password, image, () => RemoveAsync(container));
+            return new UpgradeStore("SqlServer", connectionString, password, image, () => RemoveSqlServerAsync(container));
         }
         catch
         {
-            await RemoveAsync(container);
+            await RemoveSqlServerAsync(container);
             throw;
         }
     }
@@ -206,10 +206,16 @@ internal sealed class UpgradeStore : IAsyncDisposable
     private static Task<string> DockerAsync(IReadOnlyDictionary<string, string>? environment, params string[] arguments) =>
         CommandLine.RunAsync("docker", arguments, environment: environment, timeout: TimeSpan.FromMinutes(5));
 
+    private static ValueTask RemoveSqlServerAsync(string container)
+    {
+        // The test process's own pooled connections, which created the database, go with the server.
+        SqlConnection.ClearAllPools();
+        return RemoveAsync(container);
+    }
+
     // Teardown: the test's token may be cancelled by now. It never throws, so it cannot hide a failure already thrown.
     private static async ValueTask RemoveAsync(string container)
     {
-        SqlConnection.ClearAllPools();
         try
         {
             await CommandLine.RunAsync("docker", ["rm", "--force", "--volumes", container], timeout: TimeSpan.FromMinutes(2), ct: CancellationToken.None);
