@@ -23,11 +23,17 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
   - alerts: `PublishNotificationRulesAsync`, `GetNotificationRulesAsync`, `EvaluateNotificationRuleAsync`, `TakeNotificationLeaseAsync`, `RenewNotificationLeaseAsync`, `ReleaseNotificationLeaseAsync`, `GetNotificationLeaseAsync`, `CreateNotificationDeliveryAsync`, `CreateRuleNotificationDeliveryAsync`, `CreateNotificationDigestsAsync`, `GetDueNotificationDeliveriesAsync`, `UpdateNotificationDeliveryAsync`, `GetNotificationDeliveriesAsync`, `GetLatestNotificationDeliveriesAsync`, `RequestNotificationTestAsync`;
   - the dashboard: `CreateApiKeyAsync`, `FindApiKeyAsync`, `FindApiKeyByNameAsync`, `GetApiKeysAsync`, `GetApiKeyPageAsync`, `RevokeApiKeyAsync`, `ExpireApiKeysAsync`, `RecordLaunchAsync`, `GetLaunchesAsync`, `GetQueuesAsync`, `GetRecurringJobAsync`, `GetRecurringJobPageAsync`, `GetLatestOccurrencesAsync`, `GetLastOutcomesAsync`;
   - nodes: `RecordNodeStoppedAsync`, `GetSeenNodePageAsync`, `GetLatestHeartbeatAsync`, `WriteNodeSampleAsync`, `GetNodeSamplesAsync`, `GetSamplesOfNodesAsync`, `RemoveNodeSamplesAsync`.
-- **Compatibility checks:** every release from 1.0.0 on is checked against the previous one. The checks cover the public API of every package, every SQL store's schema, the Redis key layout, the configuration keys, the dashboard's JSON API and its auth behaviour. They also run jobs that the previous release wrote, on every store that keeps jobs.
+- **Compatibility checks:** every release from 1.0.0 on is checked against the previous one. The checks cover the public API of every package, every SQL store's schema, the Redis key layout, the configuration keys and the dashboard's JSON API. The dashboard's auth tests stand as the contract for its auth behaviour. The checks also run jobs that the previous release wrote, on every store that keeps jobs.
 
 ### Changed
 
-- **The store contract, since the preview builds:** `PromoteDueJobsAsync` takes a look-ahead and returns a `JobPromotion`, whose `NextDueIn` paces the next promotion to the next due job. A store written against the preview's source must change. The conformance suite's `PromotionConformance` checks the new contract.
+- **The store contract, since the preview builds.** A store written against the preview's source must change these members. The conformance suite checks each of them:
+  - `PromoteDueJobsAsync` takes a look-ahead and returns a `JobPromotion`. Its `NextDueIn` paces the next promotion to the next due job; `PromotionConformance` checks it.
+  - `MarkJobSucceededAsync`, `MarkJobFailedAsync` and `MarkJobCancelledAsync` return the continuations the outcome resolved (`ResolvedContinuations?`) instead of a `bool`.
+  - `ClaimJobByIdAsync` returns a `JobClaimById` instead of a `ClaimedJob?`.
+  - `RecoverExpiredLeasesAsync` returns a `LeaseRecovery` instead of a list of jobs.
+  - `RemoveExpiredJobsAsync` takes the calling node and returns a `JobRemoval`.
+  - `DeleteJobAsync` takes the calling node and returns a `JobDeletion?`.
 
 ### Known limitations
 
