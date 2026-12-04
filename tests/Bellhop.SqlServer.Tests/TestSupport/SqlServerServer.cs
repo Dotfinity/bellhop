@@ -78,12 +78,19 @@ public sealed class SqlServerServer : IAsyncLifetime
     /// <param name="readCommittedSnapshot">
     /// Turns READ_COMMITTED_SNAPSHOT on, as Azure SQL Database has it; otherwise it keeps the server's default, off.
     /// </param>
-    public async Task<TestDatabase> CreateDatabaseAsync(bool readCommittedSnapshot = false)
+    /// <param name="durable">
+    /// Keeps full durability, as a production database has it: each commit waits for its log to be flushed, so a
+    /// transaction holds its locks as long as it would there, and writes that race overlap as they would.
+    /// </param>
+    public async Task<TestDatabase> CreateDatabaseAsync(bool readCommittedSnapshot = false, bool durable = false)
     {
         var name = $"bellhop_test_{Guid.NewGuid():N}";
         // Commits return before the log is flushed, as PostgreSQL's server runs with fsync off: no test survives the
-        // server, and the run writes far less.
-        var sql = $"CREATE DATABASE [{name}]; ALTER DATABASE [{name}] SET DELAYED_DURABILITY = FORCED;";
+        // server, and the run writes far less. It also shortens every transaction, so a race between writes can pass
+        // here that deadlocks on a production server: a test of such a race asks for a durable database.
+        var sql = durable
+            ? $"CREATE DATABASE [{name}];"
+            : $"CREATE DATABASE [{name}]; ALTER DATABASE [{name}] SET DELAYED_DURABILITY = FORCED;";
         if (readCommittedSnapshot)
         {
             sql += $" ALTER DATABASE [{name}] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;";

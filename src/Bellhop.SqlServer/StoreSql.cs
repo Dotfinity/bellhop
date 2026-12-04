@@ -828,6 +828,22 @@ internal sealed class StoreSql
                     END
             """;
 
+        // Locks the recurring job of the occurrence whose job @id is, when it is one, before a run's outcome write touches the
+        // job, held to the end of the transaction. RecordOutcomes reads that row once the job is locked, and a trigger
+        // locks the row before it locks the jobs of the name's open occurrences: read after the job, the two took the
+        // locks in opposite orders, and SQL Server ended one as a deadlock's victim. The occurrence's name never changes,
+        // so the job and the occurrence are read without a lock. With no recurring job of the name, the range lock keeps
+        // one from being added until the write ends, which is what RecordOutcomes' read of the holder decides by.
+        string LockOutcomeHolder() => $"""
+            DECLARE @holder_name nvarchar(200);
+                    SELECT @holder_name = o.name
+                    FROM {s}.jobs AS j WITH (FORCESEEK)
+                    JOIN {s}.recurring_occurrences AS o WITH (FORCESEEK) ON o.id = j.occurrence_id
+                    WHERE j.id = @id AND j.namespace = @namespace AND j.occurrence_id IS NOT NULL;
+                    IF @holder_name IS NOT NULL
+                        SELECT @holder_name = r.name FROM {s}.recurring_jobs AS r WITH (HOLDLOCK, ROWLOCK) WHERE r.name = @holder_name;
+            """;
+
         // Resolves the awaiting continuations of the jobs the table @ids names by each one's current state, so running it
         // again, or for a job that is not finished, changes nothing. A continuation it cancels takes its own awaiting
         // continuations with it, all the way down. It runs after the write that finished the jobs, as a statement of its
@@ -1077,6 +1093,7 @@ internal sealed class StoreSql
             DECLARE @ids TABLE (id bigint NOT NULL PRIMARY KEY);
             BEGIN TRY
                 {LockMemberBatch()}
+                {LockOutcomeHolder()}
 
                 UPDATE {s}.jobs
                 SET state = {succeeded}, parameters = COALESCE(@parameters, parameters),
@@ -1116,6 +1133,7 @@ internal sealed class StoreSql
             DECLARE @ids TABLE (id bigint NOT NULL PRIMARY KEY);
             BEGIN TRY
                 {LockMemberBatch()}
+                {LockOutcomeHolder()}
 
                 UPDATE {s}.jobs
                 SET state = CASE WHEN @retry_delay IS NULL THEN {deadLettered} ELSE {failed} END,
@@ -1277,6 +1295,7 @@ internal sealed class StoreSql
             DECLARE @ids TABLE (id bigint NOT NULL PRIMARY KEY);
             BEGIN TRY
                 {LockMemberBatch()}
+                {LockOutcomeHolder()}
 
                 UPDATE {s}.jobs
                 SET state = {cancelled}, parameters = COALESCE(@parameters, parameters),
@@ -2592,23 +2611,26 @@ internal sealed class StoreSql
         // jobs are found first, then locked by their keys, which reads their latest committed state, before the caller
         // writes anything, so no other node moves one between this read and the decision; a job that finished while its
         // lock was waited for drops out. Locking them through the join itself could lock every row the plan reads. A job
-        // only becomes an occurrence's active job under the name's occurrences lock, which the caller holds.
+        // only becomes an occurrence's active job under the name's occurrences lock, which the caller holds. The finding
+        // reads the index of open occurrences alone, its filter the predicate, and leaves the namespace to the locking:
+        // a lookup of the job's row would hold the index's key while it waited for a write finishing that job, which
+        // needs the key to move the job out of the index, and SQL Server would end one of the two as a deadlock's victim.
         GetOpenOccurrences = $"""
             DECLARE @candidates TABLE (id bigint NOT NULL PRIMARY KEY);
             DECLARE @started TABLE (job_id bigint NOT NULL PRIMARY KEY, id bigint NOT NULL, state int NOT NULL, job_state int NOT NULL);
             INSERT INTO @candidates (id)
             SELECT j.id
             FROM {s}.recurring_occurrences AS o
-            JOIN {s}.jobs AS j ON j.occurrence_id = o.id
+            JOIN {s}.jobs AS j WITH (INDEX(jobs_open_occurrence), FORCESEEK) ON j.occurrence_id = o.id
             WHERE o.name = @name AND o.namespace = @namespace
-                AND j.occurrence_id IS NOT NULL AND j.state IN ({active}) AND j.namespace = @namespace;
+                AND j.occurrence_id IS NOT NULL AND j.state IN ({active});
 
             INSERT INTO @started (job_id, id, state, job_state)
             SELECT j.id, o.id, o.state, j.state
             FROM @candidates AS c
             JOIN {s}.jobs AS j WITH (UPDLOCK, ROWLOCK) ON j.id = c.id
             JOIN {s}.recurring_occurrences AS o ON o.id = j.occurrence_id
-            WHERE j.state IN ({active});
+            WHERE j.state IN ({active}) AND j.namespace = @namespace;
 
             SELECT st.id, st.state, st.job_id, st.job_state FROM @started AS st
             UNION ALL
