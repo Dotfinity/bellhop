@@ -18,9 +18,6 @@ internal sealed partial class RedisJobStore
     /// </summary>
     private const int MaxTrimmingPages = 10;
 
-    // The fields KeyFieldsOf reads, then the time of the latest transition.
-    private static readonly ImmutableArray<RedisValue> ExpiryFields = [.. KeyFields, RedisJobFields.ChangedAt];
-
     private static readonly ImmutableArray<JobState> FinishedStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
 
     /// <inheritdoc/>

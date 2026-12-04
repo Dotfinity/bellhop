@@ -19,6 +19,10 @@ internal sealed partial class RedisJobStore
         RedisJobFields.RateLimitKey,
     ];
 
+    // The fields KeyFieldsOf reads, then the time of the latest transition: retention's read of a finished job. Declared
+    // after KeyFields in this file, as static initialisers run in text order only within one file of a partial class.
+    private static readonly ImmutableArray<RedisValue> ExpiryFields = [.. KeyFields, RedisJobFields.ChangedAt];
+
     /// <inheritdoc/>
     public async Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct)
     {
