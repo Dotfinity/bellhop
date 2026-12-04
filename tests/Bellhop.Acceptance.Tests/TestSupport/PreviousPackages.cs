@@ -26,13 +26,25 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
     /// Checks the commit out into a temporary git worktree of its own, packs every package of its solution into
     /// <paramref name="output"/>, and removes the worktree, also when the pack fails.
     /// </summary>
-    public static async Task<PreviousPackages> PackAsync(string output)
+    public static Task<PreviousPackages> PackAsync(string output)
     {
-        var started = Stopwatch.StartNew();
         // A push that creates a branch has no commit before it, which GitHub gives as forty zeros.
         var reference = Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } configured && configured.Trim('0').Length > 0
             ? configured
             : DefaultReference;
+        return PackAsync(reference, Suffix, output, Variable);
+    }
+
+    /// <summary>
+    /// Checks <paramref name="reference"/> out into a temporary git worktree of its own, lets <paramref name="edit"/>
+    /// change its files, packs <paramref name="project"/> (by default the whole solution) into <paramref name="output"/>
+    /// with the version suffix <paramref name="suffix"/>, and removes the worktree, also when the pack fails.
+    /// </summary>
+    /// <param name="setting">What names the reference, for the message when it is no commit of this clone.</param>
+    public static async Task<PreviousPackages> PackAsync(
+        string reference, string suffix, string output, string setting, Func<string, Task>? edit = null, string project = "Bellhop.slnx")
+    {
+        var started = Stopwatch.StartNew();
         string commit;
         try
         {
@@ -41,7 +53,7 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
         catch (InvalidOperationException exception)
         {
             throw new InvalidOperationException(
-                $"{Variable} names {reference}, which is no commit of this clone. A shallow clone needs the commit fetched: " +
+                $"{setting} names {reference}, which is no commit of this clone. A shallow clone needs the commit fetched: " +
                 "CI checks out the full history for it.",
                 exception);
         }
@@ -56,9 +68,14 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
         await GitAsync("worktree", "add", "--detach", source, commit);
         try
         {
+            if (edit is not null)
+            {
+                await edit(source);
+            }
+
             await CommandLine.RunAsync(
                 CommandLine.DotNet,
-                ["pack", "Bellhop.slnx", "-c", "Release", "-o", output, $"-p:VersionSuffix={Suffix}", "--disable-build-servers", "-nologo"],
+                ["pack", project, "-c", "Release", "-o", output, $"-p:VersionSuffix={suffix}", "--disable-build-servers", "-nologo"],
                 source,
                 timeout: TimeSpan.FromMinutes(20));
         }
@@ -71,10 +88,10 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
         var bellhop = packages.SingleOrDefault(p => p.Id == "Bellhop")
             ?? throw new InvalidOperationException($"Packing {reference} ({commit}) made no Bellhop package.");
         var versions = packages.Select(p => p.Version).Distinct().ToList();
-        if (versions.Count != 1 || !bellhop.Version.EndsWith("-" + Suffix, StringComparison.Ordinal))
+        if (versions.Count != 1 || !bellhop.Version.EndsWith("-" + suffix, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
-                $"Packing {reference} ({commit}) made versions {string.Join(", ", versions)}, not one version ending in -{Suffix}.");
+                $"Packing {reference} ({commit}) made versions {string.Join(", ", versions)}, not one version ending in -{suffix}.");
         }
 
         return new PreviousPackages(reference, commit, sameTree, bellhop.Version, output, started.Elapsed);

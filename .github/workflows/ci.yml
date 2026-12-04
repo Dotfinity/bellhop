@@ -172,10 +172,12 @@ jobs:
   # The chaos tests (a node killed mid-job, a node's clock skewed from the database's, nodes started at the same moment),
   # run as the acceptance run runs them: the apps built outside the repository against the packed packages, PostgreSQL
   # in Docker. It also runs the store conformance suite from the packages, as a store author's test project does, on the
-  # in-memory store and on PostgreSQL, and the mixed-version test: nodes of the previous build (packed by the test) and
-  # of this one side by side on the previous build's schema, with the suite on that schema.
+  # in-memory store and on PostgreSQL; the mixed-version test: nodes of the previous build (packed by the test) and
+  # of this one side by side on the previous build's schema, with the suite on that schema; and the upgrade test: jobs
+  # in every state written by the release baseline (packed by the test), then run by this build, on PostgreSQL,
+  # SQL Server, SQLite and Redis.
   acceptance:
-    name: Chaos, conformance and mixed-version acceptance tests
+    name: Chaos, conformance, mixed-version and upgrade acceptance tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -184,7 +186,8 @@ jobs:
         with:
           persist-credentials: false
           # The mixed-version test packs the previous build: for a push, the commit main was at before it, which may be
-          # any number of commits back; otherwise HEAD~1, a pull request's or merge group's base. Full history has both.
+          # any number of commits back; otherwise HEAD~1, a pull request's or merge group's base. The upgrade test packs
+          # the release baseline src/Directory.Build.props names. Full history has all of them.
           fetch-depth: 0
 
       - name: Set up the SDK from global.json
@@ -192,10 +195,10 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: NFR-57 TECH-105 NFR-18 chaos, conformance and mixed-version tests against the packed packages
+      - name: NFR-57 TECH-105 NFR-18 NFR-19 chaos, conformance, mixed-version and upgrade tests against the packed packages
         env:
           BELLHOP_ACCEPTANCE: "1"
           # A push of several commits has one of its own at HEAD~1; the previous build is the commit before the push.
           # Empty, so HEAD~1, for every other event.
           BELLHOP_PREVIOUS_REF: ${{ github.event_name == 'push' && github.event.before || '' }}
-        run: dotnet test --project tests/Bellhop.Acceptance.Tests -c "$CONFIGURATION" -- --filter-trait "Req=NFR-57" --filter-trait "Req=TECH-105" --filter-trait "Req=NFR-18"
+        run: dotnet test --project tests/Bellhop.Acceptance.Tests -c "$CONFIGURATION" -- --filter-trait "Req=NFR-57" --filter-trait "Req=TECH-105" --filter-trait "Req=NFR-18" --filter-trait "Req=NFR-19"

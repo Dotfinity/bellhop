@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <!--
+    The upgrade test's worker service, built from these sources twice: against the release baseline's packages and
+    against the packages under test. So it uses only what both offer. It references every store that keeps jobs across
+    a restart; configuration picks one.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>AcceptanceUpgrade</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Bellhop.PostgreSql" Version="$(BellhopVersion)" />
+    <PackageReference Include="Bellhop.SqlServer" Version="$(BellhopVersion)" />
+    <PackageReference Include="Bellhop.Sqlite" Version="$(BellhopVersion)" />
+    <PackageReference Include="Bellhop.Redis" Version="$(BellhopVersion)" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="$(HostingVersion)" />
+  </ItemGroup>
+
+</Project>

@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <PackageReference Include="Npgsql" />
+    <!-- The upgrade test creates its SQL Server database before any node starts. -->
+    <PackageReference Include="Microsoft.Data.SqlClient" />
     <PackageReference Include="Microsoft.Playwright" />
     <PackageReference Include="Deque.AxeCore.Playwright" />
   </ItemGroup>
@@ -37,6 +39,7 @@
     <Compile Include="..\Bellhop.Packaging.Tests\DependencyAudit.cs" Link="Shared\DependencyAudit.cs" />
     <Compile Include="..\Bellhop.Packaging.Tests\ResolvedPackage.cs" Link="Shared\ResolvedPackage.cs" />
     <Compile Include="..\Bellhop.Packaging.Tests\RuntimeDependencies.cs" Link="Shared\RuntimeDependencies.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\Browser\BrowserFixture.cs" Link="Shared\BrowserFixture.cs" />
   </ItemGroup>
 

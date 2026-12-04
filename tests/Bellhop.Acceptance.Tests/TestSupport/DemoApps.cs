@@ -20,7 +20,9 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// apart from them, as a reader with only the page would build it: <c>dotnet new web</c>, the page's commands, and the
 /// files the page shows at the paths it names. <see cref="Conformance"/>, a store author's test project that runs the
 /// conformance suite, is built apart too, with the PostgreSQL adapter's sources from the PostgreSQL tests. The worker app
-/// is also built a second time, in a run folder of its own, against the previous build's packages.
+/// is also built a second time, in a run folder of its own, against the previous build's packages. <see cref="Upgrade"/>
+/// is built apart, once against the packages under test and once, in a run folder of its own, against the release
+/// baseline's.
 /// </remarks>
 public sealed partial class DemoApps : IAsyncDisposable
 {
@@ -35,6 +37,12 @@ public sealed partial class DemoApps : IAsyncDisposable
 
     /// <summary>The conformance suite's test project; built by <see cref="GetConformanceAsync"/>.</summary>
     public const string Conformance = "Conformance";
+
+    /// <summary>The upgrade test's app; built by <see cref="GetUpgradeAsync"/> and <see cref="GetBaselineUpgradeAsync"/>.</summary>
+    public const string Upgrade = "Upgrade";
+
+    /// <summary>The version suffix the release baseline's packages are packed with.</summary>
+    public const string BaselineSuffix = "baseline.1";
 
     /// <summary>
     /// The files of the PostgreSQL conformance adapter, in tests/Bellhop.PostgreSql.Tests/TestSupport, that need only the
@@ -62,6 +70,9 @@ public sealed partial class DemoApps : IAsyncDisposable
     private Task<BuiltApp>? _conformance;
     private Task<(PreviousPackages, BuiltApp)>? _previous;
     private string? _previousRoot;
+    private Task<BuiltApp>? _upgrade;
+    private Task<(PreviousPackages, BuiltApp)>? _baselineUpgrade;
+    private string? _baselineRoot;
 
     public static string AppsSource => Path.Combine(Repository.Root, "tests", "Bellhop.Acceptance.Tests", "Apps");
 
@@ -120,6 +131,31 @@ public sealed partial class DemoApps : IAsyncDisposable
     }
 
     /// <summary>
+    /// The upgrade app built against the packages under test, the first time a test asks for it: a failed build fails
+    /// only the tests that run it.
+    /// </summary>
+    internal Task<BuiltApp> GetUpgradeAsync()
+    {
+        lock (_lock)
+        {
+            return _upgrade ??= Task.Run(BuildUpgradeAsync);
+        }
+    }
+
+    /// <summary>
+    /// The upgrade app built against the release baseline's packages (<see cref="ReleaseBaseline"/>), packed with the
+    /// suffix <see cref="BaselineSuffix"/> and built the first time a test asks for it, in a run folder of its own: a failed
+    /// pack or build fails only the tests that run it.
+    /// </summary>
+    internal Task<(PreviousPackages Packages, BuiltApp App)> GetBaselineUpgradeAsync()
+    {
+        lock (_lock)
+        {
+            return _baselineUpgrade ??= Task.Run(BuildBaselineUpgradeAsync);
+        }
+    }
+
+    /// <summary>
     /// Sets the page project's connection string as the page does, with its <c>dotnet user-secrets set</c> command and
     /// <paramref name="connectionString"/> in place of the page's placeholder.
     /// </summary>
@@ -156,7 +192,7 @@ public sealed partial class DemoApps : IAsyncDisposable
     public ValueTask DisposeAsync()
     {
         _packages?.Dispose();
-        foreach (var root in new[] { _root, _previousRoot })
+        foreach (var root in new[] { _root, _previousRoot, _baselineRoot })
         {
             if (root is not null && Directory.Exists(root))
             {
@@ -232,6 +268,36 @@ public sealed partial class DemoApps : IAsyncDisposable
             environment,
             TimeSpan.FromMinutes(10));
         return (packages, new BuiltApp("PreviousWorker", directory, project, Path.Combine(directory, "bin", "Release", "net10.0", "AcceptanceWorker.dll"), environment));
+    }
+
+    private async Task<BuiltApp> BuildUpgradeAsync()
+    {
+        await PrepareAsync();
+        return await BuildAppAsync(Upgrade, Path.Combine(_root!, Upgrade), "AcceptanceUpgrade.csproj", _environment);
+    }
+
+    // The same sources as BuildUpgradeAsync's, so they must use only what both package sets offer.
+    private async Task<(PreviousPackages, BuiltApp)> BuildBaselineUpgradeAsync()
+    {
+        var root = Directory.CreateTempSubdirectory("bellhop-acceptance-baseline-").FullName;
+        _baselineRoot = root;
+        var packages = await PreviousPackages.PackAsync(
+            ReleaseBaseline.Current.Reference, BaselineSuffix, Path.Combine(root, "baseline-packages"), ReleaseBaseline.Property);
+        var environment = await PrepareRootAsync(Path.Combine(root, "apps"), packages.Directory, packages.Version);
+        var app = await BuildAppAsync("BaselineUpgrade", Path.Combine(root, "apps", Upgrade), "AcceptanceUpgrade.csproj", environment);
+        return (packages, app);
+    }
+
+    private static async Task<BuiltApp> BuildAppAsync(string name, string directory, string project, IReadOnlyDictionary<string, string> environment)
+    {
+        var projectPath = Path.Combine(directory, project);
+        await CommandLine.RunAsync(
+            CommandLine.DotNet,
+            ["build", projectPath, "-c", "Release", "--disable-build-servers", "-nologo"],
+            directory,
+            environment,
+            TimeSpan.FromMinutes(10));
+        return new BuiltApp(name, directory, projectPath, Path.Combine(directory, "bin", "Release", "net10.0", Path.ChangeExtension(project, ".dll")), environment);
     }
 
     private async Task<BuiltApp> BuildFromPageAsync()

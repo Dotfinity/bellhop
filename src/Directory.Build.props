@@ -11,6 +11,13 @@
     <VersionPrefix>0.1.0</VersionPrefix>
     <VersionSuffix>preview.1</VersionSuffix>
 
+    <!--
+      The release the compatibility checks compare this build with: a git ref (commit or tag) of this repository. No
+      release is published yet, so it is the commit the 1.0 compatibility checks were built on; once 1.0.0 is published
+      it becomes that release's tag. Moving it is the release owner's decision, recorded in the changelog's entry.
+    -->
+    <BellhopReleaseBaseline>0a74904cbe956327faa94dd2fc34cbf7af35b72d</BellhopReleaseBaseline>
+
     <IsPackable>true</IsPackable>
     <Product>Bellhop</Product>
     <Authors>Bellhop contributors</Authors>
