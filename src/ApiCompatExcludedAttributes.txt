@@ -1,2 +1,3 @@
 T:Xunit.FactAttribute
 T:Xunit.TheoryAttribute
+T:System.ObsoleteAttribute
