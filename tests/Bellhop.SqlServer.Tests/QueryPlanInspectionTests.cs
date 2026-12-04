@@ -765,11 +765,6 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         new(Sql.GetJobCounts, p => InventoryCases.Add(p, "window", SqlDbType.BigInt, window.Ticks));
 
     /// <summary>
-    /// Measures <paramref name="statement"/> with a plan compiled for it; or, given <paramref name="compiledFor"/>, with
-    /// the plan that command compiled and the server cached, as a store whose first call was that one runs it; or, when
-    /// <paramref name="cached"/>, with whatever plan the server holds for its text.
-    /// </summary>
-    /// <summary>
     /// Measures each of <paramref name="statements"/> with whatever plan the server holds for its text, several at a time,
     /// in their order.
     /// </summary>
@@ -790,6 +785,11 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         }));
     }
 
+    /// <summary>
+    /// Measures <paramref name="statement"/> with a plan compiled for it; or, given <paramref name="compiledFor"/>, with
+    /// the plan that command compiled and the server cached, as a store whose first call was that one runs it; or, when
+    /// <paramref name="cached"/>, with whatever plan the server holds for its text.
+    /// </summary>
     private Task<QueryPlan> MeasureAsync(InventoryStatement statement, InventoryStatement? compiledFor = null, bool cached = false) =>
         new InventoryCase("one read", _ => Task.FromResult(statement)).MeasureAsync(
             inventory.Db,
