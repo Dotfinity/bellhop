@@ -1815,17 +1815,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 At: reader.GetFieldValue<DateTimeOffset>(0),
                 Succeeded: reader.GetInt64(1),
                 FailedAttempts: reader.GetInt64(2),
-                State: reader.IsDBNull(3) ? (JobState?)null : (JobState)reader.GetInt32(3),
-                Count: reader.IsDBNull(4) ? 0 : reader.GetInt64(4)),
+                State: (JobState)reader.GetInt32(3),
+                Count: reader.GetInt64(4)),
             ct).ConfigureAwait(false);
 
         var byState = Enum.GetValues<JobState>().ToDictionary(static state => state, static _ => 0L);
         foreach (var row in rows)
         {
-            if (row.State is { } state)
-            {
-                byState[state] = row.Count;
-            }
+            byState[row.State] = row.Count;
         }
 
         var first = rows[0];
