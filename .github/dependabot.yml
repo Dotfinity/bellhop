@@ -10,3 +10,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+
+  # The dashboard's front end. The gate fails on a bump until ui/dist is rebuilt and, for a package the dashboard
+  # bundles, its entry in THIRD-PARTY-NOTICES.txt names the new version.
+  - package-ecosystem: npm
+    directory: /src/Bellhop.Dashboard/ui
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
