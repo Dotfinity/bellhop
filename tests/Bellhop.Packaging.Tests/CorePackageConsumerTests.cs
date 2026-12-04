@@ -72,7 +72,7 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            ConsumerApplication.Delete(root);
         }
     }
 
