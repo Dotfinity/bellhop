@@ -327,10 +327,13 @@ internal static class JobLogStoreChecks
         (first.Fraction, first.Message, first.Attempt).Should().Be((0.5, "halfway", 1));
 
         await s.PassTimeAsync(TimeSpan.FromMinutes(1));
+
+        // Read again: passing time may move the stored report back rather than the store's clock forward.
+        var firstAfterThePass = (await s.JobAsync(id)).Progress!.ReportedAt;
         (await store.SetJobProgressAsync(id, claim.LeaseToken, 0.8, "most of it", Ct)).Should().BeTrue();
         var second = (await s.JobAsync(id)).Progress!;
         (second.Fraction, second.Message, second.Attempt).Should().Be((0.8, "most of it", 1));
-        second.ReportedAt.Should().BeAfter(first.ReportedAt, "each report is stored with the store's time when it is made");
+        second.ReportedAt.Should().BeAfter(firstAfterThePass, "each report is stored with the store's time when it is made, after the last");
 
         (await store.SetJobProgressAsync(id, claim.LeaseToken, 0.9, null, Ct)).Should().BeTrue();
         var cleared = (await s.JobAsync(id)).Progress!;
