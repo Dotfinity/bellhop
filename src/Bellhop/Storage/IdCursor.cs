@@ -1,12 +1,12 @@
 using Bellhop.Jobs;
 
-namespace Bellhop.Sqlite;
+namespace Bellhop.Storage;
 
 /// <summary>
-/// A page cursor as a bound on store ids. Pages order ids by the text a <see cref="JobId"/> holds, ordinally, and this
-/// store writes its ids as 19 digits, so the ids whose text sorts before, or after, any cursor, a store id or not, are
-/// those below, or above, one number: a seek of an index by id finds the page's start, where a comparison of each row's
-/// id as text would read every row before it.
+/// A page cursor as a bound on a SQL store's ids. Pages order ids by the text a <see cref="JobId"/> holds, ordinally,
+/// and the SQL stores write their ids as 19 digits, so the ids whose text sorts before, or after, any cursor, a store id
+/// or not, are those below, or above, one number: a seek of an index by id finds the page's start, where a comparison of
+/// each row's id as text would read every row before it.
 /// </summary>
 internal static class IdCursor
 {
