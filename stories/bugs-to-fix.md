@@ -112,7 +112,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ### SQL Server 2025 test container crashes while starting
 
-- **Seen:** ten times, and an eleventh that may be the same fault (ST-077's, the last below).
+- **Seen:** eleven times, and a twelfth that may be the same fault (ST-077's acceptance run below).
   - ST-055's gate 1, on 2026-12-02: every SQL Server test failed.
   - ST-063's gate 1, on 2026-12-02: 830 tests of Bellhop.RedisNotifications.Tests failed. The log is `.claude/worktrees/st-063/artifacts/gate-final.log`.
   - A targeted run of the ST-055 follow-up, on 2026-12-02.
@@ -129,6 +129,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
     - The logs are `.claude/worktrees/st-101/artifacts/st101-run-JobLogConformanceTests-10-crashed.log` and `st101-run-PromotionConformanceReadCommittedSnapshotTests-6-crashed.log` beside it.
   - ST-076's gate 1, on 2026-12-04 at 14:55:48 (`story/st-076`, tip 0c429944 on main 0a74904c): 1,008 tests of Bellhop.RedisNotifications.Tests, while Bellhop.SqlServer.Tests ran with its own container and passed. The crash report again gave "Reason: 0x00000002" and a stack from lsass.exe through lsasrv.dll, samsrv.dll and ntdll.dll into sqlpal.dll. The log is `.claude/worktrees/st-076/artifacts/gate-final.log` (line 342 on).
   - ST-077's acceptance run on SQL Server, on 2026-12-04 at about 20:00 (`story/st-077` on main 1ae4affd, packages 1.0.0-rc.1). `BoundaryTests` started its own container, the only SQL Server container running, and it "accepted no login within 00:03:00: SqlException 1225" (connection refused). The acceptance harness's container start (`UpgradeStore`) keeps no crash report, so whether sqlservr crashed or was still starting is not known. The class retried alone straight after passed, 1/1. The logs are `.claude/worktrees/st-077/artifacts/final-sqlserver-m2.log` (line 18 on) and `final-sqlserver-boundary-retry.log` beside it.
+  - ST-105's gate, on 2026-12-04 at 21:59:40 (`story/st-105`, tip 2489ebe3 on main 68a55f32): 1,008 tests of Bellhop.RedisNotifications.Tests failed, while Bellhop.SqlServer.Tests ran with its own container and passed. The crash report gave "Reason: 0x00000002" again, with a stack through sqlpal.dll and ntdll.dll. The project rerun alone straight after passed, 1004 passed and 4 skipped. The logs are `.claude/worktrees/st-105/artifacts/gate-final.log` (line 467 on) and `st105-redisnotifications-alone.log` beside it.
 - **Failure:** "The SQL Server container for the tests stopped while it was starting … exited 1 false". The child sqlservr (process 11) core-dumps, and the image's crash handler runs. It is not killed for memory: OOMKilled is false, and Docker's VM has 24 CPUs and 63 GB.
 - **Known:**
   - Why sqlservr died was in none of the four messages. It writes its crash report (reason, signal, stack) to stderr, which the fixture did not read. On stdout, the crash handler's hundreds of lines filled the 30-line tail. The error log could not be read either ("Unable to read beyond the end of the stream").
