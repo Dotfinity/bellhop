@@ -1475,19 +1475,13 @@ internal sealed class StoreSql
             """;
 
         // The expired jobs are found passing over rows another session holds, then locked, the read deciding again on
-        // the latest committed version once each row is locked: a job another session holds, such as one being requeued,
-        // claimed or removed by another node, or getting a continuation, is left for a later call. The jobs that finished
-        // longest ago go first: each state is walked on its own, and the oldest of the three walks' jobs are taken. LOOP
-        // JOIN keeps the walk a seek of the transitions in time order with one probe of each job, stopping at
-        // @max_count: costed by its estimates, even ones made for the run's own cutoffs, the optimizer hash-joins the
-        // transitions to a scan of every job once many have expired. It names no index, so it still runs on a schema
-        // from before job_transitions_finished, and the plan suits any cutoff, so it is cached, not compiled each
-        // minute. The candidates are locked by a probe of each, also by LOOP JOIN: taken oldest finished first, their
-        // ids can lie across the whole table, which the merge join the optimizer picks for a full batch reads from its
-        // start. History and log lines go with each job by their foreign keys, which the removal's LOOP JOIN makes a seek
-        // of each job's rows: the merge join the optimizer picks for the log lines reads them from the lowest job's up to
-        // the batch's highest, the lines of every job kept below it too. Index entries are removed by the jobs' ids. Two
-        // results: the jobs removed, in ascending id order, then the continuations their removal cancelled.
+        // the latest committed version once each row is locked, so a job another session is writing is left for a later
+        // call. Each state is walked on its own and the oldest of the three walks' jobs are taken. Each LOOP JOIN keeps a
+        // probe per row where the optimizer, from its estimates, joined whole tables: the walk to the jobs (a hash join
+        // once many have expired), the candidates to their locks and the removal to each job's log lines (merge joins
+        // reading from the lowest id, as the candidates' ids lie across the table). No index is named, so it runs on a
+        // schema from before job_transitions_finished, and the plan suits any cutoff, so it is cached. Two results: the
+        // jobs removed, in ascending id order, then the continuations their removal cancelled.
         RemoveExpiredJobs = $"""
             {retentionCutoffs}
             DECLARE @candidates TABLE (id bigint NOT NULL PRIMARY KEY);
@@ -3225,22 +3219,16 @@ internal sealed class StoreSql
     /// it. Jobs whose rows another session holds are passed over.
     /// </summary>
     /// <remarks>
-    /// One criterion leads, the first given of the parent, the names, the queue, the state and the creation time: the
-    /// jobs it matches are walked newest first through its index (j), which holds them in id order, and each is probed
-    /// by id (r) for the other criteria and the page's columns, until the page is full. Left to choose, the optimizer
-    /// walked the primary key down from the newest job instead, judging every criterion on each, or crossed two indexes,
-    /// so a name or a parent whose jobs were few, old or of another namespace read the whole table. FORCE ORDER keeps the
-    /// walk first and LOOP JOIN the probes probes; neither names an index, so the statement runs on a schema without the
-    /// dashboard's indexes too. Several names are read first, then each name's jobs by a seek, sorted. The parent's
-    /// index holds no namespace, which the probe judges. A creation time range is read whole, in creation order, and its
-    /// ids below the cursor sorted: the optimizer expects a range's jobs spread over the ids, but ids rise with creation
-    /// time, so a walk of the primary key filtered on the range passed every newer job, and every job below the cursor
-    /// on a range's later pages. The derived table's TOP keeps the cursor out of the range read, and its order makes the
-    /// read a seek of jobs_by_created rather than of the primary key; a broad range reads every job in it. No performance
-    /// spool: one under a probe, filled by a seek of the cursor's range, read every job below the cursor for each job
-    /// walked. RECOMPILE plans each request for its values, as a dashboard read runs once per request; the values stay
-    /// parameters, and the text is one of a closed set. A job another session holds when it is probed is passed over and
-    /// the walk goes on.
+    /// One criterion leads, the first given of the parent, the names, the queue, the state and the creation time: its
+    /// index is walked newest first (j) and each job probed by id (r) for the rest, until the page is full. FORCE ORDER
+    /// and LOOP JOIN keep that shape: left to choose, the optimizer walked the primary key or crossed two indexes, and a
+    /// filter whose jobs were few, old or of another namespace read the whole table. Neither names an index, so the
+    /// statement also runs on a schema without the dashboard's indexes. The parent's index holds no namespace, so the
+    /// probe judges it. A creation time range is read in creation order and its ids below the cursor sorted, as ids rise
+    /// with creation time, which the optimizer does not know; the derived table's TOP and order keep the cursor out of
+    /// that read, making it a seek of jobs_by_created; a broad range reads every job in it. NO_PERFORMANCE_SPOOL: a spool
+    /// under the probe read every job below the cursor for each job walked. RECOMPILE plans each request for its values, as a dashboard read runs once per
+    /// request. A job another session holds when it is probed is passed over.
     /// </remarks>
     public string QueryJobs(JobQuery query, int nameCount, bool afterId)
     {
