@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using Bellhop.Dashboard.Tests.Browser;
+using Microsoft.Playwright;
 
 namespace Bellhop.Acceptance.Tests.TestSupport;
 
@@ -43,15 +46,17 @@ internal sealed class M2Cluster : IAsyncDisposable
     private readonly List<NodeProcess> _nodes = [];
     private readonly Stopwatch _clock;
     private readonly string? _settings;
+    private readonly IReadOnlyList<string> _dashboard;
     private RunRecord? _record;
 
-    private M2Cluster(M2Store store, BuiltApp app, UpgradeStore server, string records, string? settings, Stopwatch clock)
+    private M2Cluster(M2Store store, BuiltApp app, UpgradeStore server, string records, string? settings, IReadOnlyList<string> dashboard, Stopwatch clock)
     {
         Store = store;
         _app = app;
         _store = server;
         Records = records;
         _settings = settings;
+        _dashboard = dashboard;
         _clock = clock;
     }
 
@@ -63,6 +68,12 @@ internal sealed class M2Cluster : IAsyncDisposable
 
     /// <summary>The bearer token the dashboard signs its Admins in with: random for each cluster.</summary>
     public string AdminToken { get; } = RandomNumberGenerator.GetHexString(32, lowercase: true);
+
+    /// <summary>The bearer token of a user in the Operators role, which only M2:Dashboard:Access=Roles grants anything.</summary>
+    public string OperatorToken { get; } = RandomNumberGenerator.GetHexString(32, lowercase: true);
+
+    /// <summary>The bearer token of a user in the Viewers role, which only M2:Dashboard:Access=Roles grants anything.</summary>
+    public string ViewerToken { get; } = RandomNumberGenerator.GetHexString(32, lowercase: true);
 
     public IReadOnlyList<NodeProcess> Nodes => _nodes;
 
@@ -80,9 +91,11 @@ internal sealed class M2Cluster : IAsyncDisposable
     /// Starts the store and the nodes, the first worker alone so that it migrates the store, and writes the record's
     /// header. <paramref name="settings"/>, when given, is the JSON of a settings file every node reads with reload on
     /// change (see <see cref="ChangeSettingsAsync"/>). <paramref name="simultaneous"/> starts every node at once instead,
-    /// on the empty store.
+    /// on the empty store. <paramref name="dashboard"/> are further command-line arguments of the nodes that map the
+    /// dashboard, such as its M2:Dashboard settings.
     /// </summary>
-    public static async Task<M2Cluster> StartAsync(DemoApps apps, M2Store store, string test, string? settings = null, bool simultaneous = false)
+    public static async Task<M2Cluster> StartAsync(
+        DemoApps apps, M2Store store, string test, string? settings = null, bool simultaneous = false, IReadOnlyList<string>? dashboard = null)
     {
         AcceptanceRun.RequireEnabled();
         var clock = Stopwatch.StartNew();
@@ -107,7 +120,7 @@ internal sealed class M2Cluster : IAsyncDisposable
             await File.WriteAllTextAsync(settingsFile, settings, AcceptanceRun.Ct);
         }
 
-        var cluster = new M2Cluster(store, app, server, records, settingsFile, clock);
+        var cluster = new M2Cluster(store, app, server, records, settingsFile, dashboard ?? [], clock);
         try
         {
             await cluster.StartNodesAsync(apps.Version, test, simultaneous);
@@ -143,7 +156,28 @@ internal sealed class M2Cluster : IAsyncDisposable
     public Task<NodeProcess> LaunchNodeAsync(string name, M2Roles roles, params string[] arguments) => LaunchAsync(name, roles, ready: true, arguments);
 
     /// <summary>Starts one more node of the app on the store and returns at once, for a node whose start is expected to fail.</summary>
-    public Task<NodeProcess> SpawnNodeAsync(string name, M2Roles roles) => LaunchAsync(name, roles, ready: false, []);
+    public Task<NodeProcess> SpawnNodeAsync(string name, M2Roles roles, params string[] arguments) => LaunchAsync(name, roles, ready: false, arguments);
+
+    /// <summary>A client of the dashboard at <paramref name="path"/> on <see cref="Client"/>, signed in with the bearer token, when given.</summary>
+    public HttpClient DashboardClient(string? token, string path = "jobs")
+    {
+        var http = new HttpClient { BaseAddress = new Uri(Client.BaseAddress, $"/{path}/") };
+        if (token is not null)
+        {
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
+        http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return http;
+    }
+
+    /// <summary>A browser context of the test's own that signs every request in with the bearer token, the Admins' by default.</summary>
+    public Task<IBrowserContext> NewBrowserContextAsync(BrowserFixture browser, BrowserNewContextOptions? options = null, string? token = null)
+    {
+        options ??= new BrowserNewContextOptions();
+        options.ExtraHTTPHeaders = new Dictionary<string, string> { ["Authorization"] = $"Bearer {token ?? AdminToken}" };
+        return browser.NewContextAsync(options);
+    }
 
     private async Task<NodeProcess> LaunchAsync(string name, M2Roles roles, bool ready, string[] arguments)
     {
@@ -151,6 +185,8 @@ internal sealed class M2Cluster : IAsyncDisposable
         {
             ["M2__Store"] = _store.Kind,
             ["M2__AdminToken"] = AdminToken,
+            ["M2__OperatorToken"] = OperatorToken,
+            ["M2__ViewerToken"] = ViewerToken,
             ["Logging__LogLevel__Bellhop"] = "Debug",
         };
         if (_store.ConnectionString.Length > 0)
@@ -213,7 +249,7 @@ internal sealed class M2Cluster : IAsyncDisposable
             .Where(n => n.Ids.Count > 0)
             .Select(n => $"{n.Name}: {string.Join(' ', n.Ids)}"));
 
-    /// <summary>Fails the test if any node wrote the store's password or the cluster's admin token.</summary>
+    /// <summary>Fails the test if any node wrote the store's password or one of the cluster's bearer tokens.</summary>
     public void ShouldNotHaveLeakedSecrets()
     {
         foreach (var node in _nodes)
@@ -224,6 +260,8 @@ internal sealed class M2Cluster : IAsyncDisposable
             }
 
             node.ShouldNeverHaveWritten(AdminToken, $"{node.Name} must never write the admin token it was given");
+            node.ShouldNeverHaveWritten(OperatorToken, $"{node.Name} must never write the operator token it was given");
+            node.ShouldNeverHaveWritten(ViewerToken, $"{node.Name} must never write the viewer token it was given");
         }
     }
 
@@ -251,12 +289,12 @@ internal sealed class M2Cluster : IAsyncDisposable
         NodeProcess[] nodes;
         if (simultaneous)
         {
-            nodes = await Task.WhenAll(topology.Select(n => StartNodeAsync(n.Name, n.Roles)));
+            nodes = await Task.WhenAll(topology.Select(n => StartNodeAsync(n.Name, n.Roles, Arguments(n.Roles))));
         }
         else
         {
-            var first = await StartNodeAsync(topology[0].Name, topology[0].Roles);
-            nodes = [first, .. await Task.WhenAll(topology.Skip(1).Select(n => StartNodeAsync(n.Name, n.Roles)))];
+            var first = await StartNodeAsync(topology[0].Name, topology[0].Roles, Arguments(topology[0].Roles));
+            nodes = [first, .. await Task.WhenAll(topology.Skip(1).Select(n => StartNodeAsync(n.Name, n.Roles, Arguments(n.Roles))))];
         }
 
         Workers = [.. nodes.Where((_, i) => topology[i].Roles.HasFlag(M2Roles.Worker))];
@@ -275,4 +313,6 @@ internal sealed class M2Cluster : IAsyncDisposable
                 $"Nodes running {_clock.Elapsed.TotalSeconds:0} s after the test started",
             ]);
     }
+
+    private string[] Arguments(M2Roles roles) => roles.HasFlag(M2Roles.Dashboard) ? [.. _dashboard] : [];
 }

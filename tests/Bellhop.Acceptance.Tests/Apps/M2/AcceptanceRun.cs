@@ -7,7 +7,8 @@ public static class AcceptanceRun
 {
     /// <summary>
     /// The stdin command protocol (<see cref="M2Commands"/>), the run's settings file when M2:Settings names one, read
-    /// with reload on change so the run can change it while the node runs, and the sign-in of the run's Admins.
+    /// with reload on change so the run can change it while the node runs, and the sign-in of the run's dashboard users
+    /// by bearer token.
     /// </summary>
     public static WebApplicationBuilder AddAcceptanceRun(this WebApplicationBuilder builder)
     {

@@ -1,5 +1,6 @@
 using AcceptanceM2;
 using Bellhop;
+using Bellhop.Dashboard;
 
 // The samples' Program.cs with the store and the roles taken from configuration: M2:Store is InMemory, Postgres,
 // SqlServer, Sqlite or Redis; M2:Worker=false makes a client-only node; M2:Dashboard=true maps the dashboard;
@@ -7,6 +8,10 @@ using Bellhop;
 // M2:Recurring=false declares no recurring job in code, for a node of another namespace on the same store: recurring job
 // names are unique across the store. M2:ClockOffset, such as -00:02:00, moves this node's clock that far from the
 // machine's, as on a host whose clock is wrong.
+// The dashboard, at /jobs: M2:Dashboard:Access is Admins (the default: RequireAuthorization("Admins")), Roles (Admins and
+// Operators operate, Viewers view) or None (no requirement, which outside Development fails the start);
+// M2:Dashboard:ApiKeys=true adds RequireApiKey(); M2:Dashboard:BasicAuth=true maps a second dashboard at /basic with
+// RequireBasicAuth() and RequireApiKey(), its users read from Bellhop:Dashboard:BasicAuth.
 var builder = WebApplication.CreateBuilder(args);
 builder.AddAcceptanceRun();
 
@@ -58,7 +63,24 @@ var app = builder.Build();
 
 if (m2.GetValue("Dashboard", defaultValue: false))
 {
-    app.MapBellhopDashboard("/jobs").RequireAuthorization("Admins");
+    var settings = m2.GetSection("Dashboard");
+    var dashboard = app.MapBellhopDashboard("/jobs");
+    _ = settings["Access"] switch
+    {
+        null or "Admins" => dashboard.RequireAuthorization("Admins"),
+        "Roles" => dashboard.RequireRole(DashboardPermission.Operate, "Admins", "Operators").RequireRole(DashboardPermission.View, "Viewers"),
+        "None" => dashboard,
+        var other => throw new InvalidOperationException($"M2:Dashboard:Access is \"{other}\", not one of Admins, Roles and None."),
+    };
+    if (settings.GetValue("ApiKeys", defaultValue: false))
+    {
+        dashboard.RequireApiKey();
+    }
+
+    if (settings.GetValue("BasicAuth", defaultValue: false))
+    {
+        app.MapBellhopDashboard("/basic").RequireBasicAuth().RequireApiKey();
+    }
 }
 
 app.Run();

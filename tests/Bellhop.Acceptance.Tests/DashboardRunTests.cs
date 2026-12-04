@@ -52,7 +52,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
         await cluster.Postgres.SetClockOffsetAsync(TimeSpan.FromMinutes(10));
         var welcome = (await cluster.Rows.JobsAsync()).First(j => j.Name == "send-welcome-email").Id;
         var detail = $"The last worker was seen at {lastSeen.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} UTC.";
-        foreach (var url in await DashboardBrowser.PagesAsync(context, dashboard, welcome))
+        foreach (var url in await DashboardBrowser.PagesAsync(context, dashboard, $"jobs/{welcome}"))
         {
             var page = await DashboardBrowser.OpenAsync(context, url);
             await Expect(DashboardBrowser.Banner(page)).ToBeVisibleAsync(DashboardBrowser.Visible);
@@ -115,7 +115,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
         await using var context = await run.NewContextAsync(browser, new BrowserNewContextOptions { ColorScheme = ColorScheme.Light, ReducedMotion = ReducedMotion.Reduce });
         var scans = new List<string>();
 
-        foreach (var url in await DashboardBrowser.PagesAsync(context, run.Dashboard, run.Welcome))
+        foreach (var url in await DashboardBrowser.PagesAsync(context, run.Dashboard, $"jobs/{run.Welcome}"))
         {
             var page = await DashboardBrowser.OpenAsync(context, url);
             var themes = page.GetByRole(AriaRole.Group, new PageGetByRoleOptions { Name = "Theme" });
@@ -156,7 +156,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
         });
         var checkedControls = new List<string>();
 
-        foreach (var url in await DashboardBrowser.PagesAsync(context, run.Dashboard, run.Welcome))
+        foreach (var url in await DashboardBrowser.PagesAsync(context, run.Dashboard, $"jobs/{run.Welcome}"))
         {
             var page = await DashboardBrowser.OpenAsync(context, url);
             (await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"))
@@ -204,7 +204,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
         });
         var visits = new List<string>();
 
-        foreach (var url in await DashboardBrowser.PagesAsync(context, run.Dashboard, run.Welcome))
+        foreach (var url in await DashboardBrowser.PagesAsync(context, run.Dashboard, $"jobs/{run.Welcome}"))
         {
             var page = await DashboardBrowser.OpenAsync(context, url);
             var controls = (await DashboardBrowser.ControlsAsync(page)).Where(c => !c.Disabled).ToList();

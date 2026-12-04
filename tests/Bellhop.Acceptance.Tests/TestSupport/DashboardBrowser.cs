@@ -13,23 +13,37 @@ internal static class DashboardBrowser
     /// <summary>How long a wait in the browser lasts: well past the dashboard's 2 s polling interval.</summary>
     public const float Timeout = 15_000;
 
-    /// <summary>What each page renders once its own data has arrived, as the dashboard's browser tests wait for it.</summary>
+    /// <summary>
+    /// What each page renders once its own data has arrived, as the dashboard's browser tests wait for it, and the API keys
+    /// page's list, or its note that there is none or that the dashboard takes no keys.
+    /// </summary>
     private const string Ready =
         "[data-state=enqueued] [data-count], [data-testid=job-detail], [data-testid=recurring-list], [data-testid=recurring-empty], " +
         "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty], " +
-        "[data-testid=notification-rules], [data-testid=notification-rules-empty]";
+        "[data-testid=notification-rules], [data-testid=notification-rules-empty], [data-testid=nodes-table], [data-testid=nodes-empty], " +
+        "[data-testid=occurrences][data-loaded=true], " +
+        "[data-testid=tags-table], [data-testid=tags-empty], [data-testid=throttles-table], [data-testid=throttles-empty], " +
+        "[data-testid=launch][data-loaded=true] ~ [data-testid=launches] :is([data-testid=launches-table], [data-testid=launches-empty]), " +
+        "[data-testid=api-keys-table], [data-testid=api-keys-empty], [data-testid=api-keys-off]";
+
+    /// <summary>The pages the full dashboard's navigation always links to, as fragments; API keys is linked where it takes keys.</summary>
+    public static readonly IReadOnlyList<string> LinkedPages =
+        ["#/", "#/jobs", "#/recurring", "#/dead-letters", "#/tags", "#/queues", "#/throttles", "#/nodes", "#/notifications", "#/launch"];
 
     public static LocatorAssertionsToBeVisibleOptions Visible { get; } = new() { Timeout = Timeout };
 
-    /// <summary>Every page the shell's navigation links to, and the detail page of <paramref name="job"/>.</summary>
-    public static async Task<IReadOnlyList<string>> PagesAsync(IBrowserContext context, Uri dashboard, string job)
+    /// <summary>
+    /// Every page the shell's navigation links to, then the pages of <paramref name="details"/>, fragments such as
+    /// <c>jobs/&lt;id&gt;</c> for a job's page or <c>recurring/&lt;name&gt;</c> for a recurring job's.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> PagesAsync(IBrowserContext context, Uri dashboard, params string[] details)
     {
         var page = await OpenAsync(context, dashboard.ToString());
         try
         {
             var links = await page.EvalOnSelectorAllAsync<string[]>("nav a", "links => links.map(a => a.href)");
-            links.Should().HaveCount(6, "the shell links to the overview, jobs, recurring, dead letters, queues and notifications pages");
-            return [.. links.Distinct(StringComparer.Ordinal), dashboard + "#/jobs/" + job];
+            links.Select(l => new Uri(l).Fragment is { Length: > 0 } fragment ? fragment : "#/").Should().Contain(LinkedPages, "the shell links to every page of the full dashboard");
+            return [.. links.Distinct(StringComparer.Ordinal), .. details.Select(d => dashboard + "#/" + d)];
         }
         finally
         {

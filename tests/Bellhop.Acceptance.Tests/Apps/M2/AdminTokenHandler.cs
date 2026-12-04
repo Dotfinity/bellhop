@@ -8,31 +8,44 @@ using Microsoft.Extensions.Options;
 namespace AcceptanceM2;
 
 /// <summary>
-/// Signs in a request that carries <c>Authorization: Bearer &lt;token&gt;</c> as a user in the Admins role, where the
-/// token is M2:AdminToken, which the harness sets to a random value for each cluster. Without one nobody is signed in.
+/// Signs in a request that carries <c>Authorization: Bearer &lt;token&gt;</c> as a user in the role the token stands for:
+/// M2:AdminToken for Admins, M2:OperatorToken for Operators and M2:ViewerToken for Viewers, each set by the harness to a
+/// random value for each cluster. A request without a bearer token signs in nobody, so another scheme, such as the
+/// dashboard's basic authentication, can judge it.
 /// </summary>
 public sealed class AdminTokenHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, IConfiguration configuration)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "AcceptanceAdminToken";
 
+    private const string Bearer = "Bearer ";
+
+    private static readonly (string Setting, string Role, string Name)[] Tokens =
+    [
+        ("M2:AdminToken", "Admins", "acceptance-admin"),
+        ("M2:OperatorToken", "Operators", "acceptance-operator"),
+        ("M2:ViewerToken", "Viewers", "acceptance-viewer"),
+    ];
+
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         string? authorization = Request.Headers.Authorization;
-        if (authorization is null)
+        if (authorization is null || !authorization.StartsWith(Bearer, StringComparison.Ordinal))
         {
             return Task.FromResult(AuthenticateResult.NoResult());
         }
 
-        var token = configuration["M2:AdminToken"];
-        if (string.IsNullOrEmpty(token)
-            || !authorization.StartsWith("Bearer ", StringComparison.Ordinal)
-            || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(authorization["Bearer ".Length..]), Encoding.UTF8.GetBytes(token)))
+        var presented = Encoding.UTF8.GetBytes(authorization[Bearer.Length..]);
+        foreach (var (setting, role, name) in Tokens)
         {
-            return Task.FromResult(AuthenticateResult.Fail("The bearer token is not the run's admin token."));
+            var token = configuration[setting];
+            if (!string.IsNullOrEmpty(token) && CryptographicOperations.FixedTimeEquals(presented, Encoding.UTF8.GetBytes(token)))
+            {
+                var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, name), new Claim(ClaimTypes.Role, role)], SchemeName);
+                return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+            }
         }
 
-        var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, "acceptance-admin"), new Claim(ClaimTypes.Role, "Admins")], SchemeName);
-        return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+        return Task.FromResult(AuthenticateResult.Fail("The bearer token is none of the run's tokens."));
     }
 }
