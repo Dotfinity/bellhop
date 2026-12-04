@@ -140,11 +140,11 @@ Each cause has its own commit, whose body records the cause, the reproduction an
 - **GenerationPropertyTests:** 30 of 30 runs of the theory before the review fixes (`artifacts/st101-genprop-flush-loop.log`).
 - **Forced reproductions after their fixes:** each passed, as in the table.
 - **Bellhop.Packaging.Tests:** 185 of 185, packed as the gate packs (BELLHOP_PACKAGES_DIR set). Run without it, the fixtures packed src/ twice at once and 15 tests failed on a locked nuspec; that is outside this story and is recorded in bugs-to-fix.
-- **Every commit builds** (`git rebase main --exec` with a Release build): REBASE.
+- **Every commit builds** (`git rebase main --exec` with a Release build): 15 of 15 commits, 0 warnings and 0 errors each (`artifacts/st101-rebase-exec.log`).
 - **Reviews:**
   - The dotnet-code-reviewer read main...HEAD. Its findings 1, 3, 5, 6 and 8 have their own commits. Finding 2 is answered in the constant's comment. Findings 4 and 7 are recorded here.
   - /security-review: no findings.
-- **Full gate:** GATE.
+- **Full gate** (at 0b72c51b): failed, 13,671 tests, 13,612 passed, 2 failed, 57 skipped (`artifacts/gate-final.log`). Both failures are Redis reset tests outside the seven: `ResetRecoveryScenarioTests.Scn509_ASecondFlushDuringReconciliation_RestartsTheWait` and `ResetHealthTests.WithNoRunningNodeThatRemembersTheReset_NothingWritesADeletedRecordBack("acknowledged")`. They are recorded in bugs-to-fix with suspected causes (a real-time budget of one lease, and a test reading the forgotten reset before its log line), not fixed here.
 
 ### Where to look hardest
 
