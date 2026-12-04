@@ -22,7 +22,7 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// conformance suite, is built apart too, with the PostgreSQL adapter's sources from the PostgreSQL tests. The worker app
 /// is also built a second time, in a run folder of its own, against the previous build's packages. <see cref="Upgrade"/>
 /// is built apart, once against the packages under test and once, in a run folder of its own, against the release
-/// baseline's.
+/// baseline's. <see cref="M2"/>, the M2 run's host, is built apart too.
 /// </remarks>
 public sealed partial class DemoApps : IAsyncDisposable
 {
@@ -40,6 +40,9 @@ public sealed partial class DemoApps : IAsyncDisposable
 
     /// <summary>The upgrade test's app; built by <see cref="GetUpgradeAsync"/> and <see cref="GetBaselineUpgradeAsync"/>.</summary>
     public const string Upgrade = "Upgrade";
+
+    /// <summary>The M2 acceptance run's app, which every node of its clusters runs; built by <see cref="GetM2Async"/>.</summary>
+    public const string M2 = "M2";
 
     /// <summary>The version suffix the release baseline's packages are packed with.</summary>
     public const string BaselineSuffix = "baseline.1";
@@ -71,6 +74,7 @@ public sealed partial class DemoApps : IAsyncDisposable
     private Task<(PreviousPackages, BuiltApp)>? _previous;
     private string? _previousRoot;
     private Task<BuiltApp>? _upgrade;
+    private Task<BuiltApp>? _m2;
     private Task<(PreviousPackages, BuiltApp)>? _baselineUpgrade;
     private Task<PreviousPackages>? _baselinePackages;
     private string? _baselineRoot;
@@ -140,6 +144,18 @@ public sealed partial class DemoApps : IAsyncDisposable
         lock (_lock)
         {
             return _upgrade ??= Task.Run(BuildUpgradeAsync);
+        }
+    }
+
+    /// <summary>
+    /// The M2 app built against the packages under test, the first time a test asks for it: a failed build fails only the
+    /// tests that run it.
+    /// </summary>
+    internal Task<BuiltApp> GetM2Async()
+    {
+        lock (_lock)
+        {
+            return _m2 ??= Task.Run(BuildM2Async);
         }
     }
 
@@ -287,6 +303,12 @@ public sealed partial class DemoApps : IAsyncDisposable
     {
         await PrepareAsync();
         return await BuildAppAsync(Upgrade, Path.Combine(_root!, Upgrade), "AcceptanceUpgrade.csproj", _environment);
+    }
+
+    private async Task<BuiltApp> BuildM2Async()
+    {
+        await PrepareAsync();
+        return await BuildAppAsync(M2, Path.Combine(_root!, M2), "AcceptanceM2.csproj", _environment);
     }
 
     // The same sources as BuildUpgradeAsync's, so they must use only what both package sets offer.

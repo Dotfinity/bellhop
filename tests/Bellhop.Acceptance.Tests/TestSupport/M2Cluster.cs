@@ -1,0 +1,236 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+
+namespace Bellhop.Acceptance.Tests.TestSupport;
+
+/// <summary>
+/// One M2 test's store, empty at the start, and the nodes of the M2 app (Apps/M2) that run on it, each a process of its
+/// own: on PostgreSQL, SQL Server and Redis two worker nodes, a dashboard node and an alerts node; on SQLite and the
+/// in-memory store one node with every role. Each process's output, and the run's <see cref="RunRecord"/>, are kept in
+/// artifacts/acceptance/&lt;test&gt;-&lt;store&gt;/. Disposing it kills what still runs and removes the store's container,
+/// also when the test was cancelled.
+/// </summary>
+/// <remarks>
+/// Tests read results through the app's own commands (<see cref="M2Node"/>), on IJobClient and IJobStore, so a check
+/// works the same on every store.
+/// </remarks>
+internal sealed class M2Cluster : IAsyncDisposable
+{
+    /// <summary>The address on the allowlist of every node: the test's loopback HTTP server listens there.</summary>
+    public const string AllowedHost = "127.0.0.1";
+
+    // A Redis store pauses claims for one lease when it starts on a new server, so the lease is short.
+    private const string LeaseDuration = "Bellhop:LeaseDuration=00:00:10";
+
+    private static readonly string[] Options = [$"--{LeaseDuration}", $"--Bellhop:DestinationAllowlist:0={AllowedHost}"];
+
+    private static readonly (string Name, M2Roles Roles)[] Clustered =
+    [
+        ("worker-1", M2Roles.Worker),
+        ("worker-2", M2Roles.Worker),
+        ("dashboard", M2Roles.Dashboard),
+        ("alerts", M2Roles.Alerts),
+    ];
+
+    private static readonly (string Name, M2Roles Roles)[] OneNode = [("node", M2Roles.Worker | M2Roles.Dashboard | M2Roles.Alerts)];
+
+    private readonly BuiltApp _app;
+    private readonly UpgradeStore _store;
+    private readonly List<NodeProcess> _nodes = [];
+    private readonly Stopwatch _clock;
+    private readonly string? _settings;
+    private RunRecord? _record;
+
+    private M2Cluster(M2Store store, BuiltApp app, UpgradeStore server, string records, string? settings, Stopwatch clock)
+    {
+        Store = store;
+        _app = app;
+        _store = server;
+        Records = records;
+        _settings = settings;
+        _clock = clock;
+    }
+
+    public M2Store Store { get; }
+
+    public string Records { get; }
+
+    public RunRecord Record => _record ?? throw new InvalidOperationException("The cluster has not started.");
+
+    /// <summary>The bearer token the dashboard signs its Admins in with: random for each cluster.</summary>
+    public string AdminToken { get; } = RandomNumberGenerator.GetHexString(32, lowercase: true);
+
+    public IReadOnlyList<NodeProcess> Nodes => _nodes;
+
+    public IReadOnlyList<NodeProcess> Workers { get; private set; } = [];
+
+    /// <summary>The node the tests create jobs on: the dashboard node, which runs no worker, or the one node.</summary>
+    public NodeProcess Client { get; private set; } = null!;
+
+    /// <summary>A node other than <see cref="Client"/> to read results on: the alerts node, or the one node.</summary>
+    public NodeProcess Reader { get; private set; } = null!;
+
+    public bool IsClustered => M2Stores.IsClustered(Store);
+
+    /// <summary>
+    /// Starts the store and the nodes, the first worker alone so that it migrates the store, and writes the record's
+    /// header. <paramref name="settings"/>, when given, is the JSON of a settings file every node reads with reload on
+    /// change (see <see cref="ChangeSettingsAsync"/>).
+    /// </summary>
+    public static async Task<M2Cluster> StartAsync(DemoApps apps, M2Store store, string test, string? settings = null)
+    {
+        AcceptanceRun.RequireEnabled();
+        var clock = Stopwatch.StartNew();
+        var records = AcceptanceRun.RecordsDirectory($"{test}-{store.ToString().ToLowerInvariant()}");
+        var app = await apps.GetM2Async();
+        var server = store switch
+        {
+            M2Store.InMemory => UpgradeStore.InMemory(),
+            M2Store.Postgres => await UpgradeStore.StartPostgresAsync(),
+            M2Store.SqlServer => await UpgradeStore.StartSqlServerAsync(),
+            M2Store.Sqlite => await UpgradeStore.StartSqliteAsync(records),
+            M2Store.Redis => await UpgradeStore.StartRedisAsync(),
+            _ => throw new ArgumentOutOfRangeException(nameof(store), store, null),
+        };
+
+        string? settingsFile = null;
+        if (settings is not null)
+        {
+            settingsFile = Path.Combine(records, "settings.json");
+            await File.WriteAllTextAsync(settingsFile, settings, AcceptanceRun.Ct);
+        }
+
+        var cluster = new M2Cluster(store, app, server, records, settingsFile, clock);
+        try
+        {
+            await cluster.StartNodesAsync(apps.Version, test);
+            return cluster;
+        }
+        catch
+        {
+            await cluster.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>Starts one more node of the app on the store, and waits until its Bellhop node runs.</summary>
+    public async Task<NodeProcess> StartNodeAsync(string name, M2Roles roles, params string[] arguments)
+    {
+        var environment = new Dictionary<string, string>
+        {
+            ["M2__Store"] = _store.Kind,
+            ["M2__AdminToken"] = AdminToken,
+            ["Logging__LogLevel__Bellhop"] = "Debug",
+        };
+        if (_store.ConnectionString.Length > 0)
+        {
+            environment["ConnectionStrings__Bellhop"] = _store.ConnectionString;
+        }
+
+        string[] settings = _settings is null ? [] : [$"--M2:Settings={_settings}"];
+        var node = await NodeProcess.StartAsync(
+            _app,
+            name,
+            Records,
+            environment,
+            [
+                "--urls", "http://127.0.0.1:0",
+                $"--M2:Worker={roles.HasFlag(M2Roles.Worker)}",
+                $"--M2:Dashboard={roles.HasFlag(M2Roles.Dashboard)}",
+                // Read by the app's alerts registration once it has one; until then a node with Alerts alone is client-only.
+                $"--M2:Alerts={roles.HasFlag(M2Roles.Alerts)}",
+                .. Options,
+                .. settings,
+                .. arguments,
+            ]);
+        _nodes.Add(node);
+        await node.WaitForEventAsync(1004, "logs that its Bellhop node runs");
+        return node;
+    }
+
+    /// <summary>Replaces the settings file every node reads with reload on change.</summary>
+    public Task ChangeSettingsAsync(string settings) =>
+        File.WriteAllTextAsync(_settings ?? throw new InvalidOperationException("The cluster was started without a settings file."), settings, AcceptanceRun.Ct);
+
+    /// <summary>Every handler run the worker nodes logged so far, with the node that ran it.</summary>
+    public IReadOnlyList<(string Node, string Job, int Attempt, string Tag)> Runs() =>
+        [.. _nodes.SelectMany(n => n.M2Runs().Select(r => (n.Name, r.Job, r.Attempt, r.Tag)))];
+
+    /// <summary>The runs of the job the nodes logged, as "node attempt n", for the record.</summary>
+    public string RunsOf(string job) => string.Join(", ", Runs().Where(r => r.Job == job).Select(r => $"{r.Node} attempt {r.Attempt}"));
+
+    /// <summary>Waits until any node logged a line that <paramref name="match"/> accepts, and returns the first.</summary>
+    public Task<(string Node, LogLine Line)> WaitForLogAsync(Func<LogLine, bool> match, string what, TimeSpan? timeout = null) =>
+        Poll.UntilAsync(
+            () => Task.FromResult(_nodes.SelectMany(n => n.Logs.Where(match).Select(l => (n.Name, Line: l))).FirstOrDefault()),
+            found => found.Line is not null,
+            what,
+            timeout);
+
+    /// <summary>Waits until any node logged the Bellhop event, one that <paramref name="match"/> accepts, and returns the first.</summary>
+    public Task<(string Node, LogLine Line)> WaitForEventAsync(int eventId, string what, Func<LogLine, bool>? match = null, TimeSpan? timeout = null) =>
+        WaitForLogAsync(l => l.IsBellhop && l.EventId == eventId && (match?.Invoke(l) ?? true), what, timeout);
+
+    /// <summary>The Bellhop events every node logged about the job, as "node: id id ...", for the record.</summary>
+    public string EventsOf(string job) => string.Join(
+        ", ",
+        _nodes.Select(n => (n.Name, Ids: n.Logs.Where(l => l.IsBellhop && l.State.TryGetValue("JobId", out var id) && id == job).Select(l => l.EventId).ToList()))
+            .Where(n => n.Ids.Count > 0)
+            .Select(n => $"{n.Name}: {string.Join(' ', n.Ids)}"));
+
+    /// <summary>Fails the test if any node wrote the store's password or the cluster's admin token.</summary>
+    public void ShouldNotHaveLeakedSecrets()
+    {
+        foreach (var node in _nodes)
+        {
+            if (_store.Password is { } password)
+            {
+                node.ShouldNeverHaveWritten(password, $"{node.Name} must never write its connection string's password");
+            }
+
+            node.ShouldNeverHaveWritten(AdminToken, $"{node.Name} must never write the admin token it was given");
+        }
+    }
+
+    /// <summary>Kills what still runs, ends the record, and removes the store's container even when the test was cancelled.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            foreach (var node in _nodes)
+            {
+                await node.DisposeAsync();
+            }
+
+            _record?.End(_clock.Elapsed);
+        }
+        finally
+        {
+            await _store.DisposeAsync();
+        }
+    }
+
+    private async Task StartNodesAsync(string version, string test)
+    {
+        var topology = IsClustered ? Clustered : OneNode;
+        var first = await StartNodeAsync(topology[0].Name, topology[0].Roles);
+        var rest = await Task.WhenAll(topology.Skip(1).Select(n => StartNodeAsync(n.Name, n.Roles)));
+        NodeProcess[] nodes = [first, .. rest];
+        Workers = [.. nodes.Where((_, i) => topology[i].Roles.HasFlag(M2Roles.Worker))];
+        Client = nodes[Array.FindIndex(topology, n => n.Roles.HasFlag(M2Roles.Dashboard))];
+        Reader = nodes[Array.FindIndex(topology, n => n.Roles.HasFlag(M2Roles.Alerts))];
+
+        var serverVersion = await Client.AskForAsync("server-version", "version ");
+        _record = RunRecord.Start(
+            Records,
+            $"{test} on {Store}",
+            [
+                $"Store: {Store} ({_store.Description}); server: {serverVersion}",
+                $"Bellhop: {version}, the packed packages; {LeaseDuration}",
+                $"OS: {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture}), {RuntimeInformation.FrameworkDescription}",
+                .. nodes.Select((n, i) => $"Node {n.Name} ({topology[i].Roles}): {n.Logs.First(l => l.IsBellhop && l.EventId == 1004).Message.ReplaceLineEndings(" ")}"),
+                $"Nodes running {_clock.Elapsed.TotalSeconds:0} s after the test started",
+            ]);
+    }
+}

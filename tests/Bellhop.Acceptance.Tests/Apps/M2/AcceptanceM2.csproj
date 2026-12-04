@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    The M2 acceptance run's host: one web application, shaped on the web app and worker service samples, that every node
+    of a cluster runs. Configuration chooses its store (M2:Store) and its roles (M2:Worker, M2:Dashboard), so it
+    references every store and the dashboard.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>AcceptanceM2</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Bellhop.PostgreSql" Version="$(BellhopVersion)" />
+    <PackageReference Include="Bellhop.SqlServer" Version="$(BellhopVersion)" />
+    <PackageReference Include="Bellhop.Sqlite" Version="$(BellhopVersion)" />
+    <PackageReference Include="Bellhop.Redis" Version="$(BellhopVersion)" />
+    <PackageReference Include="Bellhop.Dashboard" Version="$(BellhopVersion)" />
+  </ItemGroup>
+
+</Project>

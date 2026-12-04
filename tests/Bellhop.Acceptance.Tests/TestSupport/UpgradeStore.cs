@@ -7,9 +7,9 @@ using Microsoft.Data.SqlClient;
 namespace Bellhop.Acceptance.Tests.TestSupport;
 
 /// <summary>
-/// The store an upgrade test's nodes share, empty at the start: PostgreSQL, SQL Server or Redis in a Docker container of
-/// the test's own, or a SQLite file in its records folder. Disposing it removes the container, also when the test was
-/// cancelled.
+/// The store an upgrade test's or an M2 test's nodes share, empty at the start: PostgreSQL, SQL Server or Redis in a
+/// Docker container of the test's own, a SQLite file in its records folder, or the in-memory store, which has no server.
+/// Disposing it removes the container, also when the test was cancelled.
 /// </summary>
 /// <remarks>
 /// The containers take the images the stores' own tests take, with the same variables to change them. Their passwords
@@ -40,12 +40,12 @@ internal sealed class UpgradeStore : IAsyncDisposable
         _remove = remove;
     }
 
-    /// <summary>The app's Upgrade:Store value for this store.</summary>
+    /// <summary>The app's Upgrade:Store or M2:Store value for this store.</summary>
     public string Kind { get; }
 
     public string ConnectionString { get; }
 
-    /// <summary>The password in <see cref="ConnectionString"/>; null for SQLite.</summary>
+    /// <summary>The password in <see cref="ConnectionString"/>; null for SQLite and the in-memory store.</summary>
     public string? Password { get; }
 
     /// <summary>The server's image, or the database file, for the test's record.</summary>
@@ -66,6 +66,9 @@ internal sealed class UpgradeStore : IAsyncDisposable
             throw;
         }
     }
+
+    /// <summary>The in-memory store: no server and no connection string, as the one node keeps its jobs in its process.</summary>
+    public static UpgradeStore InMemory() => new("InMemory", "", null, "in the node's process", () => ValueTask.CompletedTask);
 
     /// <summary>A new SQLite database file in <paramref name="records"/>, so it stays for the test's record.</summary>
     public static Task<UpgradeStore> StartSqliteAsync(string records)
