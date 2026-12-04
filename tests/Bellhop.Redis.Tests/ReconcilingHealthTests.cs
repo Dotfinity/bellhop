@@ -15,11 +15,18 @@ namespace Bellhop.Redis.Tests;
 /// fails on the same run and Degraded again when that check passes while the store still reconciles; and once the
 /// reconciliation ended, the node recovers through its passing runs.
 /// </summary>
+/// <remarks>
+/// The health checks after a drive run in real time while no clock moves, so no heartbeat is sent between them.
+/// StaleNodeAge is NodeLostAfter here: at its default, LeaseDuration, a slow series of runs would find no worker node
+/// registered and report Unhealthy on MinNodesAlive.
+/// </remarks>
 public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(server)
 {
     private const string Reconciling = "reconciling after a reset or on a new server";
 
     private static readonly TimeSpan Step = TimeSpan.FromMilliseconds(200);
+
+    private static readonly TimeSpan StaleNodeAge = TimeSpan.FromMinutes(5);
 
     [Fact]
     [Trait("Req", "REQ-508")]
@@ -112,7 +119,11 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
         RedisHost.Create(
             b =>
             {
-                b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix).AddWorker();
+                b.UseRedis(Scope.ConnectionString(), o =>
+                {
+                    o.KeyPrefix = Scope.Prefix;
+                    o.StaleNodeAge = StaleNodeAge;
+                }).AddWorker();
                 b.Services.AddHealthChecks().AddBellhopHealthCheck();
             },
             new Dictionary<string, string?>

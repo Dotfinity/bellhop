@@ -14,10 +14,17 @@ namespace Bellhop.Redis.Tests;
 /// acknowledged. The host's clock is a fake the test moves to drive its loops; the reconciliation's wait passes in real
 /// time on the server's clock.
 /// </summary>
+/// <remarks>
+/// The health checks after the drive run in real time while no clock moves, so no heartbeat is sent between them.
+/// StaleNodeAge is NodeLostAfter here: at its default, LeaseDuration, a slow series of runs would find no worker node
+/// registered and report Unhealthy on MinNodesAlive.
+/// </remarks>
 public sealed class FlushallScenarioTests(RedisServer server) : RedisTest(server)
 {
     private const string Nightly = "nightly-cleanup";
     private const string ResetReason = "was reset at";
+
+    private static readonly TimeSpan StaleNodeAge = TimeSpan.FromMinutes(5);
 
     [Fact]
     [Trait("Req", "SCN-500")]
@@ -105,7 +112,11 @@ public sealed class FlushallScenarioTests(RedisServer server) : RedisTest(server
         RedisHost.Create(
             b =>
             {
-                b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix).AddWorker();
+                b.UseRedis(Scope.ConnectionString(), o =>
+                {
+                    o.KeyPrefix = Scope.Prefix;
+                    o.StaleNodeAge = StaleNodeAge;
+                }).AddWorker();
                 b.Services.AddHealthChecks().AddBellhopHealthCheck();
                 configure?.Invoke(b);
             },
