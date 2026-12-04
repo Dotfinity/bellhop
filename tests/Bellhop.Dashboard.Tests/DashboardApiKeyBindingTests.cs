@@ -119,6 +119,34 @@ public sealed class DashboardApiKeyBindingTests
             .Which.Dashboard.Should().Be(Ops);
     }
 
+    /// <summary>
+    /// The list does not rely on the store to read one dashboard's keys: over a store whose page holds every dashboard's
+    /// keys, each dashboard lists only its own, and no page's next names another's, though the other's keys fill the
+    /// store's page past the list's size.
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-305")]
+    [Trait("Req", "INV-308")]
+    [Trait("Req", "REQ-337")]
+    public async Task OverAStoreThatIgnoresTheDashboardOfAKeysPage_EachDashboardListsOnlyItsOwnKeys_AndNoNextNamesAnothers()
+    {
+        await using var app = await StartAsync(supportReadOnly: false, ignoreTheDashboard: true);
+        await SeedAsync(app, "ci", Ops);
+        await SeedAsync(app, "release", Ops);
+        for (var i = 0; i < DashboardApiKeys.PageSize; i++)
+        {
+            await SeedAsync(app, $"support-{i:D3}", Support);
+        }
+
+        var ops = await ListAsync(app, Ops);
+        var support = await ListAsync(app, Support);
+
+        ops.Names.Should().Equal(["ci", "release"], "the other dashboard's keys are dropped whatever the store returns");
+        ops.Next.Should().BeNull("the store's page ended on another dashboard's key, which the list never names");
+        support.Names.Should().NotBeEmpty().And.OnlyContain(static n => n.StartsWith("support-", StringComparison.Ordinal));
+        support.Next.Should().BeNull();
+    }
+
     [Fact]
     [Trait("Req", "REQ-305")]
     public async Task RequireApiKey_OnADashboardWhosePathNoStoreCanKeepWithAKey_Throws()
@@ -136,7 +164,7 @@ public sealed class DashboardApiKeyBindingTests
     /// One host, one in-memory store: the dashboard at <see cref="Ops"/> and the one at <see cref="Support"/>, each behind
     /// the view and operate policies, accepting keys, with the operate probe.
     /// </summary>
-    private static async Task<TestApp> StartAsync(bool supportReadOnly)
+    private static async Task<TestApp> StartAsync(bool supportReadOnly, bool ignoreTheDashboard = false)
     {
         var app = TestApp.Create(
             "Production",
@@ -146,6 +174,9 @@ public sealed class DashboardApiKeyBindingTests
                 var support = ApiKeyApp.Protected(a.MapBellhopDashboard(Support)).WithOperateProbe();
                 return supportReadOnly ? support.ReadOnly() : support;
             },
+            bellhop: ignoreTheDashboard
+                ? b => b.DecorateStore((_, store, _) => new DashboardFilterIgnoringStore(store), "a store that ignores a keys page's dashboard")
+                : null,
             recordingStore: false);
         await app.StartAsync();
         return app;
@@ -186,12 +217,16 @@ public sealed class DashboardApiKeyBindingTests
         return document.RootElement.Clone();
     }
 
-    private static async Task<List<string>> ListedNamesAsync(TestApp app, string dashboard)
+    private static async Task<List<string>> ListedNamesAsync(TestApp app, string dashboard) => (await ListAsync(app, dashboard)).Names;
+
+    private static async Task<(List<string> Names, string? Next)> ListAsync(TestApp app, string dashboard)
     {
         var (status, body) = await SendAsync(app, HttpMethod.Get, dashboard + "/api/keys", ApiKeyApp.Viewer);
         status.Should().Be(HttpStatusCode.OK, body);
         using var document = JsonDocument.Parse(body);
-        return [.. document.RootElement.GetProperty("keys").EnumerateArray().Select(k => k.GetProperty("name").GetString()!)];
+        return (
+            [.. document.RootElement.GetProperty("keys").EnumerateArray().Select(k => k.GetProperty("name").GetString()!)],
+            document.RootElement.GetProperty("next").GetString());
     }
 
     private static async Task<(HttpStatusCode Status, string Body)> SendAsync(

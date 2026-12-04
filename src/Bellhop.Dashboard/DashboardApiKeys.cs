@@ -69,11 +69,13 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
             await reads.ReadAsync(c => store.ExpireApiKeysAsync(now, c), ct).ConfigureAwait(false);
 
             // One more than the page holds, which says whether another page follows. The store reads this dashboard's
-            // keys alone, so neither the page nor its next names another dashboard's key.
-            var keys = await reads.ReadAsync(
+            // keys alone, and they are filtered again here, as a third party's store may not: one that ignored the
+            // dashboard ends the list early, but neither the page nor its next names another dashboard's key.
+            var read = await reads.ReadAsync(
                 async c => await store.GetApiKeyPageAsync(Display, after, PageSize + 1, c).ConfigureAwait(false) ?? throw new InvalidOperationException(
                     $"The store {store.GetType().FullName} returned nothing from GetApiKeyPageAsync."),
                 ct).ConfigureAwait(false);
+            var keys = read.Where(IsThisDashboards).ToList();
             var page = keys.Take(PageSize).ToList();
             await reads.RespondAsync(context, writer =>
             {
