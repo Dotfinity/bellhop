@@ -45,6 +45,7 @@ public partial class RedisServer : IAsyncLifetime
     private const string RouteKey = "{_shared}";
 
     private readonly bool _dedicated;
+    private readonly bool _records;
     private readonly string? _image;
     private string? _container;
     private ConnectionMultiplexer? _admin;
@@ -78,10 +79,15 @@ public partial class RedisServer : IAsyncLifetime
     /// The image of a dedicated container that must run that server whatever the suite runs on: started even when the
     /// suite was given a server. The suite's image when null.
     /// </param>
-    protected RedisServer(bool dedicated, string? image = null)
+    /// <param name="records">
+    /// False for a dedicated server whose class records only some of what it sends, on recorders of its own: MONITOR would
+    /// otherwise hold every command of a large seed.
+    /// </param>
+    protected RedisServer(bool dedicated, string? image = null, bool records = true)
     {
         _dedicated = dedicated;
         _image = image;
+        _records = records;
     }
 
     /// <summary>
@@ -159,7 +165,7 @@ public partial class RedisServer : IAsyncLifetime
                 await SetUserAsync(RedisAclGrants.User, SecretScan.CanaryPassword, RedisAclGrants.DataServerRules(Target.Topology), RedisAclGrants.SentinelRules);
             }
 
-            if (Target.Monitor)
+            if (Target.Monitor && _records)
             {
                 _recorder = await StartRecorderAsync(ct);
             }
