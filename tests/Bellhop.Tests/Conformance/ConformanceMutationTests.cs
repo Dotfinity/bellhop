@@ -10,6 +10,8 @@ namespace Bellhop.Tests.Conformance;
 /// </summary>
 public sealed class ConformanceMutationTests
 {
+    private static readonly TimeSpan StepBack = TimeSpan.FromMilliseconds(50);
+
     [Fact]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "INV-103")]
@@ -86,6 +88,26 @@ public sealed class ConformanceMutationTests
     public Task ANextDueTimeThatCountsOtherNamespacesJobs_FailsTheNamespaceSuite() =>
         BrokenStoreFailsAsync(inner => new OtherNamespacesNextDueStore(inner), typeof(NamespaceConformance));
 
+    // A store that declares its clock can step back widens the clock checks by that much and no more: the suites the
+    // allowance touches still pass on a sound store, and a next due time off by more than it still fails.
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-122")]
+    public Task ANextDueTimeMeasuredFromAClockBehindTheStores_FailsThePromotionSuite_OfAStoreWhoseClockStepsBack() =>
+        BrokenStoreFailsAsync(
+            inner => new LaggingNextDueStore(inner),
+            StepBack,
+            typeof(PromotionConformance),
+            typeof(NotificationConformance),
+            typeof(NotificationCooldownConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "INV-125")]
+    public Task ANextDueTimeThatCountsOtherNamespacesJobs_FailsTheNamespaceSuite_OfAStoreWhoseClockStepsBack() =>
+        BrokenStoreFailsAsync(inner => new OtherNamespacesNextDueStore(inner), StepBack, typeof(NamespaceConformance));
+
     [Fact]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-329")]
@@ -122,10 +144,13 @@ public sealed class ConformanceMutationTests
     public Task PagesThatPassOverTheFirstRecordAfterTheCursor_FailThePagedReadSuite() =>
         BrokenStoreFailsAsync(inner => new CursorSkippingStore(inner), typeof(PagedReadConformance));
 
-    private static async Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites)
+    private static Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites) =>
+        BrokenStoreFailsAsync(broken, null, suites);
+
+    private static async Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, TimeSpan? clockStepBack, params Type[] suites)
     {
-        var sound = await ConformanceRun.RunAsync(suites, inner => new ForwardingJobStore(inner));
-        var outcomes = await ConformanceRun.RunAsync(suites, broken);
+        var sound = await ConformanceRun.RunAsync(suites, inner => new ForwardingJobStore(inner), clockStepBack);
+        var outcomes = await ConformanceRun.RunAsync(suites, broken, clockStepBack);
 
         var failed = outcomes.Where(o => o.Verdict == ConformanceVerdict.Failed).ToList();
         foreach (var failure in failed)

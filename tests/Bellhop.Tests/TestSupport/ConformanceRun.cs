@@ -29,9 +29,10 @@ internal static class ConformanceRun
 
     /// <summary>
     /// Runs every test of every suite in <paramref name="suites"/>, each data row on its own, one after another, on stores
-    /// wrapped by <paramref name="decorate"/> when it is given.
+    /// wrapped by <paramref name="decorate"/> when it is given, declaring <paramref name="clockStepBack"/> when that is.
     /// </summary>
-    public static async Task<IReadOnlyList<ConformanceOutcome>> RunAsync(IEnumerable<Type> suites, Func<IJobStore, IJobStore>? decorate)
+    public static async Task<IReadOnlyList<ConformanceOutcome>> RunAsync(
+        IEnumerable<Type> suites, Func<IJobStore, IJobStore>? decorate, TimeSpan? clockStepBack = null)
     {
         // An assertion that returns a Which, such as Contain(predicate), leaves its chain in the caller's flow for the next
         // Should() to reuse. Every suite test would then share that one chain: a failure there marks it failed, and the
@@ -45,7 +46,7 @@ internal static class ConformanceRun
             {
                 foreach (var arguments in await RowsAsync(test))
                 {
-                    outcomes.Add(await RunOneAsync(suite, derived, test, arguments, decorate));
+                    outcomes.Add(await RunOneAsync(suite, derived, test, arguments, decorate, clockStepBack));
                 }
             }
         }
@@ -81,7 +82,7 @@ internal static class ConformanceRun
     }
 
     private static async Task<ConformanceOutcome> RunOneAsync(
-        Type suite, Type derived, MethodInfo test, object?[] arguments, Func<IJobStore, IJobStore>? decorate)
+        Type suite, Type derived, MethodInfo test, object?[] arguments, Func<IJobStore, IJobStore>? decorate, TimeSpan? clockStepBack)
     {
         var name = $"{suite.Name}.{test.Name}({string.Join(", ", arguments.Select(a => Convert.ToString(a, CultureInfo.InvariantCulture)))})";
         if (test.GetCustomAttribute<FactAttribute>()!.Skip is { } skip)
@@ -92,7 +93,7 @@ internal static class ConformanceRun
         var instance = (StoreConformance)Activator.CreateInstance(derived)!;
         if (decorate is not null)
         {
-            instance.StoreWrapper = created => new DecoratedConformanceStore(created, decorate);
+            instance.StoreWrapper = created => new DecoratedConformanceStore(created, decorate, clockStepBack);
         }
 
         try

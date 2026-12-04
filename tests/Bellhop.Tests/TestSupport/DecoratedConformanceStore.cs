@@ -8,13 +8,14 @@ namespace Bellhop.Tests.TestSupport;
 
 /// <summary>
 /// A conformance store whose every store, the default namespace's, another node's or another namespace's, is the decorator
-/// made of the inner store's. Every other member is the inner store's own.
+/// made of the inner store's. Every other member is the inner store's own, but the ClockStepBack it is given.
 /// </summary>
 /// <remarks>
 /// One inner store always gets the same decorator, so the nodes of a race check that share a store share its decorator's
 /// state too.
 /// </remarks>
-internal sealed class DecoratedConformanceStore(ConformanceStore inner, Func<IJobStore, IJobStore> decorate) : ConformanceStore
+internal sealed class DecoratedConformanceStore(
+    ConformanceStore inner, Func<IJobStore, IJobStore> decorate, TimeSpan? clockStepBack = null) : ConformanceStore
 {
     private readonly ConcurrentDictionary<IJobStore, IJobStore> _decorated = new(ReferenceEqualityComparer.Instance);
 
@@ -22,7 +23,7 @@ internal sealed class DecoratedConformanceStore(ConformanceStore inner, Func<IJo
 
     public override TimeSpan TimeResolution => inner.TimeResolution;
 
-    public override TimeSpan ClockStepBack => inner.ClockStepBack;
+    public override TimeSpan ClockStepBack => clockStepBack ?? inner.ClockStepBack;
 
     public override async Task<IJobStore> ForNamespaceAsync(string namespaceName, CancellationToken ct) =>
         Decorated(await inner.ForNamespaceAsync(namespaceName, ct));
