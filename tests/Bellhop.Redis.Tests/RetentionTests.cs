@@ -9,7 +9,8 @@ namespace Bellhop.Redis.Tests;
 /// the janitor removes the job first, never a hash-field TTL; a member of an open or completed batch gets none; and the
 /// janitor, RemoveExpiredJobsAsync, finds the jobs past their retention with ZRANGEBYSCORE ... LIMIT, 500 a page, removes
 /// up to the count it is given (500 from the duty) and trims the index entries of those whose hashes have expired with
-/// ZREM, which do not count, so a page of them never ends the call early; it runs only on nodes with the worker.
+/// ZREM, which do not count, so a page of them never ends the call early, its parent's set of children among them; it
+/// runs only on nodes with the worker.
 /// </summary>
 public sealed class RetentionTests(RedisServer server) : RedisTest(server)
 {
@@ -241,6 +242,58 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
 
     [Fact]
     [Trait("Req", "TECH-67")]
+    [Trait("Req", "TECH-66")]
+    [Trait("Req", "NFR-16")]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "REQ-514")]
+    public async Task AJanitorPass_TakesTheChildrenItRemovesAndTrimsOutOfTheirParentsSet_AndKeepsTheChildrenStillStored()
+    {
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromSeconds(1) });
+        var parent = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        var removed = await SucceedChildAsync(store, parent);
+        var trimmed = await SucceedChildAsync(store, parent);
+        var kept = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: parent), "client", Ct)).JobId;
+        (await store.QueryJobsAsync(new JobQuery(parentId: parent), new JobIndexPage(10), Ct)).Select(j => j.Id).Should().Equal([kept, trimmed, removed]);
+        await ExpireAsync(store, [trimmed]);
+
+        var pass = await JanitorPassAsync(store, 500);
+
+        pass.Removal.Jobs.Select(j => j.Id).Should().Equal([removed], "the child whose hash is left is removed, the other's entries trimmed");
+        (await Admin.SortedSetRangeByRankAsync(store.Keys.Children(parent.Value))).Select(m => m.ToString()).Should().Equal([kept.Value], "only the child still stored is listed");
+        (await store.QueryJobsAsync(new JobQuery(parentId: parent), new JobIndexPage(10), Ct)).Select(j => j.Id).Should().Equal([kept]);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
+    [Trait("Req", "TECH-66")]
+    [Trait("Req", "NFR-16")]
+    [Trait("Req", "REQ-145")]
+    public async Task AJanitorPassThatRemovesAParentAndItsChildren_LeavesNoSetOfChildren_WhicheverGoesFirst()
+    {
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromSeconds(1) });
+        var first = await SucceedAsync(store, 1);
+        var parent = first[0];
+        var children = new List<JobId> { await SucceedChildAsync(store, parent), await SucceedChildAsync(store, parent) };
+        var grandchild = await SucceedChildAsync(store, children[0]);
+        Scope.PassTime(TimeSpan.FromSeconds(2));
+
+        var removedFirst = await JanitorPassAsync(store, 1, trims: false);
+        removedFirst.Removal.Jobs.Select(j => j.Id).Should().Equal([parent], "the parent finished first, so it goes first");
+        (await store.QueryJobsAsync(new JobQuery(parentId: parent), new JobIndexPage(10), Ct)).Select(j => j.Id)
+            .Should().Equal([children[1], children[0]], "the children of a removed parent are still stored, so a query by its id lists them");
+        var rest = await JanitorPassAsync(store, 500, trims: false);
+
+        rest.Removal.Jobs.Select(j => j.Id).Should().BeEquivalentTo([.. children, grandchild]);
+        foreach (var id in new[] { parent, children[0], children[1], grandchild })
+        {
+            (await Admin.KeyExistsAsync(store.Keys.Children(id.Value))).Should().BeFalse("no set of children outlives the children of {0}", id);
+        }
+
+        (await Scope.KeysAsync()).Where(k => k.EndsWith(":children", StringComparison.Ordinal)).Should().BeEmpty("retention leaves no set of children behind");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
     [Trait("Req", "REQ-40")]
     public async Task ANodeWithoutTheWorker_RunsNoJanitorPass_WhileAWorkerNodeRunsOneOf500()
     {
@@ -302,6 +355,13 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
     private static async Task<JobId> SucceedTaggedAsync(RedisJobStore store, params string[] tags)
     {
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", tags: tags), "client", Ct)).JobId;
+        await SucceedAsync(store, [id]);
+        return id;
+    }
+
+    private static async Task<JobId> SucceedChildAsync(RedisJobStore store, JobId parent)
+    {
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: parent), "client", Ct)).JobId;
         await SucceedAsync(store, [id]);
         return id;
     }

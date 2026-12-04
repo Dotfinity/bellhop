@@ -39,6 +39,7 @@ public sealed class KeyLayoutTests
     [InlineData("<prefix>{_shared}{<namespace>}:job:<id>:entries", "set", "never expires")]
     [InlineData("<prefix>{_shared}{<namespace>}:job:<id>:log", "list", "captured log")]
     [InlineData("<prefix>{_shared}{<namespace>}:job:<id>:result", "hash", "result")]
+    [InlineData("<prefix>{_shared}{<namespace>}:job:<id>:children", "sorted set", "score: the child's sequence number")]
     [InlineData("<prefix>{_shared}{<namespace>}:finished:<state>", "sorted set", "score: the time the job entered the state")]
     [InlineData("<prefix>{_shared}{<namespace>}:enqueued", "sorted set", "score: the time the job last entered Enqueued")]
     [InlineData("<prefix>{_shared}:processing", "hash", "maintenance")]
@@ -116,6 +117,8 @@ public sealed class KeyLayoutTests
             .Should().Equal("<prefix>{_shared}{<namespace>}:recurring:<name>:occurrence-ids");
         Layout.Match(keys.NodeSamplesOf("node:1").ToString(), "orders:").Select(p => p.Pattern)
             .Should().Equal("<prefix>{_shared}{<namespace>}:node-samples:node:<node>");
+        Layout.Match(keys.Children("0000000000000000042").ToString(), "orders:").Select(p => p.Pattern)
+            .Should().Equal("<prefix>{_shared}{<namespace>}:job:<id>:children");
     }
 
     [Theory]

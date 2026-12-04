@@ -151,7 +151,7 @@ internal sealed partial class RedisJobStore
 
         AddRecreateFields(call, fields, claim.Fields.Where(f => !NotRecreated.Contains(f.Key) && !f.Key.StartsWith(RedisJobFields.DetachmentPrefix, StringComparison.Ordinal)));
         call.Set(entries, RedisText.Integer(call.NextArgument));
-        AddIndexEntries(call, queue, claim.Name, TagsOf(claim), claim[RedisJobFields.CorrelationId]);
+        AddIndexEntries(call, queue, claim.Name, TagsOf(claim), claim[RedisJobFields.CorrelationId], parent: null);
         if (other is not null && holderFields is not null)
         {
             call.Set(record, RedisText.Integer(AddCancelRecord(call, other, holderFields, parent, holderFields.Batch is { } member ? plan.BatchNumber(member) : 0)));
@@ -204,7 +204,7 @@ internal sealed partial class RedisJobStore
         var replaced = parameters?.Select(p => KeyValuePair.Create(RedisJobFields.ParameterPrefix + p.Key, p.Value)) ?? [];
         AddRecreateFields(call, fields, kept.Concat(replaced));
         call.Set(entries, RedisText.Integer(call.NextArgument));
-        AddIndexEntries(call, claim.Queue, claim.Name, TagsOf(claim), claim[RedisJobFields.CorrelationId]);
+        AddIndexEntries(call, claim.Queue, claim.Name, TagsOf(claim), claim[RedisJobFields.CorrelationId], parent: null);
         AddGeneration(call);
 
         var (_, reply) = await EvaluateObservedAsync(RedisScripts.RecreateRun, database, call, now).ConfigureAwait(false);

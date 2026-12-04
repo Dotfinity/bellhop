@@ -151,11 +151,11 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             "{_shared}{default}:enqueued", "{_shared}{default}:queue:mail:jobs", "{_shared}{default}:queues", "{_shared}{default}:state:awaiting", "{_shared}{default}:state:cancelled",
             "{_shared}{default}:finished:cancelled", "{_shared}{default}:batch-sequence", "{_shared}{default}:batches:finished", Job1, Job1 + ":continuations",
             "{_shared}{default}:queues:by-name"],
-            ["1", "1", "2", "1", "", "{_shared}{default}:wake", "52", "0", "default", "1", "13",
+            ["1", "1", "2", "1", "", "{_shared}{default}:wake", "53", "0", "default", "1", "13",
                 "p", "0", "6", "7", "8", "9", "", "0", "", "0", "i", Middle, "{_shared}{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "0", "3000000000",
                 "0", "1", "10", "queue:mail:jobs", "0", "0", "0", "11", "19", "0", "0",
-                "0", "k", "17", "18", "0", "", "", "", "",
-                "12", "13", "14", "604800", Prefix, "", "", "15", "0", "0", "0", "16"], ""),
+                "0", "k", "17", "18", "0", "", "", "", "", "0",
+                "12", "13", "14", "604800", Prefix, "", "", "15", "0", "0", "0", "16", "0"], ""),
         ["claim-job, the one enqueued job"] = (RedisScripts.ClaimJob, Marked(EnqueuedJob), [.. ClaimKeys, Generation, Reset], [.. ClaimArguments("next"), .. Seen(ClaimKeys)], ""),
         ["claim-job, a job claimed by id in a paused queue"] = (RedisScripts.ClaimJob, Marked(async (db, p) =>
         {

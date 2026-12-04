@@ -147,6 +147,15 @@ internal sealed class RedisKeys
     /// <summary>One job's awaiting continuations, by sequence; kept after its hash expires so retention can cancel them.</summary>
     public RedisKey Continuations(string id) => Namespace($"job:{id}:continuations");
 
+    /// <summary>
+    /// The jobs created with a parent id, by sequence: the index a page of a job's children reads. Each child's entries
+    /// set lists it, so the child's removal or trim takes it out, and the set goes with its last child.
+    /// </summary>
+    public RedisKey Children(string id) => Namespace(ChildrenEntry(id));
+
+    /// <summary>The rest of the name of a job's set of children, as a child's entries set records it.</summary>
+    public static string ChildrenEntry(string id) => $"job:{id}:children";
+
     /// <summary>The string counter whose value is the namespace's last batch sequence number.</summary>
     public RedisKey BatchSequence => Namespace("batch-sequence");
 

@@ -15,11 +15,12 @@ internal sealed partial class RedisJobStore
     /// <para>
     /// The page is read from one index set, scored by sequence number, in bounded <c>ZRANGE ... BYSCORE REV LIMIT</c>
     /// reads of at most a page, and from the hashes of the jobs those reads name: never a whole index, and never KEYS or
-    /// SCAN. The set is the one of the query's index criteria (state, names, queue, tag, correlation id) with the fewest
-    /// entries, counted with ZCARD, or the index of every job when the query has none; the names read as one set, the
-    /// union of their indexes. Every other criterion is checked on each job: the state, names, queue, parent and creation
-    /// time on its hash, the tag and correlation id by its score in their sets. Reads go on, a page of entries at a time,
-    /// until the page is full or the set ends, so a query whose criteria few of the set's jobs meet reads more of it.
+    /// SCAN. The set is the one of the query's index criteria (state, names, queue, tag, correlation id, parent) with the
+    /// fewest entries, counted with ZCARD, or the index of every job when the query has none; the names read as one set,
+    /// the union of their indexes, and the parent as the set of its children. Every other criterion is checked on each
+    /// job: the state, names, queue, parent and creation time on its hash, the tag and correlation id by its score in
+    /// their sets. Reads go on, a page of entries at a time, until the page is full or the set ends, so a query whose
+    /// criteria few of the set's jobs meet reads more of it.
     /// </para>
     /// <para>
     /// The set's reads and the jobs' hashes are separate reads, each as the server held it then; a job that changes
@@ -65,6 +66,11 @@ internal sealed partial class RedisJobStore
         if (correlation is { } correlationKey)
         {
             sources.Add([correlationKey]);
+        }
+
+        if (query.ParentId is { } parentId)
+        {
+            sources.Add([_keys.Children(parentId.Value)]);
         }
 
         if (sources.Count == 0)

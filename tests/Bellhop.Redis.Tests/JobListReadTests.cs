@@ -98,6 +98,47 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
     }
 
     [Fact]
+    [Trait("Req", "NFR-16")]
+    [Trait("Req", "TECH-66")]
+    [Trait("Req", "REQ-308")]
+    [Trait("Req", "REQ-144")]
+    public async Task APageByParent_ReadsOnlyThatJobsSetOfChildren_EveryWayAChildIsCreated_AndADeletedChildLeavesIt()
+    {
+        var store = Scope.CreateStore();
+        await store.CreateJobsAsync([.. Enumerable.Range(0, 500).Select(_ => new NewJob("PlainJob", "{}", "default"))], "client", Ct);
+        var parent = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        var holder = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", uniqueKey: "held"), "client", Ct)).JobId;
+        var plain = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: parent), "client", Ct)).JobId;
+        var bulk = (await store.CreateJobsAsync([new NewJob("PlainJob", "{}", "mail", parentId: parent), new NewJob("PlainJob", "{}", "mail")], "client", Ct))[0].JobId;
+        var continuation = (await store.CreateContinuationAsync(new NewJob("PlainJob", "{}", "default", parentId: parent), ContinuationCondition.OnSuccess, "client", Ct))!.JobId;
+        var chain = await store.CreateChainAsync(
+            [new NewJob("PlainJob", "{}", "default", parentId: parent), new NewJob("PlainJob", "{}", "default"), new NewJob("PlainJob", "{}", "default")], "client", Ct);
+        var member = (await store.CreateBatchAsync(new NewBatch("nightly", [new NewJob("PlainJob", "{}", "default", parentId: parent)], []), "client", Ct)).Members[0].JobId;
+        var heldChain = await store.CreateChainAsync(
+            [new NewJob("PlainJob", "{}", "default", uniqueKey: "held"), new NewJob("PlainJob", "{}", "default")], "client", Ct);
+        await store.CreateJobsAsync([.. Enumerable.Range(0, 500).Select(_ => new NewJob("PlainJob", "{}", "default"))], "client", Ct);
+
+        var (page, lines) = await PageAsync(store, new JobQuery(parentId: parent), new JobIndexPage(10));
+
+        page.Select(j => j.Id).Should().Equal([member, chain[0].JobId, continuation, bulk, plain], "the children of every kind of create, newest first, and no other job");
+        var sent = CallRecording.Sent(lines);
+        sent.Where(l => l.Command == "ZRANGE").Should().ContainSingle("the parent's set of five holds less than a page")
+            .Which.Arguments[1].Should().Be(store.Keys.Children(parent.Value).ToString());
+        sent.Count(l => l.Command == "HMGET").Should().Be(5, "only the children's hashes are read, of the 1,000 jobs besides them");
+        (await store.QueryJobsAsync(new JobQuery(parentId: chain[0].JobId), new JobIndexPage(10), Ct)).Select(j => j.Id)
+            .Should().Equal([chain[1].JobId], "a chain step is the child of the step before it, created in the same call");
+        (await store.QueryJobsAsync(new JobQuery(parentId: chain[1].JobId), new JobIndexPage(10), Ct)).Select(j => j.Id).Should().Equal([chain[2].JobId]);
+        (heldChain[0].JobId, heldChain[0].Outcome).Should().Be((holder, JobCreationOutcome.Duplicate));
+        (await store.QueryJobsAsync(new JobQuery(parentId: holder), new JobIndexPage(10), Ct)).Select(j => j.Id)
+            .Should().Equal([heldChain[1].JobId], "a chain step whose step before is held continues the holder, a job of an earlier call");
+
+        (await store.DeleteJobAsync(continuation, "operator", Ct)).Should().NotBeNull();
+        (await Server.AdminDatabase.SortedSetScoreAsync(store.Keys.Children(parent.Value), continuation.Value)).Should().BeNull("the deleted child leaves its parent's set");
+        (await store.QueryJobsAsync(new JobQuery(parentId: parent), new JobIndexPage(10), Ct)).Select(j => j.Id)
+            .Should().Equal([member, chain[0].JobId, bulk, plain]);
+    }
+
+    [Fact]
     [Trait("Req", "TECH-70")]
     public async Task Counts_HoldEachStateAndTheRunsOfTheWindow_AndARemovedJobsRunsNoLongerCount()
     {

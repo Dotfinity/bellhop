@@ -18,7 +18,8 @@
 -- x+5 '1' when the call creates a batch; x+6 its name; x+7 the KEYS position of the batch sequence counter; x+8 the
 -- batch sequence number the store read; x+9 the number of batch id slots; x+10 the KEYS position of the first: batch
 -- slot k is the batch of sequence number x+8 + k, whose hash, members and continuations are at x+10 + 3 * (k - 1) and
--- the two positions after it; x+11 the KEYS position of the finished batches.
+-- the two positions after it; x+11 the KEYS position of the finished batches; x+12 the KEYS position of the set of
+-- children of the first id slot, slot k's at x+12 + (k - 1), or '0' when no job is a chain step.
 -- A record: r the state to create the job in: '0' Scheduled, '1' Enqueued, '7' Awaiting (a chain step), 'p' as its
 -- parent's state decides (a continuation), 'b' Awaiting while the batch has members, Enqueued otherwise (a batch
 -- continuation); r+1 the priority; r+2 the KEYS position of the state's index (the Enqueued index for all but '0');
@@ -36,7 +37,10 @@
 -- job, or the number of the record before it, a chain's step; t+2 and t+3 the KEYS positions of the stored job's hash
 -- and continuations; t+4 the KEYS position of the continuations of the holder the store read, or '0'; t+5 '1' when the
 -- job it continues had a correlation id as the store read it, and t+6 that id; t+7 '1' when the store read the job's
--- key held by an active job; t+8 'm' for a batch member, 'c' for a batch continuation, '' otherwise.
+-- key held by an active job; t+8 'm' for a batch member, 'c' for a batch continuation, '' otherwise; t+9 the KEYS
+-- position of the set of children of the holder the store read, or '0'.
+-- A job with a parent id enters its parent's set of children by its index entries; a chain step, whose parent the
+-- script decides, enters the set of the job the step before it stands for, and records it in its entries set.
 -- Returns 'STALE' when what the store read has changed, so it reads again; 'NOPARENT' when the job a continuation
 -- continues is not stored, having written nothing; {'ERROR', j, holder, then the outcome of each job before j} when the
 -- policy of job j is 'e' and an active job, or an earlier job of the call, holds its key, having written nothing;
@@ -143,10 +147,12 @@ for j = 1, count do
           held = 'd:' .. holder
         end
         local ck = 0
+        local children = 0
         if t > 0 then
           ck = tonumber(ARGV[t + 4])
+          children = tonumber(ARGV[t + 9])
         end
-        stands[j] = { id = holder, jk = hk, ck = ck, outside = true }
+        stands[j] = { id = holder, jk = hk, ck = ck, children = children, outside = true }
       end
     end
   end
@@ -158,7 +164,11 @@ for j = 1, count do
     local seq = current + creating
     local jk = first + 4 * (seq - base - 1)
     seqs[j] = seq
-    stands[j] = { id = idOf(seq), jk = jk, ck = jk + 3 }
+    local children = 0
+    if x > 0 and ARGV[x + 12] ~= '0' then
+      children = tonumber(ARGV[x + 12]) + seq - base - 1
+    end
+    stands[j] = { id = idOf(seq), jk = jk, ck = jk + 3, children = children }
     outcomes[j] = 'c:' .. idOf(seq)
     if unique > 0 then
       taken[unique] = j
@@ -281,7 +291,10 @@ for j = 1, count do
         awaited = tonumber(ARGV[t + 3])
       elseif ARGV[t + 1] ~= '' then
         local parent = stands[tonumber(ARGV[t + 1])]
+        local children = parent.children
         redis.call('HSET', KEYS[jk], 'parent', parent.id)
+        redis.call('ZADD', KEYS[children], score, id)
+        redis.call('SADD', KEYS[ek], 'job:' .. parent.id .. ':children')
         awaited = parent.ck
       end
       if ARGV[t + 8] ~= '' then

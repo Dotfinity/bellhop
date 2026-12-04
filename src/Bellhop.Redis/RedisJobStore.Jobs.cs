@@ -283,6 +283,7 @@ internal sealed partial class RedisJobStore
 
             call.Add(firstBatch);
             call.Add(call.Key(_keys.FinishedBatches));
+            call.Add(jobs.Any(j => j.ContinuesStep > 0) ? AddChildrenSlots(call, based, slots) : 0);
         }
 
         var middle = RedisHistory.Middle(null, now, node, JobTransitionReason.Created);
@@ -314,6 +315,23 @@ internal sealed partial class RedisJobStore
             call.KeyAtEnd(_keys.History(id));
             call.KeyAtEnd(_keys.Entries(id));
             call.KeyAtEnd(_keys.Continuations(id));
+            first = first == 0 ? position : first;
+        }
+
+        return first;
+    }
+
+    /// <summary>
+    /// Names the sets of children of the ids a create may give, from the sequence number read on, one per id slot, at the
+    /// end of KEYS, for the chain steps that continue a step created in the same call. Returns the KEYS position of the
+    /// first slot's.
+    /// </summary>
+    private int AddChildrenSlots(ScriptCall call, long based, int slots)
+    {
+        var first = 0;
+        for (var slot = 1; slot <= slots; slot++)
+        {
+            var position = call.KeyAtEnd(_keys.Children(_ids.IdOf(based + slot)));
             first = first == 0 ? position : first;
         }
 
@@ -398,7 +416,8 @@ internal sealed partial class RedisJobStore
         Optional(RedisJobFields.ConcurrencyKey, job.ConcurrencyKey);
         Optional(RedisJobFields.RateLimitKey, job.RateLimitKey);
         Optional(RedisJobFields.LongRunning, job.IsLongRunning ? "1" : null);
-        Optional(RedisJobFields.ParentId, planned.ContinuesStep > 0 ? null : job.ParentId?.Value);
+        var parent = planned.ContinuesStep > 0 ? null : job.ParentId?.Value;
+        Optional(RedisJobFields.ParentId, parent);
         Optional(RedisJobFields.TraceParent, job.TraceParent);
         Optional(RedisJobFields.TraceState, job.TraceState);
         Optional(RedisJobFields.CorrelationId, correlation);
@@ -415,7 +434,7 @@ internal sealed partial class RedisJobStore
             call.Add(value);
         }
 
-        AddIndexEntries(call, job.Queue, job.Name, job.Tags, correlation);
+        AddIndexEntries(call, job.Queue, job.Name, job.Tags, correlation, parent);
         call.Add(call.Key(_keys.Queues));
         call.Add(call.Key(_keys.QueuesByName));
         call.AddWaiting(_keys, job.ConcurrencyKey, job.RateLimitKey);
@@ -425,9 +444,9 @@ internal sealed partial class RedisJobStore
     /// Adds the index entries a job is filed under when it is created, as Scripts/Parts/create.lua reads them: their
     /// number, then each one's KEYS position and its name in the job's entries set; then its tags, which enter the
     /// namespace's tags: their number, the KEYS positions of the namespace's tags and of its tag counter (0 twice for a
-    /// job with no tag), and each tag.
+    /// job with no tag), and each tag. A job with a parent id is filed among its parent's children.
     /// </summary>
-    private void AddIndexEntries(ScriptCall call, string queue, string name, IEnumerable<string> tags, string? correlation)
+    private void AddIndexEntries(ScriptCall call, string queue, string name, IEnumerable<string> tags, string? correlation, string? parent)
     {
         var tagged = tags.ToList();
         var entries = new List<string> { RedisKeys.AllJobsEntry, RedisKeys.QueueJobsEntry(queue), RedisKeys.NameJobsEntry(name) };
@@ -435,6 +454,11 @@ internal sealed partial class RedisJobStore
         if (correlation is not null)
         {
             entries.Add(RedisKeys.IndexEntry(IJobIndex.CorrelationIdIndex, correlation));
+        }
+
+        if (parent is not null)
+        {
+            entries.Add(RedisKeys.ChildrenEntry(parent));
         }
 
         call.Add(entries.Count);
@@ -465,6 +489,7 @@ internal sealed partial class RedisJobStore
         call.Add(continuedCorrelation ?? "");
         call.Add(predictedHeld ? "1" : "");
         call.Add(planned.BatchRole);
+        call.Add(read.Holder is { } held ? call.Key(_keys.Children(held)) : 0);
     }
 
     /// <summary>A job's outcome as the create script answers it; the state of a job created only when asked.</summary>
