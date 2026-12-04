@@ -1745,9 +1745,9 @@ internal sealed class SqliteStoreSql
     /// The jobs list for the criteria of <paramref name="query"/> other than a tag and a correlation id, newest first: up
     /// to <c>@size</c> jobs of the namespace below <c>@after_id</c> when <paramref name="afterId"/>, of the state
     /// <c>@state</c>, one of the names <c>@name_0</c> to <c>@name_{n-1}</c> (<paramref name="nameCount"/> distinct
-    /// names, at most <see cref="MaxNameWalks"/>) or, when the query has names but <paramref name="nameCount"/> is 0, one
-    /// of <c>@names</c>, the queue <c>@queue</c>, the parent <c>@parent_id</c> and created from <c>@from</c> and before
-    /// <c>@before</c>, each only where the query gives it.
+    /// names, at most <see cref="MaxNameWalks"/>) or, when the query has names but <paramref name="nameCount"/> is 0 or a
+    /// parent, one of <c>@names</c>, the queue <c>@queue</c>, the parent <c>@parent_id</c> and created from <c>@from</c>
+    /// and before <c>@before</c>, each only where the query gives it.
     /// </summary>
     /// <remarks>
     /// SQLite plans without statistics and cannot use an index through <c>@x IS NULL OR col = @x</c>, so the statement
@@ -1765,7 +1765,9 @@ internal sealed class SqliteStoreSql
         ArgumentOutOfRangeException.ThrowIfGreaterThan(nameCount, MaxNameWalks);
         var byParent = query.ParentId is not null;
         var byName = !byParent && nameCount > 0;
-        var namesFilter = query.Names is not null && nameCount == 0 ? "name IN (SELECT value FROM json_each(@names))" : null;
+
+        // Where the parent drives, the names only filter its children: one IN, not a walk of the children per name.
+        var namesFilter = query.Names is not null && !byName ? "name IN (SELECT value FROM json_each(@names))" : null;
         var byState = !byParent && !byName && query.State is not null;
         var byQueue = !byParent && !byName && !byState && query.Queue is not null;
         var byCreated = !byParent && !byName && !byState && !byQueue && (query.CreatedFrom is not null || query.CreatedBefore is not null);
@@ -1837,11 +1839,11 @@ internal sealed class SqliteStoreSql
             WHERE {string.Join("\n    AND ", terms)}
             """;
 
-        var arms = nameCount == 0
+        var arms = !byName
             ? Select(filters)
             : string.Join(
                 "\nUNION ALL\n",
-                Enumerable.Range(0, nameCount).Select(i => Select(filters.Append(Term(byName, $"j.name = @name_{i}")))));
+                Enumerable.Range(0, nameCount).Select(i => Select(filters.Append($"j.name = @name_{i}"))));
         return $"""
             {arms}
             ORDER BY id DESC
