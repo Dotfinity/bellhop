@@ -1,10 +1,10 @@
 # Diagnostics
 
-Bellhop reports these warnings and errors when an application builds. Their ids are a contract: an id is never reused or renumbered, so a suppression or a severity set by id keeps meaning the same thing. Every Bellhop diagnostic is in the category `Bellhop`, so `dotnet_analyzer_diagnostic.category-Bellhop.severity` in an `.editorconfig` sets them all at once.
+Bellhop reports these warnings and errors when an application builds. Their ids are a contract: an id is never reused or renumbered, so a suppression or a severity set by id keeps meaning the same thing.
 
 ## Analyzers
 
-The core package carries the analyzers, so every application that installs a Bellhop package gets them.
+The core package carries the analyzers, so every application that installs a Bellhop package gets them. They are all in the category `Bellhop`, so `dotnet_analyzer_diagnostic.category-Bellhop.severity` in an `.editorconfig` sets them all at once.
 
 | Id | Severity | Reported when |
 |---|---|---|
