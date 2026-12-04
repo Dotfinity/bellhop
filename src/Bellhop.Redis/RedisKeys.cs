@@ -246,6 +246,12 @@ internal sealed class RedisKeys
     /// <summary>The occurrences of the recurring job with a name, by id; a waiting one's job beside it.</summary>
     public RedisKey Occurrences(string name) => Namespace($"recurring:{RedisText.Part(name)}:occurrences");
 
+    /// <summary>
+    /// The ids of the occurrences of the recurring job with a name, scored by id, so the newest are read without the
+    /// occurrences hash's other entries.
+    /// </summary>
+    public RedisKey OccurrenceIds(string name) => Namespace($"recurring:{RedisText.Part(name)}:occurrence-ids");
+
     /// <summary>The waiting occurrences of the recurring job with a name, by id.</summary>
     public RedisKey WaitingOccurrences(string name) => Namespace($"recurring:{RedisText.Part(name)}:waiting");
 

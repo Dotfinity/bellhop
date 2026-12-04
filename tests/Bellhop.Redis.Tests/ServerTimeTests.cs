@@ -274,20 +274,20 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await db.SortedSetAddAsync(p + "{_shared}{default}:runs:failed", "0000000000000000002-3", 7);
         }, [.. CountKeys], ["(10"], ""),
         ["write-recurring, a job added to an empty namespace"] = (RedisScripts.WriteRecurring, (_, _) => Task.CompletedTask,
-            [.. AddRecurringKeys, Generation, Reset], [.. AddRecurringArguments("0"), .. Seen(AddRecurringKeys)], "2 element(s)"),
+            [.. AddRecurringKeys, Generation, Reset, OccurrenceIds], [.. AddRecurringArguments("0", "27"), .. Seen(AddRecurringKeys)], "2 element(s)"),
         ["write-recurring, a store's first add, which records its namespace"] = (RedisScripts.WriteRecurring, (_, _) => Task.CompletedTask,
-            [.. AddRecurringKeys, "{_shared}:namespaces", Generation, Reset], [.. AddRecurringArguments("25"), "26", "27", "", ""], "2 element(s)"),
+            [.. AddRecurringKeys, "{_shared}:namespaces", Generation, Reset, OccurrenceIds], [.. AddRecurringArguments("25", "28"), "26", "27", "", ""], "2 element(s)"),
         ["decide-occurrences, the first occurrence, which starts"] = (RedisScripts.DecideOccurrences, Marked((_, _) => Task.CompletedTask),
             [.. OccurrenceKeys, Job1, Job1 + ":history", Job1 + ":entries", Job1 + ":continuations", "{_shared}{default}:state:cancelled", "{_shared}{default}:finished:cancelled",
                 "{_shared}{default}:state:enqueued", Ready, Priorities, "{_shared}{default}:enqueued", "{_shared}{default}:queue:mail:jobs", "{_shared}{default}:queues", "{_shared}{default}:state:awaiting",
-                "{_shared}{default}:batches:finished", .. RecurringAlertKeys, "{_shared}{default}:queues:by-name", Generation, Reset],
+                "{_shared}{default}:batches:finished", .. RecurringAlertKeys, "{_shared}{default}:queues:by-name", Generation, Reset, OccurrenceIds],
             ["create", "6", "61", "28",
                 .. OccurrenceBlock("1", "1", "8", "12", "13", "73"),
                 "2", "1", "", "packed job", "33",
                 "1", "0", "14", "15", "16", "17", "", "0", "", "0", "i", Middle, "{_shared}{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "", "3000000000",
                 "0", "1", "18", "queue:mail:jobs", "0", "0", "0", "19", "27",
                 "0", "20", "14", "12", "13", "17", "21", "604800", "{_shared}{default}:wake", Prefix, "0", "0",
-                .. AlertBlock("22"), "28", "29", "", ""], "2 element(s)"),
+                .. AlertBlock("22", "30"), "28", "29", "", ""], "2 element(s)"),
         ["remove-misses, one expired record and one not"] = (RedisScripts.RemoveMisses, async (db, p) =>
         {
             await db.SortedSetAddAsync(p + "{_shared}{default}:misses", [new("1", 1), new("2", 2)]);
@@ -456,11 +456,11 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     ];
 
     // The 'run' call of Job1 as its claim read it under marker 5, its lease far ahead: no key, no occurrence and nothing
-    // to cancel; the fields at ARGV[34], the index entries at ARGV[53], the empty resolution block at ARGV[63].
+    // to cancel; the fields at ARGV[35], the index entries at ARGV[54], the empty resolution block at ARGV[64].
     private static RedisValue[] RecreateArguments =>
     [
-        "run", Id1, "5", "5", "", "1", "2", "3", "34", "53", "13",
-        "9007199254740000", "60000000", "4", "5", "6", "7", "mail", "0", "8", "node1", "", "9", "0", "0", "0", "", "0", "0", AfterFrom, "63", "19",
+        "run", Id1, "5", "5", "", "1", "2", "3", "35", "54", "13",
+        "9007199254740000", "60000000", "4", "5", "6", "7", "mail", "0", "8", "node1", "", "9", "0", "0", "0", "", "0", "0", AfterFrom, "64", "19", "0",
         "9", "seq", "1", "name", "PlainJob", "queue", "mail", "priority", "0", "claims", "1", "lease-owner", "node1", "lease-token", Token1,
         "attempt", "1", "max-attempts", "3",
         "3", "10", "jobs", "11", "queue:mail:jobs", "12", "name:PlainJob:jobs", "0", "0", "0",
@@ -559,13 +559,13 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     ];
 
     // An add of "nightly" into an empty namespace; the register of namespaces at KEYS[registry], or "0".
-    private static RedisValue[] AddRecurringArguments(string registry) =>
+    private static RedisValue[] AddRecurringArguments(string registry, string ids) =>
     [
         "add", "nightly", "default", "1", "2", "3", "4", "5", "0", "", "", "", "", "1", "1796193056000000", "4", "29", "51", "0", registry, "24", "0",
         "2", "state", "0", "next-run", "1796193056000000",
         .. OccurrenceBlock("6", "0", "0", "13", "14", "63"),
         "0", "15", "16", "13", "14", "17", "18", "604800", "{_shared}{default}:wake", Prefix, "0", "0",
-        .. AlertBlock("19"),
+        .. AlertBlock("19", ids),
     ];
 
     private static string[] RecurringKeys =>
@@ -594,12 +594,15 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     private static string[] RecurringAlertKeys =>
         ["{_shared}:notifications", "{_shared}:alert-events:starts", "{_shared}:alert-readers:starts", "{_shared}:alert-events:misses", "{_shared}:alert-readers:misses"];
 
-    // The recurring scripts' alert block: the notifications hash at KEYS[first], the namespace, and the four alert keys after it.
-    private static RedisValue[] AlertBlock(string first)
+    // The recurring scripts' alert block: the notifications hash at KEYS[first], the namespace, and the four alert keys
+    // after it; then the KEYS position of the recurring job's occurrence ids, which the tests put last in KEYS.
+    private static RedisValue[] AlertBlock(string first, string ids)
     {
         var k = int.Parse(first, CultureInfo.InvariantCulture);
-        return [first, "default", .. Enumerable.Range(k + 1, 4).Select(i => (RedisValue)i.ToString(CultureInfo.InvariantCulture))];
+        return [first, "default", .. Enumerable.Range(k + 1, 4).Select(i => (RedisValue)i.ToString(CultureInfo.InvariantCulture)), ids];
     }
+
+    private const string OccurrenceIds = "{_shared}{default}:recurring:nightly:occurrence-ids";
 
     private static string[] CountKeys =>
     [

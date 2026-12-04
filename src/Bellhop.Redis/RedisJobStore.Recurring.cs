@@ -187,13 +187,14 @@ internal sealed partial class RedisJobStore
     /// <inheritdoc/>
     /// <remarks>
     /// <para>
-    /// Two round trips, not one consistent read: the name's occurrences hash, as <see cref="GetOccurrencesAsync"/> reads
-    /// it, then, pipelined, the state and the history list of each kept occurrence's job. A job that changes between the
-    /// two reads shows as the second read finds it.
+    /// Three round trips, not one consistent read: the newest ids of the name's occurrence ids, one ZRANGE by rank; their
+    /// records, one HMGET of the occurrences hash; then, pipelined, the state and the history list of each occurrence's
+    /// job. An occurrence or a job that changes between the reads shows as the later read finds it. The read never loads
+    /// the occurrences hash whole, which grows by an entry with every occurrence.
     /// </para>
     /// <para>
-    /// The first read takes the whole hash, every occurrence the name has, and keeps the newest; it grows with the
-    /// job's occurrences.
+    /// An occurrence an earlier build of the layout created, before the occurrence ids came, is not in them, so it is
+    /// not read: docs/redis-key-layout.md says why no backfill runs.
     /// </para>
     /// </remarks>
     public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
@@ -203,8 +204,17 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var all = RedisOccurrences.All(recurringJobName, await database.HashGetAllAsync(_keys.Occurrences(recurringJobName)).ConfigureAwait(false));
-        var latest = all.Reverse().Take(maxCount).ToList();
+        var ids = await database.SortedSetRangeByRankAsync(_keys.OccurrenceIds(recurringJobName), -(long)maxCount, -1).ConfigureAwait(false);
+        var records = ids.Length == 0 ? [] : await database.HashGetAsync(_keys.Occurrences(recurringJobName), ids).ConfigureAwait(false);
+        var latest = new List<RecurringOccurrence>(ids.Length);
+        for (var i = ids.Length - 1; i >= 0; i--)
+        {
+            if (!records[i].IsNull)
+            {
+                latest.Add(RedisOccurrences.Occurrence(recurringJobName, (string)ids[i]!, (string)records[i]!));
+            }
+        }
+
         var reads = latest
             .Select(o => o.JobId is { } jobId
                 ? (State: database.HashGetAsync(_keys.Job(jobId), RedisJobFields.State), History: database.ListRangeAsync(_keys.History(jobId.Value)))
@@ -708,6 +718,7 @@ internal sealed partial class RedisJobStore
         call.Add(call.Key(_keys.AlertReaders(AlertLogs.Starts)));
         call.Add(call.Key(_keys.AlertEvents(AlertLogs.Misses)));
         call.Add(call.Key(_keys.AlertReaders(AlertLogs.Misses)));
+        call.Add(call.Key(_keys.OccurrenceIds(name)));
         return block;
     }
 

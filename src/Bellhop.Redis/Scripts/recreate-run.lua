@@ -4,8 +4,8 @@
 -- lease has not passed by the call's time, the job becomes Processing again under the run's token, with its lease
 -- renewed, and enters every structure a Processing job is in, so queue limits, concurrency keys, unique keys and
 -- recurring overlap count the run again: the lease set, the Processing index, the node's working list for its queue,
--- the queue's running count, its concurrency counter, the node's LongRunning count, its occurrence's record and active
--- set, the namespace's queues, its index entries, and its tags among the namespace's tags. The job and occurrence
+-- the queue's running count, its concurrency counter, the node's LongRunning count, its occurrence's record, id and
+-- active set, the namespace's queues, its index entries, and its tags among the namespace's tags. The job and occurrence
 -- counters need nothing: a counter a reset erased starts again above the time of every number given before it
 -- (create-jobs, Parts/occur.lua); the tag counter starts again from 1 with the tags it erased.
 -- The run's unique key: a job that took it during the pause, Scheduled, Enqueued, Awaiting or Unroutable, is cancelled
@@ -44,7 +44,8 @@
 -- key, or '0'; b+15 the key's holder the store read ('' for none); b+16 the KEYS position of that holder's hash, or
 -- '0'; b+17 the ARGV position of the holder's cancel record (Parts/cancel.lua), or '0' when the store found no hash;
 -- b+18 the end of the Cancelled transition, after the state the holder came from; b+19 the ARGV position of the
--- resolution block; b+20 the KEYS position of the namespace's queue names in byte order.
+-- resolution block; b+20 the KEYS position of the namespace's queue names in byte order; b+21 the KEYS position of
+-- its recurring job's occurrence ids, or '0' for a job of no occurrence.
 -- The 'outcome' block: b the new state ('3' Succeeded, '5' DeadLettered, '6' Cancelled); b+1 the middle of its
 -- transition; b+2 and b+3 the KEYS positions of the state's index and its finished set; b+4 the state's expiry in
 -- whole seconds.
@@ -179,9 +180,11 @@ local ok = tonumber(ARGV[b + 12])
 local occurrence = redis.call('HGET', KEYS[jk], 'occurrence')
 if ok > 0 and occurrence then
   local ak = tonumber(ARGV[b + 13])
+  local ik = tonumber(ARGV[b + 21])
   if not redis.call('HGET', KEYS[ok], occurrence) then
     redis.call('HSET', KEYS[ok], occurrence, '1:' .. redis.call('HGET', KEYS[jk], 'created') .. ':' .. id .. ':')
   end
+  redis.call('ZADD', KEYS[ik], occurrence, occurrence)
   redis.call('ZADD', KEYS[ak], occurrence, occurrence)
 end
 

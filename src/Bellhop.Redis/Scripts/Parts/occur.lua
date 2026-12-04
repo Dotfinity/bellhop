@@ -14,7 +14,8 @@
 -- occurrence (reason Cancelled) and of an Unroutable one superseded (reason Superseded); o+15 and o+16 the KEYS
 -- positions of the Cancelled index and the finished set of Cancelled jobs; o+17 the expiry of Cancelled jobs in
 -- whole seconds; o+18 the ARGV position a of the alert block (Parts/alert.lua), followed by a+2 to a+5 the KEYS
--- positions of the occurrence starts' log and its readers and the misses' log and its readers; o+19 the number a
+-- positions of the occurrence starts' log and its readers and the misses' log and its readers, and a+6 the KEYS
+-- position of the recurring job's occurrence ids, which every occurrence created enters; o+19 the number a
 -- missing job or occurrence counter starts from, never below the call's time, so after a flush no new id is below one
 -- given before it; o+20 the number of waiting occurrences the store read, then their ids, oldest first; then the number
 -- of active occurrences it read, then for each, oldest first, its id and the ARGV position of its job's cancel record
@@ -66,6 +67,7 @@ function occur.read(o, creating)
   g.expiry = ARGV[o + 17]
   g.alertBlock = tonumber(ARGV[o + 18])
   g.start = ARGV[o + 19]
+  g.ik = tonumber(ARGV[g.alertBlock + 6])
   alert.read(g.alertBlock)
   local a = o + 20
   local count = tonumber(ARGV[a])
@@ -214,6 +216,8 @@ function occur.decide(d)
   local sk = g.sk
   local ok = g.ok
   local id = string.format('%.0f', occurNext(sk))
+  local ik = g.ik
+  redis.call('ZADD', KEYS[ik], id, id)
   if policy == '2' or policy == '3' or not occurBlocked(tonumber(id)) then
     local cancellations = {}
     if policy == '3' then
