@@ -48,7 +48,11 @@ public static class BellhopDashboardEndpointRouteBuilderExtensions
             "MapBellhopDashboard needs Bellhop: call builder.Services.AddBellhop(...) before the application is built, " +
             "and configure the store the dashboard reads there.");
 
-        var dashboard = new MappedDashboard(path, endpoints.ServiceProvider);
+        // One cap on password checks for the host, whatever the number of dashboards: a static would be shared by every
+        // Bellhop instance in the process, so the host's registration carries it, through its first dashboard.
+        var checkSlots = registration.MappedDashboards().OfType<MappedDashboard>().FirstOrDefault()?.CheckSlots
+            ?? new PasswordCheckSlots(Environment.ProcessorCount, PasswordCheckSlots.DefaultWait);
+        var dashboard = new MappedDashboard(path, endpoints.ServiceProvider, checkSlots);
         DashboardApi.Map(dashboard);
         registration.AddDashboard(dashboard);
         endpoints.DataSources.Add(dashboard.Endpoints);

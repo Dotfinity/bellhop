@@ -200,6 +200,15 @@ internal sealed class BellhopRegistration
         }
     }
 
+    /// <summary>The dashboards mapped so far, so that a new one can share what the host's dashboards share.</summary>
+    public IReadOnlyList<IMappedDashboard> MappedDashboards()
+    {
+        lock (_dashboards)
+        {
+            return [.. _dashboards];
+        }
+    }
+
     /// <summary>The dashboards mapped so far, for the node's start; a dashboard mapped later is refused.</summary>
     public IReadOnlyList<IMappedDashboard> TakeDashboards()
     {

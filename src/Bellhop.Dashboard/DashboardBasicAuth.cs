@@ -273,7 +273,7 @@ internal sealed class DashboardBasicAuth
     }
 
     /// <summary>
-    /// Runs the check this request leads, once a slot of the dashboard's password checks is free, and gives its answer to
+    /// Runs the check this request leads, once a slot of the host's password checks is free, and gives its answer to
     /// every identical sign-in waiting on it. One refused for want of a slot is not counted: a flood of others' guesses
     /// must not lock a user out.
     /// </summary>

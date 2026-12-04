@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -7,7 +8,7 @@ using Microsoft.Extensions.Time.Testing;
 namespace Bellhop.Dashboard.Tests;
 
 /// <summary>
-/// Password checks are slow on purpose, so a dashboard runs only so many at once, whatever names and addresses they
+/// Password checks are slow on purpose, so a host's dashboards together run only so many at once, whatever names and addresses they
 /// come from: a flood waits for a slot, and one that finds none within the wait is refused with the same 401 and not
 /// counted, so others' guesses never lock a user out.
 /// </summary>
@@ -69,6 +70,41 @@ public sealed class PasswordCheckSlotsTests
 
         var signIn = await basicAuth.SignInAsync(Context(User, Password, "203.0.113.7"));
         signIn.User.Should().NotBeNull("sign-ins refused for want of a slot count against neither the name nor the address");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-303")]
+    public async Task TwoDashboardsOfOneHost_ShareTheSlots_AndTogetherNeverRunMoreThanTheCap()
+    {
+        BellhopDashboardConventionBuilder? first = null;
+        BellhopDashboardConventionBuilder? second = null;
+        await using var app = TestApp.Create("Production", a =>
+        {
+            first = a.MapBellhopDashboard("/jobs").RequireBasicAuth();
+            second = a.MapBellhopDashboard("/admin/jobs").RequireBasicAuth();
+            return second;
+        });
+
+        var slots = first!.Dashboard.CheckSlots;
+        second!.Dashboard.CheckSlots.Should().BeSameAs(slots, "the cap is the host's, whatever the number of dashboards");
+
+        // Each dashboard's sign-in with the slots its mapping holds, flooded from distinct names and addresses at once.
+        var clock = new FakeTimeProvider();
+        var dashboards = new[] { Create(clock, first.Dashboard.CheckSlots), Create(clock, second.Dashboard.CheckSlots) };
+        var flood = 2 * Environment.ProcessorCount + 2;
+        var signIns = new Task<BasicAuthSignIn>[flood];
+        using var start = new Barrier(flood);
+        var threads = Enumerable.Range(0, flood).Select(i => new Thread(() =>
+        {
+            var context = Context($"nobody{i}", "wrong", $"203.0.{i / 250}.{i % 250 + 1}");
+            start.SignalAndWait(TestContext.Current.CancellationToken);
+            signIns[i] = dashboards[i % 2].SignInAsync(context).AsTask();
+        })).ToList();
+        threads.ForEach(t => t.Start());
+        threads.ForEach(t => t.Join());
+        await Task.WhenAll(signIns);
+
+        slots.Peak.Should().BeLessThanOrEqualTo(Environment.ProcessorCount, "both dashboards' checks take the host's slots");
     }
 
     private static DashboardBasicAuth Create(TimeProvider clock, PasswordCheckSlots slots)

@@ -63,9 +63,10 @@ internal sealed class MappedDashboard : IMappedDashboard
     private List<DashboardAccessRules> _rules = [];
     private volatile DashboardSettings? _open;
 
-    public MappedDashboard(string path, IServiceProvider services)
+    public MappedDashboard(string path, IServiceProvider services, PasswordCheckSlots checkSlots)
     {
         Path = path;
+        CheckSlots = checkSlots;
         _services = services;
         _logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(LogCategory);
         _time = services.GetRequiredService<TimeProvider>();
@@ -88,6 +89,9 @@ internal sealed class MappedDashboard : IMappedDashboard
     /// share one failure streak.
     /// </summary>
     public DashboardStoreReads Reads { get; }
+
+    /// <summary>The password checks basic authentication may run at once, shared by every dashboard of the host.</summary>
+    public PasswordCheckSlots CheckSlots { get; }
 
     /// <summary>The application's services.</summary>
     public IServiceProvider Services => _services;
@@ -337,7 +341,7 @@ internal sealed class MappedDashboard : IMappedDashboard
         var options = new DashboardBasicAuthOptions();
         _services.GetService<IConfiguration>()?.GetSection(DashboardBasicAuthOptions.SectionName).Bind(options);
         configure(options);
-        return DashboardBasicAuth.Create(options, display, _time, _logger);
+        return DashboardBasicAuth.Create(options, display, _time, _logger, CheckSlots);
     }
 
     private void Configure(Action change)

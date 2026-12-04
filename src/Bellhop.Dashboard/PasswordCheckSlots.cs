@@ -3,10 +3,10 @@ using System.Diagnostics.CodeAnalysis;
 namespace Bellhop.Dashboard;
 
 /// <summary>
-/// The password checks a dashboard runs at once. Each costs hundreds of milliseconds of CPU, and the limits per name and
-/// per address do not stop guesses spread over many of both from taking every core, and with them the node's jobs; past
-/// this cap a check waits a little, then is refused. One per dashboard rather than one per process: a static would be
-/// state every Bellhop instance in the process shares.
+/// The password checks a host's dashboards run at once, together. Each costs hundreds of milliseconds of CPU, and the
+/// limits per name and per address do not stop guesses spread over many of both, or over several dashboards, from taking
+/// every core, and with them the node's jobs; past this cap a check waits a little, then is refused. One per host rather
+/// than one per process: a static would be state every Bellhop instance in the process shares.
 /// </summary>
 [SuppressMessage("Design", "CA1001", Justification = "A SemaphoreSlim holds nothing to release unless its AvailableWaitHandle is read, which this never does.")]
 internal sealed class PasswordCheckSlots(int count, TimeSpan wait)
