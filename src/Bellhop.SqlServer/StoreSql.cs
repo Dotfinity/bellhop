@@ -3212,45 +3212,81 @@ internal sealed class StoreSql
     /// it. Jobs whose rows another session holds are passed over.
     /// </summary>
     /// <remarks>
-    /// The statement names only the criteria given, each as a plain comparison the optimizer can seek an index by, and
-    /// RECOMPILE plans it for the request's values. A dashboard read runs once per request, so the compile is affordable,
-    /// and a plan cached for one value would serve every other: a seek sized for a rare state reused for a common one,
-    /// or a walk of the primary key that suits a common value reused for a rare one, which then reads the table. The
-    /// values stay parameters, and the text is one of a closed set.
+    /// One criterion leads, the first given of the parent, the names, the queue, the state and the creation time: the
+    /// jobs it matches are walked newest first through its index (j), which holds them in id order, and each is probed
+    /// by id (r) for the other criteria and the page's columns, until the page is full. Left to choose, the optimizer
+    /// walked the primary key down from the newest job instead, judging every criterion on each, or crossed two indexes,
+    /// so a name or a parent whose jobs were few, old or of another namespace read the whole table. FORCE ORDER keeps the
+    /// walk first and LOOP JOIN the probes probes; neither names an index, so the statement runs on a schema without the
+    /// dashboard's indexes too. Several names are read first, then each name's jobs by a seek, sorted. The parent's
+    /// index holds no namespace, which the probe judges. RECOMPILE plans each request for its values, as a dashboard read
+    /// runs once per request; the values stay parameters, and the text is one of a closed set. A job another session
+    /// holds when it is probed is passed over and the walk goes on.
     /// </remarks>
     public string QueryJobs(JobQuery query, int nameCount, bool afterId)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var filters = new List<string> { $"j.namespace = @namespace AND j.{DashboardFilter}" };
+        var created = query.CreatedFrom is not null || query.CreatedBefore is not null;
+        var lead = query.ParentId is not null ? Lead.Parent
+            : nameCount > 0 ? Lead.Names
+            : query.Queue is not null ? Lead.Queue
+            : query.State is not null ? Lead.State
+            : created ? Lead.Created
+            : Lead.None;
+        string On(Lead criterion) => criterion == lead ? "j" : "r";
+
+        var walk = new List<string> { $"j.{DashboardFilter}" };
+        var probe = new List<string> { "r.id = j.id" };
+        if (lead == Lead.Parent)
+        {
+            probe.Add("r.namespace = @namespace");
+        }
+        else
+        {
+            walk.Add("j.namespace = @namespace");
+        }
+
         if (afterId)
         {
-            filters.Add("j.id < @after_id");
-        }
-
-        if (query.State is not null)
-        {
-            filters.Add("j.state = @state");
-        }
-
-        AddNames(filters, nameCount);
-        if (query.Queue is not null)
-        {
-            filters.Add("j.queue = @queue");
+            walk.Add("j.id < @after_id");
         }
 
         if (query.ParentId is not null)
         {
             // The parent's index holds only jobs that have one, which the optimizer matches by this filter.
-            filters.Add("j.parent_id = @parent_id AND j.parent_id IS NOT NULL");
+            walk.Add("j.parent_id = @parent_id AND j.parent_id IS NOT NULL");
         }
 
-        AddRange(filters, "j.created_at", query.CreatedFrom is not null, query.CreatedBefore is not null);
+        if (nameCount == 1)
+        {
+            (lead == Lead.Names ? walk : probe).Add($"{On(Lead.Names)}.name = @name");
+        }
+        else if (nameCount > 1 && lead != Lead.Names)
+        {
+            probe.Add($"r.name IN {JsonTexts("@names", NewJob.MaxNameLength)}");
+        }
+
+        if (query.Queue is not null)
+        {
+            (lead == Lead.Queue ? walk : probe).Add($"{On(Lead.Queue)}.queue = @queue");
+        }
+
+        if (query.State is not null)
+        {
+            (lead == Lead.State ? walk : probe).Add($"{On(Lead.State)}.state = @state");
+        }
+
+        AddRange(lead == Lead.Created ? walk : probe, $"{On(Lead.Created)}.created_at", query.CreatedFrom is not null, query.CreatedBefore is not null);
+
+        // With the namespace alone the walk is the primary key's, which holds the page's columns itself.
+        var probed = lead == Lead.None ? string.Empty : $"JOIN {_schema}.jobs AS r WITH (READPAST) ON {string.Join("\n    AND ", probe)}";
         return $"""
-            SELECT TOP (@size) {SummaryColumns("j")}
-            FROM {_schema}.jobs AS j WITH (READPAST)
-            WHERE {string.Join("\n    AND ", filters)}
+            SELECT TOP (@size) {SummaryColumns(lead == Lead.None ? "j" : "r")}
+            FROM {Walked(nameCount > 1 && lead == Lead.Names)}
+            {probed}
+            WHERE {string.Join("\n    AND ", walk)}
             ORDER BY j.id DESC
-            OPTION (RECOMPILE)
+            OPTION (RECOMPILE, LOOP JOIN, FORCE ORDER)
             """;
     }
 
@@ -3261,52 +3297,99 @@ internal sealed class StoreSql
     /// <c>@before</c>, each only where the query gives it.
     /// </summary>
     /// <remarks>
-    /// Composed and recompiled as <see cref="QueryJobs"/> is, and for the same reason: the page is a walk of
-    /// jobs_by_state's dead letters from the cursor, or of a rare name's or queue's entries. A dead-lettered job's latest
-    /// transition is the one into DeadLettered; it is read only for a time bound, which is judged on each dead letter
-    /// walked. Rows another session holds are passed over, as in <see cref="QueryDeadLetteredJobsByTag"/>.
+    /// Composed and recompiled as <see cref="QueryJobs"/> is, and for the same reason. The page reads only ids, so the
+    /// optimizer walks jobs_by_state's dead letters from the cursor, or crosses them with a name's or a queue's entries,
+    /// reading indexes alone. Several names are read first, then each name's dead letters by a seek, as the optimizer
+    /// otherwise scanned the table for them. A dead-lettered job's latest transition is the one into DeadLettered: with
+    /// a start of the time range the page reads that range's transitions into DeadLettered from job_transitions_finished,
+    /// which a recent window keeps few, keeping each that is its job's latest, rather than walk every dead letter that
+    /// came before the range; with only an end each dead letter walked probes its latest transition. FORCE ORDER keeps
+    /// the names or the transitions first, and LOOP JOIN each name's dead letters a seek; neither names an index, so the
+    /// statement runs on a schema without the dashboard's indexes too. Rows another session holds are passed over, as in
+    /// <see cref="QueryDeadLetteredJobsByTag"/>.
     /// </remarks>
     public string QueryDeadLetteredJobs(DeadLetterQuery query, int nameCount, bool afterId)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var filters = new List<string> { $"j.namespace = @namespace AND j.state = {Number(JobState.DeadLettered)} AND j.{DashboardFilter}" };
+        var deadLettered = Number(JobState.DeadLettered);
+        var filters = new List<string> { $"j.namespace = @namespace AND j.state = {deadLettered} AND j.{DashboardFilter}" };
         if (afterId)
         {
             filters.Add("j.id > @after_id");
         }
 
-        AddNames(filters, nameCount);
+        var byTransitions = query.DeadLetteredFrom is not null;
+        if (nameCount == 1)
+        {
+            filters.Add("j.name = @name");
+        }
+        else if (nameCount > 1 && byTransitions)
+        {
+            filters.Add($"j.name IN {JsonTexts("@names", NewJob.MaxNameLength)}");
+        }
+
         if (query.Queue is not null)
         {
             filters.Add("j.queue = @queue");
         }
 
-        var timed = query.DeadLetteredFrom is not null || query.DeadLetteredBefore is not null;
-        AddRange(filters, "latest.at", query.DeadLetteredFrom is not null, query.DeadLetteredBefore is not null);
-        var latest = timed
-            ? $"CROSS APPLY (SELECT TOP (1) t.at FROM {_schema}.job_transitions AS t WHERE t.job_id = j.id ORDER BY t.id DESC) AS latest"
-            : string.Empty;
+        string jobs;
+        if (byTransitions || query.DeadLetteredBefore is not null)
+        {
+            var range = new List<string>();
+            AddRange(range, "t.at", query.DeadLetteredFrom is not null, query.DeadLetteredBefore is not null);
+            var transition = $"""
+                t.to_state IN ({FinishedStates}) AND t.to_state = {deadLettered} AND {string.Join(" AND ", range)}
+                    AND t.id = (SELECT TOP (1) l.id FROM {_schema}.job_transitions AS l WHERE l.job_id = j.id ORDER BY l.id DESC)
+                """;
+            filters.Add(byTransitions ? transition : $"EXISTS (SELECT 1 FROM {_schema}.job_transitions AS t WHERE t.job_id = j.id AND {transition})");
+        }
+
+        if (byTransitions)
+        {
+            jobs = $"""
+                {_schema}.job_transitions AS t WITH (READPAST)
+                JOIN {_schema}.jobs AS j WITH (READPAST) ON j.id = t.job_id
+                """;
+        }
+        else
+        {
+            jobs = Walked(nameCount > 1);
+        }
+
         return $"""
             SELECT TOP (@size) j.id
-            FROM {_schema}.jobs AS j WITH (READPAST)
-            {latest}
+            FROM {jobs}
             WHERE {string.Join("\n    AND ", filters)}
             ORDER BY j.id
-            OPTION (RECOMPILE)
+            OPTION (RECOMPILE{(byTransitions ? ", FORCE ORDER" : nameCount > 1 ? ", LOOP JOIN, FORCE ORDER" : string.Empty)})
             """;
     }
 
-    private static void AddNames(List<string> filters, int nameCount)
+    /// <summary>The criterion of the jobs list whose index the page walks.</summary>
+    private enum Lead
     {
-        if (nameCount == 1)
-        {
-            filters.Add("j.name = @name");
-        }
-        else if (nameCount > 1)
-        {
-            filters.Add($"j.name IN {JsonTexts("@names", NewJob.MaxNameLength)}");
-        }
+        None,
+        Parent,
+        Names,
+        Queue,
+        State,
+        Created,
     }
+
+    /// <summary>
+    /// The jobs a page walks (j): the table, or, for several names, the names first and each name's jobs by a seek.
+    /// </summary>
+    private string Walked(bool names) => names
+        ? $"""
+            (SELECT DISTINCT CAST(x.value AS nvarchar({NewJob.MaxNameLength})) COLLATE {Binary} AS name FROM OPENJSON(@names) AS x) AS n
+            JOIN {_schema}.jobs AS j WITH (READPAST) ON j.name = n.name
+            """
+        : $"{_schema}.jobs AS j WITH (READPAST)";
+
+    /// <summary>The finished states, as job_transitions_finished's filter names them.</summary>
+    private static string FinishedStates =>
+        string.Join(", ", Number(JobState.Succeeded), Number(JobState.DeadLettered), Number(JobState.Cancelled));
 
     private static void AddRange(List<string> filters, string column, bool from, bool before)
     {
