@@ -69,7 +69,7 @@ public sealed class ChangelogTests
     [InlineData("1.0.0", null)]
     [InlineData("1.1.0", null)]
     [InlineData("1.1.0", "preview.1")]
-    [InlineData("1.0.1", "preview.1")]
+    [InlineData("1.0.0", "rc.1")]
     public void AChangelogWithTheBuildsEntry_IsAccepted(string versionPrefix, string? versionSuffix) =>
         Changelog.Violations(Released, versionPrefix, versionSuffix).Should().BeEmpty();
 
@@ -77,7 +77,8 @@ public sealed class ChangelogTests
     [Trait("Req", "NFR-23")]
     [InlineData("1.2.0", null, "has no entry for 1.2.0, which this build releases")]
     [InlineData("0.9.0", null, "has no entry for 0.9.0, which this build releases")]
-    [InlineData("1.2.0", "preview.1", "has no entry for 1.2.0 or a later version, which this pre-release (1.2.0-preview.1) prepares")]
+    [InlineData("1.2.0", "preview.1", "has no entry for 1.2.0 or a later version marked Unreleased, which this pre-release (1.2.0-preview.1) prepares")]
+    [InlineData("1.0.1", "preview.1", "has no entry for 1.0.1 or a later version marked Unreleased")]
     public void ABuildWithoutItsEntry_IsRefused(string versionPrefix, string? versionSuffix, string expected) =>
         Changelog.Violations(Released, versionPrefix, versionSuffix).Should().ContainSingle().Which.Should().Contain(expected);
 
@@ -102,7 +103,7 @@ public sealed class ChangelogTests
 
         Changelog.Violations(changelog, "0.1.0", "preview.1").Should().BeEmpty();
         Changelog.Violations(changelog, "1.0.0", "rc.1").Should().BeEmpty();
-        Changelog.Violations(changelog, "1.0.1", "preview.1").Should().ContainSingle().Which.Should().Contain("no entry for 1.0.1 or a later version");
+        Changelog.Violations(changelog, "1.0.1", "preview.1").Should().ContainSingle().Which.Should().Contain("no entry for 1.0.1 or a later version marked Unreleased");
     }
 
     [Theory]

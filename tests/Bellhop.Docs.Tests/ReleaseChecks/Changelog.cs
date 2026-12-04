@@ -16,9 +16,14 @@ namespace Bellhop.Docs.Tests.ReleaseChecks;
 /// </list>
 /// <para>
 /// Each version is listed at most once, in descending order, and every entry has at least one group: Added, Changed,
-/// Deprecated, Removed, Fixed, Security or Known limitations. A release build, one with no VersionSuffix, needs a dated
-/// entry for its VersionPrefix; a pre-release build needs an entry for its VersionPrefix or a later version, dated or
-/// not. Fenced code blocks are not read.
+/// Deprecated, Removed, Fixed, Security or Known limitations. A release build needs a dated entry for its
+/// VersionPrefix; a pre-release build needs an entry for its VersionPrefix, or one marked Unreleased for a later
+/// version, which it prepares: a later version already released and dated does not stand for it. Fenced code blocks are
+/// not read.
+/// </para>
+/// <para>
+/// A release is the commit whose src/Directory.Build.props sets no VersionSuffix. The check reads the committed props,
+/// so a release packed from a pre-release commit with -p:VersionSuffix= on the command line is not seen as one.
 /// </para>
 /// </remarks>
 internal static partial class Changelog
@@ -87,9 +92,9 @@ internal static partial class Changelog
                 yield return $"{Path}:{undated.Line}: the entry for {versionPrefix} has no date, but this build releases it; replace Unreleased with the release date, YYYY-MM-DD.";
             }
         }
-        else if (!entries.Any(e => e.Version is not null && e.Version >= build))
+        else if (!entries.Any(e => e.Version == build || (e.Version > build && e.MarkedUnreleased)))
         {
-            yield return $"{Path} has no entry for {versionPrefix} or a later version, which this pre-release ({versionPrefix}-{versionSuffix}) prepares; add ## [{versionPrefix}] - Unreleased.";
+            yield return $"{Path} has no entry for {versionPrefix} or a later version marked Unreleased, which this pre-release ({versionPrefix}-{versionSuffix}) prepares; add ## [{versionPrefix}] - Unreleased.";
         }
     }
 
