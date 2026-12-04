@@ -1476,13 +1476,13 @@ internal sealed class StoreSql
         // The expired jobs are found passing over rows another session holds, then locked, the read deciding again on
         // the latest committed version once each row is locked: a job another session holds, such as one being requeued,
         // claimed or removed by another node, or getting a continuation, is left for a later call. The jobs that finished
-        // longest ago go first: each state is walked on its own, and the oldest of the three walks' jobs are taken. The
-        // cutoffs are local variables, whose values the optimizer would guess at, planning for a third of the
-        // transitions and a scan; RECOMPILE plans the walk for the cutoffs of the run, and, unlike a hint naming the
-        // index, still runs on a schema from before the index. Retention runs once a minute on each worker node, so the
-        // compile costs little. History and log lines go with each job by their foreign keys; index entries are removed by
-        // the jobs' ids. Two results: the jobs removed, in ascending id order, then the continuations their removal
-        // cancelled.
+        // longest ago go first: each state is walked on its own, and the oldest of the three walks' jobs are taken. LOOP
+        // JOIN keeps the walk a seek of the transitions in time order with one probe of each job, stopping at
+        // @max_count: costed by its estimates, even ones made for the run's own cutoffs, the optimizer hash-joins the
+        // transitions to a scan of every job once many have expired. It names no index, so it still runs on a schema
+        // from before job_transitions_finished, and the plan suits any cutoff, so it is cached, not compiled each
+        // minute. History and log lines go with each job by their foreign keys; index entries are removed by the jobs'
+        // ids. Two results: the jobs removed, in ascending id order, then the continuations their removal cancelled.
         RemoveExpiredJobs = $"""
             {retentionCutoffs}
             DECLARE @candidates TABLE (id bigint NOT NULL PRIMARY KEY);
@@ -1499,7 +1499,7 @@ internal sealed class StoreSql
                     SELECT * FROM ({ExpiredIn(deadLettered, "@dead_lettered_before")}) AS dead_lettered
                 ) AS e
                 ORDER BY e.at, e.transition_id
-                OPTION (RECOMPILE);
+                OPTION (LOOP JOIN);
 
                 INSERT INTO @parent_ids (id)
                 SELECT j.id
