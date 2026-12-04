@@ -44,18 +44,27 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         var store = (RedisJobStore)n1.Store;
         var j1 = (await n1.Client.EnqueueAsync(new HeldJob(), new EnqueueOptions { ConcurrencyKey = Tenant }, Ct)).JobId;
         await Pacing.HostsUntilAsync([n1], () => hold.Started.Task.IsCompleted, "n1 processes j1");
+
+        // From here j1's lease ends by the server's clock, so n1's clock moves through every step that takes real time, n2's
+        // start and the flush among them: a renewal that comes too late may not re-create the record.
         await using var n2 = WorkerHost(leaseDuration);
-        await n2.StartAsync();
+        await Pacing.HostsWhileAsync([n1], n2.StartAsync, "n2 started");
         var store2 = (RedisJobStore)n2.Store;
         await Pacing.HostsUntilAsync([n1, n2], () => store2.Generation.LastSeen is not null, "n2 saw the marker");
 
-        // n2 is driven alone until the marker is back, so it is the node that detects unless a renewal n1 had in flight
-        // read first; either way one node reports the reset and j1's renewal re-creates its record.
-        await Task.Delay(100, Ct);
-        await Scope.FlushAsync();
-        var j2 = (await n2.Client.EnqueueAsync(new PlainJob("bob@example.com", 2), new EnqueueOptions { ConcurrencyKey = Tenant }, Ct)).JobId;
-        var free = (await n2.Client.EnqueueAsync(new PlainJob("eve@example.com", 3), ct: Ct)).JobId;
-        await Pacing.HostsUntilAsync([n2], async () => !(await Scope.GenerationAsync()).IsMissing, "a node wrote the marker again");
+        // Either node may detect the flush, n2 at a claim or n1 at j1's renewal; one reports the reset, and j1's renewal
+        // re-creates its record.
+        var (j2, free) = await Pacing.HostsWhileAsync(
+            [n1, n2],
+            async () =>
+            {
+                await Scope.FlushAsync();
+                var waiting = (await n2.Client.EnqueueAsync(new PlainJob("bob@example.com", 2), new EnqueueOptions { ConcurrencyKey = Tenant }, Ct)).JobId;
+                var unkeyed = (await n2.Client.EnqueueAsync(new PlainJob("eve@example.com", 3), ct: Ct)).JobId;
+                return (waiting, unkeyed);
+            },
+            "the store was flushed and two jobs enqueued");
+        await Pacing.HostsUntilAsync([n1, n2], async () => !(await Scope.GenerationAsync()).IsMissing, "a node wrote the marker again");
         var reset = (await Scope.ResetAsync()).Reset!.Value;
 
         await Pacing.HostsUntilAsync(

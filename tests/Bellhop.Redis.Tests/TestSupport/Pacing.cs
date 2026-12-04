@@ -52,6 +52,33 @@ internal static class Pacing
         HostsUntilAsync(hosts, () => Task.FromResult(done()), what);
 
     /// <summary>
+    /// Runs <paramref name="action"/> while moving the hosts' clocks on as
+    /// <see cref="HostsUntilAsync(IReadOnlyList{RedisHost}, Func{bool}, string)"/> does, until it ends; its result.
+    /// </summary>
+    /// <remarks>
+    /// For the test's own work that takes real time, such as starting another host or flushing, while a host holds a lease
+    /// of a few seconds: the lease ends by the server's clock whatever the test does, and the host renews it only as its own
+    /// clock passes.
+    /// </remarks>
+    public static async Task<T> HostsWhileAsync<T>(IReadOnlyList<RedisHost> hosts, Func<Task<T>> action, string what)
+    {
+        var running = Task.Run(action, TestContext.Current.CancellationToken);
+        await HostsUntilAsync(hosts, () => running.IsCompleted, what);
+        return await running;
+    }
+
+    /// <inheritdoc cref="HostsWhileAsync{T}(IReadOnlyList{RedisHost}, Func{Task{T}}, string)"/>
+    public static Task HostsWhileAsync(IReadOnlyList<RedisHost> hosts, Func<Task> action, string what) =>
+        HostsWhileAsync(
+            hosts,
+            async () =>
+            {
+                await action();
+                return true;
+            },
+            what);
+
+    /// <summary>
     /// Moves the hosts' clocks on, running <paramref name="check"/> before each step, until the server's clock reaches
     /// <paramref name="microseconds"/>.
     /// </summary>
