@@ -74,7 +74,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in review
+Status: done (2026-12-04)
 
 ### Covered by ST-099 (2026-12-03)
 
@@ -202,6 +202,8 @@ The jobs list is checked for all 192 combinations of its filters on each SQL sto
 - 1,008 of Bellhop.RedisNotifications.Tests: its SQL Server container crashed while starting, the known flake in `stories/bugs-to-fix.md`, this time with its crash report kept (a stack into SQLPAL's LSA).
 - `Redis.Tests.MarkerAdvanceTests.AReadyWorker_AdvancesTheMarker_...`: a real-time reset test this story does not touch, recorded in `stories/bugs-to-fix.md` and handed to ST-101.
 - `PostgreSql.Tests.DashboardIdleLoadTests.NothingOpen_NoDashboardQuery_AStreamOpen_Queries_AndOnceItIsClosed_NoneAgain` was this branch's: it found the overview's counts by the text `WITH recent AS`, which d37c3b14's statement no longer starts with, so it never saw the open stream's reads. It now finds them by `recent.failed_attempts`, folded into that commit, and passes.
+
+**Second gate** (tip 03ff8096 on main 34a2a1dc, the fixes above folded in, log `artifacts/gate-final.log`; the first is `artifacts/gate-final-1.log`): 14,100 tests, 14,041 passed, 59 skipped, none failed.
 
 **Security review** (`/security-review`, `main...HEAD`): no findings. The note that the keys page trusted the store's dashboard filter led to the defensive filter above.
 
