@@ -129,6 +129,8 @@ public sealed class RetentionStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
+        // Removal follows the finished-transitions index, oldest finish first across the states, so the order is by
+        // finish time and no longer by id: walking ids made each pass read every job still kept.
         var succeededEightDaysAgo = await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(1));
         var cancelledNineDaysAgo = await FinishedAsync(db, store, JobState.Cancelled, Week + TimeSpan.FromDays(2));
         var succeededTenDaysAgo = await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(3));
