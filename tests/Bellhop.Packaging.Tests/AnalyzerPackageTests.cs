@@ -1,8 +1,6 @@
-using System.Diagnostics;
 using System.IO.Compression;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
-using System.Security;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
@@ -162,73 +160,10 @@ public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClass
         public sealed class CleanupHandler : IJobHandler<Cleanup> { public Task HandleAsync(Cleanup job, JobContext ctx, CancellationToken ct) => Task.CompletedTask; }
         """;
 
-    // Outside the repository, with no Directory.Build or package files above it read, and the packed packages as the
-    // only source of Bellhop.
-    private void WriteApplication(string root, string package, string version, string program)
-    {
-        File.Copy(Path.Combine(Repository.Root, "global.json"), Path.Combine(root, "global.json"));
-        File.WriteAllText(Path.Combine(root, ".editorconfig"), "root = true\n");
-        File.WriteAllText(Path.Combine(root, "Directory.Build.props"), "<Project />\n");
-        File.WriteAllText(Path.Combine(root, "Directory.Build.targets"), "<Project />\n");
-        File.WriteAllText(Path.Combine(root, "nuget.config"), $"""
-            <?xml version="1.0" encoding="utf-8"?>
-            <configuration>
-              <packageSources>
-                <clear />
-                <add key="bellhop-packed" value="{SecurityElement.Escape(packed.Directory)}" />
-                <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-              </packageSources>
-              <packageSourceMapping>
-                <packageSource key="bellhop-packed">
-                  <package pattern="Bellhop" />
-                  <package pattern="Bellhop.*" />
-                </packageSource>
-                <packageSource key="nuget.org">
-                  <package pattern="*" />
-                </packageSource>
-              </packageSourceMapping>
-            </configuration>
-            """);
-        File.WriteAllText(Path.Combine(root, "Application.csproj"), $"""
-            <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework>
-                <ImplicitUsings>enable</ImplicitUsings>
-                <Nullable>enable</Nullable>
-                <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
-              </PropertyGroup>
-              <ItemGroup>
-                <PackageReference Include="{package}" Version="{version}" />
-              </ItemGroup>
-            </Project>
-            """);
-        File.WriteAllText(Path.Combine(root, "Program.cs"), program);
-    }
+    private void WriteApplication(string root, string package, string version, string program) =>
+        ConsumerApplication.Write(root, packed.Directory, [(package, version)], new Dictionary<string, string> { ["Program.cs"] = program });
 
-    // Its own package folder, so no Bellhop package cached by an earlier pack of the same version is used.
-    private static async Task<(int ExitCode, string Output)> BuildAsync(string root)
-    {
-        var start = new ProcessStartInfo("dotnet")
-        {
-            ArgumentList = { "build", Path.Combine(root, "Application.csproj"), "-c", "Release", "--disable-build-servers", "-nologo" },
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            WorkingDirectory = root,
-            Environment =
-            {
-                ["NUGET_PACKAGES"] = Path.Combine(root, "packages"),
-                ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
-                ["DOTNET_NOLOGO"] = "1",
-            },
-        };
-
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start dotnet build.");
-        var stdout = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        return (process.ExitCode, await stdout + await stderr);
-    }
+    private static Task<(int ExitCode, string Output)> BuildAsync(string root) => ConsumerApplication.BuildAsync(root);
 
     private static List<(int Line, string Severity, string Id)> Reported(string output) =>
         [.. BuildDiagnostic().Matches(output)
