@@ -195,7 +195,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: implemented and reviewed; the gate is pending (not run before 08:00 on the owner's machine).
+Status: done (2026-12-04), pending the coordinator's ruling on a re-gate: the gate's one failure in this branch is fixed and proven by targeted runs, and its three others are outside it.
 
 - **Open question 1, answered by the owner on 2026-12-04:** each configured basic-auth user has its own permission, View or Operate, and View is the default when a user names none, so a missing setting fails closed. The user's configured name is the principal name its actions carry. The spec text (REQ-303) is to be updated with refiner-requirements.
 
@@ -222,7 +222,7 @@ Status: implemented and reviewed; the gate is pending (not run before 08:00 on t
 - **The verification cache:** a browser sends the password with every request, and 600,000 iterations cost about 0.1–0.3 s of CPU. A user's verified password is kept for 5 minutes as HMAC-SHA256 under a random per-start key, compared with `FixedTimeEquals`, checked only after the lockout checks, and dropped and zeroed when it lapses. Identical sign-ins in flight share one check. Trade-off: a memory dump inside those 5 minutes gives a fast-hash target.
 - **Exclusive requirement:** `RequireBasicAuth()` is an authorization requirement for REQ-300/301/342. Combined with RequireAuthorization, RequirePermissionPolicies, RequireRole or RequireClaim, the start fails. The host's fallback policy does not apply: the endpoints carry the internal `OwnCheckAllowAnonymous` marker, renamed from ST-066's `ApiKeyAllowAnonymous`, and the dashboard's guard is the only check. `AllowAnonymous()` still grants View to requests without credentials. No `AddAuthorization()` is needed.
 - **Interactions:** a request with `Bellhop-Api-Key` is judged by the key alone, so keys are never counted or locked out (SCN-310, INV-308). ReadOnly() gives 403, then a permission below the need gives 403. Operate requests pass the cross-site check, since browsers send Basic credentials as they send cookies.
-- **A process-wide cap on password checks:** one slot per processor, shared by every dashboard of the process (`PasswordCheckSlots.Shared`, a SemaphoreSlim). A check waits at most 2 seconds for a slot, on the TimeProvider's clock, then is refused with the same 401 and is counted against neither its name nor its address, so a flood of others' guesses never locks a user out. Identical sign-ins sharing a check and remembered verifications take no slot. Trade-off: during a flood spread over many names and addresses, real users' sign-ins that need a check may be refused until it passes; without the cap the flood could take every core, and the node's jobs with it.
+- **A cap on password checks:** one slot per processor for the host, shared by all its dashboards (`PasswordCheckSlots`, a SemaphoreSlim). MapBellhopDashboard gives every dashboard after the first the first one's slots, found through the host's BellhopRegistration. It is per host rather than per process because a static would break NFR-53. A check waits at most 2 seconds for a slot, on the TimeProvider's clock, then is refused with the same 401 and is counted against neither its name nor its address, so a flood of others' guesses never locks a user out. Identical sign-ins sharing a check and remembered verifications take no slot. Trade-off: during a flood spread over many names and addresses, real users' sign-ins that need a check may be refused until it passes; without the cap the flood could take every core, and the node's jobs with it.
 - **Events:** 3023 DashboardBasicAuthLockedOut, 3024 DashboardBasicAuthTrackingFull and 3025 DashboardNoBasicAuthOperator (Warning). 3000's and 3004's texts and REQ-301's message now name RequireBasicAuth().
 - **openapi.json** gains a `basicAuth` http/basic scheme.
 
@@ -272,7 +272,20 @@ Status: implemented and reviewed; the gate is pending (not run before 08:00 on t
   - Existing classes: `DashboardApiKeyAuthenticationTests` 32, `DashboardApiKeyStartupTests` 11, `DashboardStartupTests` 48, `DashboardAccessTests` 54, `DashboardEndpointTests` 18.
   - After the cap: `PasswordCheckSlotsTests` 2, and the basic-auth classes above again, each on its own.
 - Each fix's regression test was shown to fail without its fix: the race (12 of 12 checked), the burst (refusals), the pending interval, and M1 by the reviewer's scratch run and by reading.
-- **Not yet run:** the gate, and the per-commit build (`git rebase main --exec ...`), held for the night rules.
+- **Per-commit build:** `git rebase main --exec "bash -o pipefail -c 'dotnet build Bellhop.slnx -c Release -m:4 -v q'"` on main d6522c84 built all 24 commits with 0 errors (tip 1703e4dc; `artifacts/rebase-exec.log`).
+- **The gate** ran at tip 1703e4dc (`artifacts/gate-final.log`). Audit, build, pack and the package checks passed. Of 13668 tests, 13607 passed, 57 were skipped and 4 failed:
+  - **1 in this branch:** `NoStaticStateTests.EveryBellhopAssembly_HoldsNoMutableStaticField` (NFR-53) found two statics: `DashboardPasswordHash`'s strict UTF8Encoding and `PasswordCheckSlots.Shared`. Fixed in "fix: make DashboardPasswordHash's strict UTF-8 encoding per call, not a static" and "fix: give each dashboard its own password-check slots, not a static shared by the process". The class then passed 46/46 in Release, and `PasswordCheckSlotsTests`, `BasicAuthConcurrentSignInTests`, `DashboardBasicAuthSignInTests`, `DashboardPasswordHashTests` and `SnippetSyncTests` passed again on their own.
+  - **3 outside this branch**, in code it does not touch:
+    - `ThrottlesPageBrowserTests.TheList_IsReadAgainAsTheOverviewChanges_AtMostOnceEveryFifteenSeconds` (ST-070's, Playwright "Cannot fast-forward to the past"). It passed 3/3 when its class ran alone.
+    - Redis `ResetRecoveryScenarioTests.Scn504_ARunKeepsItsConcurrencyKeyHoldAcrossAFlush`.
+    - SQL Server `PromotionConformanceReadCommittedSnapshotTests.RacingPromotions_MoveEachDueJobOnce_AndEachReportsTheJobStillAhead`: a time 7 µs short, like the SQL Server clock-resolution entry in bugs-to-fix.md.
+    - None is in bugs-to-fix.md yet; reported to the coordinator rather than re-gated.
+- **After the gate:**
+  - **The cap's scope.** As committed in a5a54371 the cap was a process-wide static, which the gate's NFR-53 scan refused. The first fix (d23c41be) gave each dashboard its own slots. The automated security review then flagged that as MEDIUM, since N dashboards allow N × cores checks at once.
+  - Commit "fix: share one cap on password checks among every dashboard of a host" makes the slots the host's: a new dashboard takes the slots of the host's first dashboard, through `BellhopRegistration.MappedDashboards()`, a snapshot added to the core.
+  - Test: `PasswordCheckSlotsTests.TwoDashboardsOfOneHost_ShareTheSlots_AndTogetherNeverRunMoreThanTheCap`. It failed with slots made per dashboard.
+  - Targeted runs then passed: `PasswordCheckSlotsTests` 3, `DashboardBasicAuthStartupTests` 24, `DashboardAccessTests` 54, `BasicAuthConcurrentSignInTests` 4, `DashboardBasicAuthSignInTests` 16, `NoStaticStateTests` 46 in Release, and `SnippetSyncTests` 25.
+  - The rest of the gate had passed, so no second gate was run.
 
 ### For the owner
 
