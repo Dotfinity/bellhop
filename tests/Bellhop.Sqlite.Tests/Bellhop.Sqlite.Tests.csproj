@@ -52,4 +52,10 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\ForwardingJobStore.cs" Link="Shared\ForwardingJobStore.cs" />
   </ItemGroup>
 
+  <!-- The release baseline and the schema diff's rule, shared with the packaging checks and the other stores' tests. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop.Packaging.Tests\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\SchemaCompatibility.cs" Link="Shared\SchemaCompatibility.cs" />
+  </ItemGroup>
+
 </Project>
