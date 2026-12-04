@@ -40,6 +40,8 @@ namespace AcceptanceM2;
 /// <item><c>schedule-to &lt;queue&gt; &lt;seconds&gt; &lt;tag&gt;</c> → a PlainStep in that queue, scheduled that far ahead: <c>created &lt;id&gt;</c></item>
 /// <item><c>hold &lt;queue&gt; &lt;tag&gt;</c> → a Hold in that queue: <c>created &lt;id&gt;</c>; <c>release &lt;tag&gt;</c> → this node's runs of the tag's Holds finish: <c>released &lt;tag&gt;</c></item>
 /// <item><c>hold-unique &lt;queue&gt; &lt;key&gt; &lt;tag&gt;</c> → a Hold in that queue with the unique key: <c>created &lt;id&gt; new|duplicate</c></item>
+/// <item><c>hold-keyed &lt;key&gt; &lt;tag&gt;</c> → a KeyedHold under the concurrency key held:&lt;key&gt;: <c>created &lt;id&gt;</c></item>
+/// <item><c>hold-last-attempt &lt;tag&gt;</c> → a LastAttemptHold, which holds only its second and last attempt: <c>created &lt;id&gt;</c></item>
 /// <item><c>doom &lt;tag&gt;</c> → a Doomed job, dead-lettered at its only attempt: <c>created &lt;id&gt;</c></item>
 /// <item><c>health</c> → <c>health &lt;status&gt; &lt;description&gt;...</c>, through HealthCheckService</item>
 /// <item><c>clocks</c> → <c>clocks &lt;this node's time&gt; &lt;the store's time&gt;</c>, both round-trip formatted</item>
@@ -205,6 +207,10 @@ public sealed class M2Commands(
             case ["release", var tag]:
                 holds.Release(tag);
                 return $"released {tag}";
+            case ["hold-keyed", var key, var tag]:
+                return Created(await jobs.EnqueueAsync(new KeyedHold(key, tag), ct: ct));
+            case ["hold-last-attempt", var tag]:
+                return Created(await jobs.EnqueueAsync(new LastAttemptHold(tag), ct: ct));
             case ["doom", var tag]:
                 return Created(await jobs.EnqueueAsync(new Doomed(tag), ct: ct));
             case ["health"]:

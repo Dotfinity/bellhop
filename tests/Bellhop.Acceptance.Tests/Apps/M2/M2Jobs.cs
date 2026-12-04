@@ -43,6 +43,16 @@ public sealed record Sized(string Tag, string Padding) : IJob;
 [JobName("m2-hold")]
 public sealed record Hold(string Tag) : IJob;
 
+/// <summary>A <see cref="Hold"/> under the concurrency key held:&lt;Key&gt;, a mutex while no operator sets its Max.</summary>
+[JobName("m2-keyed-hold")]
+[Concurrency("held:{Key}")]
+public sealed record KeyedHold(string Key, string Tag) : IJob;
+
+/// <summary>Fails every attempt before its last, retried a second later, and holds its last as a <see cref="Hold"/> does.</summary>
+[JobName("m2-last-attempt-hold")]
+[Retry(2, DelaySeconds = [1])]
+public sealed record LastAttemptHold(string Tag) : IJob;
+
 /// <summary>Fails at its only attempt, so it is dead-lettered.</summary>
 [JobName("m2-doomed")]
 [Retry(1)]
@@ -134,6 +144,29 @@ public sealed class HoldHandler(HoldGate gate, ILogger<HoldHandler> logger) : IJ
     public async Task HandleAsync(Hold job, JobContext ctx, CancellationToken ct)
     {
         RunLog.Ran(logger, ctx.JobId.Value, ctx.Attempt, job.Tag);
+        await gate.WaitAsync(job.Tag);
+    }
+}
+
+public sealed class KeyedHoldHandler(HoldGate gate, ILogger<KeyedHoldHandler> logger) : IJobHandler<KeyedHold>
+{
+    public async Task HandleAsync(KeyedHold job, JobContext ctx, CancellationToken ct)
+    {
+        RunLog.Ran(logger, ctx.JobId.Value, ctx.Attempt, job.Tag);
+        await gate.WaitAsync(job.Tag);
+    }
+}
+
+public sealed class LastAttemptHoldHandler(HoldGate gate, ILogger<LastAttemptHoldHandler> logger) : IJobHandler<LastAttemptHold>
+{
+    public async Task HandleAsync(LastAttemptHold job, JobContext ctx, CancellationToken ct)
+    {
+        RunLog.Ran(logger, ctx.JobId.Value, ctx.Attempt, job.Tag);
+        if (ctx.Attempt < ctx.MaxAttempts)
+        {
+            throw new InvalidOperationException($"Attempt {ctx.Attempt} of {job.Tag} fails, so that its last attempt is the one the run kills.");
+        }
+
         await gate.WaitAsync(job.Tag);
     }
 }
