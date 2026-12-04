@@ -57,4 +57,9 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordingActivityListener.cs" Link="Shared\RecordingActivityListener.cs" />
   </ItemGroup>
 
+  <!-- The release baseline, shared with the packaging checks, for the JSON API's comparison with the last release's. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop.Packaging.Tests\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
+  </ItemGroup>
+
 </Project>
