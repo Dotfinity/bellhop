@@ -135,6 +135,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 101 | [ST-101 Fix the Redis reset tests and the SQL Server clock checks that fail intermittently](completed/m2-1-0/101-reset-and-clock-flakes.md) | m2-1-0 | M2 | ST-060, ST-061 | 40 | done (2026-12-04) |
 | 102 | [ST-102 Fix the two Redis tests that still fail under the gate's load](completed/m2-1-0/102-redis-gate-flakes.md) | m2-1-0 | M2 | ST-101 | 41 | done (2026-12-04) |
 | 103 | [ST-103 Prepare 1.0.0-rc.1 for the public release](completed/m2-1-0/103-release-candidate.md) | m2-1-0 | M2 | ST-076 | 42 | done (2026-12-04) |
+| 104 | [ST-104 Stop concurrent job successes on SQL Server from deadlocking until their runs are lost](m2-1-0/104-sqlserver-success-deadlocks.md) | m2-1-0 | M2 | ST-055, ST-077 | 43 | not started |
 <!-- refiner-stories:end order -->
 
 ## Deferred
