@@ -32,7 +32,8 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
 {
     /// <summary>
     /// How far SYSUTCDATETIME() may step back between two calls, with room to spare: the clock checks allow it, and every
-    /// pass moves the stored times back this much more than asked.
+    /// pass moves the stored times back this much more than asked. It sets how precisely this store's promotion checks
+    /// judge a reported next-due time, a second either way, far above the 20 ms seen but below the 10 s between their jobs.
     /// </summary>
     private static readonly TimeSpan StepBack = TimeSpan.FromSeconds(1);
 

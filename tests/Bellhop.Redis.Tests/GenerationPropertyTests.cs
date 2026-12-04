@@ -13,7 +13,7 @@ namespace Bellhop.Redis.Tests;
 /// with one flush or one rollback written into the store, exactly one is reported, by the worker the run lets read the
 /// marker next. Throughout, the writes the server recorded on the generation hash, replayed in order, never advance a
 /// flagged marker, advance each value at most once, and without a loss only ever move the marker forward. Every failure
-/// names its seed and step.
+/// names its seed, and a failure inside a run its step.
 /// </summary>
 public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(server), IDisposable
 {

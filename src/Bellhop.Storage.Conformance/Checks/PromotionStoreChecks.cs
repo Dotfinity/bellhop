@@ -14,8 +14,8 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// The suite cannot read the time a promotion reads, so a check reads the store's time just before and just after the
 /// call, and the reported time must lie between the due time less each, widened by the store's ClockStepBack
 /// (<see cref="StoreTimeWindow"/>). On a clock that only <c>PassTimeAsync</c> moves the two are the same, and the check
-/// is exact. A look-ahead that ends exactly at a job's due time is taken from what an
-/// earlier call reported, so on such a clock it ends there exactly, and on a clock that moves it ends there or later.
+/// is exact. A look-ahead that ends exactly at a job's due time is taken from what an earlier call reported, so on such
+/// a clock it ends there exactly, and on a clock that moves it ends there or later.
 /// </remarks>
 internal static class PromotionStoreChecks
 {
