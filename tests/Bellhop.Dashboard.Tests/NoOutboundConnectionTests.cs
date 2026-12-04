@@ -14,7 +14,7 @@ namespace Bellhop.Dashboard.Tests;
 /// A host with the in-memory store, the worker and the dashboard, and no notification channel, HTTP job or
 /// OpenTelemetry exporter, sends nothing anywhere: from its start to its stop, while it runs jobs and serves every page
 /// and read of the dashboard, the runtime starts no outbound connection, request, name resolution or TLS handshake in
-/// the process.
+/// the process. A UDP datagram sent without connecting first raises none of the events heard, so such a send would pass.
 /// </summary>
 [Collection(typeof(NetworkListeners))]
 public sealed class NoOutboundConnectionTests
@@ -27,8 +27,11 @@ public sealed class NoOutboundConnectionTests
     {
         var ct = TestContext.Current.CancellationToken;
         using var network = new OutboundNetworkListener();
+        network.MarkThisFlow();
 
         // The control: a connection the test opens itself is heard, once, so a listener that hears nothing cannot pass.
+        // Only the test's own flow counts here; anything else heard meanwhile is named in the message, and stays heard by
+        // the check below should it go on.
         using (var server = new TcpListener(IPAddress.Loopback, 0))
         {
             server.Start();
@@ -38,9 +41,11 @@ public sealed class NoOutboundConnectionTests
             using var accepted = await accepting;
         }
 
-        network.Heard.Should().ContainSingle().Which.Should().Match<NetworkEvent>(
-            e => e.Source == "System.Net.Sockets" && e.Name == "ConnectStart",
-            "the listener hears the test's own connection");
+        var control = network.Heard;
+        control.Where(e => e.OnMarkedFlow).Should().ContainSingle(
+            "the listener hears the test's own connection, once; it heard:{0}{1}",
+            Environment.NewLine,
+            string.Join(Environment.NewLine, control)).Which.Should().Match<NetworkEvent>(e => e.Source == "System.Net.Sockets" && e.Name == "ConnectStart");
         network.Clear();
 
         var runs = new Runs();
@@ -90,7 +95,10 @@ public sealed class NoOutboundConnectionTests
         }
 
         // The test's own requests to the in-memory test server go through an HttpClient, which reports each one as an
-        // HTTP request; no socket carries them.
+        // HTTP request; no socket carries them. Every other event fails the test, on the test's flow or off it: the host's
+        // own work does not all run on the flow it was started from, as Bellhop suppresses the execution context's flow
+        // for its queue-depth reads, the dashboard's overview reads and job log writes, so an unmarked event may still be
+        // the host's. The flow, thread, activity and stack in the message tell the host's events from a stray one.
         var outbound = network.Heard.Where(e => !IsToTheTestServer(e, testServer)).ToList();
         outbound.Should().BeEmpty(
             "nothing is configured to be called, so the host calls nothing, but it started:{0}{1}",
