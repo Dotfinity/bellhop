@@ -166,6 +166,20 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - With the packages packed first, as eng/gate.sh does, the same build passed 185 of 185.
 - **If it comes back:** share one fixture between the two classes (an `ICollectionFixture` in one collection), or serialise the packs.
 
+### Core: `Execution.ClaimAndRunTests.SuccessWriteThatKeepsFailing_IsGivenUpWhenTheLeaseRunsOut_AndOnlyThenIsTheSlotFree(pollInterval: null, leaseDuration: "00:00:01")`
+
+- **Seen:** once, in ST-101's second gate on 2026-12-04 (`story/st-101`, tip 539a86d9 on main ca5e18a5). The log is `.claude/worktrees/st-101/artifacts/gate-final.log`.
+- **Failure:** "Expected store.CompletionCalls to be greater than 1 because the write is tried again, at the latest when the lease ends, but found 1" (`ClaimAndRunTests.cs:691`), after 168 ms.
+- **Known:** ST-101 changes no core execution code or this test. The class passed 28 of 28 when run again on its own. Not investigated; the 1 s lease case suggests the test read the call count before the retry it expects was due.
+- **If it comes back:** check what the test waits for before it reads `CompletionCalls`, and whether the retry can fall after that read under load.
+
+### SQL Server: `DeadlockRetryStoreTests.ACallMadeADeadlocksVictimOnEveryRun_FailsWithTheDeadlock_AfterTheDeadlockRetries(call: "batch")`, a deadlock in the test database's cleanup
+
+- **Seen:** in ST-101's second gate on 2026-12-04 (`story/st-101`, tip 539a86d9 on main ca5e18a5). The log is `.claude/worktrees/st-101/artifacts/gate-final.log`. ST-096's notes record the same test's `requeue` case failing in ST-055's gate 3 and ST-096's gate, with another message.
+- **Failure:** a `SqlException` "Transaction (Process ID 113) was deadlocked on lock resources with another process and has been chosen as the deadlock victim", thrown from `TestDatabase.DisposeAsync` (`TestDatabase.cs:225`), so after the test's own checks, while the test database was being dropped.
+- **Known:** ST-101 changes no SQL Server store code and not `TestDatabase`. The class passed 5 of 5 when run again on its own. The test makes the store a deadlock's victim on purpose; a session it left behind may still hold locks when the cleanup runs.
+- **If it comes back:** check which session the cleanup deadlocks with, and whether the test's forcing session is closed before `DisposeAsync`.
+
 ## Redis read costs, owner decision
 
 Reads of the Redis store that ST-075's inventory at 1M jobs found to grow with the store. Each needs a new index or counter in the key layout, so each is the owner's call. `InventoryCommandTests` skips their cases with the measured numbers (`InventoryCases.NoCreatedIndex` and `TagOutcomesReadEveryJob` in `tests/Bellhop.Redis.Tests/TestSupport`).
