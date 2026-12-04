@@ -138,7 +138,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 104 | [ST-104 Stop concurrent job successes on SQL Server from deadlocking until their runs are lost](completed/m2-1-0/104-sqlserver-success-deadlocks.md) | m2-1-0 | M2 | ST-055, ST-077 | 43 | done (2026-12-04) |
 | 105 | [ST-105 Keep a node stalled inside a SQL Server write from blocking every other node](completed/m2-1-0/105-sqlserver-stalled-node-blocks-store.md) | m2-1-0 | M2 | ST-055, ST-077, ST-104 | 44 | done (2026-12-05) |
 | 106 | [ST-106 Give the dashboard package and its tests feature folders](completed/m2-1-0/106-dashboard-folders.md) | m2-1-0 | M2 | ST-103 | 45 | done (2026-12-05) |
-| 107 | [ST-107 Group the store conformance suite's base classes by area](m2-1-0/107-conformance-folders.md) | m2-1-0 | M2 | ST-103 | 45 | not started |
+| 107 | [ST-107 Group the store conformance suite's base classes by area](completed/m2-1-0/107-conformance-folders.md) | m2-1-0 | M2 | ST-103 | 45 | done (2026-12-05) |
 | 108 | [ST-108 Give the packaging, acceptance and testing-package tests feature folders](m2-1-0/108-tooling-tests-folders.md) | m2-1-0 | M2 | ST-103 | 45 | not started |
 | 109 | [ST-109 Give the Redis store and its tests feature folders](m2-1-0/109-redis-folders.md) | m2-1-0 | M2 | ST-106, ST-107, ST-108 | 46 | not started |
 | 110 | [ST-110 Give the PostgreSQL store and its tests feature folders](m2-1-0/110-postgresql-folders.md) | m2-1-0 | M2 | ST-106, ST-107, ST-108 | 46 | not started |
