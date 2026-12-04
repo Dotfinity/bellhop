@@ -40,6 +40,12 @@ internal sealed class QueryPlan
     /// <summary>The rows the command's first result held.</summary>
     public long Rows { get; }
 
+    /// <summary>Whether a statement of the command writes a store table, whatever it wrote.</summary>
+    public bool Writes => Operators.Any(static o => o.Table is not null && !o.Reads);
+
+    /// <summary>The most rows one operator that writes a store table wrote, a table's or one of its indexes'; 0 for none.</summary>
+    public long RowsWritten => Operators.Where(static o => o.Table is not null && !o.Reads).Select(static o => o.ActualRows).DefaultIfEmpty().Max();
+
     /// <summary>Every operator of every statement that ran, in tree order.</summary>
     public IReadOnlyList<PlanOperator> Operators { get; }
 

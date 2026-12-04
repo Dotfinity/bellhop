@@ -17,7 +17,7 @@ namespace Bellhop.PostgreSql.Tests.TestSupport;
 /// retentions and nothing at long ones. Besides jobs: node records, most of them stale and some of a release before
 /// namespaces, node samples (of nodes with a record, of client-only nodes without one, and of nodes gone for days),
 /// recurring jobs with occurrences and last outcomes (one with 20,000 occurrences), missed instants, launches,
-/// notification deliveries, the API keys of two dashboards, queue settings and throttle keys.
+/// notification deliveries with their lease and rules, the API keys of two dashboards, queue settings and throttle keys.
 /// </remarks>
 internal static class InventorySeed
 {
@@ -248,6 +248,14 @@ internal static class InventorySeed
         SELECT 'idle-' || i, true, NULL FROM generate_series(0, 14) AS i WHERE @half = 0
         """,
         "INSERT INTO bellhop.throttles (key, concurrency_key_max) SELECT 'tenant-' || i, 1 + i % 5 FROM generate_series(0, 299) AS i WHERE @half = 0",
+        // The notifications' lease, held for the day, and the five rules its holder published.
+        "INSERT INTO bellhop.notification_lease (id, token, node, expires_at) SELECT 1, 'lease-seed', 'node-00001', @anchor + interval '1 day' WHERE @half = 0",
+        "INSERT INTO bellhop.notification_rule_set (id, node, published_at) SELECT 1, 'node-00001', @anchor WHERE @half = 0",
+        """
+        INSERT INTO bellhop.notification_rules (name, trigger, channel, threshold, window_ticks, tolerance_ticks, template, cooldown_ticks, origin,
+            overrides_configuration)
+        SELECT 'rule-' || i, 0, 'ops', NULL, NULL, NULL, NULL, 0, 0, false FROM generate_series(0, 4) AS i WHERE @half = 0
+        """,
     ];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

@@ -28,6 +28,9 @@ internal static class InventoryCases
     // page, and a few hundred more for a filter whose jobs are spread through its index.
     private const long JobsPage = 400;
 
+    // The jobs list's page when the request names no limit, which every filter the seed fills at half the jobs fills.
+    private const int DefaultJobs = 50;
+
     private static readonly string[] States = [.. Enum.GetValues<JobState>().Select(s => JsonNamingPolicy.CamelCase.ConvertName(s.ToString()))];
 
     public static IReadOnlyList<InventoryCase> All { get; } =
@@ -44,21 +47,21 @@ internal static class InventoryCases
             await Task.Delay(TimeSpan.FromMilliseconds(250), TestContext.Current.CancellationToken);
             (await i.GetAsync("/api/overview")).GetProperty("nodes").GetArrayLength().Should().Be(25);
         }, 1_600),
-        Jobs("jobs, no filter", "", JobsPage),
-        Jobs("jobs, a limit of 100", "?limit=100", 2 * JobsPage),
-        new("jobs, the page after a job", i => Page(i, $"/api/jobs?after={i.Middle.Value}"), JobsPage),
-        .. States.Select(s => Jobs($"jobs, state {s}", $"?state={s}", JobsPage)),
-        Jobs("jobs, a common name", "?name=send-email", JobsPage),
-        Jobs("jobs, a rare name", "?name=task-7", JobsPage),
-        Jobs("jobs, a common queue", "?queue=mail", JobsPage),
-        Jobs("jobs, a small queue", $"?queue={InventoryValues.SmallQueue(7)}", JobsPage),
-        Jobs("jobs, a common tag", "?tag=team:1", JobsPage),
-        Jobs("jobs, a rare tag", $"?tag={InventoryValues.RareTag(7)}", JobsPage),
-        Jobs("jobs, a correlation id", "?correlationId=flow-1", JobsPage),
-        new("jobs, created from a time", i => Page(i, $"/api/jobs?from={Time(i.Anchor.AddDays(-2))}"), JobsPage),
-        Jobs("jobs, every indexed filter", $"?state=deadLettered&name=task-7&queue={InventoryValues.SmallQueue(7)}&tag={InventoryValues.RareTag(7)}", JobsPage),
-        new("jobs, a parent", i => Page(i, $"/api/jobs?parent={i.FanOutParent.Value}", atLeast: 50), JobsPage),
-        new("jobs, created before a time", i => Page(i, $"/api/jobs?before={Time(i.Anchor.AddDays(-1))}"), JobsPage, Skip: NoCreatedIndex),
+        Jobs("jobs, no filter", "", DefaultJobs, JobsPage),
+        Jobs("jobs, a limit of 100", "?limit=100", 100, 2 * JobsPage),
+        new("jobs, the page after a job", i => Page(i, $"/api/jobs?after={i.Middle.Value}", DefaultJobs), JobsPage),
+        .. States.Select(s => Jobs($"jobs, state {s}", $"?state={s}", DefaultJobs, JobsPage)),
+        Jobs("jobs, a common name", "?name=send-email", DefaultJobs, JobsPage),
+        Jobs("jobs, a rare name", "?name=task-7", DefaultJobs, JobsPage),
+        Jobs("jobs, a common queue", "?queue=mail", DefaultJobs, JobsPage),
+        Jobs("jobs, a small queue", $"?queue={InventoryValues.SmallQueue(7)}", 20, JobsPage),
+        Jobs("jobs, a common tag", "?tag=team:1", DefaultJobs, JobsPage),
+        Jobs("jobs, a rare tag", $"?tag={InventoryValues.RareTag(7)}", 20, JobsPage),
+        Jobs("jobs, a correlation id", "?correlationId=flow-1", DefaultJobs, JobsPage),
+        new("jobs, created from a time", i => Page(i, $"/api/jobs?from={Time(i.Anchor.AddDays(-2))}", DefaultJobs), JobsPage),
+        Jobs("jobs, every indexed filter", $"?state=deadLettered&name=task-7&queue={InventoryValues.SmallQueue(7)}&tag={InventoryValues.RareTag(7)}", 20, JobsPage),
+        new("jobs, a parent", i => Page(i, $"/api/jobs?parent={i.FanOutParent.Value}", DefaultJobs), JobsPage),
+        new("jobs, created before a time", i => Page(i, $"/api/jobs?before={Time(i.Anchor.AddDays(-1))}", DefaultJobs), JobsPage, Skip: NoCreatedIndex),
         new("job page", async i =>
         {
             var page = await i.GetAsync($"/api/jobs/{i.FanOutParent.Value}");
@@ -67,19 +70,29 @@ internal static class InventoryCases
         }, 500),
         new("dead letters to requeue", async i =>
             (await i.Store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(), new JobIndexPage(100), TestContext.Current.CancellationToken)).Should().HaveCount(100), 2 * JobsPage),
-        new("recurring jobs", i => Page(i, "/api/recurring", "jobs"), 600),
-        new("recurring job", i => i.GetAsync($"/api/recurring/job?name={RedisInventory.BusyRecurringJob}"), 50),
+        new("recurring jobs", i => Page(i, "/api/recurring", 100, "jobs"), 600),
+        new("recurring job", async i =>
+            (await i.GetAsync($"/api/recurring/job?name={RedisInventory.BusyRecurringJob}")).GetProperty("name").GetString().Should().Be(RedisInventory.BusyRecurringJob), 50),
         new("recurring history", async i =>
             (await i.GetAsync($"/api/recurring/history?name={RedisInventory.BusyRecurringJob}")).GetProperty("occurrences").GetArrayLength().Should().Be(50), 300),
-        new("recurring preview", i => i.GetAsync($"/api/recurring/preview?name={RedisInventory.BusyRecurringJob}&timeMode=utc&schedule={Uri.EscapeDataString("0 * * * *")}"), 50),
-        new("queues", i => Page(i, "/api/queues", "queues"), 1_500),
-        new("nodes", i => Page(i, "/api/nodes", "nodes"), 22_000),
-        new("tags", i => Page(i, "/api/tags", "tags"), 1_000, Skip: TagOutcomesReadEveryJob),
-        new("throttles", i => Page(i, "/api/throttles", "keys"), 3_200),
+        new("recurring preview", async i =>
+            (await i.GetAsync($"/api/recurring/preview?name={RedisInventory.BusyRecurringJob}&timeMode=utc&schedule={Uri.EscapeDataString("0 * * * *")}"))
+                .GetProperty("occurrences").GetArrayLength().Should().BePositive(), 50),
+        new("queues", i => Page(i, "/api/queues", 100, "queues"), 1_500),
+        new("nodes", i => Page(i, "/api/nodes", 25, "nodes"), 22_000),
+        new("tags", i => Page(i, "/api/tags", 100, "tags"), 1_000, Skip: TagOutcomesReadEveryJob),
+        new("throttles", i => Page(i, "/api/throttles", 100, "keys"), 3_200),
         new("launches", async i => (await i.GetAsync("/api/launches")).GetProperty("launches").GetArrayLength().Should().Be(100), 300),
-        new("notifications", i => i.GetAsync("/api/notifications"), 600),
-        new("keys", i => Page(i, "/api/keys", "keys"), 300),
-        new("store reset", i => i.GetAsync("/api/store/reset"), 50),
+        new("notifications", async i =>
+        {
+            var notifications = await i.GetAsync("/api/notifications");
+            notifications.GetProperty("lease").ValueKind.Should().Be(JsonValueKind.Object, "the seed holds the lease");
+            notifications.GetProperty("deliveries").GetArrayLength().Should().Be(50, "the latest deliveries fill a page");
+            notifications.GetProperty("failed").GetArrayLength().Should().Be(50, "the latest failed deliveries fill a page");
+        }, 600),
+        new("keys", i => Page(i, "/api/keys", 100, "keys"), 300),
+        new("store reset", async i =>
+            (await i.GetAsync("/api/store/reset")).GetProperty("reset").GetProperty("resetAt").ValueKind.Should().Be(JsonValueKind.String, "the seed records a reset"), 50),
     ];
 
     public static IReadOnlyList<InventoryCase> Cleanup() =>
@@ -101,10 +114,15 @@ internal static class InventoryCases
         }, 2_300),
     ];
 
-    private static InventoryCase Jobs(string name, string query, long maxEntries) => new(name, i => Page(i, "/api/jobs" + query), maxEntries);
+    private static InventoryCase Jobs(string name, string query, int atLeast, long maxEntries) =>
+        new(name, i => Page(i, "/api/jobs" + query, atLeast), maxEntries);
 
-    /// <summary>Reads a paged list's first page, which holds at most a page and, when given, at least <paramref name="atLeast"/> items.</summary>
-    private static async Task Page(RedisInventory inventory, string path, string items = "jobs", int atLeast = 0)
+    /// <summary>
+    /// Reads a paged list's first page, which holds at most a page and at least <paramref name="atLeast"/> items, what the
+    /// seed holds for it at half the jobs: a read that finds nothing sends little, so without it a filter that matched
+    /// nothing would pass.
+    /// </summary>
+    private static async Task Page(RedisInventory inventory, string path, int atLeast, string items = "jobs")
     {
         var page = await inventory.GetAsync(path);
         page.GetProperty(items).GetArrayLength().Should().BeLessThanOrEqualTo(100, "{0} answers one page", path).And.BeGreaterThanOrEqualTo(atLeast, "{0} lists what it matches", path);

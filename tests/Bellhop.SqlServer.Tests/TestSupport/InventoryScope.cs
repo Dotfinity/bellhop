@@ -31,6 +31,13 @@ internal sealed class InventoryScope(SqlConnection connection, SqlTransaction tr
     /// <summary>Runs <paramref name="statement"/> and reads the first column of its first result's rows.</summary>
     public Task<IReadOnlyList<T>> ColumnAsync<T>(InventoryStatement statement) => ReadAsync(statement, static reader => reader.GetFieldValue<T>(0));
 
+    /// <summary>Runs <paramref name="statement"/>, a write.</summary>
+    public async Task ExecuteAsync(InventoryStatement statement)
+    {
+        await using var command = Command(connection, transaction, statement);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
     /// <summary>
     /// A command of <paramref name="statement"/> on the connection, with the store's default namespace as
     /// <c>@namespace</c> unless the statement gives one, as the store gives every command.

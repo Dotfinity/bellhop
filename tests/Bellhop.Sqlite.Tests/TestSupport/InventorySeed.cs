@@ -17,8 +17,8 @@ namespace Bellhop.Sqlite.Tests.TestSupport;
 /// has a backlog at the default retentions and nothing at long ones. Besides jobs: node records, most of them stale,
 /// node samples (of nodes with a record, of client-only nodes without one, and of nodes gone for days), recurring jobs
 /// with occurrences and last outcomes (one with 20,000 occurrences), missed instants, launches, notification
-/// deliveries, the API keys of two dashboards, queue settings and throttle keys. Times are UTC ticks, as the store keeps
-/// them.
+/// deliveries with their lease and rules, the API keys of two dashboards, queue settings and throttle keys. Times are
+/// UTC ticks, as the store keeps them.
 /// </remarks>
 internal static class InventorySeed
 {
@@ -218,6 +218,14 @@ internal static class InventorySeed
         SELECT 'idle-' || (n - 1), 1, NULL FROM seq WHERE n <= 15 AND @half = 0
         """,
         "INSERT INTO \"bellhop_throttles\" (key, concurrency_key_max) SELECT 'tenant-' || (n - 1), 1 + (n - 1) % 5 FROM seq WHERE n <= 300 AND @half = 0",
+        // The notifications' lease, held for the day, and the five rules its holder published.
+        "INSERT INTO \"bellhop_notification_lease\" (id, token, node, expires_at) SELECT 1, 'lease-seed', 'node-00001', @anchor + @day WHERE @half = 0",
+        "INSERT INTO \"bellhop_notification_rule_set\" (id, node, published_at) SELECT 1, 'node-00001', @anchor WHERE @half = 0",
+        """
+        INSERT INTO "bellhop_notification_rules" (name, "trigger", channel, threshold, window_ticks, tolerance_ticks, template, cooldown_ticks,
+            origin, overrides_configuration)
+        SELECT 'rule-' || (n - 1), 0, 'ops', NULL, NULL, NULL, NULL, 0, 0, 0 FROM seq WHERE n <= 5 AND @half = 0
+        """,
         """
         UPDATE "bellhop_counters" SET value = (SELECT coalesce(max(enqueue_order), 0) FROM "bellhop_jobs") WHERE name = 'enqueue_order';
         UPDATE "bellhop_counters" SET value = (SELECT coalesce(max(version), 0) FROM "bellhop_recurring_jobs") WHERE name = 'recurring_versions'

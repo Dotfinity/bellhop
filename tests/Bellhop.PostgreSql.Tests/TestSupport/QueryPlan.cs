@@ -28,6 +28,16 @@ internal sealed class QueryPlan
     /// <summary>The rows the top node returned (ANALYZE only).</summary>
     public double ActualRows => Root.GetProperty("Actual Rows").GetDouble();
 
+    /// <summary>
+    /// The rows the statement wrote: those each insert, update and delete it runs was given, in every loop, its
+    /// data-modifying CTEs' included; the foreign keys' cascades, which the plan does not show, excluded (ANALYZE only).
+    /// </summary>
+    public double RowsWritten => Nodes
+        .Where(static n => Text(n, "Node Type") == "ModifyTable" && n.TryGetProperty("Plans", out _))
+        .Select(static n => n.GetProperty("Plans").EnumerateArray().FirstOrDefault(static c => Text(c, "Parent Relationship") is not ("InitPlan" or "SubPlan")))
+        .Where(static input => input.ValueKind == JsonValueKind.Object)
+        .Sum(static input => Number(input, "Actual Rows") * Number(input, "Actual Loops"));
+
     /// <summary>The shared buffers the statement's execution hit or read (ANALYZE and BUFFERS only).</summary>
     public long Buffers => Root.GetProperty("Shared Hit Blocks").GetInt64() + Root.GetProperty("Shared Read Blocks").GetInt64();
 

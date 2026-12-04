@@ -37,6 +37,14 @@ internal sealed record InventoryCase(string Name, Func<InventoryScope, Task<Inve
     public IReadOnlyList<string> NewestFirst { get; init; } = [];
 
     /// <summary>
+    /// The fewest rows the statement returns, or writes when it returns none, on the seed at either size: a page fills, a
+    /// backlog fills its batch, a lookup finds its row. 0 for a case that finds nothing by design, such as nothing
+    /// expired, which must then find nothing. A statement that finds nothing runs few steps, so without this a value
+    /// bound wrong would pass as a cheap plan.
+    /// </summary>
+    public int? Returns { get; init; }
+
+    /// <summary>
     /// Runs the case on <paramref name="db"/> in a transaction that is then rolled back, on a connection of the test's own
     /// with foreign keys on, so a removal's cascades run as they do on the store's connections.
     /// </summary>

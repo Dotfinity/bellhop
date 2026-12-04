@@ -17,8 +17,8 @@ namespace Bellhop.SqlServer.Tests.TestSupport;
 /// batch; each with its transitions (created, claimed, finished), so retention has a backlog at the default retentions
 /// and nothing at long ones. Besides jobs: node records, most of them stale and some of a release before namespaces, node
 /// samples (of nodes with a record, of client-only nodes without one, and of nodes gone for days), recurring jobs with
-/// occurrences and last outcomes (one with 20,000 occurrences), missed instants, launches, notification deliveries, the
-/// API keys of two dashboards, queue settings and throttle keys. The values are those of the PostgreSQL and SQLite
+/// occurrences and last outcomes (one with 20,000 occurrences), missed instants, launches, notification deliveries with
+/// their lease and rules, the API keys of two dashboards, queue settings and throttle keys. The values are those of the PostgreSQL and SQLite
 /// inventory seeds, so the three stores' numbers compare.
 /// </remarks>
 internal static class InventorySeed
@@ -320,6 +320,15 @@ internal static class InventorySeed
         INSERT INTO bellhop.throttles ([key], concurrency_key_max)
         SELECT CONCAT(N'tenant-', a.x + 10 * b.x + 100 * c.x), 1 + (a.x + 10 * b.x + 100 * c.x) % 5
         FROM e AS a CROSS JOIN e AS b CROSS JOIN e AS c WHERE a.x + 10 * b.x + 100 * c.x < 300 AND @half = 0
+        """,
+        // The notifications' lease, held for the day, and the five rules its holder published.
+        """
+        INSERT INTO bellhop.notification_lease (id, token, node, expires_at) SELECT 1, N'lease-seed', N'node-00001', DATEADD(day, 1, @anchor) WHERE @half = 0;
+        INSERT INTO bellhop.notification_rule_set (id, node, published_at) SELECT 1, N'node-00001', @anchor WHERE @half = 0;
+        INSERT INTO bellhop.notification_rules (name, [trigger], channel, threshold, window_ticks, tolerance_ticks, template, cooldown_ticks,
+            origin, overrides_configuration)
+        SELECT CONCAT(N'rule-', x), 0, N'ops', NULL, NULL, NULL, NULL, 0, 0, 0
+        FROM (VALUES (0), (1), (2), (3), (4)) AS v(x) WHERE @half = 0
         """,
         BuildIndexes,
         Sequences,

@@ -27,15 +27,18 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// <remarks>
 /// <para>
 /// The jobs are copies (<see cref="JobClones"/>) of about 210 templates the store wrote: jobs in every state but
-/// Processing, of three common names and 50 rare ones, in three common queues and 150 small ones, some tagged, some with
-/// a correlation id, about a thousand children of one parent, and many waiting on one concurrency key. Copies of the
-/// common templates make up nearly all of them; each small queue, rare name and rare tag holds about 40 at the full size.
+/// Processing, Awaiting and Unroutable, of three common names and 50 rare ones, in three common queues and 150 small ones,
+/// some tagged, some with a correlation id, about a thousand children of one parent, and many waiting on one concurrency
+/// key. Copies of the common templates make up nearly all of them; each small queue, rare name and rare tag holds about
+/// 40 at the full size.
 /// </para>
 /// <para>
-/// Besides jobs, written through the store: 150 Processing jobs holding 150 concurrency keys with two waiting each and a
-/// Max set, 40 nodes' heartbeats, 151 recurring jobs, then in each half 300 occurrences of one recurring job, 1,200 missed
-/// instants of another, 1,200 node samples, 150 launches, 120 notification deliveries (60 failed), 120 API keys of the
-/// dashboard and 300 single-member batches that succeeded.
+/// Besides jobs, written through the store: 150 Unroutable jobs, 150 Awaiting continuations of one Enqueued job, 150
+/// Processing jobs holding 150 concurrency keys with two waiting each and a Max set, 40 nodes' heartbeats, 151 recurring
+/// jobs, then in each half 300 occurrences of one recurring job, 1,200 missed instants of another, 1,200 node samples,
+/// 150 launches, 120 notification deliveries (60 failed), 120 API keys of the dashboard and 300 single-member batches
+/// that succeeded. Written directly, as only a worker's reconciliation writes them: the generation marker and the
+/// unacknowledged record of the reset that wrote it.
 /// </para>
 /// </remarks>
 public sealed class RedisInventory : IAsyncLifetime
@@ -143,7 +146,9 @@ public sealed class RedisInventory : IAsyncLifetime
         Anchor = await Store.GetUtcNowAsync(Ct);
         var now = ((long)Anchor.ToUnixTimeMilliseconds() * 1000).ToString(CultureInfo.InvariantCulture);
         await _server.AdminDatabase.HashSetAsync(Namespace + "generation", [new("marker", now), new("last-reset", now)]);
+        await _server.AdminDatabase.HashSetAsync(Namespace + "reset", [new("state", "unacknowledged"), new("reset", now)]);
 
+        await SeedWaitingStatesAsync();
         var templates = await SeedTemplatesAsync();
         await SeedSettingsAsync();
         await SeedHalfAsync(0, templates);
@@ -263,6 +268,22 @@ public sealed class RedisInventory : IAsyncLifetime
         Dashboard.MapBellhopDashboard(DashboardPath);
         await Dashboard.StartAsync(Ct);
         Client = Dashboard.GetTestServer().CreateClient();
+    }
+
+    /// <summary>
+    /// The states no template is in: 150 jobs marked Unroutable by the janitor, whose clock is ahead, while they are the only
+    /// jobs and no node has a heartbeat, so the mark takes them alone; and 150 Awaiting continuations of a job that stays
+    /// Enqueued.
+    /// </summary>
+    private async Task SeedWaitingStatesAsync()
+    {
+        await Store.CreateJobsAsync([.. Enumerable.Range(0, 150).Select(_ => new NewJob("unhandled", "{}", "unrouted"))], Node, Ct);
+        (await Janitor.MarkUnroutableJobsAsync(TimeSpan.FromDays(1), TimeSpan.FromDays(1), 150, Node, Ct)).Should().HaveCount(150);
+        var parent = (await Store.CreateJobAsync(new NewJob("awaited", "{}", "held"), Node, Ct)).JobId;
+        for (var i = 0; i < 150; i++)
+        {
+            (await Store.CreateContinuationAsync(new NewJob("follow-up", "{}", "held", parentId: parent), ContinuationCondition.OnSuccess, Node, Ct)).Should().NotBeNull();
+        }
     }
 
     /// <summary>Writes the templates through the store and finds what lists each.</summary>

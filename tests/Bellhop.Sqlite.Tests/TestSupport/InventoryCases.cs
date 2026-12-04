@@ -32,6 +32,7 @@ internal static class InventoryCases
 
     private static readonly TimeSpan Succeeded = TimeSpan.FromDays(7);
     private static readonly TimeSpan DeadLettered = TimeSpan.FromDays(30);
+    private static readonly TimeSpan DeadLetteredAWeek = TimeSpan.FromDays(7);
     private static readonly TimeSpan Forever = TimeSpan.FromDays(3650);
     private static readonly TimeSpan Day = TimeSpan.FromDays(1);
 
@@ -42,164 +43,192 @@ internal static class InventoryCases
     /// <summary>Every statement of retention cleanup (NFR-15), by what it does.</summary>
     public static IReadOnlyList<InventoryCase> Cleanup { get; } =
     [
-        new("expired jobs, none expired", scope => Task.FromResult(Expired(scope, Forever, Forever, Forever, CleanupBatch))) { MaxSteps = 200 },
-        new("expired jobs, a backlog", scope => Task.FromResult(Expired(scope, Succeeded, Succeeded, DeadLettered, CleanupBatch))) { MaxSteps = 70_000 },
+        new("expired jobs, none expired", scope => Task.FromResult(Expired(scope, Forever, Forever, Forever, CleanupBatch))) { Returns = 0, MaxSteps = 200 },
+        new("expired jobs, a backlog", scope => Task.FromResult(Expired(scope, Succeeded, Succeeded, DeadLettered, CleanupBatch))) { Returns = CleanupBatch, MaxSteps = 70_000 },
         new("expired jobs, a backlog, a batch of 100", scope => Task.FromResult(Expired(scope, Succeeded, Succeeded, DeadLettered, 100)))
         {
+            Returns = 100,
             MaxSteps = 14_000,
         },
         new("removal of a batch of expired jobs, with their history and logs", async scope =>
-            new InventoryStatement(Sql.RemoveJobs, Values(("ids", Numbers(await ExpiredAsync(scope)))))) { MaxSteps = 380_000 },
+            new InventoryStatement(Sql.RemoveJobs, Values(("ids", Numbers(await ExpiredAsync(scope)))))) { Returns = CleanupBatch, MaxSteps = 380_000 },
         new("removal of the expired jobs' index entries", async scope =>
         {
             var ids = Numbers(await ExpiredAsync(scope));
             await scope.ExecuteAsync(new InventoryStatement(Sql.RemoveJobs, Values(("ids", ids))));
             return new InventoryStatement(Sql.UnindexJobs, Values(("ids", ids)));
-        }) { MaxSteps = 22_000 },
+        }) { Returns = CleanupBatch, MaxSteps = 22_000 },
         new("cancellation of the removed jobs' awaiting continuations", async scope =>
         {
             var ids = Numbers(await ExpiredAsync(scope));
             await scope.ExecuteAsync(new InventoryStatement(Sql.RemoveJobs, Values(("ids", ids))));
             return new InventoryStatement(Sql.GetOrphans, Values(("parent_ids", ids), ("batch_ids", "[]")));
-        }) { MaxSteps = 13_500 },
-        new("removable batches", scope => Task.FromResult(RemovableBatches(scope)))
+        }) { Returns = 1, MaxSteps = 13_500 },
+        new("removable batches", scope => Task.FromResult(RemovableBatches(scope, DeadLettered)))
         {
+            Returns = CleanupBatch / 10,
             Grows = "it walks batches_finished from the lowest id and probes each finished batch's members for one not expired, " +
                 "so it reads past the finished batches that cannot go yet",
         },
         new("removal of a batch's members", async scope =>
-            new InventoryStatement(Sql.RemoveMembers, Values(("id", (await scope.ColumnAsync<long>(RemovableBatches(scope)))[0])))) { MaxSteps = 7_700 },
+            new InventoryStatement(Sql.RemoveMembers, Values(("id", (await scope.ColumnAsync<long>(RemovableBatches(scope, DeadLettered)))[0])))) { Returns = 10, MaxSteps = 7_700 },
         new("removal of a batch", async scope =>
         {
-            var batch = (await scope.ColumnAsync<long>(RemovableBatches(scope)))[0];
+            var batch = (await scope.ColumnAsync<long>(RemovableBatches(scope, DeadLettered)))[0];
             await scope.ExecuteAsync(new InventoryStatement(Sql.RemoveMembers, Values(("id", batch))));
             return new InventoryStatement(Sql.RemoveBatch, Values(("id", batch)));
-        }) { MaxSteps = 200 },
+        }) { Returns = 1, MaxSteps = 200 },
         new("removal of the removed batches' members' index entries", async scope =>
-            new InventoryStatement(Sql.UnindexJobs, Values(("ids", Numbers((await RemoveBatchesAsync(scope)).Members))))) { MaxSteps = 21_000 },
+            new InventoryStatement(Sql.UnindexJobs, Values(("ids", Numbers((await RemoveBatchesAsync(scope, DeadLettered)).Members))))) { Returns = CleanupBatch / 2, MaxSteps = 21_000 },
+
+        // The completed batches, whose continuations wait, go only once their dead-lettered members expire: this keeps
+        // dead letters a week.
         new("cancellation of the removed batches' awaiting continuations", async scope =>
         {
-            var (batches, members) = await RemoveBatchesAsync(scope);
+            await scope.ExecuteAsync(AwaitCompletedBatches(scope, await scope.ColumnAsync<long>(RemovableBatches(scope, DeadLetteredAWeek))));
+            var (batches, members) = await RemoveBatchesAsync(scope, DeadLetteredAWeek);
             return new InventoryStatement(Sql.GetOrphans, Values(("parent_ids", Numbers(members)), ("batch_ids", Numbers(batches))));
-        }) { MaxSteps = 14_000 },
-        new("missed instants, a backlog", scope => Task.FromResult(RemoveMisses(scope, DeadLettered))) { MaxSteps = 18_500 },
-        new("missed instants, none expired", scope => Task.FromResult(RemoveMisses(scope, Forever))) { MaxSteps = 200 },
-        new("node samples, a backlog", scope => Task.FromResult(RemoveSamples(scope.Anchor - TimeSpan.FromDays(7)))) { MaxSteps = 17_500 },
-        new("node samples, none expired", scope => Task.FromResult(RemoveSamples(scope.Anchor - TimeSpan.FromDays(30)))) { MaxSteps = 200 },
+        }) { Returns = 1, MaxSteps = 14_000 },
+        new("missed instants, a backlog", scope => Task.FromResult(RemoveMisses(scope, DeadLettered))) { Returns = CleanupBatch, MaxSteps = 18_500 },
+        new("missed instants, none expired", scope => Task.FromResult(RemoveMisses(scope, Forever))) { Returns = 0, MaxSteps = 200 },
+        new("node samples, a backlog", scope => Task.FromResult(RemoveSamples(scope.Anchor - TimeSpan.FromDays(7)))) { Returns = CleanupBatch, MaxSteps = 17_500 },
+        new("node samples, none expired", scope => Task.FromResult(RemoveSamples(scope.Anchor - TimeSpan.FromDays(30)))) { Returns = 0, MaxSteps = 200 },
     ];
 
     /// <summary>Every statement behind a dashboard page or JSON API read other than the jobs list and dead letters (NFR-16), by what it reads.</summary>
     public static IReadOnlyList<InventoryCase> Dashboard { get; } =
     [
         // The job page.
-        new("job", _ => Statement(Sql.GetJob, ("id", MiddleJob))) { MaxSteps = 200 },
-        new("job history", _ => Statement(Sql.GetJobHistory, ("id", MiddleJob))) { MaxSteps = 200 },
+        new("job", _ => Statement(Sql.GetJob, ("id", MiddleJob))) { Returns = 1, MaxSteps = 200 },
+        new("job history", _ => Statement(Sql.GetJobHistory, ("id", MiddleJob))) { Returns = 1, MaxSteps = 200 },
         new("job log", async scope =>
         {
             var logged = (await scope.ColumnAsync<long>(new InventoryStatement(
                 $"SELECT min(job_id) FROM \"bellhop_job_log_lines\" WHERE job_id >= {MiddleJob}")))[0];
             return new InventoryStatement(Sql.GetJobLog, Values(("id", logged)));
-        }) { MaxSteps = 200 },
+        }) { Returns = 3, MaxSteps = 200 },
         new("job's first children", _ => Statement(
             Sql.QueryJobs(new JobQuery(parentId: Id(InventorySeed.FanOutParent)), nameCount: 0, afterId: false),
             ("parent_id", Id(InventorySeed.FanOutParent).Value),
-            ("size", 51))) { MaxSteps = 2_000 },
-        new("job's batch", _ => Statement(Sql.GetBatch, ("id", 501L))) { MaxSteps = 200 },
+            ("size", 51))) { Returns = 51, MaxSteps = 2_000 },
+        new("job's batch", _ => Statement(Sql.GetBatch, ("id", 501L))) { Returns = 1, MaxSteps = 200 },
 
         // The overview.
         new("overview successes and failed attempts", scope => Statement(
             Sql.GetRecentCounts,
             ("now", scope.Anchor.UtcTicks),
-            ("from", (scope.Anchor - TimeSpan.FromMinutes(1)).UtcTicks))) { MaxSteps = 700 },
+            ("from", (scope.Anchor - TimeSpan.FromMinutes(1)).UtcTicks))) { Returns = 1, MaxSteps = 700 },
         new("overview counts by state", _ => Statement(Sql.GetStateCounts))
         {
+            Returns = 9,
             Grows = "the counts by state read one entry of jobs_by_state per stored job of the namespace, from the index alone",
         },
-        new("overview latest heartbeat", _ => Statement(Sql.GetLatestHeartbeat)) { MaxSteps = 200 },
-        new("overview worker nodes", scope => Statement(Sql.GetSeenNodePage, SeenNodes(scope.Anchor, samples: false, after: null))) { MaxSteps = 2_200 },
+        new("overview latest heartbeat", _ => Statement(Sql.GetLatestHeartbeat)) { Returns = 1, MaxSteps = 200 },
+        new("overview worker nodes", scope => Statement(Sql.GetSeenNodePage, SeenNodes(scope.Anchor, samples: false, after: null))) { Returns = 25, MaxSteps = 2_200 },
 
         // The nodes page and its stream.
-        new("nodes page", scope => Statement(Sql.GetSeenNodePage, SeenNodes(scope.Anchor, samples: true, after: null))) { MaxSteps = 6_000 },
-        new("nodes page, later", scope => Statement(Sql.GetSeenNodePage, SeenNodes(scope.Anchor, samples: true, after: "node-05000"))) { MaxSteps = 6_000 },
+        new("nodes page", scope => Statement(Sql.GetSeenNodePage, SeenNodes(scope.Anchor, samples: true, after: null))) { Returns = 26, MaxSteps = 6_000 },
+        new("nodes page, later", scope => Statement(Sql.GetSeenNodePage, SeenNodes(scope.Anchor, samples: true, after: "node-05000"))) { Returns = 26, MaxSteps = 6_000 },
         new("nodes page's samples", async scope =>
         {
             var nodes = await scope.ColumnAsync<string>(new InventoryStatement(Sql.GetSeenNodePage, Values(SeenNodes(scope.Anchor, samples: true, after: null))));
             return new InventoryStatement(Sql.GetSamplesOfNodes, Values(
                 ("since", (scope.Anchor - Day).UtcTicks),
                 ("nodes", JsonSerializer.Serialize(nodes.Take(25)))));
-        }) { MaxSteps = 90_000 },
+        }) { Returns = 3_600, MaxSteps = 90_000 },
 
         // The queues page.
-        new("queues page", _ => Statement(Sql.GetQueuePage, ("after", null), ("max_count", 101))) { Grows = QueueDepths },
-        new("queues page, later", _ => Statement(Sql.GetQueuePage, ("after", "q-075"), ("max_count", 101))) { Grows = QueueDepths },
-        new("queues page's maintenance mode", _ => Statement(Sql.GetMaintenance)) { MaxSteps = 200, WholeTables = ["bellhop_store_state"] },
-        new("queues page's queue settings", _ => Statement(Sql.GetQueues)) { MaxSteps = 300, WholeTables = ["bellhop_queues"] },
+        new("queues page", _ => Statement(Sql.GetQueuePage, ("after", null), ("max_count", 101))) { Returns = 101, Grows = QueueDepths },
+        new("queues page, later", _ => Statement(Sql.GetQueuePage, ("after", "q-075"), ("max_count", 101))) { Returns = 90, Grows = QueueDepths },
+        new("queues page's maintenance mode", _ => Statement(Sql.GetMaintenance)) { Returns = 1, MaxSteps = 200, WholeTables = ["bellhop_store_state"] },
+        new("queues page's queue settings", _ => Statement(Sql.GetQueues)) { Returns = 30, MaxSteps = 300, WholeTables = ["bellhop_queues"] },
 
         // The recurring jobs pages.
-        new("recurring page", _ => Statement(Sql.GetRecurringJobPage, ("after", null), ("max_count", 101))) { MaxSteps = 4_000 },
-        new("recurring page, later", _ => Statement(Sql.GetRecurringJobPage, ("after", "recurring-01000"), ("max_count", 101))) { MaxSteps = 4_000 },
+        new("recurring page", _ => Statement(Sql.GetRecurringJobPage, ("after", null), ("max_count", 101))) { Returns = 101, MaxSteps = 4_000 },
+        new("recurring page, later", _ => Statement(Sql.GetRecurringJobPage, ("after", "recurring-01000"), ("max_count", 101))) { Returns = 101, MaxSteps = 4_000 },
         new("recurring page's last outcomes", async scope =>
         {
             var names = await scope.ColumnAsync<string>(new InventoryStatement(Sql.GetRecurringJobPage, Values(("after", "recurring-01000"), ("max_count", 101))));
             return new InventoryStatement(Sql.GetLastOutcomes, Values(("names", JsonSerializer.Serialize(names.Take(100)))));
-        }) { MaxSteps = 3_000 },
-        new("recurring job by name", _ => Statement(Sql.GetRecurringJob, ("name", "recurring-01000"))) { MaxSteps = 200 },
-        new("recurring history", _ => Statement(Sql.GetLatestOccurrences, ("name", "recurring-01000"), ("max_count", 50))) { MaxSteps = 1_800 },
+        }) { Returns = 100, MaxSteps = 3_000 },
+        new("recurring job by name", _ => Statement(Sql.GetRecurringJob, ("name", "recurring-01000"))) { Returns = 1, MaxSteps = 200 },
+        new("recurring history", _ => Statement(Sql.GetLatestOccurrences, ("name", "recurring-01000"), ("max_count", 50))) { Returns = 12, MaxSteps = 1_800 },
         new("recurring history of a job with 20,000 occurrences", _ => Statement(
-            Sql.GetLatestOccurrences, ("name", InventorySeed.BusyRecurringJob), ("max_count", 50))) { MaxSteps = 7_200 },
+            Sql.GetLatestOccurrences, ("name", InventorySeed.BusyRecurringJob), ("max_count", 50))) { Returns = 50, MaxSteps = 7_200 },
 
         // The tags page.
         new("tags page", _ => Statement(Sql.GetTagSummaries, ("after", null), ("size", 100)))
         {
+            Returns = 101,
             Grows = "a page counts each of its tags' entries and probes each entry's job",
         },
         new("tags page of the common tags", _ => Statement(Sql.GetTagSummaries, ("after", "customer:999"), ("size", 100)))
         {
+            Returns = 5,
             Grows = "a page counts each of its tags' entries and probes each entry's job: here every entry of the four tags " +
                 "four in ten jobs carry",
         },
 
         // The throttles page.
-        new("throttles page's keys", _ => Statement(Sql.GetThrottleKeyNames)) { WholeTables = ["bellhop_throttles"], Grows = ThrottleKeys },
+        new("throttles page's keys", _ => Statement(Sql.GetThrottleKeyNames)) { Returns = 300, WholeTables = ["bellhop_throttles"], Grows = ThrottleKeys },
         new("throttles page", _ => Statement(Sql.GetThrottleKeys, ("keys", JsonSerializer.Serialize(ThrottleKeyPage(null)))))
         {
+            Returns = 101,
             Grows = ThrottleStates,
         },
         new("throttles page, later", _ => Statement(Sql.GetThrottleKeys, ("keys", JsonSerializer.Serialize(ThrottleKeyPage("tenant-150")))))
         {
+            Returns = 101,
             Grows = ThrottleStates,
         },
 
         // The launches page.
-        new("launches", _ => Statement(Sql.GetLaunches, ("max_count", 100))) { MaxSteps = 1_800 },
+        new("launches", _ => Statement(Sql.GetLaunches, ("max_count", 100))) { Returns = 100, MaxSteps = 1_800 },
 
         // The notifications page.
         new("notifications lease", scope => Statement(AlertStatements.Value["_getLease"], ("now", scope.Anchor.UtcTicks)))
         {
+            Returns = 1,
             MaxSteps = 200,
             WholeTables = ["bellhop_notification_lease"],
         },
         new("notifications rules", _ => Statement(AlertStatements.Value["_getRules"]))
         {
+            Returns = 5,
             MaxSteps = 200,
             WholeTables = ["bellhop_notification_rule_set", "bellhop_notification_rules"],
         },
         new("notifications latest deliveries", _ => Statement(AlertStatements.Value["_getLatestDeliveries"], ("max_count", 50)))
         {
+            Returns = 50,
             MaxSteps = 1_500,
             NewestFirst = ["bellhop_notification_deliveries"],
         },
         new("notifications latest failed deliveries", _ => Statement(AlertStatements.Value["_getLatestDeliveriesInState"], ("state", 3), ("max_count", 50)))
         {
+            Returns = 50,
             MaxSteps = 1_600,
         },
 
         // The API keys page, its revoke action, a request with a key, and the keys' expiry.
-        new("keys page", _ => Statement(Sql.GetApiKeyPage, ("dashboard", "/jobs"), ("after", null), ("max_count", 101))) { MaxSteps = 2_000 },
-        new("keys page, later", _ => Statement(Sql.GetApiKeyPage, ("dashboard", "/jobs"), ("after", "key-0300"), ("max_count", 101))) { MaxSteps = 2_000 },
-        new("key by name", _ => Statement(Sql.FindApiKeyByName, ("name", "key-0301"))) { MaxSteps = 200 },
-        new("key by hash", _ => Statement(Sql.FindApiKey, ("key_hash", "0123456789abcdef0123456789abcdef"))) { MaxSteps = 200 },
-        new("key expiry", scope => Statement(Sql.ExpireApiKeys, ("expire_until", scope.Anchor.UtcTicks))) { MaxSteps = 400 },
+        new("keys page", _ => Statement(Sql.GetApiKeyPage, ("dashboard", "/jobs"), ("after", null), ("max_count", 101))) { Returns = 101, MaxSteps = 2_000 },
+        new("keys page, later", _ => Statement(Sql.GetApiKeyPage, ("dashboard", "/jobs"), ("after", "key-0300"), ("max_count", 101))) { Returns = 101, MaxSteps = 2_000 },
+        new("key by name", _ => Statement(Sql.FindApiKeyByName, ("name", "key-0302"))) { Returns = 1, MaxSteps = 200 },
+        new("key by hash", async scope =>
+        {
+            var hash = (await scope.ColumnAsync<string>(new InventoryStatement(
+                "SELECT key_hash FROM \"bellhop_api_keys\" WHERE namespace = 'default' AND name = 'key-0302' AND dashboard = '/jobs'")))[0];
+            return new InventoryStatement(Sql.FindApiKey, Values(("key_hash", hash)));
+        }) { Returns = 1, MaxSteps = 200 },
+
+        // The seed's active keys already due, which the dashboard's keys page expires for good when another test reads it:
+        // made active again in the case's transaction.
+        new("key expiry", async scope =>
+        {
+            await scope.ExecuteAsync(new InventoryStatement(
+                "UPDATE \"bellhop_api_keys\" SET state = 0 WHERE namespace = 'default' AND name IN ('key-0002', 'key-0152', 'key-0302', 'key-0452', 'key-0002-other', 'key-0152-other', 'key-0302-other', 'key-0452-other')"));
+            return new InventoryStatement(Sql.ExpireApiKeys, Values(("expire_until", scope.Anchor.UtcTicks)));
+        }) { Returns = 8, MaxSteps = 400 },
     ];
 
     /// <summary>A job id as the store presents it: its identity value as 19 digits.</summary>
@@ -222,13 +251,28 @@ internal static class InventoryCases
     private static Task<IReadOnlyList<long>> ExpiredAsync(InventoryScope scope) =>
         scope.ColumnAsync<long>(Expired(scope, Succeeded, Succeeded, DeadLettered, CleanupBatch));
 
-    private static InventoryStatement RemovableBatches(InventoryScope scope) =>
-        new(Sql.GetRemovableBatches, Values([.. Retentions(scope, Succeeded, Succeeded, DeadLettered), ("max_count", CleanupBatch)]));
+    private static InventoryStatement RemovableBatches(InventoryScope scope, TimeSpan deadLettered) =>
+        new(Sql.GetRemovableBatches, Values([.. Retentions(scope, Succeeded, Succeeded, deadLettered), ("max_count", CleanupBatch)]));
+
+    /// <summary>
+    /// Two OnBatchSucceeded continuations of each completed batch of <paramref name="batches"/>, which a completed batch
+    /// leaves awaiting until its removal cancels them; written in the case's transaction, as the PostgreSQL inventory
+    /// writes them, so the three seeds stay the same.
+    /// </summary>
+    private static InventoryStatement AwaitCompletedBatches(InventoryScope scope, IReadOnlyList<long> batches) => new(
+        """
+        INSERT INTO "bellhop_jobs" (namespace, name, queue, priority, state, payload, created_at, max_attempts, retry_delay_ticks, timeout_ticks,
+            batch_id, continuation_condition)
+        SELECT 'default', 'follow-up', 'default', 0, 7, '{}', @now, 5, '[]', 0, b.id, 3
+        FROM "bellhop_batches" AS b CROSS JOIN (SELECT 1 UNION ALL SELECT 2)
+        WHERE b.id IN (SELECT value FROM json_each(@batch_ids)) AND b.state = 2
+        """,
+        Values(("batch_ids", Numbers(batches)), ("now", scope.Anchor.UtcTicks)));
 
     /// <summary>Removes the batches retention takes first with their members, as the store does before it unindexes them.</summary>
-    private static async Task<(IReadOnlyList<long> Batches, IReadOnlyList<long> Members)> RemoveBatchesAsync(InventoryScope scope)
+    private static async Task<(IReadOnlyList<long> Batches, IReadOnlyList<long> Members)> RemoveBatchesAsync(InventoryScope scope, TimeSpan deadLettered)
     {
-        var batches = await scope.ColumnAsync<long>(RemovableBatches(scope));
+        var batches = await scope.ColumnAsync<long>(RemovableBatches(scope, deadLettered));
         var members = new List<long>();
         foreach (var batch in batches)
         {

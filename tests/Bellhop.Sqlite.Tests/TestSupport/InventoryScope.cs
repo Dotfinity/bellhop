@@ -39,7 +39,7 @@ internal sealed partial class InventoryScope
 
     /// <summary>
     /// The plan SQLite gives <paramref name="statement"/> with its values bound, then the statement run to its end: the
-    /// steps of SQLite's virtual machine, the steps of full scans, the pages fetched, and the rows it returned.
+    /// steps of SQLite's virtual machine, the steps of full scans, the pages fetched, the rows it returned and the rows it wrote.
     /// </summary>
     public MeasuredStatement Measure(InventoryStatement statement)
     {
@@ -49,14 +49,17 @@ internal sealed partial class InventoryScope
 
         var pagesBefore = Pages();
         var rows = 0;
-        long steps = 0, fullScanSteps = 0, autoIndexes = 0;
+        long steps = 0, fullScanSteps = 0, autoIndexes = 0, written = 0;
         Run(statement, _ => rows++, stmt =>
         {
             steps = raw.sqlite3_stmt_status(stmt, raw.SQLITE_STMTSTATUS_VM_STEP, 0);
             fullScanSteps = raw.sqlite3_stmt_status(stmt, raw.SQLITE_STMTSTATUS_FULLSCAN_STEP, 0);
             autoIndexes = raw.sqlite3_stmt_status(stmt, raw.SQLITE_STMTSTATUS_AUTOINDEX, 0);
+
+            // The connection keeps the count of its last write, so a read would answer a stale one.
+            written = raw.sqlite3_stmt_readonly(stmt) == 0 ? raw.sqlite3_changes(_handle) : 0;
         });
-        return new MeasuredStatement(plan, Tables(statement.Sql), steps, fullScanSteps, autoIndexes, Pages() - pagesBefore, rows);
+        return new MeasuredStatement(plan, Tables(statement.Sql), steps, fullScanSteps, autoIndexes, Pages() - pagesBefore, rows, written);
     }
 
     /// <summary>
@@ -93,7 +96,9 @@ internal sealed partial class InventoryScope
             for (var i = 1; i <= raw.sqlite3_bind_parameter_count(stmt); i++)
             {
                 var name = raw.sqlite3_bind_parameter_name(stmt, i).utf8_to_string()[1..];
-                var value = statement.Parameters.TryGetValue(name, out var given) ? given : name == "namespace" ? StoreNamespace.Default : null;
+                (statement.Parameters.ContainsKey(name) || name == "namespace").Should().BeTrue(
+                    "a case gives every parameter its statement names, null on purpose included: @{0} in {1}", name, statement.Sql);
+                var value = statement.Parameters.TryGetValue(name, out var given) ? given : StoreNamespace.Default;
                 Bind(stmt, i, value).Should().Be(raw.SQLITE_OK);
             }
 

@@ -10,7 +10,7 @@ internal sealed record PlanStep(int Id, int Parent, string Detail);
 /// A statement's plan, as SQLite gives it with the statement's values bound, and the work of one run of it: the steps of
 /// SQLite's virtual machine, which count every row and index entry the statement visits and do not depend on where the
 /// rows lie; the steps of full scans; the transient indexes SQLite built, each over a whole table; the pages fetched; and
-/// the rows it returned.
+/// the rows it returned and, for a write, the rows it wrote, without its triggers' and cascades'.
 /// </summary>
 /// <param name="Tables">The store's tables the statement names, by the name a plan reads each by: its alias or its own.</param>
 internal sealed record MeasuredStatement(
@@ -20,7 +20,8 @@ internal sealed record MeasuredStatement(
     long FullScanSteps,
     long AutoIndexes,
     long Pages,
-    int Rows)
+    int Rows,
+    long Written)
 {
     /// <summary>
     /// The store tables the plan scans, by table name: a <c>SCAN</c> of a table without an index, which walks its rows in
@@ -41,7 +42,7 @@ internal sealed record MeasuredStatement(
             text.Append(' ', 2 * (Depth(step) + 1)).AppendLine(step.Detail);
         }
 
-        text.AppendLine(CultureInfo.InvariantCulture, $"  {Steps} VM steps, {FullScanSteps} full-scan steps, {AutoIndexes} transient indexes, {Pages} pages, {Rows} rows");
+        text.AppendLine(CultureInfo.InvariantCulture, $"  {Steps} VM steps, {FullScanSteps} full-scan steps, {AutoIndexes} transient indexes, {Pages} pages, {Rows} rows, {Written} written");
         return text.ToString();
     }
 

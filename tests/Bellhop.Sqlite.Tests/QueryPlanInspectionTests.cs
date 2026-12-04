@@ -416,8 +416,19 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             CultureInfo.InvariantCulture,
             $"| {inventoryCase.Name} | {full.Shape()} | {half.Steps} / {full.Steps} | {half.Pages} / {full.Pages} | {half.FullScanSteps} / {full.FullScanSteps} |"));
         TestContext.Current.TestOutputHelper?.WriteLine($"At half the jobs:{Environment.NewLine}{half.Describe()}At every job:{Environment.NewLine}{full.Describe()}");
+        inventoryCase.Returns.Should().NotBeNull("a case says how many rows it finds at least, or that it finds none");
         foreach (var (size, measured) in new[] { ("half the jobs", half), ("every job", full) })
         {
+            var found = Math.Max(measured.Rows, measured.Written);
+            if (inventoryCase.Returns == 0)
+            {
+                found.Should().Be(0, "the case finds nothing by design with {0} stored: {1}", size, measured.Describe());
+            }
+            else
+            {
+                found.Should().BeGreaterThanOrEqualTo(inventoryCase.Returns!.Value, "the statement finds what the seed holds with {0} stored: {1}", size, measured.Describe());
+            }
+
             measured.TableScans.Except(inventoryCase.WholeTables).Except(inventoryCase.NewestFirst).Should().BeEmpty(
                 "the statement reads through indexes with {0} stored: {1}", size, measured.Describe());
         }

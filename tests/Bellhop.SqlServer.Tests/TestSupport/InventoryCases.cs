@@ -34,6 +34,7 @@ internal static class InventoryCases
 
     private static readonly TimeSpan Succeeded = TimeSpan.FromDays(7);
     private static readonly TimeSpan DeadLettered = TimeSpan.FromDays(30);
+    private static readonly TimeSpan DeadLetteredAWeek = TimeSpan.FromDays(7);
     private static readonly TimeSpan Forever = TimeSpan.FromDays(3650);
     private static readonly TimeSpan Day = TimeSpan.FromDays(1);
 
@@ -46,19 +47,23 @@ internal static class InventoryCases
     [
         // One command walks the expired jobs, locks them, removes them with their history, logs and index entries, and
         // cancels their awaiting continuations.
-        new("expired jobs, none expired", _ => Statement(RemoveExpired(Forever, Forever, Forever, CleanupBatch))) { MaxRows = 50 },
-        new("expired jobs, a backlog", _ => Statement(RemoveExpired(Succeeded, Succeeded, DeadLettered, CleanupBatch))) { MaxRows = 14000 },
-        new("expired jobs, a backlog, a batch of 100", _ => Statement(RemoveExpired(Succeeded, Succeeded, DeadLettered, 100))) { MaxRows = 2800 },
-        new("removable batches", _ => Statement(LockRemovableBatches()))
+        new("expired jobs, none expired", _ => Statement(RemoveExpired(Forever, Forever, Forever, CleanupBatch))) { Returns = 0, MaxRows = 50 },
+        new("expired jobs, a backlog", _ => Statement(RemoveExpired(Succeeded, Succeeded, DeadLettered, CleanupBatch))) { Returns = CleanupBatch, MaxRows = 14000 },
+        new("expired jobs, a backlog, a batch of 100", _ => Statement(RemoveExpired(Succeeded, Succeeded, DeadLettered, 100))) { Returns = 100, MaxRows = 2800 },
+        new("removable batches", _ => Statement(LockRemovableBatches(DeadLettered)))
         {
+            Returns = CleanupBatch,
             Ordered = ["batches"],
             Grows = "it walks the batches from the lowest id and probes each finished batch's members for one not expired, " +
                 "so it reads past the batches that cannot go yet",
         },
+        // The completed batches, whose continuations wait, go only once their dead-lettered members expire: this keeps
+        // dead letters a week.
         new("removal of batches with their members, and their awaiting continuations' cancellation", async scope =>
         {
+            await scope.ExecuteAsync(AwaitCompletedBatches(await scope.ColumnAsync<long>(LockRemovableBatches(DeadLetteredAWeek))));
             var picked = await scope.ReadAsync(
-                LockRemovableBatches(),
+                LockRemovableBatches(DeadLetteredAWeek),
                 static r => (Id: r.GetInt64(0), Stored: r.GetInt64(1), Locked: r.GetBoolean(2), Member: r.IsDBNull(3) ? (long?)null : r.GetInt64(3)));
             // As the store takes them: the batches locked whole, each with every stored member.
             var taken = picked.GroupBy(static b => b.Id)
@@ -66,47 +71,49 @@ internal static class InventoryCases
                 .ToList();
             return new InventoryStatement(Sql.RemoveBatches, p =>
             {
-                Retentions(p, Succeeded, Succeeded, DeadLettered);
+                Retentions(p, Succeeded, Succeeded, DeadLetteredAWeek);
                 Add(p, "batch_ids", SqlDbType.NVarChar, JsonText.Numbers(taken.Select(static b => b.Key)), MaxText);
                 Add(p, "member_ids", SqlDbType.NVarChar, JsonText.Numbers(taken.SelectMany(static b => b).Where(static m => m.Member is not null).Select(static m => m.Member!.Value)), MaxText);
                 Add(p, "node", SqlDbType.NVarChar, "cleaner", JobTransition.MaxNodeLength);
             });
-        }) { MaxRows = 16000 },
-        new("missed instants, a backlog", _ => Statement(RemoveMisses(DeadLettered))) { MaxRows = 2000 },
-        new("missed instants, none expired", _ => Statement(RemoveMisses(Forever))) { MaxRows = 50 },
-        new("node samples, a backlog", scope => Statement(RemoveSamples(scope.Anchor - TimeSpan.FromDays(7)))) { MaxRows = 750 },
-        new("node samples, none expired", scope => Statement(RemoveSamples(scope.Anchor - TimeSpan.FromDays(30)))) { MaxRows = 50 },
+        }) { Returns = CleanupBatch, MaxRows = 16000 },
+        new("missed instants, a backlog", _ => Statement(RemoveMisses(DeadLettered))) { Returns = CleanupBatch, MaxRows = 2000 },
+        new("missed instants, none expired", _ => Statement(RemoveMisses(Forever))) { Returns = 0, MaxRows = 50 },
+        new("node samples, a backlog", scope => Statement(RemoveSamples(scope.Anchor - TimeSpan.FromDays(7)))) { Returns = CleanupBatch, MaxRows = 750 },
+        new("node samples, none expired", scope => Statement(RemoveSamples(scope.Anchor - TimeSpan.FromDays(30)))) { Returns = 0, MaxRows = 50 },
     ];
 
     /// <summary>Every command behind a dashboard page or JSON API read other than the jobs list and dead letters, by what it reads.</summary>
     public static IReadOnlyList<InventoryCase> Dashboard { get; } =
     [
         // The job page.
-        new("job", _ => Statement(Sql.GetJob, p => Add(p, "id", SqlDbType.BigInt, MiddleJob))) { MaxRows = 50 },
-        new("job history", _ => Statement(Sql.GetJobHistory, p => Add(p, "id", SqlDbType.BigInt, MiddleJob))) { MaxRows = 50 },
+        new("job", _ => Statement(Sql.GetJob, p => Add(p, "id", SqlDbType.BigInt, MiddleJob))) { Returns = 1, MaxRows = 50 },
+        new("job history", _ => Statement(Sql.GetJobHistory, p => Add(p, "id", SqlDbType.BigInt, MiddleJob))) { Returns = 1, MaxRows = 50 },
         new("job log", async scope =>
         {
             var logged = (await scope.ColumnAsync<long>(new InventoryStatement(
                 $"SELECT MIN(job_id) FROM bellhop.job_log_lines WHERE job_id >= {MiddleJob}", _ => { })))[0];
             return new InventoryStatement(Sql.GetJobLog, p => Add(p, "id", SqlDbType.BigInt, logged));
-        }) { MaxRows = 50 },
+        }) { Returns = 3, MaxRows = 50 },
         new("job's first children", _ => Statement(
             Sql.QueryJobs(new JobQuery(parentId: Id(InventorySeed.FanOutParent)), nameCount: 0, afterId: false),
-            p => JobsList(p, parentId: Id(InventorySeed.FanOutParent).Value, size: 51))) { MaxRows = 150 },
-        new("job's batch", _ => Statement(Sql.GetBatch, p => Add(p, "id", SqlDbType.BigInt, 501L))) { MaxRows = 50 },
+            p => JobsList(p, parentId: Id(InventorySeed.FanOutParent).Value, size: 51))) { Returns = 51, MaxRows = 150 },
+        new("job's batch", _ => Statement(Sql.GetBatch, p => Add(p, "id", SqlDbType.BigInt, 501L))) { Returns = 1, MaxRows = 50 },
 
         // The overview.
         new("overview counts", _ => Statement(Sql.GetJobCounts, p => Add(p, "window", SqlDbType.BigInt, TimeSpan.FromMinutes(1).Ticks)))
         {
+            Returns = 9,
             Grows = "the counts by state read one entry of jobs_by_state per stored job of the namespace, from the index alone",
         },
-        new("overview latest heartbeat", _ => Statement(Sql.GetLatestHeartbeat, p => Add(p, "unnamed", SqlDbType.Bit, true))) { MaxRows = 50 },
-        new("overview worker nodes", scope => Statement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: false, after: null))) { MaxRows = 120 },
+        new("overview latest heartbeat", _ => Statement(Sql.GetLatestHeartbeat, p => Add(p, "unnamed", SqlDbType.Bit, true))) { Returns = 1, MaxRows = 50 },
+        new("overview worker nodes", scope => Statement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: false, after: null))) { Returns = 25, MaxRows = 120 },
 
         // The nodes page and its stream.
-        new("nodes page", scope => Statement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: true, after: null))) { MaxRows = 190 },
+        new("nodes page", scope => Statement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: true, after: null))) { Returns = 26, MaxRows = 190 },
         new("nodes page, later", scope => Statement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: true, after: "node-05000")))
         {
+            Returns = 26,
             MaxRows = 190,
         },
         new("nodes page's samples", async scope =>
@@ -117,40 +124,44 @@ internal static class InventoryCases
                 SqlServerJobStore.AddTime(p, "since", scope.Anchor - Day);
                 Add(p, "nodes", SqlDbType.NVarChar, JsonText.Array(nodes.Take(25)), MaxText);
             });
-        }) { MaxRows = 5500 },
+        }) { Returns = 3_600, MaxRows = 5500 },
 
         // The queues page.
-        new("queues page", _ => Statement(Sql.GetQueuePage, p => Page(p, null, NewJob.MaxQueueLength, 101))) { WholeTables = ["queues"], Grows = QueueDepths },
+        new("queues page", _ => Statement(Sql.GetQueuePage, p => Page(p, null, NewJob.MaxQueueLength, 101))) { Returns = 101, WholeTables = ["queues"], Grows = QueueDepths },
         new("queues page, later", _ => Statement(Sql.GetQueuePage, p => Page(p, "q-075", NewJob.MaxQueueLength, 101)))
         {
+            Returns = 86,
             WholeTables = ["queues"],
             Grows = QueueDepths,
         },
         new("queues page's processing controls", _ => Statement(Sql.GetProcessingControls, _ => { }))
         {
+            Returns = 1,
             MaxRows = 100,
             WholeTables = ["store_state", "queues"],
         },
 
         // The recurring jobs pages.
-        new("recurring page", _ => Statement(Sql.GetRecurringJobPage, p => Page(p, null, NewJob.MaxNameLength, 101))) { MaxRows = 200 },
-        new("recurring page, later", _ => Statement(Sql.GetRecurringJobPage, p => Page(p, "recurring-01000", NewJob.MaxNameLength, 101))) { MaxRows = 200 },
+        new("recurring page", _ => Statement(Sql.GetRecurringJobPage, p => Page(p, null, NewJob.MaxNameLength, 101))) { Returns = 101, MaxRows = 200 },
+        new("recurring page, later", _ => Statement(Sql.GetRecurringJobPage, p => Page(p, "recurring-01000", NewJob.MaxNameLength, 101))) { Returns = 101, MaxRows = 200 },
         new("recurring page's last outcomes", async scope =>
         {
             var names = await scope.ColumnAsync<string>(new InventoryStatement(Sql.GetRecurringJobPage, p => Page(p, "recurring-01000", NewJob.MaxNameLength, 101)));
             return new InventoryStatement(Sql.GetLastOutcomes, p => Add(p, "names", SqlDbType.NVarChar, JsonText.Array(names.Take(100)), MaxText));
-        }) { MaxRows = 300 },
-        new("recurring job by name", _ => Statement(Sql.GetRecurringJob, p => Add(p, "name", SqlDbType.NVarChar, "recurring-01000", NewJob.MaxNameLength))) { MaxRows = 50 },
-        new("recurring history", _ => Statement(Sql.GetLatestOccurrences, p => History(p, "recurring-01000"))) { MaxRows = 150 },
-        new("recurring history of a job with 20,000 occurrences", _ => Statement(Sql.GetLatestOccurrences, p => History(p, InventorySeed.BusyRecurringJob))) { MaxRows = 400 },
+        }) { Returns = 100, MaxRows = 300 },
+        new("recurring job by name", _ => Statement(Sql.GetRecurringJob, p => Add(p, "name", SqlDbType.NVarChar, "recurring-01000", NewJob.MaxNameLength))) { Returns = 1, MaxRows = 50 },
+        new("recurring history", _ => Statement(Sql.GetLatestOccurrences, p => History(p, "recurring-01000"))) { Returns = 12, MaxRows = 150 },
+        new("recurring history of a job with 20,000 occurrences", _ => Statement(Sql.GetLatestOccurrences, p => History(p, InventorySeed.BusyRecurringJob))) { Returns = 50, MaxRows = 400 },
 
         // The tags page.
         new("tags page", _ => Statement(Sql.GetTagSummaries, p => Page(p, null, TagSummaryPage.MaxAfterLength, 100, "size")))
         {
+            Returns = 101,
             Grows = "a page counts each of its tags' entries and probes each entry's job",
         },
         new("tags page of the common tags", _ => Statement(Sql.GetTagSummaries, p => Page(p, "customer:999", TagSummaryPage.MaxAfterLength, 100, "size")))
         {
+            Returns = 5,
             Grows = "a page counts each of its tags' entries and probes each entry's job: here every entry of the four tags " +
                 "four in ten jobs carry",
         },
@@ -158,28 +169,32 @@ internal static class InventoryCases
         // The throttles page.
         new("throttles page", _ => Statement(Sql.GetThrottleKeys, p => Page(p, null, NewJob.MaxThrottleKeyLength, 101)))
         {
+            Returns = 101,
             WholeTables = ["throttles"],
             Grows = ThrottleKeys,
         },
         new("throttles page, later", _ => Statement(Sql.GetThrottleKeys, p => Page(p, "tenant-150", NewJob.MaxThrottleKeyLength, 101)))
         {
+            Returns = 101,
             WholeTables = ["throttles"],
             Grows = ThrottleKeys,
         },
 
         // The launches page.
-        new("launches", _ => Statement(Sql.GetLaunches, p => Add(p, "max_count", SqlDbType.Int, 100))) { MaxRows = 200 },
+        new("launches", _ => Statement(Sql.GetLaunches, p => Add(p, "max_count", SqlDbType.Int, 100))) { Returns = 100, MaxRows = 200 },
 
         // The notifications page: the latest deliveries walk the deliveries' key from the newest under the page's TOP.
-        new("notifications lease", _ => Statement(AlertStatements.Value["_getLease"], _ => { })) { MaxRows = 50, WholeTables = ["notification_lease"] },
+        new("notifications lease", _ => Statement(AlertStatements.Value["_getLease"], _ => { })) { Returns = 1, MaxRows = 50, WholeTables = ["notification_lease"] },
         new("notifications rules", _ => Statement(AlertStatements.Value["_getRules"], _ => { }))
         {
+            Returns = 5,
             MaxRows = 50,
             WholeTables = ["notification_rule_set", "notification_rules"],
         },
         new("notifications latest deliveries", _ => Statement(
             AlertStatements.Value["_getLatestDeliveries"], p => Add(p, "max_count", SqlDbType.Int, 50)))
         {
+            Returns = 50,
             MaxRows = 150,
             Ordered = ["notification_deliveries"],
         },
@@ -187,19 +202,29 @@ internal static class InventoryCases
         {
             Add(p, "state", SqlDbType.Int, 3);
             Add(p, "max_count", SqlDbType.Int, 50);
-        })) { MaxRows = 1000 },
+        })) { Returns = 50, MaxRows = 1000 },
 
         // The API keys page, its revoke action, a request with a key, and the keys' expiry. A page reads its dashboard's
         // keys alone, from api_keys_by_dashboard, which holds the page's columns; the expiry reads the due keys from
         // api_keys_expiring and probes each by its key. Neither grows with the jobs.
-        new("keys page", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, null))) { MaxRows = 160 },
-        new("keys page, later", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, "key-0300"))) { MaxRows = 160 },
-        new("key by name", _ => Statement(Sql.FindApiKeyByName, p => Add(p, "name", SqlDbType.NVarChar, "key-0301", NewApiKey.MaxNameLength))) { MaxRows = 50 },
-        new("key by hash", _ => Statement(Sql.FindApiKey, p => Add(p, "key_hash", SqlDbType.NVarChar, "0123456789abcdef0123456789abcdef", NewApiKey.KeyHashLength)))
+        new("keys page", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, null))) { Returns = 101, MaxRows = 160 },
+        new("keys page, later", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, "key-0300"))) { Returns = 101, MaxRows = 160 },
+        new("key by name", _ => Statement(Sql.FindApiKeyByName, p => Add(p, "name", SqlDbType.NVarChar, "key-0302", NewApiKey.MaxNameLength))) { Returns = 1, MaxRows = 50 },
+        new("key by hash", async scope =>
         {
-            MaxRows = 50,
-        },
-        new("key expiry", scope => Statement(Sql.ExpireApiKeys, p => SqlServerJobStore.AddTime(p, "now", scope.Anchor))) { MaxRows = 50 },
+            var hash = (await scope.ColumnAsync<string>(new InventoryStatement(
+                "SELECT key_hash FROM bellhop.api_keys WHERE namespace = N'default' AND name = N'key-0302'", _ => { })))[0];
+            return new InventoryStatement(Sql.FindApiKey, p => Add(p, "key_hash", SqlDbType.NVarChar, hash, NewApiKey.KeyHashLength));
+        }) { Returns = 1, MaxRows = 50 },
+
+        // The seed's active keys already due, which the dashboard's keys page expires for good when another test reads it:
+        // made active again in the case's transaction.
+        new("key expiry", async scope =>
+        {
+            await scope.ExecuteAsync(new InventoryStatement(
+                "UPDATE bellhop.api_keys SET state = 0 WHERE namespace = N'default' AND name IN (N'key-0002', N'key-0152', N'key-0302', N'key-0452', N'key-0002-other', N'key-0152-other', N'key-0302-other', N'key-0452-other')", _ => { }));
+            return new InventoryStatement(Sql.ExpireApiKeys, p => SqlServerJobStore.AddTime(p, "now", scope.Anchor));
+        }) { Returns = 8, MaxRows = 50 },
     ];
 
     /// <summary>A job id as the store presents it: its identity value as 19 digits.</summary>
@@ -248,10 +273,25 @@ internal static class InventoryCases
             Add(p, "node", SqlDbType.NVarChar, "cleaner", JobTransition.MaxNodeLength);
         });
 
-    private static InventoryStatement LockRemovableBatches() =>
+    /// <summary>
+    /// Two OnBatchSucceeded continuations of each completed batch of <paramref name="batches"/>, which a completed batch
+    /// leaves awaiting until its removal cancels them; written in the case's transaction, as the PostgreSQL inventory
+    /// writes them, so the three seeds stay the same.
+    /// </summary>
+    private static InventoryStatement AwaitCompletedBatches(IReadOnlyList<long> batches) => new(
+        """
+        INSERT INTO bellhop.jobs (name, queue, priority, state, payload, created_at, max_attempts, retry_delay_ticks, timeout_ticks, batch_id,
+            continuation_condition)
+        SELECT N'follow-up', N'default', 0, 7, N'{}', SYSUTCDATETIME(), 5, N'[]', 0, b.id, 3
+        FROM bellhop.batches AS b CROSS JOIN (VALUES (1), (2)) AS copy(n)
+        WHERE b.id IN (SELECT CAST(value AS bigint) FROM OPENJSON(@batch_ids)) AND b.state = 2
+        """,
+        p => Add(p, "batch_ids", SqlDbType.NVarChar, JsonText.Numbers(batches), MaxText));
+
+    private static InventoryStatement LockRemovableBatches(TimeSpan deadLettered) =>
         new(Sql.LockRemovableBatches, p =>
         {
-            Retentions(p, Succeeded, Succeeded, DeadLettered);
+            Retentions(p, Succeeded, Succeeded, deadLettered);
             Add(p, "max_count", SqlDbType.Int, CleanupBatch);
             Add(p, "skipped", SqlDbType.NVarChar, JsonText.Numbers([]), MaxText);
         });

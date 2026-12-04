@@ -39,6 +39,14 @@ internal sealed record InventoryCase(string Name, Func<InventoryScope, Task<Inve
     /// </summary>
     public IReadOnlyList<string> Ordered { get; init; } = [];
 
+    /// <summary>
+    /// The fewest rows the command returns in its first result, or for a write the most rows one of its operators wrote,
+    /// on the seed at either size: a page fills, a backlog fills its batch, a lookup finds its row. 0 for a case that
+    /// finds nothing by design, such as nothing expired, which must then find nothing. A command that finds nothing reads
+    /// little, so without this a parameter given the wrong value would pass as a cheap plan.
+    /// </summary>
+    public int? Returns { get; init; }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>
