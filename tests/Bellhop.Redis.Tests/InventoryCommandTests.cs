@@ -7,7 +7,7 @@ using Bellhop.Storage;
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
-/// The commands every retention cleanup (NFR-15, TECH-67) and every read behind the dashboard (NFR-16, TECH-66) send to
+/// The commands every retention cleanup and every read behind the dashboard send to
 /// a Redis store of a million jobs and everything else a busy month leaves (<see cref="RedisInventory"/>), as MONITOR
 /// records them and the server's command statistics count them: no KEYS and no SCAN of any kind, no whole read of a
 /// collection that grows with the jobs or their history (the settings-sized ones <see cref="InventoryCommands"/> names

@@ -10,7 +10,7 @@ using NpgsqlTypes;
 namespace Bellhop.PostgreSql.Tests;
 
 /// <summary>
-/// The plans of every retention cleanup statement (NFR-15) and every statement behind the dashboard (NFR-16), on a store of
+/// The plans of every retention cleanup statement and every statement behind the dashboard, on a store of
 /// a million jobs and everything else a busy month leaves (<see cref="InventorySeed"/>), each run as the store sends it,
 /// with the store's parameters: none scans a table, none reads many more rows than it uses, and none reads more than half
 /// as much again when the store holds twice as many jobs, unless the case says why its reads follow its data. Statements

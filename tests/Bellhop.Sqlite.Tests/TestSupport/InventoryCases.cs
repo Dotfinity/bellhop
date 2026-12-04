@@ -40,7 +40,7 @@ internal static class InventoryCases
     private static readonly string[] AlertStatementNames = ["_getLease", "_getRules", "_getLatestDeliveries", "_getLatestDeliveriesInState"];
     private static readonly Lazy<IReadOnlyDictionary<string, string>> AlertStatements = new(ReadAlertStatements);
 
-    /// <summary>Every statement of retention cleanup (NFR-15), by what it does.</summary>
+    /// <summary>Every statement of retention cleanup, by what it does.</summary>
     public static IReadOnlyList<InventoryCase> Cleanup { get; } =
     [
         new("expired jobs, none expired", scope => Task.FromResult(Expired(scope, Forever, Forever, Forever, CleanupBatch))) { Returns = 0, MaxSteps = 200 },
@@ -95,7 +95,7 @@ internal static class InventoryCases
         new("node samples, none expired", scope => Task.FromResult(RemoveSamples(scope.Anchor - TimeSpan.FromDays(30)))) { Returns = 0, MaxSteps = 200 },
     ];
 
-    /// <summary>Every statement behind a dashboard page or JSON API read other than the jobs list and dead letters (NFR-16), by what it reads.</summary>
+    /// <summary>Every statement behind a dashboard page or JSON API read other than the jobs list and dead letters, by what it reads.</summary>
     public static IReadOnlyList<InventoryCase> Dashboard { get; } =
     [
         // The job page.

@@ -6,7 +6,7 @@ using Bellhop.Storage;
 namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>
-/// Every read behind the dashboard's pages and JSON API (NFR-16) and every retention cleanup (NFR-15), as cases of
+/// Every read behind the dashboard's pages and JSON API and every retention cleanup, as cases of
 /// <see cref="RedisInventory"/>: the lists through the dashboard's API on its test server, the dead letters a requeue
 /// reads and the cleanups through the store.
 /// </summary>
