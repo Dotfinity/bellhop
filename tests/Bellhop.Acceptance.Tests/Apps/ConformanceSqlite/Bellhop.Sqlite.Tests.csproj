@@ -30,6 +30,11 @@
     <Using Include="AwesomeAssertions" />
     <Using Include="Xunit" />
     <Using Include="Bellhop.Storage.Conformance.Checks" />
+    <Using Include="Bellhop.Storage.Conformance.Batches" />
+    <Using Include="Bellhop.Storage.Conformance.Jobs" />
+    <Using Include="Bellhop.Storage.Conformance.Notifications" />
+    <Using Include="Bellhop.Storage.Conformance.Operations" />
+    <Using Include="Bellhop.Storage.Conformance.Recurring" />
     <Using Include="Bellhop.Sqlite.Tests.TestSupport" />
   </ItemGroup>
 

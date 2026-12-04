@@ -384,7 +384,7 @@ internal static class NotificationEvaluationStoreChecks
             await RecordMissAsync(s.Store, "nightly");
         }
 
-        await AddRecurringAsync(s.Store, Recurring("overdue", await s.NowAsync() - TimeSpan.FromMinutes(30)));
+        await AddRecurringAsync(s.Store, EvaluationStore.Recurring("overdue", await s.NowAsync() - TimeSpan.FromMinutes(30)));
         var full = await s.EvaluateAsync(lease, late, maxFirings: 2);
         (string.Join(", ", Subjects(full)), full.More).Should().Be(
             ("nightly, nightly, overdue", true), "a full page of misses, and the job that has not started read in the same call");
@@ -396,7 +396,7 @@ internal static class NotificationEvaluationStoreChecks
         await s.StartAsync(lease, other);
         foreach (var name in new[] { "overdue-2", "overdue-3" })
         {
-            await AddRecurringAsync(s.Store, Recurring(name, await s.NowAsync() - TimeSpan.FromMinutes(30)));
+            await AddRecurringAsync(s.Store, EvaluationStore.Recurring(name, await s.NowAsync() - TimeSpan.FromMinutes(30)));
         }
 
         var conditions = await s.EvaluateAsync(lease, other, maxFirings: 2);
@@ -526,7 +526,7 @@ internal static class NotificationEvaluationStoreChecks
 
         // A trigger missing three instants, which runs the next one at once; its job finishes before any evaluation.
         var now = await s.NowAsync();
-        var read = await AddRecurringAsync(s.Store, Recurring("finished", now));
+        var read = await AddRecurringAsync(s.Store, EvaluationStore.Recurring("finished", now));
         var result = await WriteAsync(s.Store, RecurringJobWrite.Trigger(
             read, now.AddHours(1), null, [Occurrence("finished", now)], new MissedInstants(now.AddHours(-3), now.AddHours(-1), 3, 3, RecurringMissDropReason.MisfirePolicy)));
         var occurrenceJob = result.Occurrences.Single().Job!.Id;
@@ -556,8 +556,8 @@ internal static class NotificationEvaluationStoreChecks
         var late = Late(TimeSpan.FromMinutes(5));
         await s.StartAsync(lease, late);
         var now = await s.NowAsync();
-        var tardy = await AddRecurringAsync(s.Store, Recurring("tardy", now.AddMinutes(10)));
-        var timely = await AddRecurringAsync(s.Store, Recurring("timely", now.AddMinutes(18)));
+        var tardy = await AddRecurringAsync(s.Store, EvaluationStore.Recurring("tardy", now.AddMinutes(10)));
+        var timely = await AddRecurringAsync(s.Store, EvaluationStore.Recurring("timely", now.AddMinutes(18)));
         await s.PassTimeAsync(TimeSpan.FromMinutes(20));
 
         // Read again: a store whose time passes by moving its stored times has moved the next runs.
@@ -579,7 +579,7 @@ internal static class NotificationEvaluationStoreChecks
         var lease = await s.LeaseAsync();
         var late = Late(TimeSpan.FromMinutes(5));
         await s.StartAsync(lease, late);
-        await AddRecurringAsync(s.Store, Recurring("tardy", (await s.NowAsync()).AddMinutes(10)));
+        await AddRecurringAsync(s.Store, EvaluationStore.Recurring("tardy", (await s.NowAsync()).AddMinutes(10)));
         await s.PassTimeAsync(TimeSpan.FromMinutes(20));
         var read = await ReadRecurringAsync(s.Store, "tardy");
         var written = await WriteAsync(s.Store, RecurringJobWrite.Trigger(read, read.NextRunAt!.Value.AddHours(1), null, [Occurrence("tardy", read.NextRunAt.Value)], null));
@@ -602,9 +602,9 @@ internal static class NotificationEvaluationStoreChecks
         var late = Late(TimeSpan.FromMinutes(5));
         await s.StartAsync(lease, late);
         var now = await s.NowAsync();
-        await AddRecurringAsync(s.Store, Recurring("stuck", now.AddMinutes(1)));
-        await AddRecurringAsync(s.Store, Recurring("soon", now.AddMinutes(8)));
-        await AddRecurringAsync(s.Store, Recurring("paused", now.AddMinutes(1), RecurringJobState.Paused));
+        await AddRecurringAsync(s.Store, EvaluationStore.Recurring("stuck", now.AddMinutes(1)));
+        await AddRecurringAsync(s.Store, EvaluationStore.Recurring("soon", now.AddMinutes(8)));
+        await AddRecurringAsync(s.Store, EvaluationStore.Recurring("paused", now.AddMinutes(1), RecurringJobState.Paused));
         await s.PassTimeAsync(TimeSpan.FromMinutes(10));
 
         var fired = await s.EvaluateAsync(lease, late);

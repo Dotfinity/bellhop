@@ -229,8 +229,8 @@ internal static class NotificationConditionStoreChecks
         var now = await s.NowAsync();
         var dead = await DeadLetterAsync(b);
         await RecordMissAsync(b, "b-nightly");
-        var tardy = await AddRecurringAsync(b, Recurring("b-tardy", now.AddMinutes(1)));
-        await AddRecurringAsync(b, Recurring("b-stuck", now.AddMinutes(1)));
+        var tardy = await AddRecurringAsync(b, EvaluationStore.Recurring("b-tardy", now.AddMinutes(1)));
+        await AddRecurringAsync(b, EvaluationStore.Recurring("b-stuck", now.AddMinutes(1)));
         await HeartbeatAsync(b, "b-worker");
         await a.CreateJobsAsync([Job(queue: "shared"), Job(queue: "shared")], "client", Ct);
         await CreateAsync(b, Job(queue: "shared"));

@@ -9,7 +9,7 @@ namespace Bellhop.Tests.Conformance;
 /// </summary>
 /// <remarks>
 /// A decorator sees only the namespace it wraps, so this one reaches the others through the in-memory store's views of
-/// them, for the namespaces <see cref="Storage.Conformance.NamespaceConformance"/> runs its checks with. Over any other
+/// them, for the namespaces <see cref="Storage.Conformance.Jobs.NamespaceConformance"/> runs its checks with. Over any other
 /// store it changes nothing.
 /// </remarks>
 internal sealed class OtherNamespacesOccurrenceReadStore(IJobStore inner) : ForwardingJobStore(inner)

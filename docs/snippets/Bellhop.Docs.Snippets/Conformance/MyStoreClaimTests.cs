@@ -1,4 +1,5 @@
 using Bellhop.Storage.Conformance;
+using Bellhop.Storage.Conformance.Jobs;
 
 namespace Bellhop.Docs.Snippets.Conformance;
 

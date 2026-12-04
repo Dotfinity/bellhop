@@ -329,7 +329,8 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
             var type = metadata.GetTypeDefinition(handle);
             if (type.BaseType.Kind == HandleKind.TypeReference
                 && metadata.GetTypeReference((TypeReferenceHandle)type.BaseType) is var baseType
-                && metadata.GetString(baseType.Namespace) == Suites)
+                && metadata.GetString(baseType.Namespace) is var ns
+                && (ns == Suites || ns.StartsWith(Suites + ".", StringComparison.Ordinal)))
             {
                 classes.Add((metadata.GetString(type.Namespace), metadata.GetString(type.Name), metadata.GetString(baseType.Name)));
             }

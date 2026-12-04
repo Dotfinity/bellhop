@@ -29,6 +29,11 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="Bellhop.Storage.Conformance.Batches" />
+    <Using Include="Bellhop.Storage.Conformance.Jobs" />
+    <Using Include="Bellhop.Storage.Conformance.Notifications" />
+    <Using Include="Bellhop.Storage.Conformance.Operations" />
+    <Using Include="Bellhop.Storage.Conformance.Recurring" />
   </ItemGroup>
 
 </Project>
