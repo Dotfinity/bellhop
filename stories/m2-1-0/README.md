@@ -60,5 +60,5 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 100 | [ST-100 Start a scheduled job close to its due time when notifications are on](../completed/m2-1-0/100-promotion-latency.md) | ST-007, ST-074 | 38 | done (2026-12-03) |
 | 101 | [ST-101 Fix the Redis reset tests and the SQL Server clock checks that fail intermittently](../completed/m2-1-0/101-reset-and-clock-flakes.md) | ST-060, ST-061 | 40 | done (2026-12-04) |
 | 102 | [ST-102 Fix the two Redis tests that still fail under the gate's load](../completed/m2-1-0/102-redis-gate-flakes.md) | ST-101 | 41 | done (2026-12-04) |
-| 103 | [ST-103 Prepare 1.0.0-rc.1 for the public release](103-release-candidate.md) | ST-076 | 42 | not started |
+| 103 | [ST-103 Prepare 1.0.0-rc.1 for the public release](../completed/m2-1-0/103-release-candidate.md) | ST-076 | 42 | done (2026-12-04) |
 <!-- refiner-stories:end stories -->
