@@ -2571,16 +2571,18 @@ internal sealed class StoreSql
             ORDER BY next_run_at, name
             """;
 
-        // The dashboard's page of recurring jobs: one range seek of the filtered index recurring_jobs_by_namespace from the
-        // cursor, whose filter the statement repeats. Recurring job names hold neither white space at their end nor a
-        // control character, so the binary collation's padding changes no comparison.
         // One probe of the primary key.
         GetRecurringJob = $"SELECT {RecurringColumns} FROM {s}.recurring_jobs WHERE name = @name AND namespace = @namespace";
 
+        // The dashboard's page of recurring jobs: a walk of the primary key from the cursor, which leads with the name and
+        // so passes over other namespaces' jobs; recurring jobs are defined in code, so they are few. An index led by the
+        // namespace would have to hold every column the page reads for the optimizer to read it rather than the key.
+        // Recurring job names hold neither white space at their end nor a control character, so the binary collation's
+        // padding changes no comparison.
         GetRecurringJobPage = $"""
             SELECT TOP (@max_count) {RecurringColumns}
             FROM {s}.recurring_jobs
-            WHERE namespace = @namespace AND namespace <> N'' AND name > COALESCE(@after, N'')
+            WHERE namespace = @namespace AND name > COALESCE(@after, N'')
             ORDER BY name
             """;
 

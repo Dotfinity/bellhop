@@ -1534,8 +1534,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One statement through the index of recurring jobs by namespace and name. The binary collation compares names
-    /// ordinally, by UTF-16 code unit.
+    /// One statement, a walk of the primary key from the cursor, which also passes over other namespaces' recurring jobs.
+    /// The binary collation compares names ordinally, by UTF-16 code unit.
     /// </remarks>
     public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
     {

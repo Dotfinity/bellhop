@@ -35,12 +35,6 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.
     CREATE INDEX job_transitions_failed_at ON {schema}.job_transitions (at) INCLUDE (job_id)
         WHERE reason IN (6, 7, 8, 9, 10, 11, 16);
 
--- The dashboard's page of recurring jobs, led by the namespace and read in name order from the page's cursor: the
--- primary key leads with the name alone, so a page would read past every other namespace's rows. Filtered as the jobs'
--- indexes above are; the statement that uses it repeats the filter.
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.recurring_jobs') AND name = N'recurring_jobs_by_namespace')
-    CREATE INDEX recurring_jobs_by_namespace ON {schema}.recurring_jobs (namespace, name) WHERE namespace <> N'';
-
 -- The dashboard's page of API keys, led by the namespace and the dashboard the keys were created on, so a dashboard
 -- reads its own keys in name order from the page's cursor and never another dashboard's. It holds every column the page
 -- reads: without them the optimizer walked the primary key through every dashboard's keys rather than look each row up,
