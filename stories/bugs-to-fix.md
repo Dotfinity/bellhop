@@ -31,6 +31,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - ST-100 does not touch job progress or this check; its only SQL Server store change is the promotion batch.
   - Not rerun: the coordinator ruled out another SQL Server run for it.
   - Likely cause, unverified: SQL Server keeps a real clock (`PassTimeAsync` does not move it), and two progress reports in a row can read the same `SYSUTCDATETIME()`, whose resolution is coarser than the gap between the calls. The check requires strictly later times, so it may be the check's assumption rather than the store.
+- **Same suspected cause, another check:** ST-067's gate on 2026-12-04 (`story/st-067`, tip 1703e4dc; log `.claude/worktrees/st-067/artifacts/gate-final.log`) failed `PromotionConformanceReadCommittedSnapshotTests.RacingPromotions_MoveEachDueJobOnce_AndEachReportsTheJobStillAhead` with a time 7 µs short. Two conformance checks now point at SQL Server's real clock against checks that expect exact or strictly later times.
 - **Next step:** investigate the check's ordering rule against `TimeResolution`.
 
 ### Test support: `JobNode` declares an hourly recurring job by default
@@ -179,3 +180,16 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - Its `Ready` selector also lacks the markers of the nodes, launch, tags and throttles pages, so changing the count alone would not fix it.
   - It runs only with `BELLHOP_ACCEPTANCE=1`, and CI sets that only for the traits NFR-57, TECH-105 and NFR-18, which DashboardRunTests does not carry; so neither the gate nor CI runs it. It was not run here.
 - **Next step:** take the links and the Ready markers from `tests/Bellhop.Dashboard.Tests/Browser/DashboardPages.cs`, which the dashboard's own browser tests keep up to date, and run the acceptance dashboard tests once with Docker.
+
+
+### Dashboard browser: `ThrottlesPageBrowserTests.TheList_IsReadAgainAsTheOverviewChanges_AtMostOnceEveryFifteenSeconds`
+
+- **Seen:** once, in ST-067's gate on 2026-12-04 (`story/st-067`, tip 1703e4dc). The log is `.claude/worktrees/st-067/artifacts/gate-final.log`.
+- **Failure:** Playwright: "Cannot fast-forward to the past".
+- **Known:** ST-070's test; ST-067 does not touch the throttles page. It passed 3/3 when its class ran alone. Not investigated.
+- **If it comes back:** check whether the test moves the browser clock to an instant the page's own clock has already passed under load.
+
+### Redis: `ResetRecoveryScenarioTests.Scn504_ARunKeepsItsConcurrencyKeyHoldAcrossAFlush`
+
+- **Seen:** once, in ST-067's gate on 2026-12-04 (`story/st-067`, tip 1703e4dc). The log is `.claude/worktrees/st-067/artifacts/gate-final.log`.
+- **Known:** ST-061's scenario; ST-067 does not touch Redis. Not investigated. It is the fifth Redis reset or reconciliation test on this list (with `GenerationPropertyTests`, both `ReconcilingHostTests` entries and `FlushallScenarioTests.Scn500`), so those real-time reset tests are worth one look together.
