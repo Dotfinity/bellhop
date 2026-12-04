@@ -40,14 +40,15 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         var leaseDuration = TimeSpan.FromSeconds(3);
         var hold = new JobHold();
         await using var n1 = WorkerHost(leaseDuration, b => b.AddJob<HeldJob, HeldJobHandler>().Services.AddSingleton(hold));
+        await using var n2 = WorkerHost(leaseDuration);
         await n1.StartAsync();
         var store = (RedisJobStore)n1.Store;
         var j1 = (await n1.Client.EnqueueAsync(new HeldJob(), new EnqueueOptions { ConcurrencyKey = Tenant }, Ct)).JobId;
         await Pacing.HostsUntilAsync([n1], () => hold.Started.Task.IsCompleted, "n1 processes j1");
 
         // From here j1's lease ends by the server's clock, so n1's clock moves through every step that takes real time, n2's
-        // start and the flush among them: a renewal that comes too late may not re-create the record.
-        await using var n2 = WorkerHost(leaseDuration);
+        // start and the flush among them: a renewal that comes too late may not re-create the record. n2 was built before j1
+        // was claimed, for the same reason; a host not started touches nothing.
         await Pacing.HostsWhileAsync([n1], n2.StartAsync, "n2 started");
         var store2 = (RedisJobStore)n2.Store;
         await Pacing.HostsUntilAsync([n1, n2], () => store2.Generation.LastSeen is not null, "n2 saw the marker");
