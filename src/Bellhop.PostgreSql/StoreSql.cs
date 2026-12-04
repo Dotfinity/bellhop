@@ -1477,28 +1477,28 @@ internal sealed class StoreSql
                 AND {releasedByBatch}
             """;
 
-        // One state's expired jobs, oldest finished first, locked as they are found: a walk of job_transitions_finished
-        // from the state's oldest transition up to its cutoff, keeping each transition that is its job's latest while the
-        // job is still in that state, which is when Expired holds. A job with no transition, which no write leaves, is
-        // not found. The limit applies after every filter, so the walk stops at @max_count jobs it locked, or at the
-        // cutoff; when no job has expired it reads only the index's edge, however many finished jobs are kept. Each
-        // transition's job is checked and locked in a LATERAL subquery, which its row lock keeps the planner from
-        // pulling up into a join: as a join, a backlog was planned as a hash join of every job of the state with every
-        // expired transition, sorted, millions of rows a batch. The subquery answers at most one row per transition, so
-        // the planner expects the walk to stop within the limit and keeps the ordered walk of the index.
+        // One state's expired jobs, oldest finished first: its transitions up to the cutoff in time order (w), each kept
+        // when it is its job's latest and the job is still in that state, which is when Expired holds. w's ORDER BY keeps
+        // it a subquery, so the order is fixed before anything is locked, whether w walks job_transitions_finished or, on
+        // version 19, sorts; the LATERAL, which its row lock keeps from being pulled up into a join, locks the job of each
+        // transition reached, and the limit stops the walk at @max_count jobs locked. job_transitions_finished holds every
+        // namespace's transitions, so the walk also passes over other namespaces' jobs that a longer retention keeps.
         string ExpiredIn(string state, string retention) => $"""
-            SELECT k.id, t.at, t.id AS transition_id
-            FROM {s}.job_transitions AS t
+            SELECT k.id, w.at, w.id AS transition_id
+            FROM (
+                SELECT t.job_id, t.at, t.id FROM {s}.job_transitions AS t
+                WHERE t.to_state = {state} AND t.at < now() - {retention}
+                ORDER BY t.at, t.id
+            ) AS w
             CROSS JOIN LATERAL (
                 SELECT j.id FROM {s}.jobs AS j
-                WHERE j.id = t.job_id AND j.state = {state} AND j.namespace = @namespace
-                    AND t.id = (SELECT l.id FROM {s}.job_transitions AS l WHERE l.job_id = j.id ORDER BY l.id DESC LIMIT 1)
+                WHERE j.id = w.job_id AND j.state = {state} AND j.namespace = @namespace
+                    AND w.id = (SELECT l.id FROM {s}.job_transitions AS l WHERE l.job_id = j.id ORDER BY l.id DESC LIMIT 1)
                     AND {releasedByBatch}
                 LIMIT 1
                 FOR UPDATE OF j SKIP LOCKED
             ) AS k
-            WHERE t.to_state = {state} AND t.at < now() - {retention}
-            ORDER BY t.at, t.id
+            ORDER BY w.at, w.id
             LIMIT @max_count
             """;
 

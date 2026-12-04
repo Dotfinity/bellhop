@@ -1,4 +1,5 @@
 using Bellhop.Nodes;
+using NpgsqlTypes;
 
 namespace Bellhop.PostgreSql.Tests;
 
@@ -63,6 +64,52 @@ public sealed class CleanupBatchTests(PostgresServer server)
             [.. full, Expired % batch, 0],
             "each call removes a full batch of {0} while more than one is left, then the rest, then none", batch);
         (await db.ScalarAsync<long>(remaining)).Should().Be(Kept, "only the records not yet expired are left");
+    }
+
+    /// <summary>
+    /// The schemas the store runs on: version 19, the oldest it accepts, which lacks job_transitions_finished, and the
+    /// latest.
+    /// </summary>
+    public static TheoryData<int> Schemas => new() { 19, EmbeddedMigrations.ExpectedVersion };
+
+    /// <summary>
+    /// The lock of expired jobs locks at most the count asked for per state, whatever plan reads the finished transitions:
+    /// walked in order through job_transitions_finished on the latest schema, or sorted on version 19, which lacks that
+    /// index. A lock above the walk's sort would lock every expired job before the limit applies.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Schemas))]
+    [Trait("Req", "NFR-15")]
+    [Trait("Req", "REQ-109")]
+    [Trait("Req", "TECH-37")]
+    public async Task TheExpiredJobsLock_LocksAtMostTheCountAsked_OnEverySchemaTheStoreRunsOn(int version)
+    {
+        const int Batch = 120;
+        await using var db = await server.CreateDatabaseAsync();
+        await ReleaseBefore.MigrateToAsync(db, version);
+        await db.ExecuteAsync(Jobs(Expired, "8 days", batched: false));
+        await db.ExecuteAsync("ANALYZE");
+
+        await using var connection = await db.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        var plan = await QueryPlan.ExplainAsync(
+            connection,
+            InventoryCases.Sql.LockExpiredJobs,
+            "ANALYZE",
+            p =>
+            {
+                p.AddWithValue("succeeded_retention", NpgsqlDbType.Interval, Week);
+                p.AddWithValue("cancelled_retention", NpgsqlDbType.Interval, Week);
+                p.AddWithValue("dead_lettered_retention", NpgsqlDbType.Interval, Month);
+                p.AddWithValue("max_count", NpgsqlDbType.Integer, Batch);
+            },
+            transaction);
+        await transaction.RollbackAsync(Ct);
+
+        plan.ActualRows.Should().Be(Batch, "the batch is full: {0}", plan.Describe());
+        plan.Nodes.Where(static n => QueryPlan.Text(n, "Node Type") == "LockRows")
+            .Sum(static n => n.GetProperty("Actual Rows").GetDouble() * n.GetProperty("Actual Loops").GetDouble())
+            .Should().BeLessThanOrEqualTo(Batch, "the walk stops once it has locked the batch: {0}", plan.Describe());
     }
 
     /// <summary>
