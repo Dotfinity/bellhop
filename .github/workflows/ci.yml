@@ -183,9 +183,10 @@ jobs:
   # in-memory store and on PostgreSQL; the mixed-version test: nodes of the previous build (packed by the test) and
   # of this one side by side on the previous build's schema, with the suite on that schema; and the upgrade test: jobs
   # in every state written by the release baseline (packed by the test), then run by this build, on PostgreSQL,
-  # SQL Server, SQLite and Redis.
+  # SQL Server, SQLite and Redis. It also packs this build with package validation against the release baseline's
+  # packages, which fails on a breaking change to any package's public API.
   acceptance:
-    name: Chaos, conformance, mixed-version and upgrade acceptance tests
+    name: Chaos, conformance, mixed-version, upgrade and API compatibility acceptance tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -203,10 +204,10 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: NFR-57 TECH-105 NFR-18 NFR-19 chaos, conformance, mixed-version and upgrade tests against the packed packages
+      - name: NFR-57 TECH-105 NFR-18 NFR-19 NFR-20 chaos, conformance, mixed-version, upgrade and API compatibility tests against the packed packages
         env:
           BELLHOP_ACCEPTANCE: "1"
           # A push of several commits has one of its own at HEAD~1; the previous build is the commit before the push.
           # Empty, so HEAD~1, for every other event.
           BELLHOP_PREVIOUS_REF: ${{ github.event_name == 'push' && github.event.before || '' }}
-        run: dotnet test --project tests/Bellhop.Acceptance.Tests -c "$CONFIGURATION" -- --filter-trait "Req=NFR-57" --filter-trait "Req=TECH-105" --filter-trait "Req=NFR-18" --filter-trait "Req=NFR-19"
+        run: dotnet test --project tests/Bellhop.Acceptance.Tests -c "$CONFIGURATION" -- --filter-trait "Req=NFR-57" --filter-trait "Req=TECH-105" --filter-trait "Req=NFR-18" --filter-trait "Req=NFR-19" --filter-trait "Req=NFR-20"

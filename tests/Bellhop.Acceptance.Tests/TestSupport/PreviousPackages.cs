@@ -60,13 +60,7 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
 
         var sameTree = (await GitAsync("rev-parse", $"{commit}^{{tree}}")).Trim() == (await GitAsync("rev-parse", "HEAD^{tree}")).Trim();
 
-        // Outside the repository and the acceptance apps' folder, so no build file or NuGet config above it applies.
-        var source = Path.Combine(Path.GetTempPath(), "bellhop-previous-" + Guid.NewGuid().ToString("N"));
-
-        // A run stopped before its cleanup leaves its worktree registered; forget every one whose folder is gone.
-        await GitAsync("worktree", "prune");
-        await GitAsync("worktree", "add", "--detach", source, commit);
-        try
+        await InWorktreeAsync(commit, async source =>
         {
             if (edit is not null)
             {
@@ -78,11 +72,7 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
                 ["pack", project, "-c", "Release", "-o", output, $"-p:VersionSuffix={suffix}", "--disable-build-servers", "-nologo"],
                 source,
                 timeout: TimeSpan.FromMinutes(20));
-        }
-        finally
-        {
-            await RemoveWorktreeAsync(source);
-        }
+        });
 
         var packages = System.IO.Directory.GetFiles(output, "*.nupkg").Select(PackageInfo.Read).ToList();
         var bellhop = packages.SingleOrDefault(p => p.Id == "Bellhop")
@@ -95,6 +85,28 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
         }
 
         return new PreviousPackages(reference, commit, sameTree, bellhop.Version, output, started.Elapsed);
+    }
+
+    /// <summary>
+    /// Checks <paramref name="commit"/> out into a temporary git worktree of its own, outside the repository and the
+    /// acceptance apps' folder so no build file or NuGet config above it applies, runs <paramref name="work"/> in it, and
+    /// removes the worktree, also when the work fails.
+    /// </summary>
+    public static async Task InWorktreeAsync(string commit, Func<string, Task> work)
+    {
+        var source = Path.Combine(Path.GetTempPath(), "bellhop-previous-" + Guid.NewGuid().ToString("N"));
+
+        // A run stopped before its cleanup leaves its worktree registered; forget every one whose folder is gone.
+        await GitAsync("worktree", "prune");
+        await GitAsync("worktree", "add", "--detach", source, commit);
+        try
+        {
+            await work(source);
+        }
+        finally
+        {
+            await RemoveWorktreeAsync(source);
+        }
     }
 
     // Teardown: the test's token may be cancelled by now, and a worktree left behind stays registered in the clone. It

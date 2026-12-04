@@ -72,6 +72,7 @@ public sealed partial class DemoApps : IAsyncDisposable
     private string? _previousRoot;
     private Task<BuiltApp>? _upgrade;
     private Task<(PreviousPackages, BuiltApp)>? _baselineUpgrade;
+    private Task<PreviousPackages>? _baselinePackages;
     private string? _baselineRoot;
 
     public static string AppsSource => Path.Combine(Repository.Root, "tests", "Bellhop.Acceptance.Tests", "Apps");
@@ -152,6 +153,18 @@ public sealed partial class DemoApps : IAsyncDisposable
         lock (_lock)
         {
             return _baselineUpgrade ??= Task.Run(BuildBaselineUpgradeAsync);
+        }
+    }
+
+    /// <summary>
+    /// Every package of the release baseline (<see cref="ReleaseBaseline"/>), packed with the suffix
+    /// <see cref="BaselineSuffix"/> the first time a test asks for them, in a run folder of their own.
+    /// </summary>
+    internal Task<PreviousPackages> GetBaselinePackagesAsync()
+    {
+        lock (_lock)
+        {
+            return _baselinePackages ??= Task.Run(PackBaselineAsync);
         }
     }
 
@@ -279,13 +292,19 @@ public sealed partial class DemoApps : IAsyncDisposable
     // The same sources as BuildUpgradeAsync's, so they must use only what both package sets offer.
     private async Task<(PreviousPackages, BuiltApp)> BuildBaselineUpgradeAsync()
     {
-        var root = Directory.CreateTempSubdirectory("bellhop-acceptance-baseline-").FullName;
-        _baselineRoot = root;
-        var packages = await PreviousPackages.PackAsync(
-            ReleaseBaseline.Current.Reference, BaselineSuffix, Path.Combine(root, "baseline-packages"), ReleaseBaseline.Property);
+        var packages = await GetBaselinePackagesAsync();
+        var root = Path.GetDirectoryName(packages.Directory)!;
         var environment = await PrepareRootAsync(Path.Combine(root, "apps"), packages.Directory, packages.Version);
         var app = await BuildAppAsync("BaselineUpgrade", Path.Combine(root, "apps", Upgrade), "AcceptanceUpgrade.csproj", environment);
         return (packages, app);
+    }
+
+    private async Task<PreviousPackages> PackBaselineAsync()
+    {
+        var root = Directory.CreateTempSubdirectory("bellhop-acceptance-baseline-").FullName;
+        _baselineRoot = root;
+        return await PreviousPackages.PackAsync(
+            ReleaseBaseline.Current.Reference, BaselineSuffix, Path.Combine(root, "baseline-packages"), ReleaseBaseline.Property);
     }
 
     private static async Task<BuiltApp> BuildAppAsync(string name, string directory, string project, IReadOnlyDictionary<string, string> environment)

@@ -18,6 +18,27 @@ internal static class CommandLine
         TimeSpan? timeout = null,
         CancellationToken? ct = null)
     {
+        var (exitCode, output, error, command) = await RunUncheckedAsync(fileName, arguments, workingDirectory, environment, timeout, ct);
+        if (exitCode != 0)
+        {
+            throw new InvalidOperationException($"{command} exited with {exitCode}:\n{output}\n{error}");
+        }
+
+        return output;
+    }
+
+    /// <summary>
+    /// Runs the command and returns its exit code and what it wrote, whatever the code: for a command whose failure is
+    /// the outcome a test expects. It throws only when the command cannot start or does not finish in time.
+    /// </summary>
+    public static async Task<(int ExitCode, string Output, string Error, string Command)> RunUncheckedAsync(
+        string fileName,
+        IEnumerable<string> arguments,
+        string? workingDirectory = null,
+        IReadOnlyDictionary<string, string>? environment = null,
+        TimeSpan? timeout = null,
+        CancellationToken? ct = null)
+    {
         var start = new ProcessStartInfo(fileName)
         {
             RedirectStandardOutput = true,
@@ -71,12 +92,7 @@ internal static class CommandLine
                 throw new TimeoutException($"{command} did not finish in time:\n{await output}\n{await error}");
             }
 
-            if (process.ExitCode != 0)
-            {
-                throw new InvalidOperationException($"{command} exited with {process.ExitCode}:\n{await output}\n{await error}");
-            }
-
-            return await output;
+            return (process.ExitCode, await output, await error, command);
         }
     }
 }
