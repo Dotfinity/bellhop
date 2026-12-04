@@ -137,6 +137,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2045 | QueueUnchanged | Debug | Queue "{Queue}" already was {State}; nothing changed. |
 | 2046 | MaintenanceUnchanged | Debug | The maintenance pause already was {State}; nothing changed. |
 | 2047 | ProcessingControlFailed | Error | Bellhop could not {Action}. The failure is thrown to the caller. When the store failed or did not answer, the change may still have been made; calling again is safe. |
+| 2048 | JobCompletionLeaseRenewalFailed | Warning | The lease of job {JobId} ("{JobName}") ran out while Bellhop still could not mark it {Outcome} (tries so far: {Attempts}), and renewing the lease failed too. The renewal may still have been applied, so Bellhop tries the write again until the lease it may have given runs out. |
 | 2050 | JobEventObserverFailed | Error | The job events observer {Observer} threw from {Event} for job {JobId}. The job is unchanged, and the other observers are still called. |
 | 2051 | JobEventObserversUnresolved | Error | Bellhop could not resolve the job events observers for {Event} of job {JobId}, so none was called for it. The job is unchanged. |
 | 2052 | JobEventScopeDisposalFailed | Error | A service of the job events observers threw while the scope of {Event} for job {JobId} was disposed. The job is unchanged. |

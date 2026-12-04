@@ -763,6 +763,29 @@ public sealed class ClaimAndRunTests
         node.Logged("JobCompletionLeaseRenewed").Should().BeEmpty();
     }
 
+    [Fact]
+    [Trait("Req", "REQ-127")]
+    public async Task SuccessWriteWhoseAnswerWasLost_ThenFailingUntilTheLeaseRunsOut_IsRecognisedWhenTheRenewalIsRefused()
+    {
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+        store.OnCompleted = (_, _) =>
+        {
+            if (store.CompletionCalls == 0)
+            {
+                store.CompletionFailure = new IOException("deadlock victim");
+                throw new IOException("the reply was lost after the store marked the job");
+            }
+        };
+        await using var node = await JobNode.StartAsync(store, worker: true);
+
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
+        await node.RunUntilAsync(() => node.Logged("JobSucceeded").Count == 1, "the outcome was logged");
+
+        store.Job(id).State.Should().Be(JobState.Succeeded);
+        node.Logged("JobCompletionAbandoned").Should().BeEmpty("the earlier try had marked the job under this run");
+        node.Logged("JobCompletionLeaseRenewed").Should().BeEmpty("the store refused the renewal of a job no longer processing");
+    }
+
     [Theory]
     [Trait("Req", "REQ-127")]
     [Trait("Req", "INV-106")]
@@ -787,6 +810,13 @@ public sealed class ClaimAndRunTests
 
         node.Logged("JobCompletionAbandoned").Single().Message.Should().Contain(id.Value).And.Contain(reason);
         node.Logged("JobCompletionLeaseRenewed").Should().HaveCount(renewalFails ? 0 : 1);
+        var renewalFailed = node.Logged("JobCompletionLeaseRenewalFailed");
+        renewalFailed.Should().HaveCount(renewalFails ? 1 : 0);
+        if (renewalFails)
+        {
+            (renewalFailed[0].EventId.Id, renewalFailed[0].Level, renewalFailed[0].Exception).Should().Be((2048, LogLevel.Warning, (Exception)store.RenewFailure!));
+        }
+
         (node.Clock.GetUtcNow() - start).Should().BeGreaterThanOrEqualTo(2 * lease, "the write was tried for the claim's lease and one more");
         store.Job(id).State.Should().Be(JobState.Processing, "the job is left to its lease");
     }

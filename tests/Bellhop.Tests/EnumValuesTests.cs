@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using Bellhop.Execution;
 using Bellhop.Hosting;
 using Bellhop.Http;
 using Bellhop.Jobs;
@@ -54,6 +55,7 @@ public sealed class EnumValuesTests
         [typeof(StoreCapabilities)] = "None=0 TransactionalEnqueue=1 PushNotifications=2 ResultStorage=4 Namespaces=8",
         [typeof(StoreResetAcknowledgementOutcome)] = "Acknowledged=0 AlreadyAcknowledged=1 NoneRecorded=2 AnotherRecorded=3",
         [typeof(TimeMode)] = "Utc=0 Local=1",
+        [typeof(WriteRenewal)] = "Refused=0 Renewed=1 Unknown=2",
     };
 
     [Fact]

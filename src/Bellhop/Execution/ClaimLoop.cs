@@ -1085,8 +1085,6 @@ internal sealed class ClaimLoop(
 
     // Why an outcome write that failed is given up, as the log tells it.
     private const string StoppingReason = "the worker is stopping, so it tries no more";
-    private const string RenewalRefusedReason =
-        "the lease ran out while the write kept failing, and the store no longer holds the job under this run's claim";
 
     /// <summary>
     /// Writes the attempt's outcome. A write that fails is tried again every PollInterval, and once more when the lease
@@ -1112,8 +1110,7 @@ internal sealed class ClaimLoop(
     {
         var job = claimed.Job;
         var interval = options.Value.PollInterval;
-        // Set once the lease was renewed for the write: why the write is given up if the renewed lease runs out too.
-        string? renewedLeaseEnds = null;
+        WriteRenewal? renewal = null;
         for (var attempts = 1; ; attempts++)
         {
             var answered = false;
@@ -1135,16 +1132,17 @@ internal sealed class ClaimLoop(
                 // Giving up any earlier would give the slot back while the store still shows this node's lease.
                 if (lease.Remaining <= TimeSpan.Zero)
                 {
-                    var giveUp = renewedLeaseEnds;
-                    if (giveUp is null)
+                    var renewing = renewal is null;
+                    renewal ??= await RenewForWriteAsync(store, claimed, outcome, attempts, lease).ConfigureAwait(false);
+                    if (!renewing || renewal == WriteRenewal.Refused)
                     {
-                        renewedLeaseEnds = await RenewForWriteAsync(store, claimed, outcome, attempts, lease).ConfigureAwait(false);
-                        giveUp = renewedLeaseEnds is null ? RenewalRefusedReason : null;
-                    }
+                        // A try that threw may have been applied, and that refuses the renewal too: no other node has the job.
+                        if (renewal == WriteRenewal.Refused && await EarlierTryMarkedAsync(store, job, reasons).ConfigureAwait(false) is { } earlier)
+                        {
+                            return new Recorded(earlier, ResolvedContinuations.None);
+                        }
 
-                    if (giveUp is not null)
-                    {
-                        BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, outcome, attempts, giveUp, exception);
+                        BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, outcome, attempts, GiveUpReason(renewal.Value), exception);
                         return null;
                     }
                 }
@@ -1195,11 +1193,7 @@ internal sealed class ClaimLoop(
     /// Renews the lease of a run whose outcome write was still failing when the lease ran out by the node's reckoning, so
     /// the write can go on while the store still holds the job under this run's claim.
     /// </summary>
-    /// <returns>
-    /// Why the write is given up if it still fails when the renewed lease runs out, or null when the store refused the
-    /// renewal.
-    /// </returns>
-    private async Task<string?> RenewForWriteAsync(IJobStore store, ClaimedJob claimed, string outcome, int attempts, LeaseReckoning lease)
+    private async Task<WriteRenewal> RenewForWriteAsync(IJobStore store, ClaimedJob claimed, string outcome, int attempts, LeaseReckoning lease)
     {
         var job = claimed.Job;
         DateTimeOffset? expiresAt;
@@ -1209,23 +1203,31 @@ internal sealed class ClaimLoop(
         {
             expiresAt = await store.RenewLeaseAsync(job.Id, claimed.LeaseToken, lease.Duration, unanswered.Token).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
             // A renewal whose answer was lost may have been applied, so the slot is held for the lease it may have given.
-            // The write's failures go on being logged, and the reason given if it is given up says the renewal failed.
             lease.Renewed();
-            return "the write still failed when the lease ran out again, after a renewal for it that failed too";
+            BellhopLog.JobCompletionLeaseRenewalFailed(logger, job.Id, job.Name, outcome, attempts, exception);
+            return WriteRenewal.Unknown;
         }
 
         if (expiresAt is not { } renewedTo)
         {
-            return null;
+            return WriteRenewal.Refused;
         }
 
         lease.Renewed();
         BellhopLog.JobCompletionLeaseRenewed(logger, job.Id, job.Name, outcome, attempts, renewedTo);
-        return "the write still failed when the lease, renewed once for it, ran out again";
+        return WriteRenewal.Renewed;
     }
+
+    private static string GiveUpReason(WriteRenewal renewal) => renewal switch
+    {
+        WriteRenewal.Refused =>
+            "the lease ran out while the write kept failing, and the store no longer holds the job under this run's claim",
+        WriteRenewal.Renewed => "the write still failed when the lease, renewed once for it, ran out again",
+        _ => "the write still failed when the lease ran out again, after a renewal for it that failed too",
+    };
 
     private JobEvent EventOf(JobInfo job, Exception? exception = null) =>
         new() { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = node.Id, Exception = exception };

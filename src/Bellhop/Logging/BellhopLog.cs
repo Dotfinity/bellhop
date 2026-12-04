@@ -604,6 +604,13 @@ internal static partial class BellhopLog
             "answer, the change may still have been made; calling again is safe.")]
     public static partial void ProcessingControlFailed(ILogger logger, string action, Exception exception);
 
+    [LoggerMessage(EventId = 2048, EventName = "JobCompletionLeaseRenewalFailed", Level = LogLevel.Warning,
+        Message = "The lease of job {JobId} (\"{JobName}\") ran out while Bellhop still could not mark it {Outcome} " +
+            "(tries so far: {Attempts}), and renewing the lease failed too. The renewal may still have been applied, so " +
+            "Bellhop tries the write again until the lease it may have given runs out.")]
+    public static partial void JobCompletionLeaseRenewalFailed(
+        ILogger logger, JobId jobId, string jobName, string outcome, int attempts, Exception exception);
+
     [LoggerMessage(EventId = 2050, EventName = "JobEventObserverFailed", Level = LogLevel.Error,
         Message = "The job events observer {Observer} threw from {Event} for job {JobId}. The job is unchanged, and the " +
             "other observers are still called.")]
