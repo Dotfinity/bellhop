@@ -6,7 +6,9 @@
 -- the number of jobs; ARGV[5] the namespace's wake channel; ARGV[5 + j] the ARGV position r of job j's record.
 -- A record: r the id; r+1 the state it must still be in; r+2 to r+7 the KEYS positions of its hash, history, ready list,
 -- queue's priorities, the set it leaves and its state's index; r+8 '1' when it must be due by the set's score; r+9 '1'
--- to clear its retry time; r+10 its priority; r+11 its queue's wake channel; r+12 the middle of the transition.
+-- to clear its retry time; r+10 its priority; r+11 its queue's wake channel; r+12 the middle of the transition; r+13
+-- and r+14 the KEYS positions of the namespace's sets of the jobs waiting for its concurrency key and for its rate-limit
+-- key, '0' for a key it lacks.
 -- Returns the ids of the jobs it moved, in the order given.
 
 local function int(n)
@@ -46,6 +48,14 @@ for j = 1, tonumber(ARGV[4]) do
     redis.call('RPUSH', KEYS[rk], id)
     redis.call('ZADD', KEYS[pk], int(-tonumber(ARGV[r + 10])), ARGV[r + 10])
     redis.call('ZADD', KEYS[qk], now, id)
+    local wc = tonumber(ARGV[r + 13])
+    local wr = tonumber(ARGV[r + 14])
+    if wc > 0 then
+      redis.call('ZADD', KEYS[wc], now, id)
+    end
+    if wr > 0 then
+      redis.call('ZADD', KEYS[wr], now, id)
+    end
     redis.call('RPUSH', KEYS[hk], '1:1' .. ARGV[r + 12] .. '~')
     moved[#moved + 1] = id
     if not seen[ARGV[r + 11]] then

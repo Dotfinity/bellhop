@@ -147,6 +147,7 @@ internal sealed partial class RedisJobStore
         var resolution = call.Add(0);
         call.Add(call.Key(_keys.QueuesByName));
         call.Add(recurring is null ? 0 : call.Key(_keys.OccurrenceIds(recurring)));
+        call.AddHolding(_keys, claim[RedisJobFields.ConcurrencyKey]);
 
         AddRecreateFields(call, fields, claim.Fields.Where(f => !NotRecreated.Contains(f.Key) && !f.Key.StartsWith(RedisJobFields.DetachmentPrefix, StringComparison.Ordinal)));
         call.Set(entries, RedisText.Integer(call.NextArgument));

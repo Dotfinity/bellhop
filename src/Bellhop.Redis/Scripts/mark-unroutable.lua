@@ -4,9 +4,10 @@
 -- rest at the positions the arguments give.
 -- ARGV[1] the call's time; ARGV[2] the registry's lowest score of a live node, exclusive, as ZRANGEBYSCORE takes it;
 -- ARGV[3] the number N of live nodes the store read, then each node's id and latest heartbeat; then the number of jobs,
--- then 9 arguments per job: its id, the KEYS positions of its hash, history, ready list, queue's priorities and the
--- Unroutable set of its name, its priority, the time it entered Enqueued as the store read it, and the middle of the
--- transition.
+-- then 11 arguments per job: its id, the KEYS positions of its hash, history, ready list, queue's priorities and the
+-- Unroutable set of its name, its priority, the time it entered Enqueued as the store read it, the middle of the
+-- transition, and the KEYS positions of the namespace's sets of the jobs waiting for its concurrency key and for its
+-- rate-limit key, '0' for a key it lacks.
 -- Returns 'STALE' when the live nodes changed since the store read them; otherwise {id, fields and values} for each
 -- job it marked, in the order given.
 
@@ -26,7 +27,7 @@ end
 local marked = {}
 local first = 4 + 2 * nodes
 for j = 1, tonumber(ARGV[first]) do
-  local c = first + 1 + 9 * (j - 1)
+  local c = first + 1 + 11 * (j - 1)
   local id = ARGV[c]
   local jk = tonumber(ARGV[c + 1])
   local hk = tonumber(ARGV[c + 2])
@@ -42,6 +43,14 @@ for j = 1, tonumber(ARGV[first]) do
     end
     redis.call('ZREM', KEYS[2], id)
     redis.call('ZREM', KEYS[3], id)
+    local wc = tonumber(ARGV[c + 9])
+    local wr = tonumber(ARGV[c + 10])
+    if wc > 0 then
+      redis.call('ZREM', KEYS[wc], id)
+    end
+    if wr > 0 then
+      redis.call('ZREM', KEYS[wr], id)
+    end
     redis.call('ZADD', KEYS[4], fields[2], id)
     redis.call('ZADD', KEYS[uk], fields[2], id)
     redis.call('HSET', KEYS[jk], 'state', '8', 'changed', now)

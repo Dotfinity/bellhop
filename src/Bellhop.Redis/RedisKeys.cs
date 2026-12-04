@@ -298,6 +298,21 @@ internal sealed class RedisKeys
     /// <summary>The number of running jobs with a concurrency key, across every namespace.</summary>
     public RedisKey Concurrency(string key) => Shared("concurrency:" + RedisText.Part(key));
 
+    /// <summary>
+    /// The concurrency keys a running job holds, across every namespace: the keys whose counter is above zero, so the
+    /// throttles page and the starvation alert find them without reading a Processing job.
+    /// </summary>
+    public RedisKey HeldConcurrencyKeys => Shared("concurrency-keys");
+
+    /// <summary>The namespace's Processing jobs that hold a concurrency key, by sequence.</summary>
+    public RedisKey ConcurrencyHolders(string key) => Namespace("concurrency:" + RedisText.Part(key) + ":holders");
+
+    /// <summary>The namespace's Enqueued jobs of a concurrency key, scored by when each last entered Enqueued.</summary>
+    public RedisKey ConcurrencyWaiting(string key) => Namespace("concurrency:" + RedisText.Part(key) + ":waiting");
+
+    /// <summary>The namespace's Enqueued jobs of a rate-limit key, scored by when each last entered Enqueued.</summary>
+    public RedisKey RateWaiting(string key) => Namespace("rate:" + RedisText.Part(key) + ":waiting");
+
     /// <summary>The recorded starts of a rate-limit key, by time.</summary>
     public RedisKey Starts(string key) => Shared("starts:" + RedisText.Part(key));
 

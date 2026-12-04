@@ -106,6 +106,16 @@ public sealed class KeyLayoutTests
         Layout.Match(keys.Launches.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:launches");
         Layout.Match(keys.TagSequence.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:tag-sequence");
         Layout.Match(keys.Tags.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:tags");
+        Layout.Match(keys.HeldConcurrencyKeys.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}:concurrency-keys");
+        Layout.Match(keys.ConcurrencyHolders("imports").ToString(), "orders:").Select(p => p.Pattern)
+            .Should().Equal("<prefix>{_shared}{<namespace>}:concurrency:<key>:holders");
+        Layout.Match(keys.ConcurrencyWaiting("a:b").ToString(), "orders:").Select(p => p.Pattern)
+            .Should().Equal("<prefix>{_shared}{<namespace>}:concurrency:<key>:waiting");
+        Layout.Match(keys.RateWaiting("imports").ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:rate:<key>:waiting");
+        Layout.Match(keys.OccurrenceIds("nightly").ToString(), "orders:").Select(p => p.Pattern)
+            .Should().Equal("<prefix>{_shared}{<namespace>}:recurring:<name>:occurrence-ids");
+        Layout.Match(keys.NodeSamplesOf("node:1").ToString(), "orders:").Select(p => p.Pattern)
+            .Should().Equal("<prefix>{_shared}{<namespace>}:node-samples:node:<node>");
     }
 
     [Theory]

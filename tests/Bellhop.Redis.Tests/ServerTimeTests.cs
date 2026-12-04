@@ -141,7 +141,8 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             "{_shared}{default}:state:enqueued", Ready, Priorities, "{_shared}{default}:enqueued", "{_shared}{default}:unique:order-7", Job1, "{_shared}{default}:queues",
             "{_shared}{default}:queues:by-name"],
             ["1", "1", "2", "1", "", "{_shared}{default}:wake", "0", "0", "default", "1", "13",
-                "1", "0", "6", "7", "8", "9", "", "10", Id1, "11", "i", Middle, "{_shared}{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "0", "3000000000", "0", "0", "0", "0", "0", "12", "13"], ""),
+                "1", "0", "6", "7", "8", "9", "", "10", Id1, "11", "i", Middle, "{_shared}{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "0", "3000000000", "0", "0", "0", "0", "0", "12", "13",
+                "0", "0"], ""),
         ["create-jobs, a continuation of a succeeded job"] = (RedisScripts.CreateJobs, async (db, p) =>
         {
             await db.ExecuteAsync("SET", p + "{_shared}{default}:sequence", "1");
@@ -150,9 +151,9 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             "{_shared}{default}:enqueued", "{_shared}{default}:queue:mail:jobs", "{_shared}{default}:queues", "{_shared}{default}:state:awaiting", "{_shared}{default}:state:cancelled",
             "{_shared}{default}:finished:cancelled", "{_shared}{default}:batch-sequence", "{_shared}{default}:batches:finished", Job1, Job1 + ":continuations",
             "{_shared}{default}:queues:by-name"],
-            ["1", "1", "2", "1", "", "{_shared}{default}:wake", "50", "0", "default", "1", "13",
+            ["1", "1", "2", "1", "", "{_shared}{default}:wake", "52", "0", "default", "1", "13",
                 "p", "0", "6", "7", "8", "9", "", "0", "", "0", "i", Middle, "{_shared}{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "0", "3000000000",
-                "0", "1", "10", "queue:mail:jobs", "0", "0", "0", "11", "19",
+                "0", "1", "10", "queue:mail:jobs", "0", "0", "0", "11", "19", "0", "0",
                 "0", "k", "17", "18", "0", "", "", "", "",
                 "12", "13", "14", "604800", Prefix, "", "", "15", "0", "0", "0", "16"], ""),
         ["claim-job, the one enqueued job"] = (RedisScripts.ClaimJob, Marked(EnqueuedJob), [.. ClaimKeys, Generation, Reset], [.. ClaimArguments("next"), .. Seen(ClaimKeys)], ""),
@@ -183,8 +184,9 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await db.KeyExpireAsync(p + Job1 + ":history", TimeSpan.FromDays(7));
             await db.SortedSetAddAsync(p + "{_shared}{default}:state:succeeded", Id1, 1);
             await db.SortedSetAddAsync(p + "{_shared}{default}:finished:succeeded", Id1, 1);
-        }, RequeueKeys, [Id1, "", AfterFrom, "0", "", "", "{_shared}{default}:queue:mail:wake", "{_shared}{default}:wake", "0", "0", "0"], ""),
-        ["requeue-job, an enqueued job"] = (RedisScripts.RequeueJob, EnqueuedJob, RequeueKeys, [Id1, "", AfterFrom, "0", "", "", "{_shared}{default}:queue:mail:wake", "{_shared}{default}:wake", "0", "0", "0"], ""),
+        }, RequeueKeys, [Id1, "", AfterFrom, "0", "", "", "{_shared}{default}:queue:mail:wake", "{_shared}{default}:wake", "0", "0", "0", "0", "0"], ""),
+        ["requeue-job, an enqueued job"] = (RedisScripts.RequeueJob, EnqueuedJob, RequeueKeys,
+            [Id1, "", AfterFrom, "0", "", "", "{_shared}{default}:queue:mail:wake", "{_shared}{default}:wake", "0", "0", "0", "0", "0"], ""),
         ["remove-jobs, an enqueued job deleted with an index entry"] = (RedisScripts.RemoveJobs, async (db, p) =>
         {
             await EnqueuedJob(db, p);
@@ -209,12 +211,12 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await db.SortedSetAddAsync(p + "{_shared}{default}:state:scheduled", Id1, 1);
         }, EnqueueKeys, EnqueueArguments, ""),
         ["enqueue-jobs, a job no longer scheduled"] = (RedisScripts.EnqueueJobs, EnqueuedJob, EnqueueKeys, EnqueueArguments, ""),
-        ["mark-unroutable, a job no live node can run"] = (RedisScripts.MarkUnroutable, EnqueuedJob, UnroutableKeys, ["(0", "0", "1", Id1, "5", "6", "7", "8", "9", "0", "1", Middle], ""),
+        ["mark-unroutable, a job no live node can run"] = (RedisScripts.MarkUnroutable, EnqueuedJob, UnroutableKeys, ["(0", "0", "1", Id1, "5", "6", "7", "8", "9", "0", "1", Middle, "0", "0"], ""),
         ["mark-unroutable, a live node the store did not read"] = (RedisScripts.MarkUnroutable, async (db, p) =>
         {
             await EnqueuedJob(db, p);
             await db.SortedSetAddAsync(p + "{_shared}{default}:nodes", "node2", 5);
-        }, UnroutableKeys, ["(0", "0", "1", Id1, "5", "6", "7", "8", "9", "0", "1", Middle], "STALE"),
+        }, UnroutableKeys, ["(0", "0", "1", Id1, "5", "6", "7", "8", "9", "0", "1", Middle, "0", "0"], "STALE"),
         ["set-processing-control, a queue resumed"] = (RedisScripts.SetProcessingControl, (db, p) => db.HashSetAsync(p + "{_shared}:processing", "paused:mail", "1"),
             ["{_shared}:processing"], ["paused:mail", "", "pause", "{_shared}:controls"], "1"),
         ["set-processing-control, a limit as it already was"] = (RedisScripts.SetProcessingControl, (db, p) => db.HashSetAsync(p + "{_shared}:processing", "limit:mail", "2"),
@@ -283,11 +285,11 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             [.. OccurrenceKeys, Job1, Job1 + ":history", Job1 + ":entries", Job1 + ":continuations", "{_shared}{default}:state:cancelled", "{_shared}{default}:finished:cancelled",
                 "{_shared}{default}:state:enqueued", Ready, Priorities, "{_shared}{default}:enqueued", "{_shared}{default}:queue:mail:jobs", "{_shared}{default}:queues", "{_shared}{default}:state:awaiting",
                 "{_shared}{default}:batches:finished", .. RecurringAlertKeys, "{_shared}{default}:queues:by-name", Generation, Reset, OccurrenceIds],
-            ["create", "6", "61", "28",
-                .. OccurrenceBlock("1", "1", "8", "12", "13", "73"),
+            ["create", "6", "63", "28",
+                .. OccurrenceBlock("1", "1", "8", "12", "13", "75"),
                 "2", "1", "", "packed job", "33",
                 "1", "0", "14", "15", "16", "17", "", "0", "", "0", "i", Middle, "{_shared}{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "", "3000000000",
-                "0", "1", "18", "queue:mail:jobs", "0", "0", "0", "19", "27",
+                "0", "1", "18", "queue:mail:jobs", "0", "0", "0", "19", "27", "0", "0",
                 "0", "20", "14", "12", "13", "17", "21", "604800", "{_shared}{default}:wake", Prefix, "0", "0",
                 .. AlertBlock("22", "30"), "28", "29", "", ""], "2 element(s)"),
         ["remove-misses, one expired record and one not"] = (RedisScripts.RemoveMisses, async (db, p) =>
@@ -462,11 +464,11 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     ];
 
     // The 'run' call of Job1 as its claim read it under marker 5, its lease far ahead: no key, no occurrence and nothing
-    // to cancel; the fields at ARGV[35], the index entries at ARGV[54], the empty resolution block at ARGV[64].
+    // to cancel; the fields at ARGV[37], the index entries at ARGV[56], the empty resolution block at ARGV[66].
     private static RedisValue[] RecreateArguments =>
     [
-        "run", Id1, "5", "5", "", "1", "2", "3", "35", "54", "13",
-        "9007199254740000", "60000000", "4", "5", "6", "7", "mail", "0", "8", "node1", "", "9", "0", "0", "0", "", "0", "0", AfterFrom, "64", "19", "0",
+        "run", Id1, "5", "5", "", "1", "2", "3", "37", "56", "13",
+        "9007199254740000", "60000000", "4", "5", "6", "7", "mail", "0", "8", "node1", "", "9", "0", "0", "0", "", "0", "0", AfterFrom, "66", "19", "0", "0", "0",
         "9", "seq", "1", "name", "PlainJob", "queue", "mail", "priority", "0", "claims", "1", "lease-owner", "node1", "lease-token", Token1,
         "attempt", "1", "max-attempts", "3",
         "3", "10", "jobs", "11", "queue:mail:jobs", "12", "name:PlainJob:jobs", "0", "0", "0",
@@ -518,7 +520,7 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     {
         RedisValue[] record =
         [
-            Id1, "1", "2", "3", "4", "5", "6", "9", "10", "12", "0", "0", "1", "0", "0", entries.Length.ToString(CultureInfo.InvariantCulture),
+            Id1, "1", "2", "3", "4", "5", "6", "9", "10", "12", "0", "0", "1", "0", "0", "0", "0", entries.Length.ToString(CultureInfo.InvariantCulture),
             .. entries.Select(e => (RedisValue)e), .. members.Select(m => (RedisValue)m), .. sets.Select(s => (RedisValue)s), "0", "0",
         ];
         RedisValue[] header =
@@ -538,8 +540,8 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     // The cancel record of Job1 at ARGV[5], its 18 keys first in KEYS, then the resolution block at ARGV[33].
     private static RedisValue[] CancelArguments =>
     [
-        "5", AfterFrom, "33",
-        Id1, .. Enumerable.Range(1, 18).Select(k => (RedisValue)k.ToString(CultureInfo.InvariantCulture)), "604800", "0", "0", "1", "0", "0", "0", "0", "0",
+        "5", AfterFrom, "35",
+        Id1, .. Enumerable.Range(1, 18).Select(k => (RedisValue)k.ToString(CultureInfo.InvariantCulture)), "604800", "0", "0", "1", "0", "0", "0", "0", "0", "0", "0",
         .. Resolution("12", "10", "14", "15", "7", "19", "20"),
     ];
 
@@ -554,7 +556,7 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     [
         "0", "1", "2", "1", "", "{_shared}{default}:wake", "0", registry, "default", "0", "13",
         "1", "0", "6", "7", "8", "9", "", "0", "", "0", "i", Middle, "{_shared}{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "0", "3000000000",
-        "1", "tracestate", "vendor=1", "1", "10", "queue:mail:jobs", "0", "0", "0", "11", "12",
+        "1", "tracestate", "vendor=1", "1", "10", "queue:mail:jobs", "0", "0", "0", "11", "12", "0", "0",
     ];
 
     private static string[] AddRecurringKeys =>
@@ -621,7 +623,7 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         ["{_shared}{default}:state:enqueued", "{_shared}{default}:enqueued", Job1, Job1 + ":history", Ready, Priorities, "{_shared}{default}:scheduled", "{_shared}{default}:state:scheduled"];
 
     private static RedisValue[] EnqueueArguments =>
-        ["1", "2", "1", "{_shared}{default}:wake", "7", Id1, "0", "3", "4", "5", "6", "7", "8", "1", "", "0", "{_shared}{default}:queue:mail:wake", Middle];
+        ["1", "2", "1", "{_shared}{default}:wake", "7", Id1, "0", "3", "4", "5", "6", "7", "8", "1", "", "0", "{_shared}{default}:queue:mail:wake", Middle, "0", "0"];
 
     private static string[] UnroutableKeys =>
         ["{_shared}{default}:nodes", "{_shared}{default}:enqueued", "{_shared}{default}:state:enqueued", "{_shared}{default}:state:unroutable", Job1, Job1 + ":history", Ready, Priorities, "{_shared}{default}:unroutable:PlainJob"];
@@ -655,13 +657,13 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     ];
 
     private static RedisValue[] ClaimArguments(string mode) =>
-        [mode, "node1", "60000000", "", Middle, "1", "2", "3", "4", "5", "6", "7", "8", "1", Id1, "mail", "0", "9", "10", "11", "12", "13", "0", "0", "", "", ""];
+        [mode, "node1", "60000000", "", Middle, "1", "2", "3", "4", "5", "6", "7", "8", "1", Id1, "mail", "0", "9", "10", "11", "12", "13", "0", "0", "", "", "", "0", "0", "0", "0"];
 
     private static RedisValue[] EndArguments(string mode, string token) =>
         ["1", "604800", "604800", "2592000", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "{_shared}{default}:wake", "{_shared}:controls",
-            "24", "25", "60", "75", "29",
+            "24", "25", "64", "79", "29",
             mode, Id1, token, "17", "18", "19", "0", "0", "20", "21", "22", "23", "mail", "0", Middle, "", "", "{_shared}{default}:queue:mail:wake", "node1", "", "26", "1", "0", "0", "0", "0",
-            "0", "0", "34", "-", "",
+            "0", "0", "34", "0", "0", "0", "0", "-", "",
             .. Resolution("27", "7", "11", "14", "16", "28", "29"),
             "30", "default", "31", "32", "33", "1793600000000000"];
 

@@ -190,13 +190,14 @@ local function occurStart(id, scheduled, r, cancellations)
   end
 
   -- A later decision of the same call may cancel the job, which is Enqueued and has nothing awaiting it yet.
+  local wc, wr = create.waiting(r)
   g.active[#g.active + 1] = {
     id = id,
     job = {
       id = job, jk = jk, hk = hk, ready = tonumber(ARGV[r + 3]), priorities = tonumber(ARGV[r + 4]),
       enqueued = tonumber(ARGV[r + 5]), enqueuedIndex = ik, cancelledIndex = g.cancelledIndex, finished = g.finishedCancelled,
       result = 0, log = 0, expiry = g.expiry, priority = ARGV[r + 1], uk = 0, parent = 0, batch = 0, awaited = 0,
-      occurrences = g.ok, active = g.ak, outcome = g.uk,
+      occurrences = g.ok, active = g.ak, outcome = g.uk, waitingConcurrency = wc, waitingRate = wr,
     },
   }
   return job, jk

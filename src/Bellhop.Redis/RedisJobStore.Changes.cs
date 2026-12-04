@@ -15,7 +15,8 @@ internal sealed partial class RedisJobStore
     private static readonly ImmutableArray<RedisValue> KeyFields =
     [
         RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Name, RedisJobFields.UniqueKey, RedisJobFields.ParentId,
-        RedisJobFields.Condition, RedisJobFields.BatchId, RedisJobFields.State, RedisJobFields.Recurring,
+        RedisJobFields.Condition, RedisJobFields.BatchId, RedisJobFields.State, RedisJobFields.Recurring, RedisJobFields.ConcurrencyKey,
+        RedisJobFields.RateLimitKey,
     ];
 
     /// <inheritdoc/>
@@ -104,6 +105,7 @@ internal sealed partial class RedisJobStore
         call.Add(batch);
         call.Add(AwaitedBy(job) is { } awaited ? call.Key(awaited) : 0);
         AddOccurrenceKeys(call, job.Recurring);
+        call.AddWaiting(_keys, job.ConcurrencyKey, job.RateLimitKey);
         return record;
     }
 
@@ -197,6 +199,20 @@ internal sealed partial class RedisJobStore
                 keys.Add(_keys.ActiveOccurrences(recurring));
             }
 
+            var concurrencyWaiting = 0;
+            if (job.ConcurrencyKey is { } concurrency)
+            {
+                keys.Add(_keys.ConcurrencyWaiting(concurrency));
+                concurrencyWaiting = keys.Count;
+            }
+
+            var rateWaiting = 0;
+            if (job.RateLimitKey is { } rate)
+            {
+                keys.Add(_keys.RateWaiting(rate));
+                rateWaiting = keys.Count;
+            }
+
             var reply = await RedisScripts.RequeueJob.EvaluateAsync(
                 database,
                 [.. keys],
@@ -211,7 +227,9 @@ internal sealed partial class RedisJobStore
                 _keys.NamespaceChannelName,
                 batchPosition,
                 occurrencesPosition,
-                occurrencesPosition == 0 ? 0 : occurrencesPosition + 1).ConfigureAwait(false);
+                occurrencesPosition == 0 ? 0 : occurrencesPosition + 1,
+                concurrencyWaiting,
+                rateWaiting).ConfigureAwait(false);
             if (reply.IsNull)
             {
                 return null;
@@ -270,7 +288,9 @@ internal sealed partial class RedisJobStore
         (string?)fields[5],
         (string?)fields[6],
         (JobState)RedisText.ParseInteger((string)fields[7]!),
-        (string?)fields[8]);
+        (string?)fields[8],
+        (string?)fields[9],
+        (string?)fields[10]);
 
     /// <summary>
     /// The set of awaiting continuations that lists the job while it awaits: its parent's, for a continuation of a job,
@@ -287,7 +307,17 @@ internal sealed partial class RedisJobStore
 
     /// <summary>The fields of a job that name the keys a change of it touches.</summary>
     private sealed record JobKeyFields(
-        string Queue, int Priority, string Name, string? Unique, string? Parent, string? Condition, string? BatchField, JobState State, string? Recurring)
+        string Queue,
+        int Priority,
+        string Name,
+        string? Unique,
+        string? Parent,
+        string? Condition,
+        string? BatchField,
+        JobState State,
+        string? Recurring,
+        string? ConcurrencyKey,
+        string? RateLimitKey)
     {
         /// <summary>The batch the job is a member of: its batch, unless it is a batch continuation.</summary>
         public string? Batch => Condition is null ? BatchField : null;

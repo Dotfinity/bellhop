@@ -4,10 +4,10 @@
 -- lease has not passed by the call's time, the job becomes Processing again under the run's token, with its lease
 -- renewed, and enters every structure a Processing job is in, so queue limits, concurrency keys, unique keys and
 -- recurring overlap count the run again: the lease set, the Processing index, the node's working list for its queue,
--- the queue's running count, its concurrency counter, the node's LongRunning count, its occurrence's record, id and
--- active set, the namespace's queues, its index entries, and its tags among the namespace's tags. The job and occurrence
--- counters need nothing: a counter a reset erased starts again above the time of every number given before it
--- (create-jobs, Parts/occur.lua); the tag counter starts again from 1 with the tags it erased.
+-- the queue's running count, its concurrency counter and holders, the node's LongRunning count, its occurrence's
+-- record, id and active set, the namespace's queues, its index entries, and its tags among the namespace's tags. The
+-- job and occurrence counters need nothing: a counter a reset erased starts again above the time of every number given
+-- before it (create-jobs, Parts/occur.lua); the tag counter starts again from 1 with the tags it erased.
 -- The run's unique key: a job that took it during the pause, Scheduled, Enqueued, Awaiting or Unroutable, is cancelled
 -- with reason DuplicateAfterReset (Parts/cancel.lua, after Parts/resolve.lua and Parts/outcome.lua, both coming before
 -- it) and the run takes the key; a holder that is finished or gone gives it up; a Processing or Failed holder, still
@@ -25,8 +25,8 @@
 -- index, its finished set, its index entries, and its state's expiry on its hash and history. It holds no unique key
 -- or concurrency slot, resolves no continuation or batch, and keeps no result, occurrence outcome, alert event or
 -- failure-rate count.
--- KEYS: at the positions the arguments give; the running counts and the concurrency counter are store-wide keys, the
--- rest the namespace's.
+-- KEYS: at the positions the arguments give; the running counts, the concurrency counter and the concurrency keys held
+-- are store-wide keys, the rest the namespace's.
 -- ARGV[1] the call's time; ARGV[2] 'run' or 'outcome'; ARGV[3] the job's id; ARGV[4] and ARGV[5] the marker and its
 -- last-reset value the claim read ('' for none); ARGV[6] '1' when the node detected, joined or initialised a
 -- reconciliation since the claim, '' otherwise; ARGV[7] to ARGV[9] the KEYS positions of the job's hash, history and
@@ -45,7 +45,8 @@
 -- '0'; b+17 the ARGV position of the holder's cancel record (Parts/cancel.lua), or '0' when the store found no hash;
 -- b+18 the end of the Cancelled transition, after the state the holder came from; b+19 the ARGV position of the
 -- resolution block; b+20 the KEYS position of the namespace's queue names in byte order; b+21 the KEYS position of
--- its recurring job's occurrence ids, or '0' for a job of no occurrence.
+-- its recurring job's occurrence ids, or '0' for a job of no occurrence; b+22 and b+23 the KEYS positions of the
+-- namespace's holders of its concurrency key and of the store-wide concurrency keys held, or '0' twice without a key.
 -- The 'outcome' block: b the new state ('3' Succeeded, '5' DeadLettered, '6' Cancelled); b+1 the middle of its
 -- transition; b+2 and b+3 the KEYS positions of the state's index and its finished set; b+4 the state's expiry in
 -- whole seconds.
@@ -166,7 +167,11 @@ redis.call('LREM', KEYS[wk], 1, id)
 redis.call('LPUSH', KEYS[wk], id)
 redis.call('HINCRBY', KEYS[rc], queue, 1)
 if counter > 0 then
+  local holders = tonumber(ARGV[b + 22])
+  local held = tonumber(ARGV[b + 23])
   redis.call('INCR', KEYS[counter])
+  redis.call('ZADD', KEYS[holders], seq, id)
+  redis.call('SADD', KEYS[held], redis.call('HGET', KEYS[jk], 'concurrency'))
 end
 if ARGV[b + 10] == '1' then
   redis.call('HINCRBY', KEYS[lc], owner, 1)

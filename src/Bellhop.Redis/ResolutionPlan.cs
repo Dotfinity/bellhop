@@ -18,7 +18,10 @@ namespace Bellhop.Redis;
 internal sealed class ResolutionPlan
 {
     private static readonly ImmutableArray<RedisValue> NodeFields =
-        [RedisJobFields.State, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Condition, RedisJobFields.UniqueKey];
+    [
+        RedisJobFields.State, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Condition, RedisJobFields.UniqueKey,
+        RedisJobFields.ConcurrencyKey, RedisJobFields.RateLimitKey,
+    ];
 
     private readonly IDatabaseAsync _database;
     private readonly RedisKeys _keys;
@@ -121,6 +124,8 @@ internal sealed class ResolutionPlan
                 node.Priority = (int)RedisText.ParseInteger((string)fields[2]!);
                 node.Condition = (string)fields[3]!;
                 node.UniqueKey = (string?)fields[4];
+                node.ConcurrencyKey = (string?)fields[5];
+                node.RateLimitKey = (string?)fields[6];
                 node.Children = await NumbersAsync(childrenRead, next).ConfigureAwait(false);
             }
 
@@ -164,6 +169,7 @@ internal sealed class ResolutionPlan
             call.Add(each.Priority);
             call.Add(each.Condition);
             call.Add(_keys.QueueChannelName(each.Queue));
+            call.AddWaiting(_keys, each.ConcurrencyKey, each.RateLimitKey);
             AddNumbers(call, each.Children);
         }
 
@@ -227,6 +233,10 @@ internal sealed class ResolutionPlan
         public string Condition { get; set; } = "";
 
         public string? UniqueKey { get; set; }
+
+        public string? ConcurrencyKey { get; set; }
+
+        public string? RateLimitKey { get; set; }
 
         public IReadOnlyList<int> Children { get; set; } = [];
     }

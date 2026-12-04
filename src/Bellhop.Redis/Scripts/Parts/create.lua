@@ -1,10 +1,20 @@
 -- Part of the scripts that create jobs: writes a new job from its record, laid out as create-jobs documents a record
 -- (r is the record's ARGV position): its hash with its further fields, its index entries with the entries set that
 -- lists them, its tags among the namespace's tags, and its queue among the namespace's queues, in their set and in the
--- set of their names in byte order; and puts an enqueued job at the tail of its ready list. The caller adds the job to
--- its state's index and records its transition.
+-- set of their names in byte order; and puts an enqueued job at the tail of its ready list, and in the sets of the
+-- jobs waiting for its concurrency key and its rate-limit key. The caller adds the job to its state's index and records
+-- its transition.
 
 local create = {}
+
+-- The ARGV position, in record r, of the KEYS position of the namespace's queues: after the record's further fields,
+-- its index entries and its tags. The KEYS positions of the queue names in byte order, of the jobs waiting for the
+-- job's concurrency key and of those waiting for its rate-limit key follow it.
+local function createQueuesAt(r)
+  local e = r + 20 + 2 * tonumber(ARGV[r + 19])
+  local g = e + 1 + 2 * tonumber(ARGV[e])
+  return g + 3 + tonumber(ARGV[g])
+end
 
 -- Writes job id, of sequence number score (a decimal string), in state, into the hash at KEYS position jk and the
 -- entries set at KEYS position ek.
@@ -43,7 +53,7 @@ function create.store(r, jk, ek, id, score, state)
 end
 
 -- Puts the enqueued job id, whose hash is at KEYS position jk, at the tail of its ready list, among its queue's
--- priorities and in the enqueued set.
+-- priorities, in the enqueued set, and in the sets of the jobs waiting for its keys.
 function create.enqueue(r, jk, id)
   local now = ARGV[1]
   local place = tonumber(ARGV[r + 3])
@@ -53,4 +63,19 @@ function create.enqueue(r, jk, id)
   redis.call('RPUSH', KEYS[place], id)
   redis.call('ZADD', KEYS[pk], string.format('%.0f', -tonumber(ARGV[r + 1])), ARGV[r + 1])
   redis.call('ZADD', KEYS[qk], now, id)
+  local w = createQueuesAt(r)
+  local wc = tonumber(ARGV[w + 2])
+  local wr = tonumber(ARGV[w + 3])
+  if wc > 0 then
+    redis.call('ZADD', KEYS[wc], now, id)
+  end
+  if wr > 0 then
+    redis.call('ZADD', KEYS[wr], now, id)
+  end
+end
+
+-- The KEYS positions of the sets of the jobs waiting for the keys of the job of record r, '0' for a key it lacks.
+function create.waiting(r)
+  local w = createQueuesAt(r)
+  return tonumber(ARGV[w + 2]), tonumber(ARGV[w + 3])
 end

@@ -56,4 +56,24 @@ internal sealed class ScriptCall
 
     /// <summary>Sets an argument added earlier, by its ARGV position.</summary>
     public void Set(int position, RedisValue value) => _arguments[position - 2] = value;
+
+    /// <summary>
+    /// Adds the KEYS positions of the namespace's sets of the jobs waiting for a job's concurrency key and for its
+    /// rate-limit key, 0 for a key the job lacks: every script that moves a job into or out of Enqueued keeps them.
+    /// </summary>
+    public void AddWaiting(RedisKeys keys, string? concurrencyKey, string? rateLimitKey)
+    {
+        Add(concurrencyKey is null ? 0 : Key(keys.ConcurrencyWaiting(concurrencyKey)));
+        Add(rateLimitKey is null ? 0 : Key(keys.RateWaiting(rateLimitKey)));
+    }
+
+    /// <summary>
+    /// Adds the KEYS positions of the namespace's holders of a job's concurrency key and of the store-wide concurrency
+    /// keys held, 0 twice for a job without a key: every script that moves a job into or out of Processing keeps them.
+    /// </summary>
+    public void AddHolding(RedisKeys keys, string? concurrencyKey)
+    {
+        Add(concurrencyKey is null ? 0 : Key(keys.ConcurrencyHolders(concurrencyKey)));
+        Add(concurrencyKey is null ? 0 : Key(keys.HeldConcurrencyKeys));
+    }
 }

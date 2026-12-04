@@ -19,11 +19,7 @@ internal sealed partial class RedisJobStore
     private const int MaxTrimmingPages = 10;
 
     // The fields KeyFieldsOf reads, then the time of the latest transition.
-    private static readonly ImmutableArray<RedisValue> ExpiryFields =
-    [
-        RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Name, RedisJobFields.UniqueKey, RedisJobFields.ParentId,
-        RedisJobFields.Condition, RedisJobFields.BatchId, RedisJobFields.State, RedisJobFields.Recurring, RedisJobFields.ChangedAt,
-    ];
+    private static readonly ImmutableArray<RedisValue> ExpiryFields = [.. KeyFields, RedisJobFields.ChangedAt];
 
     private static readonly ImmutableArray<JobState> FinishedStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
 
@@ -443,6 +439,7 @@ internal sealed partial class RedisJobStore
             call.Add(parent);
             call.Add(member);
             call.Add(job is not null && AwaitedBy(job) is { } awaited ? call.Key(awaited) : 0);
+            call.AddWaiting(_keys, job?.ConcurrencyKey, job?.RateLimitKey);
             var places = entries.Select(e => EntryPlace(id, e)).ToList();
             call.Add(entries.Count);
             foreach (var entry in entries)

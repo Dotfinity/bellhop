@@ -1,7 +1,9 @@
+using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 
 namespace Bellhop.Redis.Tests;
 
@@ -78,6 +80,37 @@ public sealed class DashboardReadCostTests(RedisServer server) : RedisTest(serve
         sent.Where(l => l.Command == "HMGET").SelectMany(l => l.Arguments.Skip(2)).Should().OnlyContain(
             name => page.Any(n => name.EndsWith(":" + n, StringComparison.Ordinal)), "no other node's record is read");
     }
+
+    [Fact]
+    [Trait("Req", "NFR-16")]
+    [Trait("Req", "REQ-327")]
+    [Trait("Req", "TECH-66")]
+    public async Task APageOfThrottleKeys_ReadsOnlyItsOwnKeysSets_NeverAJobOrTheEnqueuedSet()
+    {
+        const int keys = 300;
+        var store = Scope.CreateStore();
+        await store.CreateJobsAsync([.. Enumerable.Range(0, keys).Select(i => new NewJob("PlainJob", "{}", "default", concurrencyKey: Key(i)))], "client", Ct);
+        for (var i = 0; i < keys; i++)
+        {
+            (await store.ClaimJobAsync(new JobClaim(Node, ["default"], ["PlainJob"], TimeSpan.FromMinutes(30)), Ct)).Should().NotBeNull();
+        }
+
+        await store.CreateJobsAsync([.. Enumerable.Range(0, 3 * keys).Select(i => new NewJob("PlainJob", "{}", "default", concurrencyKey: Key(i % keys)))], "client", Ct);
+        await store.SetConcurrencyKeyMaxAsync("setting-only", 4, Ct);
+
+        IReadOnlyList<ThrottleKeyState> page = [];
+        var lines = await CallRecording.RecordAsync(Scope, async () => page = await store.GetThrottleKeysAsync(Key(99), 10, Ct));
+
+        page.Select(k => k.Key).Should().Equal(Enumerable.Range(100, 10).Select(Key));
+        page.Should().OnlyContain(k => k.Running == 1 && k.Holders.Count == 1 && k.Waiting == 3 && k.WaitingSince != null);
+        var sent = CallRecording.Sent(lines);
+        sent.Select(l => l.Command).Should().NotContain(["HMGET", "HGET", "ZRANGEBYSCORE", .. Scans], "the page reads no job and no set of every job");
+        sent.Where(l => l.Command == "HGETALL").Should().ContainSingle().Which.Arguments[1].Should().Be(store.Keys.Throttles.ToString());
+        sent.Where(l => l.Command == "SMEMBERS").Should().ContainSingle().Which.Arguments[1].Should().Be(store.Keys.HeldConcurrencyKeys.ToString());
+        sent.Where(l => l.Command is "GET" or "ZRANGE" or "ZCARD").Should().HaveCount(4 * 10, "each key of the page is read four times, its counter, holders and waiting jobs");
+    }
+
+    private static string Key(int i) => string.Create(CultureInfo.InvariantCulture, $"k{i:D4}");
 
     private static NodeSample Sample(string node, DateTimeOffset takenAt) => new()
     {

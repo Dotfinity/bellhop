@@ -212,6 +212,8 @@ internal sealed partial class RedisJobStore
             call.Add(candidate.ConcurrencyKey ?? "");
             call.Add(candidate.RateLimitKey ?? "");
             call.Add(candidate.IsLongRunning ? "1" : "");
+            call.AddWaiting(_keys, candidate.ConcurrencyKey, candidate.RateLimitKey);
+            call.AddHolding(_keys, candidate.ConcurrencyKey);
         }
 
         AddGeneration(call);

@@ -11,7 +11,8 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// One test's share of the server: a key prefix of its own, and client names of its own for every connection the test
 /// gives a store, so its commands can be told apart in the server's recording while other tests run. Disposing it
 /// disposes what it created, then checks the store's recorded commands (<see cref="RecordingChecks"/>) and the keys under
-/// its prefix (<see cref="KeyLayout"/>) with the running counters (<see cref="RunningCounters"/>), and removes the keys.
+/// its prefix (<see cref="KeyLayout"/>) with the running counters (<see cref="RunningCounters"/>) and the throttle keys'
+/// sets (<see cref="ThrottleIndexes"/>), and removes the keys.
 /// </summary>
 /// <remarks>
 /// A store claims nothing while its namespace's generation marker is missing, and only a worker node writes one, then
@@ -251,7 +252,8 @@ internal sealed class RedisTestScope : IAsyncDisposable
 
     /// <summary>
     /// What the scope's stores did against the rules: their recorded commands, then the keys under the prefix, then the
-    /// running counters against the Processing jobs they count. Without a recording, only the keys and the counters.
+    /// running counters against the Processing jobs they count, and the throttle keys' sets against the jobs they list.
+    /// Without a recording, only the keys, the counters and the sets.
     /// </summary>
     public async Task<IReadOnlyList<string>> ViolationsAsync()
     {
@@ -270,6 +272,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
 
         violations.AddRange(KeyLayout.Document.Violations(keys, Prefix));
         violations.AddRange(await RunningCounters.ViolationsAsync(_server.AdminDatabase, keys, Prefix));
+        violations.AddRange(await ThrottleIndexes.ViolationsAsync(_server.AdminDatabase, keys, Prefix));
         return violations;
     }
 

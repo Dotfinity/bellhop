@@ -1,13 +1,14 @@
 -- Ends the processing runs of jobs: a success, with or without a result; a failed attempt, retried or dead-lettered; a
 -- cancellation; a hand-back at shutdown; or the recovery of an expired lease. Each job leaves its node's working list,
--- the lease set and the counts of its queue, concurrency key and node, and enters the structures of its new state; a
--- finished job gives up its unique key, resolves its awaiting continuations and moves its batch (Parts/resolve.lua),
--- records its occurrence's outcome (Parts/outcome.lua), and, unless its batch keeps it, expires with every key of it
--- after its state's expiry: its retention plus a grace, so the retention pass removes it first. A dead-letter and a
--- failed attempt are logged for the alert rules that watch them, and, while failure rates are counted, a success or
--- failed attempt is counted for its job name (Parts/alert.lua).
--- KEYS: at the positions the arguments give; the processing controls, running counts, concurrency counters, alert
--- logs and failure-rate counts are store-wide keys, the rest the namespace's.
+-- the lease set, the counts of its queue, concurrency key and node and its key's holders (and the key the concurrency
+-- keys held, once its last run ends), and enters the structures of its new state; a finished job gives up its unique
+-- key, resolves its awaiting continuations and moves its batch (Parts/resolve.lua), records its occurrence's outcome
+-- (Parts/outcome.lua), and, unless its batch keeps it, expires with every key of it after its state's expiry: its
+-- retention plus a grace, so the retention pass removes it first. A dead-letter and a failed attempt are logged for the
+-- alert rules that watch them, and, while failure rates are counted, a success or failed attempt is counted for its job
+-- name (Parts/alert.lua).
+-- KEYS: at the positions the arguments give; the processing controls, running counts, concurrency counters, concurrency
+-- keys held, alert logs and failure-rate counts are store-wide keys, the rest the namespace's.
 -- ARGV[1] the call's time; ARGV[2] the number of jobs; ARGV[3] to ARGV[5] the expiry, in whole seconds, of
 -- Succeeded, Cancelled and DeadLettered jobs; ARGV[6] to ARGV[21] the KEYS positions of the lease set, the Processing
 -- index, the running counts, the LongRunning counts, the cancel-requested set, the processing controls, the Enqueued,
@@ -27,10 +28,12 @@
 -- resolution block ('0' when it is no member of a stored batch); r+23 to r+25 the KEYS positions of its recurring job's
 -- occurrences hash, active set and outcome hash, or '0' three times for a job of no occurrence; r+26 and r+27 the KEYS
 -- positions of the failed-attempts log of the job's attempt number and its readers, or '0' twice for an end that fails
--- no attempt; r+28 the KEYS position of the job name's failure-rate counts; r+29 the number of parameters that replace
--- the job's,
--- or '-' to keep them, then each key's field and its value; then the result: '' for none, 'json' with the JSON and its
--- size, or 'dropped' with its size. Last, the arguments of the generation part (Parts/generation.lua), which runs first.
+-- no attempt; r+28 the KEYS position of the job name's failure-rate counts; r+29 to r+32 the KEYS positions of the
+-- namespace's sets of the jobs waiting for its concurrency key and for its rate-limit key, of the namespace's holders of
+-- its concurrency key and of the store-wide concurrency keys held, '0' for a key it lacks; r+33 the number of parameters
+-- that replace the job's, or '-' to keep them, then each key's field and its value; then the result: '' for none, 'json'
+-- with the JSON and its size, or 'dropped' with its size. Last, the arguments of the generation part
+-- (Parts/generation.lua), which runs first.
 -- Returns {the generation read, the ends' reply}. The ends' reply is 'STALE', having changed nothing but the generation
 -- marker and the reset record, when the continuations or batches the store read have changed; otherwise {moved,
 -- resolved}: moved holds, for each job whose run it ended, {id} and, for 'recover', {id, fields and values}; resolved
@@ -77,7 +80,8 @@ for j = 1, count do
   local id = ARGV[r + 1]
   local jk = tonumber(ARGV[r + 3])
   local hk = tonumber(ARGV[r + 4])
-  local fields = redis.call('HMGET', KEYS[jk], 'state', 'lease-token', 'cancel', 'lease-expires', 'attempt', 'max-attempts', 'seq', 'name')
+  local fields = redis.call('HMGET', KEYS[jk], 'state', 'lease-token', 'cancel', 'lease-expires', 'attempt', 'max-attempts', 'seq', 'name',
+    'concurrency')
   local held = fields[1] == '2' and fields[2] == ARGV[r + 2]
   local cancel = fields[3] == '1'
   if held then
@@ -127,8 +131,12 @@ for j = 1, count do
       redis.call('HDEL', KEYS[rc], queue)
     end
     if counter > 0 then
+      local holders = tonumber(ARGV[r + 31])
+      redis.call('ZREM', KEYS[holders], id)
       if redis.call('DECR', KEYS[counter]) <= 0 then
+        local held = tonumber(ARGV[r + 32])
         redis.call('DEL', KEYS[counter])
+        redis.call('SREM', KEYS[held], fields[9])
       end
       controls = true
     end
@@ -143,15 +151,15 @@ for j = 1, count do
     redis.call('HDEL', KEYS[jk], 'lease-owner', 'lease-token', 'lease-expires')
 
     -- The run's parameters replace the job's.
-    local f = r + 30
-    if ARGV[r + 29] ~= '-' then
+    local f = r + 34
+    if ARGV[r + 33] ~= '-' then
       local all = redis.call('HGETALL', KEYS[jk])
       for i = 1, #all, 2 do
         if string.sub(all[i], 1, 2) == 'p:' then
           redis.call('HDEL', KEYS[jk], all[i])
         end
       end
-      for _ = 1, tonumber(ARGV[r + 29]) do
+      for _ = 1, tonumber(ARGV[r + 33]) do
         redis.call('HSET', KEYS[jk], ARGV[f], ARGV[f + 1])
         f = f + 2
       end
@@ -210,6 +218,14 @@ for j = 1, count do
       redis.call('RPUSH', KEYS[rk], id)
       redis.call('ZADD', KEYS[qp], int(-tonumber(ARGV[r + 13])), ARGV[r + 13])
       redis.call('ZADD', KEYS[qk], now, id)
+      local wc = tonumber(ARGV[r + 29])
+      local wr = tonumber(ARGV[r + 30])
+      if wc > 0 then
+        redis.call('ZADD', KEYS[wc], now, id)
+      end
+      if wr > 0 then
+        redis.call('ZADD', KEYS[wr], now, id)
+      end
       resolve.wakeOn(ARGV[22])
       resolve.wakeOn(ARGV[r + 17])
     elseif target == '4' then

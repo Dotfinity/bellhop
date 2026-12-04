@@ -15,11 +15,12 @@
 -- continuations, its ready list, its queue's priorities, the Unroutable set of its name and its unique key, each of the
 -- last four '0' when the store did not read it; r+11 its priority; r+12 and r+13 its numbers among the resolution
 -- block's parents and batches ('0' when it is no member of a stored batch, and always in 'batch'); r+14 the KEYS position
--- of the set of awaiting continuations that lists it, or '0'; r+15 the number n of its entries the store read, then each
--- entry as its entries set records it, then the member it is in that entry's set (the id, or a run's lease token), then
--- the KEYS position of that set; then the number m of those entries that are of the tag index, the KEYS position of the
--- namespace's tags ('0' when m is 0), and for each such entry the KEYS position of its set and its tag, which leaves the
--- namespace's tags once its set is empty.
+-- of the set of awaiting continuations that lists it, or '0'; r+15 and r+16 the KEYS positions of the namespace's sets of
+-- the jobs waiting for its concurrency key and for its rate-limit key ('0' for a key it lacks, or that the store did not
+-- read); r+17 the number n of its entries the store read, then each entry as its entries set records it, then the member
+-- it is in that entry's set (the id, or a run's lease token), then the KEYS position of that set; then the number m of
+-- those entries that are of the tag index, the KEYS position of the namespace's tags ('0' when m is 0), and for each
+-- such entry the KEYS position of its set and its tag, which leaves the namespace's tags once its set is empty.
 -- Returns 'STALE', having changed nothing, when an entries set, the members of the batch, or the continuations or
 -- batches the store read have changed. 'delete' returns nil when there is no such job, otherwise {'DELETED' or
 -- 'PROCESSING', its fields and values as the call found them, the jobs and batches the removal resolved}. 'expired'
@@ -42,12 +43,12 @@ resolve.read(tonumber(ARGV[3]))
 -- Whether the job's entries set still holds exactly the entries the store read.
 local function entriesHold(r)
   local ek = tonumber(ARGV[r + 3])
-  local n = tonumber(ARGV[r + 15])
+  local n = tonumber(ARGV[r + 17])
   if #redis.call('SMEMBERS', KEYS[ek]) ~= n then
     return false
   end
   for e = 1, n do
-    if redis.call('SISMEMBER', KEYS[ek], ARGV[r + 15 + e]) == 0 then
+    if redis.call('SISMEMBER', KEYS[ek], ARGV[r + 17 + e]) == 0 then
       return false
     end
   end
@@ -73,12 +74,14 @@ local function remove(r, state)
   local nk = tonumber(ARGV[r + 9])
   local uk = tonumber(ARGV[r + 10])
   local ak = tonumber(ARGV[r + 14])
-  local n = tonumber(ARGV[r + 15])
+  local wc = tonumber(ARGV[r + 15])
+  local wr = tonumber(ARGV[r + 16])
+  local n = tonumber(ARGV[r + 17])
   for e = 1, n do
-    local ik = tonumber(ARGV[r + 15 + 2 * n + e])
-    redis.call('ZREM', KEYS[ik], ARGV[r + 15 + n + e])
+    local ik = tonumber(ARGV[r + 17 + 2 * n + e])
+    redis.call('ZREM', KEYS[ik], ARGV[r + 17 + n + e])
   end
-  local t = r + 16 + 3 * n
+  local t = r + 18 + 3 * n
   local tk = tonumber(ARGV[t + 1])
   for e = 1, tonumber(ARGV[t]) do
     local tagged = tonumber(ARGV[t + 2 * e])
@@ -91,6 +94,12 @@ local function remove(r, state)
     if redis.call('LLEN', KEYS[rk]) == 0 then
       redis.call('ZREM', KEYS[pk], ARGV[r + 11])
     end
+  end
+  if wc > 0 then
+    redis.call('ZREM', KEYS[wc], id)
+  end
+  if wr > 0 then
+    redis.call('ZREM', KEYS[wr], id)
   end
   for a = 4, 19 do
     local k = tonumber(ARGV[a])

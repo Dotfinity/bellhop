@@ -418,6 +418,7 @@ internal sealed partial class RedisJobStore
         AddIndexEntries(call, job.Queue, job.Name, job.Tags, correlation);
         call.Add(call.Key(_keys.Queues));
         call.Add(call.Key(_keys.QueuesByName));
+        call.AddWaiting(_keys, job.ConcurrencyKey, job.RateLimitKey);
     }
 
     /// <summary>

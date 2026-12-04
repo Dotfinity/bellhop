@@ -10,7 +10,9 @@
 -- seconds; c+20 its priority; c+21 the KEYS position of its unique key, or '0'; c+22 and c+23 its numbers among the
 -- resolution block's parents and batches ('0' for none); c+24 the KEYS position of the set of awaiting continuations
 -- that lists it, its parent's or its batch's, or '0' when it continues nothing; c+25 to c+27 the KEYS positions of its
--- recurring job's occurrences hash, active set and outcome hash, or '0' three times for a job of no occurrence.
+-- recurring job's occurrences hash, active set and outcome hash, or '0' three times for a job of no occurrence; c+28 and
+-- c+29 the KEYS positions of the namespace's sets of the jobs waiting for its concurrency key and for its rate-limit key,
+-- '0' for a key it lacks.
 
 local cancel = {}
 
@@ -25,7 +27,8 @@ function cancel.read(c)
     requested = tonumber(ARGV[c + 16]), result = tonumber(ARGV[c + 17]), log = tonumber(ARGV[c + 18]),
     expiry = ARGV[c + 19], priority = ARGV[c + 20], uk = tonumber(ARGV[c + 21]), parent = tonumber(ARGV[c + 22]),
     batch = tonumber(ARGV[c + 23]), awaited = tonumber(ARGV[c + 24]), occurrences = tonumber(ARGV[c + 25]),
-    active = tonumber(ARGV[c + 26]), outcome = tonumber(ARGV[c + 27]),
+    active = tonumber(ARGV[c + 26]), outcome = tonumber(ARGV[c + 27]), waitingConcurrency = tonumber(ARGV[c + 28]),
+    waitingRate = tonumber(ARGV[c + 29]),
   }
 end
 
@@ -73,12 +76,20 @@ function cancel.job(j, after)
     local pk = j.priorities
     local qk = j.enqueued
     local ik = j.enqueuedIndex
+    local wc = j.waitingConcurrency
+    local wr = j.waitingRate
     redis.call('LREM', KEYS[rk], 1, id)
     if redis.call('LLEN', KEYS[rk]) == 0 then
       redis.call('ZREM', KEYS[pk], j.priority)
     end
     redis.call('ZREM', KEYS[qk], id)
     redis.call('ZREM', KEYS[ik], id)
+    if wc > 0 then
+      redis.call('ZREM', KEYS[wc], id)
+    end
+    if wr > 0 then
+      redis.call('ZREM', KEYS[wr], id)
+    end
   elseif state == '4' then
     local yk = j.retry
     local ik = j.failedIndex

@@ -8,8 +8,9 @@
 -- records, packed; b+10 the number p of parents; b+11 the number of batches; then n continuations, p parents and the
 -- batches, each a record:
 -- a continuation: its id; the KEYS positions of its hash, history, continuations, ready list and queue's priorities, and
--- of its unique key ('0' without one); its priority; its condition; its queue's wake channel; the number of its
--- awaiting continuations, then the number of each among the continuations read, by sequence.
+-- of its unique key ('0' without one); its priority; its condition; its queue's wake channel; the KEYS positions of the
+-- namespace's sets of the jobs waiting for its concurrency key and for its rate-limit key ('0' for a key it lacks); the
+-- number of its awaiting continuations, then the number of each among the continuations read, by sequence.
 -- a parent, a job the script may finish or remove: its id; the KEYS position of its continuations; the number of its
 -- awaiting continuations, then the number of each.
 -- a batch: its id; the KEYS positions of its hash, its continuations and its members; the number of its awaiting
@@ -33,13 +34,14 @@ function resolve.read(b)
   g.prefix = ARGV[b + 9]
   local a = b + 12
   for i = 1, tonumber(ARGV[b]) do
-    local count = tonumber(ARGV[a + 10])
+    local count = tonumber(ARGV[a + 12])
     g.nodes[i] = {
       id = ARGV[a], jk = tonumber(ARGV[a + 1]), hk = tonumber(ARGV[a + 2]), ck = tonumber(ARGV[a + 3]),
       rk = tonumber(ARGV[a + 4]), pk = tonumber(ARGV[a + 5]), uk = tonumber(ARGV[a + 6]), priority = ARGV[a + 7],
-      condition = ARGV[a + 8], wake = ARGV[a + 9], first = a + 11, count = count,
+      condition = ARGV[a + 8], wake = ARGV[a + 9], wc = tonumber(ARGV[a + 10]), wr = tonumber(ARGV[a + 11]),
+      first = a + 13, count = count,
     }
-    a = a + 11 + count
+    a = a + 13 + count
   end
   for i = 1, tonumber(ARGV[b + 10]) do
     local count = tonumber(ARGV[a + 2])
@@ -116,6 +118,14 @@ local function resolveMove(i, to, reason)
     redis.call('RPUSH', KEYS[rk], node.id)
     redis.call('ZADD', KEYS[pk], string.format('%.0f', -tonumber(node.priority)), node.priority)
     redis.call('ZADD', KEYS[qk], g.now, node.id)
+    local wc = node.wc
+    local wr = node.wr
+    if wc > 0 then
+      redis.call('ZADD', KEYS[wc], g.now, node.id)
+    end
+    if wr > 0 then
+      redis.call('ZADD', KEYS[wr], g.now, node.id)
+    end
     resolve.wakeOn(g.channel)
     resolve.wakeOn(node.wake)
   else

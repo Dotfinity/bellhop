@@ -175,7 +175,9 @@ internal sealed partial class RedisJobStore
             {
                 var waiting = await database.SortedSetRangeByScoreWithScoresAsync(
                     _keys.Enqueued, double.NegativeInfinity, limit, Exclude.Stop, skip: skip, take: UnroutablePage).ConfigureAwait(false);
-                var reads = waiting.Select(w => database.HashGetAsync(_keys.Job((string)w.Element!), [RedisJobFields.Name, RedisJobFields.Queue, RedisJobFields.Priority])).ToList();
+                var reads = waiting.Select(w => database.HashGetAsync(
+                    _keys.Job((string)w.Element!), [RedisJobFields.Name, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey, RedisJobFields.RateLimitKey]))
+                    .ToList();
                 for (var i = 0; i < waiting.Length && candidates.Count < Math.Min(maxCount - marked.Count, MaxJobsPerScript); i++)
                 {
                     var fields = await reads[i].ConfigureAwait(false);
@@ -222,6 +224,7 @@ internal sealed partial class RedisJobStore
                 call.Add(priority);
                 call.Add(since);
                 call.Add(middle);
+                call.AddWaiting(_keys, (string?)fields[3], (string?)fields[4]);
             }
 
             var reply = await RedisScripts.MarkUnroutable.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
@@ -255,14 +258,15 @@ internal sealed partial class RedisJobStore
     private async Task<IReadOnlyList<Move>> MovesAsync(IDatabase database, IEnumerable<string> ids, Func<string, RedisValue[], Move> move)
     {
         var list = ids.ToList();
-        var reads = list.Select(id => database.HashGetAsync(_keys.Job(id), [RedisJobFields.Queue, RedisJobFields.Priority])).ToList();
+        var reads = list.Select(id => database.HashGetAsync(
+            _keys.Job(id), [RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey, RedisJobFields.RateLimitKey])).ToList();
         var moves = new List<Move>();
         for (var i = 0; i < list.Count; i++)
         {
             var fields = await reads[i].ConfigureAwait(false);
             if (!fields[0].IsNull)
             {
-                moves.Add(move(list[i], fields));
+                moves.Add(move(list[i], fields) with { ConcurrencyKey = (string?)fields[2], RateLimitKey = (string?)fields[3] });
             }
         }
 
@@ -305,6 +309,7 @@ internal sealed partial class RedisJobStore
             call.Add(move.Priority);
             call.Add(_keys.QueueChannelName(move.Queue));
             call.Add(move.Middle);
+            call.AddWaiting(_keys, move.ConcurrencyKey, move.RateLimitKey);
         }
 
         var reply = await RedisScripts.EnqueueJobs.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
@@ -313,5 +318,10 @@ internal sealed partial class RedisJobStore
 
     /// <summary>A job's move into Enqueued from the state it was found in and the set that holds it there.</summary>
     private sealed record Move(
-        string Id, JobState From, string Queue, int Priority, RedisKey Source, bool MustBeDue, bool ClearsRetry, string Middle);
+        string Id, JobState From, string Queue, int Priority, RedisKey Source, bool MustBeDue, bool ClearsRetry, string Middle)
+    {
+        public string? ConcurrencyKey { get; init; }
+
+        public string? RateLimitKey { get; init; }
+    }
 }

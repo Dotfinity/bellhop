@@ -1,17 +1,20 @@
 -- Claims a job for a node: the first of the candidates, in the order given, that is still enqueued and that the
 -- processing controls and the throttles admit (ClaimJobAsync), or the one given job, answering why it was refused
 -- (ClaimJobByIdAsync). The job moves from its ready list to the node's working list, into the lease set with its
--- deadline, and becomes Processing with a new lease token.
--- KEYS: at the positions the arguments give; the controls, running counts, throttles, concurrency counters and starts
--- are store-wide keys, the rest the namespace's.
+-- deadline, and becomes Processing with a new lease token; a job with a concurrency key leaves the namespace's waiting
+-- jobs of its keys and enters its key's holders, and the key enters the concurrency keys held.
+-- KEYS: at the positions the arguments give; the controls, running counts, throttles, concurrency counters, concurrency
+-- keys held and starts are store-wide keys, the rest the namespace's.
 -- ARGV[1] the call's time; ARGV[2] 'next' or 'id'; ARGV[3] the claiming node; ARGV[4] the lease duration in
 -- microseconds; ARGV[5] the node's LongRunning limit, or '' for none ('id' never judges it); ARGV[6] the middle of the
 -- Claimed transition; ARGV[7] to ARGV[14] the KEYS positions of the processing controls, the running counts, the
 -- throttles, the lease set, the Enqueued and Processing indexes, the enqueued set and the LongRunning counts;
--- ARGV[15] the number of candidates; then 13 arguments per candidate: its id, queue and priority, the KEYS positions of
+-- ARGV[15] the number of candidates; then 17 arguments per candidate: its id, queue and priority, the KEYS positions of
 -- its hash, history, ready list, queue's priorities and the node's working list for its queue, of its concurrency
--- counter and its rate-limit starts ('0' without a key), its concurrency key and rate-limit key ('' without one), and
--- '1' for a LongRunning job; last, the arguments of the generation part (Parts/generation.lua).
+-- counter and its rate-limit starts ('0' without a key), its concurrency key and rate-limit key ('' without one), '1'
+-- for a LongRunning job, and the KEYS positions of the namespace's sets of the jobs waiting for its concurrency key and
+-- for its rate-limit key, of the namespace's holders of its concurrency key and of the store-wide concurrency keys held
+-- ('0' for a key it lacks); last, the arguments of the generation part (Parts/generation.lua).
 -- Returns {the generation read, the claim's reply}. The claim's reply is {id, the job's fields and values} for the job it
 -- claimed; otherwise none for 'next', and for 'id' the first refusal of 'RECONCILING', while the generation marker is
 -- missing or flagged as reconciling, 'NOT_ENQUEUED', 'CONTROLS', 'KEY_HELD' and 'RATE_REACHED'.
@@ -116,8 +119,20 @@ local function claim(c, rate)
   redis.call('HINCRBY', KEYS[jk], 'attempt', 1)
   redis.call('HSET', KEYS[jk], 'state', '2', 'lease-owner', node, 'lease-token', token, 'lease-expires', expires, 'changed', ARGV[1])
   redis.call('HINCRBY', KEYS[rc], queue, 1)
+  local wc = tonumber(ARGV[c + 13])
+  local wr = tonumber(ARGV[c + 14])
+  if wc > 0 then
+    redis.call('ZREM', KEYS[wc], id)
+  end
+  if wr > 0 then
+    redis.call('ZREM', KEYS[wr], id)
+  end
   if counter > 0 then
+    local holders = tonumber(ARGV[c + 15])
+    local held = tonumber(ARGV[c + 16])
     redis.call('INCR', KEYS[counter])
+    redis.call('ZADD', KEYS[holders], seq, id)
+    redis.call('SADD', KEYS[held], ARGV[c + 10])
   end
   if ARGV[c + 12] == '1' then
     redis.call('HINCRBY', KEYS[lc], node, 1)
@@ -169,7 +184,7 @@ end
 
 local longRunning = nil
 for i = 1, count do
-  local c = 16 + 13 * (i - 1)
+  local c = 16 + 17 * (i - 1)
   local jk = tonumber(ARGV[c + 3])
   if redis.call('HGET', KEYS[jk], 'state') == '1' and queueAdmits(ARGV[c + 1]) and keyAdmits(tonumber(ARGV[c + 8]), ARGV[c + 10]) then
     local admits = true

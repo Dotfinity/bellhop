@@ -11,7 +11,9 @@
 -- transition, after the state it came from; ARGV[5] the priority; ARGV[6] '1' when the job has a unique key; ARGV[7]
 -- the holder of the key the store read, or ''; ARGV[8] the queue's wake channel; ARGV[9] the namespace's; ARGV[10] the
 -- KEYS position of the hash of the batch the job is a member of, or '0'; ARGV[11] and ARGV[12] the KEYS positions of
--- its recurring job's occurrences hash and active set, or '0' twice for a job of no occurrence.
+-- its recurring job's occurrences hash and active set, or '0' twice for a job of no occurrence; ARGV[13] and ARGV[14]
+-- the KEYS positions of the namespace's sets of the jobs waiting for its concurrency key and for its rate-limit key, '0'
+-- for a key it lacks.
 -- Returns nil when there is no such job; 'STALE' when the key's holder changed since the store read it; otherwise
 -- {'REQUEUED', 'REFUSED' or 'HELD', the state it was in, its fields and values as the call left it, the holder's id for
 -- 'HELD'}.
@@ -83,6 +85,14 @@ redis.call('ZADD', KEYS[8], fields[2], id)
 redis.call('RPUSH', KEYS[5], id)
 redis.call('ZADD', KEYS[6], int(-tonumber(ARGV[5])), ARGV[5])
 redis.call('ZADD', KEYS[7], now, id)
+local wc = tonumber(ARGV[13])
+local wr = tonumber(ARGV[14])
+if wc > 0 then
+  redis.call('ZADD', KEYS[wc], now, id)
+end
+if wr > 0 then
+  redis.call('ZADD', KEYS[wr], now, id)
+end
 if ARGV[6] == '1' then
   -- SET is allowed only with NX and PX, so DEL then SET NX with a PX of a hundred years stands for a plain SET.
   redis.call('DEL', KEYS[15])

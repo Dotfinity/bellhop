@@ -13,9 +13,6 @@ internal sealed partial class RedisJobStore
     // How many entries of a tag's set one step reads, each with its job's state.
     private const int TagCountStep = 100;
 
-    // How many processing or enqueued jobs one read of the throttles page takes from a set.
-    private const int ThrottleReadStep = 1_000;
-
     private static readonly RedisValue SucceededState = RedisText.Integer((int)JobState.Succeeded);
 
     private static readonly RedisValue DeadLetteredState = RedisText.Integer((int)JobState.DeadLettered);
@@ -90,17 +87,19 @@ internal sealed partial class RedisJobStore
     /// <inheritdoc/>
     /// <remarks>
     /// <para>
-    /// The settings are the store-wide throttles hash, as <see cref="GetThrottlesAsync"/> reads it, and the keys held are
-    /// read from the Processing index of every namespace in the store-wide register of namespaces, and of the store's own,
-    /// with each job's concurrency key. <see cref="ThrottleKeyState.Running"/> is the key's store-wide counter, which a
-    /// claim judges the Max against.
+    /// The keys are those of the store-wide throttles hash, as <see cref="GetThrottlesAsync"/> reads it, and the
+    /// store-wide set of the concurrency keys a running job holds, read whole: the operators' settings and the keys held
+    /// right now bound both, as at most one key is held per Processing job. Only the keys of the page are read further,
+    /// side by side: <see cref="ThrottleKeyState.Running"/> is the key's store-wide counter, which a claim judges the Max
+    /// against; the holders are the first of the namespace's set of the key's holders, by rank; and
+    /// <see cref="ThrottleKeyState.Waiting"/> and <see cref="ThrottleKeyState.WaitingSince"/> are the size and the lowest
+    /// score of the namespace's set of the enqueued jobs of the key, which is scored by when each last entered Enqueued.
+    /// The scripts that move a job into or out of Enqueued or Processing keep those sets in the same step, so the read
+    /// never reads a job.
     /// </para>
     /// <para>
-    /// <see cref="ThrottleKeyState.Waiting"/> and <see cref="ThrottleKeyState.WaitingSince"/> are counted among only the
-    /// namespace's 10,000 longest-waiting enqueued jobs, read from the enqueued set, which is scored by when each job last
-    /// entered Enqueued, as the throttle-starvation alert reads them: a key whose waiting jobs all wait behind 10,000 older
-    /// ones is shown with none waiting. The keys are read side by side and in several steps, so they are not read from one
-    /// consistent state: a job that starts, ends or is enqueued meanwhile may be counted before or after its change.
+    /// The keys are read side by side, so they are not read from one consistent state: a job that starts, ends or is
+    /// enqueued meanwhile may be counted before or after its change.
     /// </para>
     /// </remarks>
     public async Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct)
@@ -110,33 +109,7 @@ internal sealed partial class RedisJobStore
 
         var settings = (await GetThrottlesAsync(ct).ConfigureAwait(false)).ToDictionary(s => s.Key, StringComparer.Ordinal);
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var namespaces = (await database.SetMembersAsync(_keys.Namespaces).ConfigureAwait(false))
-            .Select(n => (string)n!)
-            .Where(StoreNamespace.IsValid)
-            .Append(_namespace)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-
-        var held = new HashSet<string>(StringComparer.Ordinal);
-        var holders = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var name in namespaces)
-        {
-            var own = string.Equals(name, _namespace, StringComparison.Ordinal);
-            await foreach (var (id, key) in ConcurrencyKeysAsync(database, new RedisKeys(_keyPrefix, name), JobState.Processing, int.MaxValue, ct).ConfigureAwait(false))
-            {
-                held.Add(key);
-                if (own)
-                {
-                    if (!holders.TryGetValue(key, out var ids))
-                    {
-                        holders.Add(key, ids = []);
-                    }
-
-                    ids.Add(id);
-                }
-            }
-        }
-
+        var held = (await database.SetMembersAsync(_keys.HeldConcurrencyKeys).ConfigureAwait(false)).Select(k => (string)k!);
         var keys = settings.Keys
             .Union(held, StringComparer.Ordinal)
             .Where(key => after is null || string.CompareOrdinal(key, after) > 0)
@@ -148,36 +121,29 @@ internal sealed partial class RedisJobStore
             return [];
         }
 
-        var running = keys.Select(key => database.StringGetAsync(_keys.Concurrency(key))).ToList();
-        var listed = keys.ToHashSet(StringComparer.Ordinal);
-        var waiting = new Dictionary<string, (long Count, long Since)>(StringComparer.Ordinal);
-        await foreach (var (since, key) in ConcurrencyKeysAsync(database, _keys, JobState.Enqueued, MaxStarvedReads, ct).ConfigureAwait(false))
-        {
-            if (listed.Contains(key))
-            {
-                // The enqueued set is read oldest first, so a key's first job is its longest-waiting.
-                waiting[key] = waiting.TryGetValue(key, out var seen) ? (seen.Count + 1, seen.Since) : (1, RedisText.ParseInteger(since));
-            }
-        }
-
+        var reads = keys.Select(key => (
+            Running: database.StringGetAsync(_keys.Concurrency(key)),
+            Holders: database.SortedSetRangeByRankAsync(_keys.ConcurrencyHolders(key), 0, ThrottleKeyState.MaxListedHolders - 1),
+            Waiting: database.SortedSetLengthAsync(_keys.ConcurrencyWaiting(key)),
+            Longest: database.SortedSetRangeByRankWithScoresAsync(_keys.ConcurrencyWaiting(key), 0, 0))).ToList();
         var states = new ThrottleKeyState[keys.Count];
         for (var i = 0; i < keys.Count; i++)
         {
             var key = keys[i];
-            var count = await running[i].ConfigureAwait(false);
+            var count = await reads[i].Running.ConfigureAwait(false);
+            var holders = await reads[i].Holders.ConfigureAwait(false);
+            var waiting = await reads[i].Waiting.ConfigureAwait(false);
+            var longest = await reads[i].Longest.ConfigureAwait(false);
             var setting = settings.GetValueOrDefault(key);
-            var hasWaiting = waiting.TryGetValue(key, out var waits);
             states[i] = new ThrottleKeyState
             {
                 Key = key,
                 ConcurrencyKeyMax = setting?.ConcurrencyKeyMax,
                 RateLimit = setting?.RateLimit,
                 Running = count.IsNull ? 0 : RedisText.ParseInteger((string)count!),
-                Holders = holders.TryGetValue(key, out var ids)
-                    ? [.. ids.Order(StringComparer.Ordinal).Take(ThrottleKeyState.MaxListedHolders).Select(id => new JobId(id))]
-                    : [],
-                Waiting = hasWaiting ? waits.Count : 0,
-                WaitingSince = hasWaiting ? RedisText.Time(waits.Since) : null,
+                Holders = [.. holders.Select(id => new JobId((string)id!))],
+                Waiting = waiting,
+                WaitingSince = longest.Length == 0 ? null : RedisText.Time((long)longest[0].Score),
             };
         }
 
@@ -212,62 +178,6 @@ internal sealed partial class RedisJobStore
             if (entries.Count < TagCountStep)
             {
                 return (succeeded, deadLettered);
-            }
-
-            var last = entries[^1].Score;
-            var tied = entries.Count(e => e.Score == last);
-            if (minScore == last)
-            {
-                skip += tied;
-            }
-            else
-            {
-                minScore = last;
-                min = RedisText.Integer(last);
-                skip = tied;
-            }
-        }
-    }
-
-    /// <summary>
-    /// The jobs of the namespace whose keys <paramref name="keys"/> names that are in <paramref name="state"/> and have a
-    /// concurrency key, read from the state's set in steps, with each one's score as a decimal string (Enqueued: from
-    /// the enqueued set, by when it entered Enqueued, oldest first) or its id (Processing: from the Processing index),
-    /// and its key; at most <paramref name="most"/> jobs are read. A job that left the state since the set was read is
-    /// passed over.
-    /// </summary>
-    /// <remarks>
-    /// Each step starts after the score of the step before's last entry, not at an offset, so a job that leaves the set
-    /// between steps does not shift the rest past the read. Entries that share the last score, as enqueued jobs of the
-    /// same millisecond do, are passed over by their number within the score, as <see cref="CountOutcomesAsync"/> does.
-    /// </remarks>
-    private static async IAsyncEnumerable<(string Item, string Key)> ConcurrencyKeysAsync(
-        IDatabase database, RedisKeys keys, JobState state, int most, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
-    {
-        var set = state == JobState.Enqueued ? keys.Enqueued : keys.State(state);
-        var wanted = RedisText.Integer((int)state);
-        var min = "-inf";
-        long? minScore = null;
-        var skip = 0;
-        for (var read = 0; read < most;)
-        {
-            ct.ThrowIfCancellationRequested();
-            var take = Math.Min(ThrottleReadStep, most - read);
-            var entries = await RangeByScoreAsync(database, set, min, skip, take).ConfigureAwait(false);
-            read += entries.Count;
-            var reads = entries.Select(e => database.HashGetAsync(keys.Job(e.Member), [RedisJobFields.State, RedisJobFields.ConcurrencyKey])).ToList();
-            for (var i = 0; i < entries.Count; i++)
-            {
-                var fields = await reads[i].ConfigureAwait(false);
-                if (fields[0] == wanted && !fields[1].IsNull)
-                {
-                    yield return (state == JobState.Enqueued ? RedisText.Integer(entries[i].Score) : entries[i].Member, (string)fields[1]!);
-                }
-            }
-
-            if (entries.Count < take)
-            {
-                yield break;
             }
 
             var last = entries[^1].Score;
