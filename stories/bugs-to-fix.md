@@ -45,6 +45,13 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - Not investigated.
 - **If it comes back:** compare the per-statement reads at both sizes in the message. A plan that changes under load (statistics updated part way, a parallel plan) would show as one statement's reads growing with the backlog.
 
+### PostgreSQL: `ClaimCostTests.ClaimingAndCompletingAJob_With60000JobsEnqueued_ReadsAsManyBuffersAsWith2000`, the sibling of the SQL Server entry above
+
+- **Seen:** once, in ST-103's gate on 2026-12-04 (`story/st-103`, tip 12901ec6 on main d7879bda). The log is `.claude/worktrees/st-103/artifacts/gate-final.log`.
+- **Failure:** "Expected string.Join(Environment.NewLine, grown) to be empty because a claim and a completion read the same few pages of indexes whatever the backlog". `ClaimUnthrottledJob` read 54 buffers at 2,000 jobs and 70 at 60,000; `HasClaimableJob` (2 and 2), `TakeConcurrencyLimitsIfLimited` (4 and 4) and `ClaimJob` (29 and 29) did not grow.
+- **Known:** ST-103 changes no store code. The class passed 3/3 when run alone straight after (`artifacts/st103-recheck-pg-ClaimCostTests.log` in that worktree). Not investigated. With the SQL Server entry above, both stores' claim-cost checks have now failed once each under a gate's load, each on the claim's statement.
+- **If it comes back:** compare the claim's plan at both sizes under load (a plan or statistics change part way through), as for the SQL Server entry.
+
 ### Test support: `JobNode` declares an hourly recurring job by default
 
 - **Seen:** on 2026-12-03, as the cause of `TransactionalEnqueueNodeTests` finding one job more than committed in ST-073's gate 1. The same flake was then shown, by injection, in `BulkEnqueueTests`, `RecurringWriteStoreTests` and `ThrottleNodeTests`. All four are fixed.
@@ -202,6 +209,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Failure:** a `SqlException` "Transaction (Process ID 113) was deadlocked on lock resources with another process and has been chosen as the deadlock victim", thrown from `TestDatabase.DisposeAsync` (`TestDatabase.cs:225`), so after the test's own checks, while the test database was being dropped.
 - **Known:** ST-101 changes no SQL Server store code and not `TestDatabase`. The class passed 5 of 5 when run again on its own. The test makes the store a deadlock's victim on purpose; a session it left behind may still hold locks when the cleanup runs.
 - **If it comes back:** check which session the cleanup deadlocks with, and whether the test's forcing session is closed before `DisposeAsync`.
+- **Seen again, in another test:** ST-103's gate on 2026-12-04 (`story/st-103`, tip 12901ec6 on main d7879bda), as `RedisNotifications.Tests` `Conformance.SqlServerApiKeyConformanceTests.RevokesRacingAnExpire_LeaveTheKeyRevokedOrExpired_AsExactlyOneCallAnswered`: the same deadlock-victim `SqlException` from `TestDatabase.DisposeAsync` (`TestDatabase.cs:225`), through `SqlServerConformanceStore.DisposeAsyncCore`, after the test's checks. The log is `.claude/worktrees/st-103/artifacts/gate-final.log`. ST-103 changes no store or test-support code. Not rerun alone, as SQL Server tests run only inside a gate. So the cleanup's deadlock is not specific to `DeadlockRetryStoreTests`: a racing conformance check can leave sessions that the drop deadlocks with too.
 
 ## Redis read costs, owner decision
 
