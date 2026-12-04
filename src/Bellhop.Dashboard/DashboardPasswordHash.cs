@@ -49,9 +49,6 @@ public static class DashboardPasswordHash
     private const string Prefix = "$pbkdf2-sha256$i=";
     private const string Form = "$pbkdf2-sha256$i=<iterations>$<salt>$<hash>";
 
-    // Strict, so that a string with an unpaired surrogate cannot hash to the same bytes as another password.
-    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
     private static readonly SearchValues<char> Base64Characters =
         SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
 
@@ -69,10 +66,13 @@ public static class DashboardPasswordHash
     {
         ArgumentException.ThrowIfNullOrEmpty(password);
 
+        // Strict, so that a string with an unpaired surrogate cannot hash to the same bytes as another password. Made for
+        // each call: an Encoding held in a static field is state every Bellhop instance in the process would share.
+        var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
         int length;
         try
         {
-            length = StrictUtf8.GetByteCount(password);
+            length = strictUtf8.GetByteCount(password);
         }
         catch (EncoderFallbackException)
         {
@@ -90,7 +90,7 @@ public static class DashboardPasswordHash
         Span<byte> hash = stackalloc byte[HashBytes];
         try
         {
-            var written = StrictUtf8.GetBytes(password, bytes);
+            var written = strictUtf8.GetBytes(password, bytes);
             RandomNumberGenerator.Fill(salt);
             Rfc2898DeriveBytes.Pbkdf2(bytes.AsSpan(0, written), salt, hash, Iterations, HashAlgorithmName.SHA256);
             return string.Create(CultureInfo.InvariantCulture, $"{Prefix}{Iterations}${ToBase64(salt)}${ToBase64(hash)}");
