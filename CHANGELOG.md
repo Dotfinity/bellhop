@@ -44,3 +44,5 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
   - the recurring jobs' occurrences by id;
   - each node's samples;
   - a parent's children.
+
+[1.0.0]: https://github.com/Dotfinity/bellhop/releases/tag/v1.0.0
