@@ -28,7 +28,11 @@ public sealed class RecurringScaleTests(RedisServer server) : RedisTest(server)
         }
 
         var none = await PollAsync(store);
-        Scope.PassTime(TimeSpan.FromHours(1) + TimeSpan.FromSeconds((Due - 1) * 100));
+
+        // The server's clock ran on while the definitions were written, for however long that took: the time passed is
+        // measured from the store's time now, to halfway between the last definition due and the first one not.
+        var pollAt = start.AddSeconds(((Due - 1) * 100) + 50);
+        Scope.PassTime(pollAt - await store.GetUtcNowAsync(Ct));
         var some = await PollAsync(store);
 
         none.Due.Should().BeEmpty();
