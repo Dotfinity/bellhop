@@ -1455,15 +1455,14 @@ internal sealed class StoreSql
                             AND {releasedByBatch}
             """;
 
-        // One state's expired jobs, oldest finished first: a walk of job_transitions_finished from the state's oldest
-        // transition up to its cutoff, keeping each transition that is its job's latest while the job is still in that
-        // state, which is when Expired holds. A job with no transition, which no write leaves, is not found. The index's
-        // filter is repeated so the optimizer matches it. A transition or job another session holds is passed over: its
-        // job is being written, as by a finish not yet committed, a requeue, a claim or another node's removal. The TOP
-        // applies after every filter, so the walk stops at @max_count jobs, or at the cutoff; when no job has expired it
-        // reads only the index's edge, however many finished jobs are kept. The latest transition is the one with no later
-        // one: written as an equality with the job's TOP (1), the optimizer expected a single expired job, so it read every
-        // transition before the cutoff, sorted them by job and then by time, and took the batch from the sort.
+        // One state's expired jobs, oldest finished first: a walk of job_transitions_finished up to the state's cutoff,
+        // keeping each transition that is its job's latest while the job is still in that state, which is when Expired
+        // holds. The index's filter is repeated so the optimizer matches it. A row another session holds is passed over, as
+        // its job is being written. The TOP applies after every filter, so the walk stops at @max_count jobs or at the
+        // cutoff, passing over the transitions before it that give no job: other namespaces' (the index has no namespace),
+        // earlier ones of jobs that have left the state since, and those of members kept for their batch. The latest
+        // transition is the one with no later one: as an equality with a TOP (1), the optimizer expected one expired job
+        // and sorted every transition before the cutoff.
         string ExpiredIn(string state, string before) => $"""
             SELECT TOP (@max_count) j.id, t.at, t.id AS transition_id
             FROM {s}.job_transitions AS t WITH (READPAST)

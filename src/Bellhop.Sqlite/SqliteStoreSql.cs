@@ -968,8 +968,9 @@ internal sealed class SqliteStoreSql
         // own term comes first, as SQLite uses a partial index only for a query that has it. A member of a batch that is
         // open or completed is kept, so the batch can still complete or succeed; removing the batch takes it. A batch
         // continuation is no member, and a job whose batch is gone is a member of nothing. The limit applies after every
-        // filter, so the walk stops at @max_count jobs, or at the cutoff; when no job has expired it reads only the
-        // index's edge, however many finished jobs are kept.
+        // filter, so the walk stops at @max_count jobs or at the cutoff, passing over the transitions before it that give
+        // no job: other namespaces' (the index has no namespace), earlier ones of jobs that have left the state since, and
+        // those of members kept for their batch.
         string ExpiredIn(string state, string before) => $"""
             SELECT * FROM (
                 SELECT j.id, t.at
