@@ -61,17 +61,50 @@ public sealed class StaleNodeTests(RedisServer server) : RedisTest(server)
         var bellhop = leaseSeconds is { } lease ? new BellhopOptions { LeaseDuration = TimeSpan.FromSeconds(lease) } : null;
         var store = Scope.CreateStore(bellhop: bellhop);
         await store.RecordHeartbeatAsync(new NodeHeartbeat(Lost, []), Ct);
+        var age = TimeSpan.FromSeconds(ageSeconds);
+        var end = RedisText.Time((long)(await Server.AdminDatabase.SortedSetScoreAsync(store.Keys.Nodes, Lost))!.Value) + age;
 
-        // The calls themselves take real time on top of what passes here: well under the second left to the bound.
-        Scope.PassTime(TimeSpan.FromSeconds(ageSeconds - 1));
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Remover, []), Ct);
-        (await RegisteredAsync(store)).Should().Contain(Lost, $"{ageSeconds - 1} seconds is within {ageSeconds}");
-        (await store.GetNodesAsync(Ct)).Select(n => n.Node).Should().Contain(Lost);
+        // A second inside the age, then a second past it, so both sides of its end are checked whenever the calls are quick.
+        Scope.PassTime(age - TimeSpan.FromSeconds(1));
+        var removal = await BracketAsync(store, () => store.RecordHeartbeatAsync(new NodeHeartbeat(Remover, []), Ct));
+        KeptUntil(await RegisteredAsync(store), end, removal, "a heartbeat removes the nodes past the age, and only those");
+        IReadOnlyList<NodeRecord> nodes = [];
+        var read = await BracketAsync(store, async () => nodes = await store.GetNodesAsync(Ct));
+        KeptUntil(nodes.Select(n => n.Node), end, read, "a read leaves out the nodes past the age, and only those");
 
         Scope.PassTime(TimeSpan.FromSeconds(2));
-        (await store.GetNodesAsync(Ct)).Select(n => n.Node).Should().NotContain(Lost, "a read leaves out a node past the age before any heartbeat removes it");
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Remover, []), Ct);
-        (await RegisteredAsync(store)).Should().NotContain(Lost, $"{ageSeconds + 1} seconds is past {ageSeconds}");
+        read = await BracketAsync(store, async () => nodes = await store.GetNodesAsync(Ct));
+        KeptUntil(nodes.Select(n => n.Node), end, read, "a read leaves out a node past the age before any heartbeat removes it");
+        removal = await BracketAsync(store, () => store.RecordHeartbeatAsync(new NodeHeartbeat(Remover, []), Ct));
+        KeptUntil(await RegisteredAsync(store), end, removal, "a heartbeat removes the nodes past the age");
+    }
+
+    /// <summary>The store's times read just before and just after <paramref name="call"/>, between which it took its own.</summary>
+    /// <remarks>
+    /// The server's clock runs on in real time while the test passes time, so a check near the age's end derives what it
+    /// expects from the time the call took, not from the time passed alone.
+    /// </remarks>
+    private static async Task<(DateTimeOffset Before, DateTimeOffset After)> BracketAsync(RedisJobStore store, Func<Task> call)
+    {
+        var before = await store.GetUtcNowAsync(Ct);
+        await call();
+        return (before, await store.GetUtcNowAsync(Ct));
+    }
+
+    /// <summary>
+    /// <see cref="Lost"/> is among <paramref name="nodes"/> when the call came no later than <paramref name="end"/>, and not
+    /// when it came after; either may hold when the call's bracket spans <paramref name="end"/>.
+    /// </summary>
+    private static void KeptUntil(IEnumerable<string> nodes, DateTimeOffset end, (DateTimeOffset Before, DateTimeOffset After) call, string because)
+    {
+        if (call.After <= end)
+        {
+            nodes.Should().Contain(Lost, because);
+        }
+        else if (call.Before > end)
+        {
+            nodes.Should().NotContain(Lost, because);
+        }
     }
 
     [Fact]
