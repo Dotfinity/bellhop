@@ -2832,14 +2832,15 @@ internal sealed class StoreSql
             """;
 
         // Each record is locked as it is read, skipping any another caller holds, so callers on several nodes at once
-        // remove each one once. One row: how many were removed.
+        // remove each one once. One row: how many were removed. The walk seeks recurring_misses_recorded by FORCESEEK: the
+        // cutoff is a variable, so the optimizer guesses it covers a third of the records and scans them all on each run.
         RemoveExpiredMisses = $"""
             DECLARE @now datetime2(7) = SYSUTCDATETIME();
             DECLARE @now_ticks bigint = {Ticks("@now")};
             DECLARE @before datetime2(7) = CASE WHEN @retention < @now_ticks THEN {FromTicks("@now_ticks - @retention")} ELSE {TickZero} END;
             WITH expired AS (
                 SELECT TOP (@max_count) m.id
-                FROM {s}.recurring_misses AS m WITH (UPDLOCK, READPAST, ROWLOCK)
+                FROM {s}.recurring_misses AS m WITH (UPDLOCK, READPAST, ROWLOCK, FORCESEEK)
                 WHERE m.recorded_at < @before AND m.namespace = @namespace
                 ORDER BY m.recorded_at, m.id)
             DELETE FROM expired;
