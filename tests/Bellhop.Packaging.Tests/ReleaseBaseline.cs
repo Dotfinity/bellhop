@@ -21,6 +21,8 @@ public sealed record ReleaseBaseline(string Reference, string Commit, string Ver
 
     private static readonly Lazy<ReleaseBaseline> Configured = new(Read);
 
+    private static readonly TimeSpan GitTimeout = TimeSpan.FromMinutes(2);
+
     /// <summary>The baseline the repository's setting names, resolved once per process.</summary>
     public static ReleaseBaseline Current => Configured.Value;
 
@@ -32,6 +34,33 @@ public sealed record ReleaseBaseline(string Reference, string Commit, string Ver
     /// later major may break, and must carry that major's upgrade guide and breaking-change list instead.
     /// </summary>
     public bool SameMajor => Major(BuildVersion) == Major(Version);
+
+    /// <summary>
+    /// Every way the baseline setting is out of step with this build, one readable line each; empty when it is coherent.
+    /// The baseline is the last release, so its version is never above the build's; and a build of a later major is that
+    /// major's first release, M.0.0, because every compatibility comparison skips across majors, so a baseline left on
+    /// the previous major would let the minor and patch releases of M break with no check.
+    /// </summary>
+    /// <param name="baselineVersion">The baseline's VersionPrefix.</param>
+    /// <param name="buildVersion">This build's VersionPrefix.</param>
+    public static IReadOnlyList<string> CoherenceViolations(string baselineVersion, string buildVersion)
+    {
+        var baseline = System.Version.Parse(baselineVersion);
+        var build = System.Version.Parse(buildVersion);
+        if (baseline > build)
+        {
+            return [$"The baseline's version {baselineVersion} is above this build's {buildVersion}: {Property} in {PropsPath} must name a release this build follows."];
+        }
+
+        if (build.Major > baseline.Major && (build.Minor != 0 || build.Build != 0))
+        {
+            return [$"This build, {buildVersion}, is in major version {build.Major}, but the baseline is {baselineVersion}, of major {baseline.Major}, and every " +
+                $"compatibility comparison skips across majors: the release owner must move {Property} in {PropsPath} to the last release, " +
+                $"{build.Major}.0.0 or later."];
+        }
+
+        return [];
+    }
 
     /// <summary>A file's text at the baseline commit; <paramref name="path"/> is relative to the root, with forward slashes.</summary>
     public string ReadFile(string path) => Git("show", "--end-of-options", $"{Commit}:{path}");
@@ -107,14 +136,21 @@ public sealed record ReleaseBaseline(string Reference, string Commit, string Ver
 
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start git.");
         var stderr = process.StandardError.ReadToEndAsync();
-        var stdout = process.StandardOutput.ReadToEnd();
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        // A git waiting on a credential prompt or a lock would otherwise hang every check that reads the baseline.
+        if (!process.WaitForExit(GitTimeout))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException($"git {string.Join(' ', arguments)} did not finish within {GitTimeout.TotalMinutes} minutes, and was stopped.");
+        }
+
         process.WaitForExit();
         if (process.ExitCode != 0)
         {
             throw new InvalidOperationException($"git {string.Join(' ', arguments)} failed with exit code {process.ExitCode}: {stderr.Result.Trim()}");
         }
 
-        return stdout.ReplaceLineEndings("\n");
+        return stdout.Result.ReplaceLineEndings("\n");
     }
 
     private static string FindRoot()
