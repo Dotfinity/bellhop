@@ -222,6 +222,12 @@ internal sealed class RedisKeys
     /// </summary>
     public RedisKey NodeSampleNodes => Namespace("node-samples:by-node");
 
+    /// <summary>
+    /// One node's samples in the namespace, by their time and node, scored by when they were taken, so a page of nodes
+    /// reads only its own nodes' samples.
+    /// </summary>
+    public RedisKey NodeSamplesOf(string node) => Namespace("node-samples:node:" + RedisText.Part(node));
+
     /// <summary>The string counter whose value is the namespace's last dashboard launch id.</summary>
     public RedisKey LaunchSequence => Namespace("launch-sequence");
 

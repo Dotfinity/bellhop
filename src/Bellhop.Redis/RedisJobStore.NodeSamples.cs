@@ -20,8 +20,8 @@ internal sealed partial class RedisJobStore
     /// <inheritdoc/>
     /// <remarks>
     /// One script checks the records hash for the sample's name, its time and node, and writes the record, its place by
-    /// time, and its node's latest time when it is later, in one step. The time is the node's, kept as whole microseconds; the shares are kept as the bits of their
-    /// doubles, so they read back exactly.
+    /// time and among its node's samples, and its node's latest time when it is later, in one step. The time is the
+    /// node's, kept as whole microseconds; the shares are kept as the bits of their doubles, so they read back exactly.
     /// </remarks>
     public async Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct)
     {
@@ -42,7 +42,7 @@ internal sealed partial class RedisJobStore
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         await RedisScripts.WriteNodeSample.EvaluateAsync(
             database,
-            [_keys.NodeSamples, _keys.NodeSampleTimes, _keys.NodeSampleNodes],
+            [_keys.NodeSamples, _keys.NodeSampleTimes, _keys.NodeSampleNodes, _keys.NodeSamplesOf(sample.Node)],
             now,
             SampleName(takenAt, sample.Node),
             RedisText.Integer(takenAt),
@@ -59,26 +59,36 @@ internal sealed partial class RedisJobStore
     public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return await ReadNodeSamplesAsync(since, null, ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        return Ordered(await ReadNodeSamplesAsync(database, _keys.NodeSampleTimes, since, ct).ConfigureAwait(false));
     }
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Samples are kept by time only, so the read is <see cref="GetNodeSamplesAsync(DateTimeOffset, CancellationToken)"/>'s,
-    /// of every node's samples since <paramref name="since"/>, but for the records: a step's HMGET reads only the named
-    /// nodes' records.
+    /// Each named node's samples are read from that node's own set by time, as
+    /// <see cref="GetNodeSamplesAsync(DateTimeOffset, CancellationToken)"/> reads every node's, the nodes side by side, so
+    /// the read never reads another node's samples. A sample an earlier build of the layout wrote, before the sets of each
+    /// node's samples came, is not in its node's set and is not read: docs/redis-key-layout.md says why.
     /// </remarks>
     public async Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
     {
         var named = StorePages.ValidateNodes(nodes, nameof(nodes));
         ct.ThrowIfCancellationRequested();
-        return named.Count == 0 ? [] : await ReadNodeSamplesAsync(since, named.ToHashSet(StringComparer.Ordinal), ct).ConfigureAwait(false);
+        if (named.Count == 0)
+        {
+            return [];
+        }
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var reads = await Task.WhenAll(named.Select(node => ReadNodeSamplesAsync(database, _keys.NodeSamplesOf(node), since, ct))).ConfigureAwait(false);
+        return Ordered(reads.SelectMany(r => r));
     }
 
-    /// <summary>The samples taken at or after <paramref name="since"/>, of the nodes named, or of every node for null.</summary>
-    private async Task<IReadOnlyList<NodeSample>> ReadNodeSamplesAsync(DateTimeOffset since, HashSet<string>? nodes, CancellationToken ct)
+    private static List<NodeSample> Ordered(IEnumerable<NodeSample> samples) => [.. samples.OrderBy(s => s.Node, StringComparer.Ordinal).ThenBy(s => s.TakenAt)];
+
+    /// <summary>The samples a set of sample names scored by time names, taken at or after <paramref name="since"/>.</summary>
+    private async Task<List<NodeSample>> ReadNodeSamplesAsync(IDatabase database, RedisKey times, DateTimeOffset since, CancellationToken ct)
     {
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var samples = new List<NodeSample>();
 
         // A step starts at the score of the last name read, past the places of that score read already, so samples of
@@ -91,7 +101,7 @@ internal sealed partial class RedisJobStore
         {
             ct.ThrowIfCancellationRequested();
             var page = await database.SortedSetRangeByScoreWithScoresAsync(
-                _keys.NodeSampleTimes, from, double.PositiveInfinity, skip: skip, take: NodeSamplePage).ConfigureAwait(false);
+                times, from, double.PositiveInfinity, skip: skip, take: NodeSamplePage).ConfigureAwait(false);
             if (page.Length == 0)
             {
                 break;
@@ -99,7 +109,7 @@ internal sealed partial class RedisJobStore
 
             var names = page
                 .Select(e => (Name: (string)e.Element!, e.Score))
-                .Where(e => !(e.Score == from && readAtFrom.Contains(e.Name)) && (nodes is null || nodes.Contains(NodeOfSample(e.Name))))
+                .Where(e => !(e.Score == from && readAtFrom.Contains(e.Name)))
                 .Select(e => e.Name)
                 .ToList();
             if (names.Count > 0)
@@ -132,14 +142,16 @@ internal sealed partial class RedisJobStore
             readAtFrom.UnionWith(atFrom);
         }
 
-        return [.. samples.OrderBy(s => s.Node, StringComparer.Ordinal).ThenBy(s => s.TakenAt)];
+        return samples;
     }
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Each script removes the oldest samples before <paramref name="before"/>, kept as whole microseconds, at most
-    /// <see cref="NodeSampleRemovalStep"/> of them in one step, so of removals at once each removes its own; a larger
-    /// <paramref name="maxCount"/> takes further steps while every step finds as many as it may remove.
+    /// Each step reads the oldest samples before <paramref name="before"/>, kept as whole microseconds, at most
+    /// <see cref="NodeSampleRemovalStep"/> of them, with one ZRANGEBYSCORE ... LIMIT of the samples by time, and removes
+    /// them with one script, which names each sample's node's set of samples from the read; the script passes over a sample
+    /// another removal took meanwhile, so of removals at once each removes its own. A larger <paramref name="maxCount"/>
+    /// takes further steps while every step reads as many as it may remove.
     /// </remarks>
     public async Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct)
     {
@@ -153,12 +165,25 @@ internal sealed partial class RedisJobStore
         {
             ct.ThrowIfCancellationRequested();
             var step = Math.Min(maxCount - removed, NodeSampleRemovalStep);
+            var old = await database.SortedSetRangeByScoreAsync(
+                _keys.NodeSampleTimes, double.NegativeInfinity, RedisText.Microseconds(before), Exclude.Stop, skip: 0, take: step).ConfigureAwait(false);
+            var call = new ScriptCall();
+            call.Key(_keys.NodeSamples);
+            call.Key(_keys.NodeSampleTimes);
+            call.Key(_keys.NodeSampleNodes);
+            call.Add(until);
+            call.Add(step);
+            call.Add(old.Length);
+            foreach (var name in old.Select(n => (string)n!))
+            {
+                call.Add(name);
+                call.Add(call.Key(_keys.NodeSamplesOf(NodeOfSample(name))));
+            }
+
             var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-            var reply = await RedisScripts.RemoveNodeSamples.EvaluateAsync(
-                database, [_keys.NodeSamples, _keys.NodeSampleTimes, _keys.NodeSampleNodes], now, until, RedisText.Integer(step)).ConfigureAwait(false);
-            var count = (int)(long)reply;
-            removed += count;
-            if (count < step)
+            var reply = await RedisScripts.RemoveNodeSamples.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
+            removed += (int)(long)reply;
+            if (old.Length < step)
             {
                 break;
             }

@@ -247,8 +247,10 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             NodeSampleKeys, [SampleName, SampleTime, SampleRecord, SampleNode], "1"),
         ["write-node-sample, a node and time held"] = (RedisScripts.WriteNodeSample, NodeSampleAsync,
             NodeSampleKeys, [SampleName, SampleTime, "4598175219545276416:1:1:0:0::", SampleNode], "0"),
-        ["remove-node-samples, a sample before the time"] = (RedisScripts.RemoveNodeSamples, NodeSampleAsync, NodeSampleKeys, ["1796279456000001", "500"], "1"),
-        ["remove-node-samples, a sample at the time"] = (RedisScripts.RemoveNodeSamples, NodeSampleAsync, NodeSampleKeys, [SampleTime, "500"], "0"),
+        ["remove-node-samples, a sample before the time"] = (RedisScripts.RemoveNodeSamples, NodeSampleAsync, NodeSampleKeys, ["1796279456000001", "500", "1", SampleName, "4"], "1"),
+        ["remove-node-samples, a sample at the time"] = (RedisScripts.RemoveNodeSamples, NodeSampleAsync, NodeSampleKeys, [SampleTime, "500", "1", SampleName, "4"], "0"),
+        ["remove-node-samples, a sample another removal took"] = (RedisScripts.RemoveNodeSamples, (_, _) => Task.CompletedTask, NodeSampleKeys,
+            ["1796279456000001", "500", "1", SampleName, "4"], "0"),
         ["record-launch, the first of a namespace"] = (RedisScripts.RecordLaunch, (_, _) => Task.CompletedTask, LaunchKeys, [LaunchRecord, "1000"], "1"),
         ["record-launch, past the launches it keeps"] = (RedisScripts.RecordLaunch, ThreeLaunches, LaunchKeys, [LaunchRecord, "2"], "4"),
         ["page-names, a page after a cursor no name holds"] = (RedisScripts.PageNames,
@@ -375,7 +377,10 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     private const string SampleRecord = "4602678819172646912:210000000:64000000:2:4:8:4602678819172646912";
 
     private static string[] NodeSampleKeys =>
-        ["{_shared}{default}:node-samples", "{_shared}{default}:node-samples:by-time", "{_shared}{default}:node-samples:by-node"];
+    [
+        "{_shared}{default}:node-samples", "{_shared}{default}:node-samples:by-time", "{_shared}{default}:node-samples:by-node",
+        "{_shared}{default}:node-samples:node:node%3A1",
+    ];
 
     // The sample as write-node-sample writes it.
     private static async Task NodeSampleAsync(IDatabase db, string prefix)
@@ -383,6 +388,7 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         await db.HashSetAsync(prefix + NodeSampleKeys[0], SampleName, SampleRecord);
         await db.SortedSetAddAsync(prefix + NodeSampleKeys[1], SampleName, double.Parse(SampleTime, CultureInfo.InvariantCulture));
         await db.SortedSetAddAsync(prefix + NodeSampleKeys[2], SampleNode, double.Parse(SampleTime, CultureInfo.InvariantCulture));
+        await db.SortedSetAddAsync(prefix + NodeSampleKeys[3], SampleName, double.Parse(SampleTime, CultureInfo.InvariantCulture));
     }
 
     private static string[] ApiKeyKeys => ["{_shared}{default}:api-keys", "{_shared}{default}:api-key-names", "{_shared}{default}:api-keys:expiring"];
