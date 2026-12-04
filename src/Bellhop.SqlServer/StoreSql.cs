@@ -1481,7 +1481,9 @@ internal sealed class StoreSql
         // @max_count: costed by its estimates, even ones made for the run's own cutoffs, the optimizer hash-joins the
         // transitions to a scan of every job once many have expired. It names no index, so it still runs on a schema
         // from before job_transitions_finished, and the plan suits any cutoff, so it is cached, not compiled each
-        // minute. History and log lines go with each job by their foreign keys; index entries are removed by the jobs'
+        // minute. The candidates are locked by a probe of each, also by LOOP JOIN: taken oldest finished first, their
+        // ids can lie across the whole table, which the merge join the optimizer picks for a full batch reads from its
+        // start. History and log lines go with each job by their foreign keys; index entries are removed by the jobs'
         // ids. Two results: the jobs removed, in ascending id order, then the continuations their removal cancelled.
         RemoveExpiredJobs = $"""
             {retentionCutoffs}
@@ -1505,7 +1507,8 @@ internal sealed class StoreSql
                 SELECT j.id
                 FROM {s}.jobs AS j WITH (UPDLOCK, READPAST, ROWLOCK)
                 JOIN @candidates AS c ON c.id = j.id
-                WHERE j.namespace = @namespace AND {expired};
+                WHERE j.namespace = @namespace AND {expired}
+                OPTION (LOOP JOIN);
 
                 SELECT {JobColumns("j")}
                 FROM @parent_ids AS r
