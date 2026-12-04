@@ -50,6 +50,60 @@ internal static class PagedReadStoreChecks
             (read, what) => read.Should().BeEquivalentTo(unpaged[read.Node], "{0} reads as GetNodesAsync reads it", what));
     }
 
+    public static async Task SeenNodes_ArePagedByNode_ThoseWithAHeartbeatOrASampleInTheWindow_EachOnce_WithTheirRecordsAsync(IJobStore store)
+    {
+        var now = await store.GetUtcNowAsync(Ct);
+        (await store.GetSeenNodePageAsync(now.AddDays(-1), ConformanceTime.Start.AddYears(-1), null, MaxCount, Ct)).Should().BeEmpty("no node was seen");
+
+        // Worker nodes send heartbeats, and some of them also sample; nodes without the worker only sample. The window of
+        // samples starts at a minute past the start: a sample before it does not make a node seen.
+        var workers = Names("worker-");
+        var clients = Names("client-");
+        var since = ConformanceTime.Start.AddMinutes(1);
+        foreach (var worker in workers)
+        {
+            await store.RecordHeartbeatAsync(new NodeHeartbeat(worker, [Name]), Ct);
+        }
+
+        await store.RecordNodeStoppedAsync(workers[1], Ct);
+        foreach (var (node, i) in workers.Take(4).Concat(clients).Select((n, i) => (n, i)))
+        {
+            await store.WriteNodeSampleAsync(NodeSampleStoreChecks.Sample(node, ConformanceTime.Start.AddSeconds(i)), Ct);
+            if (i % 2 == 0)
+            {
+                await store.WriteNodeSampleAsync(NodeSampleStoreChecks.Sample(node, since.AddSeconds(i)), Ct);
+            }
+        }
+
+        var sampledSince = workers.Take(4).Concat(clients).Where((_, i) => i % 2 == 0).ToList();
+        var records = (await store.GetNodesAsync(Ct)).ToDictionary(n => n.Node, StringComparer.Ordinal);
+        Action<SeenNode, string> withRecord = (seen, what) =>
+        {
+            if (records.TryGetValue(seen.Node, out var record))
+            {
+                seen.Record.Should().BeEquivalentTo(record, "{0} is seen with its record, as GetNodesAsync reads it", what);
+            }
+            else
+            {
+                seen.Record.Should().BeNull("{0} never sent a heartbeat", what);
+            }
+        };
+
+        var later = now.AddDays(1);
+        await ShouldPageAsync(
+            (after, count) => store.GetSeenNodePageAsync(now.AddDays(-1), null, after, count, Ct), n => n.Node, workers, "worker-b", withRecord);
+        await ShouldPageAsync(
+            (after, count) => store.GetSeenNodePageAsync(later, since, after, count, Ct), n => n.Node, sampledSince, "worker-b", withRecord);
+        await ShouldPageAsync(
+            (after, count) => store.GetSeenNodePageAsync(now.AddDays(-1), since, after, count, Ct),
+            n => n.Node,
+            [.. workers.Union(sampledSince, StringComparer.Ordinal)],
+            "client-b",
+            withRecord);
+        (await store.GetSeenNodePageAsync(later, null, null, MaxCount, Ct)).Should().BeEmpty("no heartbeat is that recent, and samples are not judged");
+        (await store.GetSeenNodePageAsync(later, since.AddMinutes(5), null, MaxCount, Ct)).Should().BeEmpty("no heartbeat or sample is that recent");
+    }
+
     public static async Task RecurringJobs_ArePagedByName_EachOnce_InOneOrder_AsTheUnpagedReadGivesThemAsync(IJobStore store)
     {
         (await store.GetRecurringJobPageAsync(null, MaxCount, Ct)).Should().BeEmpty("no recurring job is stored");
@@ -291,6 +345,9 @@ internal static class PagedReadStoreChecks
         foreach (var (store, side, other) in new[] { (a, "a", "b"), (b, "b", "a") })
         {
             (await store.GetNodePageAsync(null, MaxCount, Ct)).Select(n => n.Node).Should().Equal(["node-" + side], "{0} pages its own nodes alone", side);
+            (await store.GetSeenNodePageAsync(ConformanceTime.Start.AddYears(-1), ConformanceTime.Start, null, MaxCount, Ct))
+                .Select(n => (n.Node, n.Record?.Node)).Should().Equal(
+                    [("node-" + side, "node-" + side), ("node-shared", null)], "{0} sees its own nodes by their heartbeats and its own samples", side);
             (await store.GetRecurringJobPageAsync(null, MaxCount, Ct)).Select(j => j.Name).Should().Equal(["job-" + side], "{0} pages its own recurring jobs", side);
             (await store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, "key-a", MaxCount, Ct)).Select(k => k.Name).Should().Equal(
                 ["key-b"], "{0}'s page after a name it holds or not starts past it", side);
@@ -446,6 +503,7 @@ internal static class PagedReadStoreChecks
     private static IEnumerable<(string What, Func<Task> Read)> Pages(IJobStore store, string? after, int maxCount, CancellationToken ct) =>
     [
         (nameof(IJobStore.GetNodePageAsync), () => store.GetNodePageAsync(after, maxCount, ct)),
+        (nameof(IJobStore.GetSeenNodePageAsync), () => store.GetSeenNodePageAsync(ConformanceTime.Start, ConformanceTime.Start, after, maxCount, ct)),
         (nameof(IJobStore.GetRecurringJobPageAsync), () => store.GetRecurringJobPageAsync(after, maxCount, ct)),
         (nameof(IJobStore.GetApiKeyPageAsync), () => store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, after, maxCount, ct)),
         (nameof(IJobStore.GetQueuesAsync), () => store.GetQueuesAsync(after, maxCount, ct)),

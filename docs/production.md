@@ -160,7 +160,7 @@ Every list the dashboard shows is read a page at a time, so a page costs the sam
 | Recurring jobs | `GET /jobs/api/recurring` | 100 |
 | A recurring job's occurrences | `GET /jobs/api/recurring/history` | the newest 50, not paged further |
 | Queues | `GET /jobs/api/queues` | 100 |
-| Nodes | `GET /jobs/api/nodes` and its stream, `GET /jobs/api/nodes/events` | 25 node records |
+| Nodes | `GET /jobs/api/nodes` and its stream, `GET /jobs/api/nodes/events` | 25 |
 | Worker nodes on the overview | `GET /jobs/api/overview` | the first 25 by id |
 | Tags | `GET /jobs/api/tags` | 100 |
 | Throttles | `GET /jobs/api/throttles` | 100 |
@@ -168,7 +168,7 @@ Every list the dashboard shows is read a page at a time, so a page costs the sam
 | Launches | `GET /jobs/api/launches` | the newest 100, not paged further |
 | Notification deliveries | `GET /jobs/api/notifications` | the newest 50, and the newest 50 failed |
 
-A paged answer carries `next`; pass it as `after` to read the following page, and it is `null` on the last one. The pages have **First page** and **Next page** links, and the page's `after` in their address. A record kept while a client pages through is listed once; one added or removed meanwhile may or may not be. The API keys page reads only the keys created on its own dashboard, so no page or `next` names another dashboard's key. The nodes page is read as the store's pages of node records and then filtered, so it can show fewer nodes, or none, while a next page follows: it leaves out records of nodes silent for more than 24 hours.
+A paged answer carries `next`; pass it as `after` to read the following page, and it is `null` on the last one. The pages have **First page** and **Next page** links, and the page's `after` in their address. A record kept while a client pages through is listed once; one added or removed meanwhile may or may not be. The API keys page reads only the keys created on its own dashboard, so no page or `next` names another dashboard's key. The nodes page reads only the nodes seen in its 24 hours, so a page is never short while more follow.
 
 ## The job page
 
@@ -226,10 +226,10 @@ Proved by `JobEventsTests.ALineAHandlerWritesOnAWorkerNode_ReachesADashboardOnly
 
 ## The nodes page
 
-The nodes page lists the worker nodes of the application's namespace that sent a heartbeat or took a metrics sample in the last 24 hours, with their latest figures and a chart of each over those 24 hours, in five-minute steps, 25 node records a page, by node id. A node id is new at each start, so a node that stopped drops off the page a day later. The store keeps each node's record after it stops, so with many restarts behind it a page can list few nodes, or none, and the next page more.
+The nodes page lists the nodes of the application's namespace that sent a heartbeat or took a metrics sample in the last 24 hours, 25 a page by node id, with their latest figures and a chart of each over those 24 hours, in five-minute steps. A node id is new at each start, so a node that stopped drops off the page a day later. A page is found without reading the samples: one probe of the store per node that holds samples, up to the page's last, and the nodes whose heartbeat is within the 24 hours; then the page's own nodes' samples are read.
 
 - **Samples.** Every running node, with or without the worker, takes a sample of itself every `NodeSampleInterval` (15 seconds by default) and writes it in one store write: the share of the machine's processor time its process used over the interval, its working set, its GC heap after the latest collection and the thread pool's queue length; on a node with the worker also its jobs in flight, its concurrency, and its utilisation, the share of its slots that held a job over the interval. A node writes samples whether or not anyone views the dashboard, and whether or not it maps one, from when it is running until it starts to stop. A sample whose write fails is dropped and logged (`NodeSampleWriteFailed`, 1149); the chart shows the gap.
-- **Heartbeats.** Only nodes with the worker send heartbeats, so a node with a heartbeat is shown alive, lost (no heartbeat for `NodeLostAfter`) or stopped, with its concurrency and utilisation. A client-only or dashboard-only node sends none, so the store has no record of it and the page does not list it, though it writes samples.
+- **Heartbeats.** Only nodes with the worker send heartbeats, so a node with a heartbeat is shown alive, lost (no heartbeat for `NodeLostAfter`) or stopped, with its concurrency and utilisation. A client-only or dashboard-only node is listed from its samples alone, as "No worker".
 - **Live.** The page reads the nodes over a stream of its own, `GET {path}/api/nodes/events`, which the server reads from the store once per `NodeSampleInterval`; where streams do not work it reads `GET {path}/api/nodes` as often instead. Each update reads the page's nodes' whole day of samples, about 5,760 per node at the default interval, for each open page, so keep the page closed when you are not using it, and do not lower `NodeSampleInterval` for the page alone.
 - **Retention.** Worker nodes remove samples taken more than `NodeSampleRetention` ago (7 days by default) with retention cleanup, about once a minute. While no worker node runs, no sample is removed. Sample times are each node's own clock. At the defaults the store keeps about 40,000 samples per node, a row each on the SQL stores and an entry in one hash and one sorted set per namespace on Redis; a 1-second interval keeps fifteen times as many. An application whose nodes all run without the worker, such as one on the in-memory store, never removes its samples.
 

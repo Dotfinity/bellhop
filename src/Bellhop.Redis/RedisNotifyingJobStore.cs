@@ -518,6 +518,11 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
         _inner.GetLastOutcomesAsync(recurringJobNames, ct);
 
     /// <inheritdoc/>
+    public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(
+        DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct) =>
+        _inner.GetSeenNodePageAsync(heartbeatSince, sampleSince, after, maxCount, ct);
+
+    /// <inheritdoc/>
     public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct) =>
         _inner.GetApiKeyPageAsync(dashboard, after, maxCount, ct);
 

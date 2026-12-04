@@ -1654,6 +1654,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         ApiKeyFailure is { } failure ? Task.FromException<IReadOnlyList<ApiKeyInfo>>(failure) : CallAsync(() => inner.GetApiKeyPageAsync(dashboard, after, maxCount, ct), null);
     public Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct) =>
         ApiKeyFailure is { } failure ? Task.FromException<ApiKeyInfo?>(failure) : CallAsync(() => inner.FindApiKeyByNameAsync(name, ct), null);
+    public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _nodeReads);
+        return CallAsync(() => inner.GetSeenNodePageAsync(heartbeatSince, sampleSince, after, maxCount, ct), null);
+    }
+
 
 
     public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) =>

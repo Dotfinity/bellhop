@@ -6,9 +6,8 @@ import { formatBytes, formatCount, formatPercent, formatUtc } from "@/lib/format
 import { nodesHash } from "@/lib/routes";
 import { useLiveNodes } from "@/lib/use-live-nodes";
 
-// A page of the worker nodes, each with its heartbeat, its latest metrics sample and a chart of its last 24 hours,
-// kept live while the page is open. Only worker nodes send heartbeats and have a concurrency. The pages are the
-// store's node records, kept after their nodes stop, so a page can list few nodes, none even, while more follow.
+// A page of the nodes, each with its heartbeat, its latest metrics sample and a chart of its last 24 hours, kept live
+// while the page is open. Only worker nodes send heartbeats and have a concurrency; every running node samples itself.
 export function NodesPage({ after }: { after: string | undefined }) {
   const { nodes: data, error, loading } = useLiveNodes(after);
 
@@ -30,11 +29,7 @@ export function NodesPage({ after }: { after: string | undefined }) {
         <>
           {data.nodes.length === 0 ? (
             <p role="status" data-testid="nodes-empty" className="text-sm text-muted-foreground">
-              {data.next !== null
-                ? "No node of this page has sent a heartbeat or a metrics sample in the last 24 hours; the next page may hold some."
-                : after === undefined
-                  ? "No node has sent a heartbeat or a metrics sample in the last 24 hours."
-                  : "No more nodes follow."}
+              {after === undefined ? "No node has sent a heartbeat or a metrics sample in the last 24 hours." : "No more nodes follow."}
             </p>
           ) : (
             <NodesContent list={data} />

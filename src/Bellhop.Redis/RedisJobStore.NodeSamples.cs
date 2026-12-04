@@ -19,8 +19,8 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One script checks the records hash for the sample's name, its time and node, and writes the record and its place
-    /// by time, in one step. The time is the node's, kept as whole microseconds; the shares are kept as the bits of their
+    /// One script checks the records hash for the sample's name, its time and node, and writes the record, its place by
+    /// time, and its node's latest time when it is later, in one step. The time is the node's, kept as whole microseconds; the shares are kept as the bits of their
     /// doubles, so they read back exactly.
     /// </remarks>
     public async Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct)
@@ -41,7 +41,13 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         await RedisScripts.WriteNodeSample.EvaluateAsync(
-            database, [_keys.NodeSamples, _keys.NodeSampleTimes], now, SampleName(takenAt, sample.Node), RedisText.Integer(takenAt), record).ConfigureAwait(false);
+            database,
+            [_keys.NodeSamples, _keys.NodeSampleTimes, _keys.NodeSampleNodes],
+            now,
+            SampleName(takenAt, sample.Node),
+            RedisText.Integer(takenAt),
+            record,
+            sample.Node).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -149,7 +155,7 @@ internal sealed partial class RedisJobStore
             var step = Math.Min(maxCount - removed, NodeSampleRemovalStep);
             var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
             var reply = await RedisScripts.RemoveNodeSamples.EvaluateAsync(
-                database, [_keys.NodeSamples, _keys.NodeSampleTimes], now, until, RedisText.Integer(step)).ConfigureAwait(false);
+                database, [_keys.NodeSamples, _keys.NodeSampleTimes, _keys.NodeSampleNodes], now, until, RedisText.Integer(step)).ConfigureAwait(false);
             var count = (int)(long)reply;
             removed += count;
             if (count < step)

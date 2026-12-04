@@ -362,7 +362,7 @@
       "get": {
         "operationId": "listRecurringJobs",
         "summary": "A page of the recurring jobs, each with its next runs in its own time zone and its last outcome",
-        "description": "The recurring jobs of every origin and state, ascending by name (ordinal), as the store has them now, at most 100 per page. Each job's next runs are computed on the dashboard's node from its stored schedule, as IRecurringJobManager.GetNextOccurrencesAsync computes them. To read the next page, pass the response's next as after. While a caller pages through, a recurring job stored the whole time is listed exactly once; one added or removed meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. The store is read for each request.",
+        "description": "The recurring jobs of every origin and state, ascending by name (ordinal, or by code point on the PostgreSQL, SQLite and Redis stores), as the store has them now, at most 100 per page. Each job's next runs are computed on the dashboard's node from its stored schedule, as IRecurringJobManager.GetNextOccurrencesAsync computes them. To read the next page, pass the response's next as after. While a caller pages through, a recurring job stored the whole time is listed exactly once; one added or removed meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. The store is read for each request.",
         "parameters": [
           {
             "name": "after",
@@ -899,7 +899,7 @@
       "get": {
         "operationId": "listQueues",
         "summary": "A page of the queues with an enqueued job or a setting, each with its depth, and the maintenance pause",
-        "description": "Each queue that has an enqueued job of the dashboard's namespace, or that is paused or has a concurrency limit, ascending by name (ordinal), so a paused queue with no jobs is listed, at most 100 per page. To read the next page, pass the response's next as after. While a caller pages through, a queue listed the whole time is listed exactly once; one that comes or goes meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. The store is read for each request.",
+        "description": "Each queue that has an enqueued job of the dashboard's namespace, or that is paused or has a concurrency limit, ascending by name (ordinal, or by code point on the PostgreSQL, SQLite and Redis stores), so a paused queue with no jobs is listed, at most 100 per page. To read the next page, pass the response's next as after. While a caller pages through, a queue listed the whole time is listed exactly once; one that comes or goes meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. The store is read for each request.",
         "parameters": [
           {
             "name": "after",
@@ -1634,8 +1634,8 @@
     "/nodes": {
       "get": {
         "operationId": "listNodes",
-        "summary": "A page of the worker nodes, each with its heartbeat, its latest metrics sample and its last 24 hours of samples",
-        "description": "A page of 25 of the node records of the dashboard's namespace, ascending by node id (ordinal), of which those that sent a heartbeat, by the store's clock, or took a metrics sample, by the serving node's, in the last 24 hours are listed; a node that has done neither for longer is not. Only nodes with the worker send heartbeats and have a record, so a node without the worker is not listed. Node records are kept after their node stops, so a page can list fewer than 25 nodes, none even, while next is not null. The history is in five-minute steps, each the mean of the step's samples. The 24 hours are judged by the serving node's clock, heartbeats by the store's. To read the next page, pass the response's next as after. While a caller pages through, a node whose record is kept the whole time is read exactly once; one that comes meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. The store is read for each request.",
+        "summary": "A page of the nodes, each with its heartbeat, its latest metrics sample and its last 24 hours of samples",
+        "description": "A page of the nodes of the dashboard's namespace that sent a heartbeat, by the store's clock, or took a metrics sample, by the serving node's, in the last 24 hours, ascending by node id (ordinal, or by code point on the PostgreSQL, SQLite and Redis stores), at most 25 per page; a node that has done neither for longer is no longer listed. Only nodes with the worker send heartbeats; every running node, with or without the worker, takes a sample of itself every NodeSampleInterval. The history is in five-minute steps, each the mean of the step's samples. The 24 hours are judged by the serving node's clock, heartbeats by the store's. To read the next page, pass the response's next as after. While a caller pages through, a node seen the whole time is listed exactly once; one first seen, or no longer seen, meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. The store is read for each request.",
         "parameters": [
           {
             "name": "after",
@@ -1651,7 +1651,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The page; its nodes are empty when none of its records sent a heartbeat or took a sample in the last 24 hours.",
+            "description": "The page; its nodes are empty when no node sent a heartbeat or took a sample in the last 24 hours.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2146,7 +2146,7 @@
               "string",
               "null"
             ],
-            "description": "The last node id of the store's page, to pass as after for the next page; null when no more nodes follow. It may name a node that is not listed."
+            "description": "The page's last node id, to pass as after for the next page; null when no more nodes follow."
           }
         }
       },
@@ -3572,7 +3572,7 @@
         "properties": {
           "jobs": {
             "type": "array",
-            "description": "The page's recurring jobs, ascending by name (ordinal).",
+            "description": "The page's recurring jobs, ascending by name (ordinal, or by code point on the PostgreSQL, SQLite and Redis stores).",
             "items": {
               "$ref": "#/components/schemas/RecurringJob"
             }
@@ -4090,7 +4090,7 @@
           },
           "queues": {
             "type": "array",
-            "description": "The page's queues, each with an enqueued job or a setting, ascending by name (ordinal).",
+            "description": "The page's queues, each with an enqueued job or a setting, ascending by name (ordinal, or by code point on the PostgreSQL, SQLite and Redis stores).",
             "items": {
               "$ref": "#/components/schemas/Queue"
             }

@@ -316,6 +316,9 @@ public sealed class RecordingJobStore : IJobStore
         Record<IReadOnlyList<ApiKeyInfo>>(nameof(GetApiKeyPageAsync));
     public Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct) =>
         Record<ApiKeyInfo?>(nameof(FindApiKeyByNameAsync));
+    public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct) =>
+        Record<IReadOnlyList<SeenNode>>(nameof(GetSeenNodePageAsync));
+
 
 
     public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) =>

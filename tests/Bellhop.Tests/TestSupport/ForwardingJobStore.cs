@@ -693,6 +693,12 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         Called(nameof(FindApiKeyByNameAsync));
         return Inner.FindApiKeyByNameAsync(name, ct);
     }
+    public virtual Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct)
+    {
+        Called(nameof(GetSeenNodePageAsync));
+        return Inner.GetSeenNodePageAsync(heartbeatSince, sampleSince, after, maxCount, ct);
+    }
+
 
 
     public virtual Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct)

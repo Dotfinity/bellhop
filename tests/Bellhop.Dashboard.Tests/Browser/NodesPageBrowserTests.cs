@@ -53,16 +53,19 @@ public sealed class NodesPageBrowserTests(BrowserFixture browser)
             await Expect(page.Locator($"[data-testid=node-history][data-node='{node}']")).ToHaveAttributeAsync("data-points", "1");
         }
 
-        // The host's own node has the client only: it samples itself but has no node record, so no page lists it.
-        await Expect(page.Locator("tr[data-worker=no]")).ToHaveCountAsync(0);
+        // The host's own node has the client only: it samples itself, and sends no heartbeat.
+        var own = page.Locator("tr[data-worker=no]");
+        await Expect(own).ToHaveCountAsync(1, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
+        await Expect(own.Locator("[data-heartbeat]")).ToHaveAttributeAsync("data-heartbeat", "none");
+        await Expect(own.Locator("[data-figure=concurrency]")).ToHaveAttributeAsync("data-value", "");
 
-        // A minute is many one-second intervals: those figures are the node's last, not current.
+        // A minute is many one-second intervals: those figures are the node's last, not current. The host's own are fresh.
         await Expect(page.Locator("tr[data-node='worker-b']")).ToHaveAttributeAsync("data-stale", "yes");
+        await Expect(own).ToHaveAttributeAsync("data-stale", "no", DashboardPages.Attribute);
 
         await WriteAsync(host, "worker-a", host.Clock.GetUtcNow(), inFlight: 3, concurrency: 4, utilisation: 0.75);
 
         await Expect(DashboardPages.Figure(page, "worker-a", "in-flight")).ToHaveAttributeAsync("data-value", "3", DashboardPages.Attribute);
-        await Expect(page.Locator("tr[data-node='worker-a']")).ToHaveAttributeAsync("data-stale", "no");
         await Expect(DashboardPages.Figure(page, "worker-a", "worker-utilisation")).ToHaveAttributeAsync("data-value", "0.75");
         await Expect(DashboardPages.Figure(page, "worker-b", "in-flight")).ToHaveAttributeAsync("data-value", "5");
         navigations.Should().Be(1, "the page was not reloaded");

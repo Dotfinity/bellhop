@@ -1218,6 +1218,31 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// One statement: a skip scan of the samples' primary key, one seek per node and one probe for a sample in the window,
+    /// stopping once the page is full, merged with the nodes whose heartbeat is in the window, read through
+    /// nodes_by_heartbeat. Node ids are compared by Unicode code point, the byte order of their UTF-8 text.
+    /// </remarks>
+    public async Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(
+        DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateNodePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetSeenNodePage, connection);
+            AddTime(command.Parameters, "heartbeat_since", heartbeatSince);
+            AddTime(command.Parameters, "sample_since", sampleSince);
+            Add(command.Parameters, "after", SqliteType.Text, after);
+            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
+            return await ReadAllAsync(
+                command,
+                static reader => new SeenNode { Node = reader.GetString(0), Record = reader.IsDBNull(3) ? null : ReadNode(reader) },
+                ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     public async Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

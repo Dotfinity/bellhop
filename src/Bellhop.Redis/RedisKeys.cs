@@ -216,6 +216,12 @@ internal sealed class RedisKeys
     /// <summary>The namespace's node samples, by their time and node, scored by when they were taken.</summary>
     public RedisKey NodeSampleTimes => Namespace("node-samples:by-time");
 
+    /// <summary>
+    /// The nodes of the namespace's node samples, each scored by when its latest sample was taken, so the nodes seen since
+    /// a time are one range of it.
+    /// </summary>
+    public RedisKey NodeSampleNodes => Namespace("node-samples:by-node");
+
     /// <summary>The string counter whose value is the namespace's last dashboard launch id.</summary>
     public RedisKey LaunchSequence => Namespace("launch-sequence");
 

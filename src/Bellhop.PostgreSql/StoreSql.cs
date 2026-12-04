@@ -904,6 +904,47 @@ internal sealed class StoreSql
             LIMIT @max_count
             """;
 
+        // The dashboard's page of the nodes seen since a time. The samples' nodes are walked by a skip scan of the samples'
+        // primary key: each step is one seek to the next node past the one before, and a node is kept when one probe of the
+        // key finds a sample at or after @sample_since, so the walk reads no sample and stops once the page is full. The
+        // nodes with a recent heartbeat come from nodes_by_heartbeat, the namespace's and, in the default namespace, those
+        // of a release before namespaces (@unnamed). Names compare in the "C" collation, by UTF-8 byte, so by code point.
+        GetSeenNodePage = $"""
+            WITH RECURSIVE walk (node) AS (
+                SELECT (SELECT t.node FROM {s}.node_samples AS t
+                    WHERE t.namespace = @namespace AND t.node > coalesce(@after, '') ORDER BY t.node LIMIT 1)
+                UNION ALL
+                SELECT (SELECT t.node FROM {s}.node_samples AS t
+                    WHERE t.namespace = @namespace AND t.node > walk.node ORDER BY t.node LIMIT 1)
+                FROM walk
+                WHERE walk.node IS NOT NULL
+            ), sampled AS (
+                SELECT walk.node FROM walk
+                WHERE @sample_since::timestamptz IS NOT NULL AND walk.node IS NOT NULL
+                    AND EXISTS (SELECT 1 FROM {s}.node_samples AS t
+                        WHERE t.namespace = @namespace AND t.node = walk.node AND t.taken_at >= @sample_since)
+                LIMIT @max_count
+            ), beating AS (
+                (SELECT n.node FROM {s}.nodes AS n
+                    WHERE n.namespace = @namespace AND n.last_heartbeat_at >= @heartbeat_since AND n.node > coalesce(@after, '')
+                    ORDER BY n.node LIMIT @max_count)
+                UNION ALL
+                (SELECT n.node FROM {s}.nodes AS n
+                    WHERE @unnamed AND n.namespace IS NULL AND n.last_heartbeat_at >= @heartbeat_since AND n.node > coalesce(@after, '')
+                    ORDER BY n.node LIMIT @max_count)
+            ), page AS (
+                SELECT sampled.node FROM sampled
+                UNION
+                SELECT beating.node FROM beating
+                ORDER BY 1
+                LIMIT @max_count
+            )
+            SELECT page.node, r.names, r.recurring_jobs::text, r.last_heartbeat_at, r.namespace, r.stopped_at
+            FROM page
+            LEFT JOIN {s}.nodes AS r ON r.node = page.node AND (r.namespace = @namespace OR (@unnamed AND r.namespace IS NULL))
+            ORDER BY page.node
+            """;
+
         GetSchedulingLag = $"""
             SELECT now(), min(j.enqueued_at)
             FROM {s}.jobs AS j
@@ -2149,6 +2190,13 @@ internal sealed class StoreSql
     /// byte order, at most <c>@max_count</c>, in <see cref="GetNodes"/>'s columns.
     /// </summary>
     public string GetNodePage { get; }
+
+    /// <summary>
+    /// The namespace's nodes after <c>@after</c> (null for the first) with a heartbeat at or after <c>@heartbeat_since</c>
+    /// or a sample at or after <c>@sample_since</c> (null for none), by node in byte order, at most <c>@max_count</c>: each
+    /// node, then its record in <see cref="GetNodes"/>'s other columns, null for a node without one.
+    /// </summary>
+    public string GetSeenNodePage { get; }
 
     public string GetSchedulingLag { get; }
 

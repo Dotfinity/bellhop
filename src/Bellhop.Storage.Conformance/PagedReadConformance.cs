@@ -23,6 +23,19 @@ public abstract class PagedReadConformance : StoreConformance
         StoreCheckAsync(s => Nodes_ArePagedByNode_EachOnce_InOneOrder_AsTheUnpagedReadGivesThemAsync(s.Store));
 
     /// <summary>
+    /// The nodes seen since a time are paged by node id, in the order the nodes' page reads them: those whose record holds
+    /// a heartbeat in the window and those with a sample in it, each once, a worker node with its record and a node without
+    /// the worker with none; samples are not judged when no time is given for them.
+    /// </summary>
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "TECH-31")]
+    [Trait("Req", "NFR-16")]
+    [Trait("Req", "REQ-313")]
+    public Task SeenNodes_ArePagedByNode_ThoseWithAHeartbeatOrASampleInTheWindow_EachOnce_WithTheirRecords() =>
+        StoreCheckAsync(s => SeenNodes_ArePagedByNode_ThoseWithAHeartbeatOrASampleInTheWindow_EachOnce_WithTheirRecordsAsync(s.Store));
+
+    /// <summary>
     /// Recurring jobs are paged by name, ordinally or by code point, every page size giving each stored job once in its
     /// current version, as GetRecurringJobsAsync reads it, and none removed; a cursor need not be a job's name.
     /// </summary>

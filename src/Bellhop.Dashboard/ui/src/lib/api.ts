@@ -531,7 +531,7 @@ export interface NodeList {
   historySeconds: number;
   stepSeconds: number;
   nodes: NodeStatus[];
-  // The last node id of the store's page, which may not be listed: the next page's after; null when no more follow.
+  // The page's last node id, the next page's after; null when no more nodes follow.
   next: string | null;
 }
 

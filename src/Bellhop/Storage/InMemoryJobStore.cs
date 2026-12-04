@@ -1032,6 +1032,36 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    /// <remarks>This store compares node ids ordinally, by UTF-16 code unit, and reads every record and sample it holds.</remarks>
+    public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(
+        DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateNodePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            var records = _shared.Nodes.Values
+                .Where(record => record.BelongsTo(_namespace))
+                .ToDictionary(record => record.Node, StringComparer.Ordinal);
+            var seen = records.Values.Where(record => record.LastHeartbeatAt >= heartbeatSince).Select(record => record.Node);
+            if (sampleSince is { } since)
+            {
+                seen = seen.Concat(_samples.Values.Where(sample => sample.TakenAt >= since).Select(sample => sample.Node));
+            }
+
+            return Task.FromResult<IReadOnlyList<SeenNode>>(
+                seen
+                    .Where(node => after is null || string.CompareOrdinal(node, after) > 0)
+                    .Distinct(StringComparer.Ordinal)
+                    .Order(StringComparer.Ordinal)
+                    .Take(maxCount)
+                    .Select(node => new SeenNode { Node = node, Record = records.GetValueOrDefault(node) })
+                    .ToList());
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

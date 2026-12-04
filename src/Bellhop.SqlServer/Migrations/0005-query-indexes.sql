@@ -54,3 +54,9 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.
 -- namespace. The update repeats the state filter.
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.api_keys') AND name = N'api_keys_expiring')
     CREATE INDEX api_keys_expiring ON {schema}.api_keys (namespace, expires_at) WHERE state = 0;
+
+-- The nodes of a namespace by their latest heartbeat: the dashboard's pages of the nodes seen since a time and the
+-- overview's latest heartbeat read the recent ones alone, not every node that ever ran. Not filtered, as a node that
+-- records no namespace is read under the null one.
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.nodes') AND name = N'nodes_by_heartbeat')
+    CREATE INDEX nodes_by_heartbeat ON {schema}.nodes (namespace, last_heartbeat_at);

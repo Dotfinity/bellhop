@@ -1437,6 +1437,35 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <inheritdoc/>
     /// <remarks>
+    /// One batch: a loop of TOP (1) seeks over the samples' primary key, one per node and one probe for a sample in the
+    /// window, stopping once the page is full, merged with the nodes whose heartbeat is in the window, read through
+    /// nodes_by_heartbeat. The binary collation compares node ids ordinally, by UTF-16 code unit.
+    /// </remarks>
+    public async Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(
+        DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateNodePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        return await OnConnectionAsync(
+            "seen nodes page read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetSeenNodePage, connection);
+                AddTime(command.Parameters, "heartbeat_since", heartbeatSince);
+                AddTime(command.Parameters, "sample_since", sampleSince);
+                Add(command.Parameters, "after", SqlDbType.NVarChar, after, JobTransition.MaxNodeLength);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                Add(command.Parameters, "unnamed", SqlDbType.Bit, string.Equals(_namespace, StoreNamespace.Default, StringComparison.Ordinal));
+                return await ReadAllAsync(
+                    command,
+                    static reader => new SeenNode { Node = reader.GetString(0), Record = reader.IsDBNull(3) ? null : ReadNode(reader) },
+                    ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// One statement through the index of nodes by namespace: the store's namespace's nodes, and every node that records
     /// none. The binary collation compares node ids ordinally, by UTF-16 code unit.
     /// </remarks>

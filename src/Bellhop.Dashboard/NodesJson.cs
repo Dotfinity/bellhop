@@ -4,14 +4,13 @@ using Bellhop.Nodes;
 namespace Bellhop.Dashboard;
 
 /// <summary>
-/// The nodes page's JSON: of a page of node records, every node that sent a heartbeat or took a sample in the last 24
-/// hours, ordered by id, with its heartbeat, its latest sample and its history in five-minute steps, and where the next
-/// page starts.
+/// The nodes page's JSON: a page of the nodes that sent a heartbeat or took a sample in the last 24 hours, ordered by id,
+/// each with its heartbeat, its latest sample and its history in five-minute steps, and where the next page starts.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Only nodes with the worker send heartbeats, so a node with a record, or whose samples give a concurrency, is a worker
-/// node, its heartbeat shown alive, lost (past NodeLostAfter) or stopped. A node given samples but no record is listed
+/// node, its heartbeat shown alive, lost (past NodeLostAfter) or stopped; a client-only or dashboard-only node is listed
 /// from its samples alone, with no heartbeat, concurrency or utilisation, since it runs no job.
 /// </para>
 /// <para>

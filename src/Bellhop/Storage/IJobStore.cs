@@ -834,6 +834,41 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct);
 
     /// <summary>
+    /// Reads one page of the nodes of the store's namespace seen since a time: those whose record, counting as the
+    /// namespace's (<see cref="NodeRecord.BelongsTo"/>), holds a heartbeat at or after <paramref name="heartbeatSince"/>,
+    /// and those with a metrics sample of the namespace taken at or after <paramref name="sampleSince"/>, each once, whose
+    /// node id follows <paramref name="after"/>, ascending by node id, at most <paramref name="maxCount"/> of them, each
+    /// with its record when it has one. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Node ids are compared as <see cref="GetNodePageAsync"/> compares them, and every page is read in the same order.
+    /// </para>
+    /// <para>
+    /// The read never reads the samples themselves: it costs about one probe per node whose samples the store keeps, from
+    /// <paramref name="after"/> to the page's last node, however many samples each holds, and one per node whose
+    /// heartbeat is at or after <paramref name="heartbeatSince"/>. A store that reads otherwise says so in its
+    /// documentation. While a caller pages through, passing the last node id of each page as
+    /// <paramref name="after"/>, a node seen within both times the whole time is returned exactly once; one first seen,
+    /// or no longer seen, meanwhile may or may not be.
+    /// </para>
+    /// </remarks>
+    /// <param name="heartbeatSince">The earliest heartbeat that makes a node seen, by the store's clock, as heartbeats are stamped.</param>
+    /// <param name="sampleSince">
+    /// The earliest sample that makes a node seen, judged against the time each node gave its samples; null to judge
+    /// nodes by their heartbeats alone.
+    /// </param>
+    /// <param name="after">The node id the page starts after, or null for the first page. It need not be a node's.</param>
+    /// <param name="maxCount">The most nodes to read, 1 to 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The nodes; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentException"><paramref name="after"/> is not a node id every store can keep. The message never quotes it.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(
+        DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct);
+
+    /// <summary>
     /// Reads how long the job that has waited longest to be claimed has waited: the store's current time minus when it
     /// last entered <see cref="JobState.Enqueued"/>, as its history records it, over the enqueued jobs in queues that
     /// are not paused. Reads the store's clock once. Changes nothing.

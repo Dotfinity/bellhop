@@ -2292,6 +2292,58 @@ internal sealed class StoreSql
             ORDER BY n.node
             """;
 
+        // The dashboard's page of the nodes seen since a time. The loop walks the samples' nodes by a skip scan of their
+        // primary key, each step one TOP (1) seek to the next node past the one before, and keeps a node when one probe of
+        // the key finds a sample at or after @sample_since, until it has @max_count of them, so it reads no sample; a
+        // recursive CTE cannot take the steps, as SQL Server allows no TOP in its recursive part. The nodes with a recent
+        // heartbeat come from nodes_by_heartbeat, the namespace's and, in the default namespace, those of a release before
+        // namespaces (@unnamed). Node ids hold neither white space at their end nor a control character, so the binary
+        // collation's padding with spaces changes no comparison, and every id is greater than the empty text.
+        GetSeenNodePage = $"""
+            DECLARE @node nvarchar({JobTransition.MaxNodeLength}) = COALESCE(@after, N''), @next nvarchar({JobTransition.MaxNodeLength}), @found int = 0;
+            DECLARE @page TABLE (node nvarchar({JobTransition.MaxNodeLength}) COLLATE {Binary} NOT NULL PRIMARY KEY);
+            BEGIN TRY
+                IF @sample_since IS NOT NULL
+                BEGIN
+                    WHILE @found < @max_count
+                    BEGIN
+                        SET @next = NULL;
+                        SELECT TOP (1) @next = t.node FROM {s}.node_samples AS t
+                        WHERE t.namespace = @namespace AND t.node > @node
+                        ORDER BY t.node;
+                        IF @next IS NULL
+                            BREAK;
+                        IF EXISTS (SELECT 1 FROM {s}.node_samples AS u
+                            WHERE u.namespace = @namespace AND u.node = @next AND u.taken_at >= @sample_since)
+                        BEGIN
+                            INSERT INTO @page (node) VALUES (@next);
+                            SET @found += 1;
+                        END
+                        SET @node = @next;
+                    END
+                END
+            END TRY
+            BEGIN CATCH
+                THROW;
+            END CATCH;
+            SELECT TOP (@max_count) p.node, r.names, r.recurring_jobs, r.last_heartbeat_at, r.namespace, r.stopped_at
+            FROM (
+                SELECT w.node FROM @page AS w
+                UNION
+                SELECT a.node FROM (
+                    SELECT TOP (@max_count) n.node FROM {s}.nodes AS n
+                    WHERE n.namespace = @namespace AND n.last_heartbeat_at >= @heartbeat_since AND n.node > COALESCE(@after, N'')
+                    ORDER BY n.node) AS a
+                UNION
+                SELECT b.node FROM (
+                    SELECT TOP (@max_count) n.node FROM {s}.nodes AS n
+                    WHERE @unnamed = 1 AND n.namespace IS NULL AND n.last_heartbeat_at >= @heartbeat_since AND n.node > COALESCE(@after, N'')
+                    ORDER BY n.node) AS b
+            ) AS p
+            LEFT JOIN {s}.nodes AS r ON r.node = p.node AND (r.namespace = @namespace OR (@unnamed = 1 AND r.namespace IS NULL))
+            ORDER BY p.node;
+            """;
+
         // The reads below that count or list jobs pass over rows another session holds rather than waiting for them: with
         // READ_COMMITTED_SNAPSHOT off, a scan would otherwise wait for every uncommitted write of a job, an
         // application's open create among them. A job being claimed, finished or changed at that moment is left out of
@@ -2950,6 +3002,13 @@ internal sealed class StoreSql
     /// <c>@max_count</c>, in <see cref="GetNodes"/>'s columns.
     /// </summary>
     public string GetNodePage { get; }
+
+    /// <summary>
+    /// The namespace's nodes after <c>@after</c> (null for the first) with a heartbeat at or after <c>@heartbeat_since</c>
+    /// or a sample at or after <c>@sample_since</c> (null for none), by node in binary order, at most <c>@max_count</c>: each
+    /// node, then its record in <see cref="GetNodes"/>'s other columns, null for a node without one.
+    /// </summary>
+    public string GetSeenNodePage { get; }
 
     public string GetSchedulingLag { get; }
 

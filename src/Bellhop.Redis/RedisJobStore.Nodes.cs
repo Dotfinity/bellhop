@@ -113,6 +113,37 @@ internal sealed partial class RedisJobStore
             database, now, _keys.NodesByName, after, maxCount, names => ReadNodesAsync(database, names, now - _staleNodeAge), ct).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The nodes seen are two ranges by score: the namespace's heartbeats from <paramref name="heartbeatSince"/>, and its
+    /// nodes by their latest sample from <paramref name="sampleSince"/>. Unlike the SQL stores' reads, these read every
+    /// node seen in the window, which the deployment's nodes bound, not the page alone; the page is chosen here, and its
+    /// records read from their hashes in one more round trip, also those older than StaleNodeAge. Node ids are compared
+    /// by Unicode code point, the byte order of their UTF-8 text. A node sampled only by a build of the layout before the
+    /// nodes' set is not seen by its samples until it takes another.
+    /// </remarks>
+    public async Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(
+        DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateNodePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var beating = database.SortedSetRangeByScoreAsync(_keys.NodeHeartbeats, RedisText.Microseconds(heartbeatSince), double.PositiveInfinity);
+        var sampled = sampleSince is { } since
+            ? database.SortedSetRangeByScoreAsync(_keys.NodeSampleNodes, RedisText.Microseconds(since), double.PositiveInfinity)
+            : Task.FromResult<RedisValue[]>([]);
+        var nodes = (await beating.ConfigureAwait(false)).Concat(await sampled.ConfigureAwait(false))
+            .Select(static node => (string)node!)
+            .Where(node => after is null || CompareByCodePoint(node, after) > 0)
+            .Distinct(StringComparer.Ordinal)
+            .Order(Comparer<string>.Create(CompareByCodePoint))
+            .Take(maxCount)
+            .ToList();
+        var records = (await ReadNodesAsync(database, nodes, long.MinValue).ConfigureAwait(false)).ToDictionary(r => r.Node, StringComparer.Ordinal);
+        return [.. nodes.Select(node => new SeenNode { Node = node, Record = records.GetValueOrDefault(node) })];
+    }
+
     /// <summary>
     /// The records of the nodes named, in the order given, read from their hashes in one round trip: those whose hash
     /// holds a heartbeat at or after <paramref name="liveSince"/>.

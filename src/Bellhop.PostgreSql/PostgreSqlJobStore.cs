@@ -1271,6 +1271,30 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// One statement: a skip scan of the samples' primary key, one seek per node and one probe for a sample in the window,
+    /// stopping once the page is full, merged with the nodes whose heartbeat is in the window, read through
+    /// nodes_by_heartbeat. Node ids are compared by Unicode code point, the byte order of their UTF-8 text. It runs on a
+    /// schema of this release, and on version 19, where the heartbeats' range is read from nodes_heartbeat.
+    /// </remarks>
+    public async Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(
+        DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct)
+    {
+        StorePages.ValidateNodePage(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        await using var command = Command(_sql.GetSeenNodePage);
+        Add(command.Parameters, "heartbeat_since", NpgsqlDbType.TimestampTz, heartbeatSince);
+        Add(command.Parameters, "sample_since", NpgsqlDbType.TimestampTz, sampleSince);
+        Add(command.Parameters, "after", NpgsqlDbType.Text, after);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        Add(command.Parameters, "unnamed", NpgsqlDbType.Boolean, string.Equals(_namespace, StoreNamespace.Default, StringComparison.Ordinal));
+        return await ReadAllAsync(
+            command,
+            static reader => new SeenNode { Node = reader.GetString(0), Record = reader.IsDBNull(3) ? null : ReadNode(reader) },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     public async Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

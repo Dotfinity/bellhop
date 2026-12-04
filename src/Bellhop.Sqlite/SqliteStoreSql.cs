@@ -568,6 +568,42 @@ internal sealed class SqliteStoreSql
             LIMIT @max_count
             """;
 
+        // The dashboard's page of the nodes seen since a time. The samples' nodes are walked by a skip scan of the samples'
+        // primary key: each step one seek to the next node past the one before, and a node counts when one probe of the key
+        // finds a sample at or after @sample_since. The walk counts the nodes that count and stops once the page is full,
+        // as a recursive query runs to its end otherwise; it reads no sample. The nodes with a recent heartbeat come from
+        // nodes_by_heartbeat, whose term the statement repeats; the unary + keeps the cursor's term off nodes_by_namespace,
+        // which would read every node of the namespace past the cursor. BINARY order is byte order over UTF-8, so code
+        // point order.
+        GetSeenNodePage = $"""
+            WITH RECURSIVE walk (node, taken) AS (
+                SELECT (SELECT t.node FROM {NodeSamples} AS t
+                    WHERE t.namespace = @namespace AND t.node > coalesce(@after, '') ORDER BY t.node LIMIT 1), 0
+                WHERE @sample_since IS NOT NULL
+                UNION ALL
+                SELECT (SELECT t.node FROM {NodeSamples} AS t
+                        WHERE t.namespace = @namespace AND t.node > walk.node ORDER BY t.node LIMIT 1),
+                    walk.taken + EXISTS (SELECT 1 FROM {NodeSamples} AS u
+                        WHERE u.namespace = @namespace AND u.node = walk.node AND u.taken_at >= @sample_since)
+                FROM walk
+                WHERE walk.node IS NOT NULL AND walk.taken < @max_count
+            ), page AS (
+                SELECT walk.node AS node FROM walk
+                WHERE walk.node IS NOT NULL AND EXISTS (SELECT 1 FROM {NodeSamples} AS u
+                    WHERE u.namespace = @namespace AND u.node = walk.node AND u.taken_at >= @sample_since)
+                UNION
+                SELECT n.node AS node FROM {Nodes} AS n
+                WHERE n.namespace = @namespace AND n.{DashboardTerm} AND n.last_heartbeat_at >= @heartbeat_since
+                    AND +n.node > coalesce(@after, '')
+                ORDER BY node
+                LIMIT @max_count
+            )
+            SELECT page.node, r.names, r.recurring_jobs, r.last_heartbeat_at, r.namespace, r.stopped_at
+            FROM page
+            LEFT JOIN {Nodes} AS r ON r.node = page.node AND r.namespace = @namespace
+            ORDER BY page.node
+            """;
+
         GetSchedulingLag = $"""
             SELECT min(j.enqueued_at)
             FROM {jobs} AS j
@@ -1473,6 +1509,13 @@ internal sealed class SqliteStoreSql
 
     /// <summary>The namespace's nodes after <c>@after</c> (null for the first), by node in byte order, at most <c>@max_count</c>, in <see cref="GetNodes"/>'s columns.</summary>
     public string GetNodePage { get; }
+
+    /// <summary>
+    /// The namespace's nodes after <c>@after</c> (null for the first) with a heartbeat at or after <c>@heartbeat_since</c>
+    /// or a sample at or after <c>@sample_since</c> (null for none), by node in byte order, at most <c>@max_count</c>: each
+    /// node, then its record in <see cref="GetNodes"/>'s other columns, null for a node without one.
+    /// </summary>
+    public string GetSeenNodePage { get; }
 
     public string GetSchedulingLag { get; }
 

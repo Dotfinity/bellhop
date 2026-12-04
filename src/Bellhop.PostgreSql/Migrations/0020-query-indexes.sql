@@ -38,3 +38,7 @@ CREATE INDEX IF NOT EXISTS api_keys_by_dashboard ON {schema}.api_keys (namespace
 -- The active keys that expire, by expiry, so marking the expired ones reads only those due, not every key of the
 -- namespace. The update repeats the state term.
 CREATE INDEX IF NOT EXISTS api_keys_expiring ON {schema}.api_keys (namespace, expires_at) WHERE state = 0;
+
+-- The nodes of a namespace by their latest heartbeat: the dashboard's pages of the nodes seen since a time and the
+-- overview's latest heartbeat read the recent ones alone, not every node that ever ran.
+CREATE INDEX IF NOT EXISTS nodes_by_heartbeat ON {schema}.nodes (namespace, last_heartbeat_at);

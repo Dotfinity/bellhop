@@ -267,6 +267,9 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
 
     public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct) => inner.GetApiKeyPageAsync(dashboard, after, maxCount, ct);
     public Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct) => inner.FindApiKeyByNameAsync(name, ct);
+    public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct) =>
+        inner.GetSeenNodePageAsync(heartbeatSince, sampleSince, after, maxCount, ct);
+
 
 
     public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) => inner.GetQueuesAsync(after, maxCount, ct);

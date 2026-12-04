@@ -7,8 +7,8 @@ using Microsoft.Extensions.Options;
 namespace Bellhop.Dashboard;
 
 /// <summary>
-/// The JSON API's nodes: a page of the namespace's worker nodes, each with its heartbeat, its latest metrics sample and
-/// its last 24 hours of samples, read from the store as <see cref="DashboardStoreReads"/> says, and a stream of the same
+/// The JSON API's nodes: a page of the namespace's nodes seen in the last 24 hours, each with its heartbeat, its latest
+/// metrics sample and its last 24 hours of samples, read from the store as <see cref="DashboardStoreReads"/> says, and a stream of the same
 /// page, read again once per NodeSampleInterval, since samples change no faster.
 /// </summary>
 /// <remarks>
@@ -18,9 +18,8 @@ namespace Bellhop.Dashboard;
 internal sealed class DashboardNodes(DashboardStoreReads reads, DashboardEventStream streams, IOptions<BellhopOptions> options, TimeProvider time)
 {
     /// <summary>
-    /// The most node records one page reads. Smaller than the other lists' pages: each node brings up to a day of
-    /// samples, 5,760 at the default NodeSampleInterval, all read to chart it, and the stream reads the page again each
-    /// interval.
+    /// The most nodes one page lists. Smaller than the other lists' pages: each node brings up to a day of samples, 5,760
+    /// at the default NodeSampleInterval, all read to chart it, and the stream reads the page again each interval.
     /// </summary>
     public const int PageSize = 25;
 
@@ -112,29 +111,27 @@ internal sealed class DashboardNodes(DashboardStoreReads reads, DashboardEventSt
     /// <exception cref="StoreUnavailableException">The store could not be read; the failure is logged.</exception>
     private async Task<ReadOnlyMemory<byte>?> ReadAsync(IJobStore store, string? after, CancellationToken ct)
     {
-        // The window is judged by this node's clock, as each sample's time is its own node's.
+        // The samples' window is judged by this node's clock, as each sample's time is its own node's; heartbeats are
+        // stamped by the store's clock, so their window, and whether a node is alive, are judged by it.
         var now = time.GetUtcNow();
+        var storeNow = await reads.ReadAsync(store.GetUtcNowAsync, ct).ConfigureAwait(false);
 
         // One more than the page holds, which says whether another page follows.
-        var records = await reads.ReadAsync(
-            async c => await store.GetNodePageAsync(after, PageSize + 1, c).ConfigureAwait(false)
-                ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned no nodes from GetNodePageAsync."),
+        var seen = await reads.ReadAsync(
+            async c => await store.GetSeenNodePageAsync(storeNow - NodesJson.History, now - NodesJson.History, after, PageSize + 1, c).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned no nodes from GetSeenNodePageAsync."),
             ct).ConfigureAwait(false);
-        var page = records.Take(PageSize).ToList();
-        var next = records.Count > PageSize ? page[^1].Node : null;
-        var settings = options.Value;
-        var namespaceName = settings.Namespace;
-        var mine = page.Where(record => record.BelongsTo(namespaceName)).ToList();
-        IReadOnlyList<NodeSample> samples = mine.Count == 0
+        var page = seen.Take(PageSize).ToList();
+        var next = seen.Count > PageSize ? page[^1].Node : null;
+        IReadOnlyList<NodeSample> samples = page.Count == 0
             ? []
             : await reads.ReadAsync(
-                async c => await store.GetSamplesOfNodesAsync(now - NodesJson.History, [.. mine.Select(record => record.Node)], c).ConfigureAwait(false)
+                async c => await store.GetSamplesOfNodesAsync(now - NodesJson.History, [.. page.Select(node => node.Node)], c).ConfigureAwait(false)
                     ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned no samples from GetSamplesOfNodesAsync."),
                 ct).ConfigureAwait(false);
-
-        // Heartbeats are stamped by the store's clock, so whether a node is alive is judged by it too.
-        var storeNow = await reads.ReadAsync(store.GetUtcNowAsync, ct).ConfigureAwait(false);
-        return reads.TrySerialize(writer => NodesJson.Write(writer, mine, samples, now, storeNow, settings.NodeLostAfter, settings.NodeSampleInterval, next));
+        var records = page.Select(node => node.Record).OfType<NodeRecord>().ToList();
+        var settings = options.Value;
+        return reads.TrySerialize(writer => NodesJson.Write(writer, records, samples, now, storeNow, settings.NodeLostAfter, settings.NodeSampleInterval, next));
     }
 
     private static string? FindPageProblem(string? queryString, out string? after)
