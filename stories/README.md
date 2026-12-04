@@ -133,6 +133,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 99 | [ST-099 Keep the claim's cost flat as the backlog grows](completed/m2-1-0/099-claim-cost-with-backlog.md) | m2-1-0 | M2 | ST-074 | 38 | done (2026-12-03) |
 | 100 | [ST-100 Start a scheduled job close to its due time when notifications are on](completed/m2-1-0/100-promotion-latency.md) | m2-1-0 | M2 | ST-007, ST-074 | 38 | done (2026-12-03) |
 | 101 | [ST-101 Fix the Redis reset tests and the SQL Server clock checks that fail intermittently](completed/m2-1-0/101-reset-and-clock-flakes.md) | m2-1-0 | M2 | ST-060, ST-061 | 40 | done (2026-12-04) |
+| 102 | [ST-102 Fix the two Redis tests that still fail under the gate's load](m2-1-0/102-redis-gate-flakes.md) | m2-1-0 | M2 | ST-101 | 41 | not started |
 <!-- refiner-stories:end order -->
 
 ## Deferred

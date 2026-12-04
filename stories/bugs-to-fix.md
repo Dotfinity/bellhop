@@ -23,18 +23,16 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ## To watch
 
-### Four tests that failed once in ST-076's gate 1 and passed alone
+### Tests that failed in ST-076's gates and passed alone
 
 - **Seen:** ST-076's gate 1, on 2026-12-04 (`story/st-076`, tip 0c429944 on main 0a74904c). The log is `.claude/worktrees/st-076/artifacts/gate-final.log`. ST-076 changes only tests, build files and docs, and none of these classes or what they test.
 - **Failures:**
   - PostgreSQL `ThrottleRaceTests.SlotsOfTwoNodesClaimingRateLimitedJobs_NeverStartMoreThanTheLimitInAWindowOfDatabaseTime_RetriesIncluded(kind: Sliding, windowMs: 1500)`: "Expected (claims - distinct claimed jobs) to be positive because retries were promoted and started again, but found 0L" (`ThrottleRaceTests.cs:178`). No retry had started again by the check.
   - Redis `ReplicationTests.PrimaryWithAReplica_NotesAsynchronousReplicationAfterEachConnection_ButNotOnLeavingReconciling`: "Expected store.Readiness.EnterReconciling()[0] to be True, but found False" (`ReplicationTests.cs:32`).
-  - Redis `ResetRecoveryScenarioTests.Scn504_ARunKeepsItsConcurrencyKeyHoldAcrossAFlush`: "Expected first to be JobState.Processing because j1's renewal re-created its record before the flag was cleared, but found <null>" (`ResetRecoveryScenarioTests.cs:74`).
-  - Redis `RecurringScaleTests.APoll_ReadsTheNextRunAtSetOnceAsABoundedRange_AndOnlyTheDueDefinitions_WhetherNoneOrSomeAreDue`: the poll returned more due definitions than the ten expected (`RecurringScaleTests.cs:35`).
-- **Known:** each class passed on its own straight after, at tip 2675105f: ReplicationTests 7/7, ResetRecoveryScenarioTests 7/7, RecurringScaleTests 1/1, ThrottleRaceTests 7/7. Not investigated. The three Redis ones ran under the full gate's load; the PostgreSQL one looks like a timing window where no retry had come due yet.
-- **Seen again:** ST-076's gate 2, on 2026-12-04 (tip 283aae7e; `.claude/worktrees/st-076/artifacts/gate-final-2.log`): Scn504 and `RecurringScaleTests` with the same messages (RecurringScaleTests returned `tenant-0010/report` as the eleventh due definition after a 2m12s run), and Docs `HealthEndpointsTests.WithTheStoreReachable_ReadinessPasses_AndReportsHealthyFromItsThirdPassingRun` ("Expected probes to be equal to ..."), which ST-049 also saw under load. Each class passed alone straight after: ResetRecoveryScenarioTests 7/7, RecurringScaleTests 1/1, HealthEndpointsTests 2/2. Bellhop.Redis.Tests took 8m28s, as long as in ST-101's and ST-075's gates.
-- **Known, RecurringScaleTests:** the test seeds 1,000 definitions 100 s apart and passes the store's time by a fixed amount, so if seeding and the polls take more than about 100 s of the server's real time under load, one more definition is due.
-- **If it comes back:** for the throttle test, check whether it waits for a retry's due time by the database's clock before counting claims; for RecurringScaleTests, take the due count from the store's clock at the poll rather than from a fixed offset; for the other Redis ones, compare against their own earlier fixes in ST-101 (reset scenarios, Scn504 among them) and ST-059 (replication).
+- **Known:** each class passed on its own straight after, at tip 2675105f: ReplicationTests 7/7, ThrottleRaceTests 7/7. Not investigated. The Redis one ran under the full gate's load; the PostgreSQL one looks like a timing window where no retry had come due yet.
+- **Seen again:** ST-076's gate 2, on 2026-12-04 (tip 283aae7e; `.claude/worktrees/st-076/artifacts/gate-final-2.log`): Docs `HealthEndpointsTests.WithTheStoreReachable_ReadinessPasses_AndReportsHealthyFromItsThirdPassingRun` ("Expected probes to be equal to ..."), which ST-049 also saw under load. It passed alone straight after, 2/2.
+- **Taken up:** Redis `ResetRecoveryScenarioTests.Scn504` and `RecurringScaleTests`, which failed in both of ST-076's gates, are ST-102 (2026-12-04).
+- **If it comes back:** for the throttle test, check whether it waits for a retry's due time by the database's clock before counting claims; for ReplicationTests, compare against its earlier fix in ST-059.
 
 ### Test support: `JobNode` declares an hourly recurring job by default
 
