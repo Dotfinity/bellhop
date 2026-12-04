@@ -36,6 +36,10 @@ npm run build
 
 The gate fails while `ui/dist.sha256` does not match the sources. Pin every npm package to an exact version, with a permissive licence. The package ships `THIRD-PARTY-NOTICES.txt`, which holds the licence of everything the build puts into `ui/dist` and of every component copied into the source: a package the dashboard bundles needs its entry, a heading `name version (licence)` with the licence text from its package, and the gate fails until it has one. Only the free, MIT-licensed Magic UI components may be used, never Magic UI Pro. Pages load nothing from another origin, use only relative URLs, and run no inline script.
 
+## Releasing
+
+A maintainer releases by pushing the tag `v<version>`, for the version `src/Directory.Build.props` declares, on a commit of main; a release (no suffix) first dates its entry in `CHANGELOG.md`. `.github/workflows/release.yml` then builds, checks and packs the packages on GitHub Actions, pushes them to nuget.org once a reviewer of the `nuget` environment approves, and creates the GitHub release from the changelog entry, as a pre-release when the version has a suffix. Packages are never published from a workstation: only a CI build keeps local paths out of the symbols.
+
 ## Issues
 
 Issues are triaged on a best-effort basis. Please don't report security problems in issues; follow [SECURITY.md](SECURITY.md).

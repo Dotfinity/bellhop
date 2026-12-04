@@ -1,0 +1,160 @@
+name: Release
+
+# Publishes the packages of a pushed version tag, v1.0.0 or a pre-release such as v1.0.0-rc.1, to nuget.org and
+# creates its GitHub release. Packages are built here, never on a workstation: ContinuousIntegrationBuild, set only on
+# GitHub Actions, keeps local paths out of the PDBs and makes the build deterministic.
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  CONFIGURATION: Release
+
+jobs:
+  build:
+    name: Build, check and pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The tag must be on main, and the compatibility checks read the release baseline from the history.
+          fetch-depth: 0
+
+      - name: Set up the SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Check the tag names the committed version and is on main
+        id: version
+        run: |
+          version="$(dotnet msbuild src/Bellhop/Bellhop.csproj -getProperty:Version -p:Configuration="$CONFIGURATION")"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not name the version src/Directory.Build.props declares, $version: tag v$version instead."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tag $GITHUB_REF_NAME is not on main; tag a commit of main."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Restore with NuGet audit
+        run: dotnet restore Bellhop.slnx
+
+      - name: Build
+        run: dotnet build Bellhop.slnx --no-restore -c "$CONFIGURATION"
+
+      - name: Pack
+        run: dotnet pack Bellhop.slnx --no-build -c "$CONFIGURATION" -o artifacts/release/packages
+
+      # The package rules and the release checks, on the packages about to be published: one version, MIT, the notices,
+      # the release baseline, and a changelog entry for this version.
+      - name: Package and release checks on the packed packages
+        env:
+          BELLHOP_PACKAGES_DIR: ${{ github.workspace }}/artifacts/release/packages
+        run: |
+          dotnet test --project tests/Bellhop.Packaging.Tests --no-build -c "$CONFIGURATION"
+          dotnet test --project tests/Bellhop.Docs.Tests --no-build -c "$CONFIGURATION" -- --filter-namespace "Bellhop.Docs.Tests.ReleaseChecks"
+
+      # The entry of the version's VersionPrefix: 1.0.0-rc.1 takes the notes of ## [1.0.0], up to the next entry or the
+      # link definitions at the end.
+      - name: Take the release notes from the changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v heading="## [${VERSION%%-*}]" '
+            index($0, heading) == 1 { found = 1; next }
+            found && (/^## / || /^\[[^]]+\]: /) { exit }
+            found { print }
+          ' CHANGELOG.md > artifacts/release/notes.md
+          if ! grep -q '[^[:space:]]' artifacts/release/notes.md; then
+            echo "::error::CHANGELOG.md has no entry for ${VERSION%%-*}."
+            exit 1
+          fi
+
+      - name: Upload the packages and notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: artifacts/release
+          if-no-files-found: error
+
+  publish:
+    name: Publish to nuget.org
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The owner can require a reviewer for this environment, which holds NUGET_API_KEY.
+    environment: nuget
+    permissions:
+      actions: read
+    steps:
+      - name: Set up the SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Download the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "$GITHUB_RUN_ID" --name release --dir release
+
+      # Every .nupkg, then every .snupkg on its own, so a rerun after a partial push still sends the symbols of a
+      # package nuget.org already has. --skip-duplicate makes a rerun safe.
+      - name: Push the packages and symbols
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          if [ -z "$NUGET_API_KEY" ]; then
+            echo "::error::The nuget environment has no NUGET_API_KEY secret."
+            exit 1
+          fi
+          dotnet nuget push "release/packages/*.nupkg" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate --no-symbols
+          dotnet nuget push "release/packages/*.snupkg" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+
+  github-release:
+    name: Create the GitHub release
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "$GITHUB_RUN_ID" --name release --dir release
+
+      # A version with a suffix (1.0.0-rc.1) is a pre-release. A rerun updates the release it created.
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          prerelease=false
+          case "$VERSION" in *-*) prerelease=true ;; esac
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "Bellhop $VERSION" --notes-file release/notes.md --prerelease="$prerelease"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Bellhop $VERSION" --notes-file release/notes.md --prerelease="$prerelease"
+          fi
