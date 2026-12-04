@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Companion to [requirements.md](requirements.md) |
+| Status | Companion to [requirements.md](https://github.com/Dotfinity/bellhop/blob/763de6fad4b894497ffcc2be458fbaed747f790a/requirements.md), the original requirements, removed on 2026-11-09 once the [specifications](specs/) replaced them |
 | Date | 2026-11-03 |
 | Purpose | The evidence behind the requirements: feature inventories, grievances, the Redis landscape, the plugin ecosystem, and sources |
 
