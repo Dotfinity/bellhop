@@ -54,7 +54,8 @@ internal static class NotificationStoreChecks
         (await store.TakeNotificationLeaseAsync("a1", shortLease, Ct)).Should().BeNull("a holder renews; it does not take again");
         (await store.GetNotificationLeaseAsync(Ct)).Should().Be(a1);
 
-        await letPass(shortLease);
+        // ClockStepBack more, so a take stamped from a1's expiry stays before the earliest the take's time can be.
+        await letPass(shortLease + clockStepBack);
 
         (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull("the lease expired");
         var now = await store.GetUtcNowAsync(Ct);
