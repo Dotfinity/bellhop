@@ -8,11 +8,11 @@ The core package carries the analyzers, so every application that installs a Bel
 
 | Id | Severity | Reported when |
 |---|---|---|
-| `BELLHOP001` | warning | A job type has no `[JobName]`, so its jobs are stored under its type name and renaming the type would orphan them. |
-| `BELLHOP002` | warning | A job type has no handler in a project that configures Bellhop, so its jobs would wait until they are marked unroutable. |
-| `BELLHOP003` | warning | A handler's job type is not registered by any registration in a project that configures Bellhop. |
-| `BELLHOP004` | warning | A job's payload cannot be serialized by System.Text.Json with its default options. |
-| `BELLHOP005` | error | The schedule of a `[Recurring]` job is one the host refuses at start. |
+| <a id="BELLHOP001"></a>`BELLHOP001` | warning | A job type has no `[JobName]`, so its jobs are stored under its type name and renaming the type would orphan them. |
+| <a id="BELLHOP002"></a>`BELLHOP002` | warning | A job type has no handler in a project that configures Bellhop, so its jobs would wait until they are marked unroutable. |
+| <a id="BELLHOP003"></a>`BELLHOP003` | warning | A handler's job type is not registered by any registration in a project that configures Bellhop. |
+| <a id="BELLHOP004"></a>`BELLHOP004` | warning | A job's payload cannot be serialized by System.Text.Json with its default options. |
+| <a id="BELLHOP005"></a>`BELLHOP005` | error | The schedule of a `[Recurring]` job is one the host refuses at start. |
 
 ## Deprecated APIs
 

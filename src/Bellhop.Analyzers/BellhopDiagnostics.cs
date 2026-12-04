@@ -11,6 +11,9 @@ internal static class BellhopDiagnostics
     /// <summary>Configures every Bellhop diagnostic at once, as <c>dotnet_analyzer_diagnostic.category-Bellhop.severity</c>.</summary>
     public const string Category = "Bellhop";
 
+    /// <summary>The diagnostics page; each rule's row there has an anchor named by its id.</summary>
+    private const string HelpPage = "https://github.com/Dotfinity/bellhop/blob/main/docs/diagnostics.md#";
+
     public static readonly DiagnosticDescriptor MissingJobName = new(
         "BELLHOP001",
         "Job type has no [JobName]",
@@ -18,7 +21,8 @@ internal static class BellhopDiagnostics
         Category,
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A job's stored name is its identity. Without [JobName] it is the type's simple name, so a rename leaves the stored jobs with a name no handler declares. A generic job type cannot be registered at all without one.");
+        description: "A job's stored name is its identity. Without [JobName] it is the type's simple name, so a rename leaves the stored jobs with a name no handler declares. A generic job type cannot be registered at all without one.",
+        helpLinkUri: HelpPage + "BELLHOP001");
 
     public static readonly DiagnosticDescriptor JobWithoutHandler = new(
         "BELLHOP002",
@@ -28,6 +32,7 @@ internal static class BellhopDiagnostics
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "Reported only in a project that configures Bellhop (calls AddBellhop, AddJob or AddJobsFromAssemblyContaining). A job type whose handler lives in another project is reported too; suppress the diagnostic there.",
+        helpLinkUri: HelpPage + "BELLHOP002",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor HandlerWithoutRegistration = new(
@@ -38,6 +43,7 @@ internal static class BellhopDiagnostics
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "Reported only in a project that configures Bellhop, and only when every registration's types are known at build time. A handler registered from another project is reported too; suppress the diagnostic there.",
+        helpLinkUri: HelpPage + "BELLHOP003",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor UnserializablePayload = new(
@@ -47,7 +53,8 @@ internal static class BellhopDiagnostics
         Category,
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "Judged as the default payload serializer, System.Text.Json with its default options, would write the payload. A converter or serializer the application registers at run time is not seen.");
+        description: "Judged as the default payload serializer, System.Text.Json with its default options, would write the payload. A converter or serializer the application registers at run time is not seen.",
+        helpLinkUri: HelpPage + "BELLHOP004");
 
     public static readonly DiagnosticDescriptor InvalidSchedule = new(
         "BELLHOP005",
@@ -56,5 +63,6 @@ internal static class BellhopDiagnostics
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "The schedule is read by the code the host reads it with at start, compiled into the analyzer, so a schedule reported here fails the start and one that is not passes it.");
+        description: "The schedule is read by the code the host reads it with at start, compiled into the analyzer, so a schedule reported here fails the start and one that is not passes it.",
+        helpLinkUri: HelpPage + "BELLHOP005");
 }
