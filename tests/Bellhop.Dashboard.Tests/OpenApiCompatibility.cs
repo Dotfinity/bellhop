@@ -25,8 +25,10 @@ namespace Bellhop.Dashboard.Tests;
 /// <para>
 /// Schemas are compared through their <c>$ref</c>s into components (schemas, responses, parameters, request bodies), so a
 /// renamed component is the same schema. A violation names the baseline's component and the path to the property within it
-/// (<c>Access.principal</c>, <c>X[]</c> for an array's items, <c>X{}</c> for a map's values) and says whether it was read
-/// as a response or a request.
+/// (<c>Access.principal</c>, <c>X[]</c> for an array's items, <c>X{}</c> for a map's values, <c>X anyOf[1]</c> for a
+/// member of an anyOf, oneOf or allOf) and says whether it was read as a response or a request. A schema of the baseline's
+/// components that no operation reaches, such as the payloads of the Server-Sent Events streams, which only descriptions
+/// name, is compared by its name as a response's, and may not be removed.
 /// </para>
 /// <para>In a response, which the client reads, the build may send only what the baseline could:</para>
 /// <list type="bullet">
@@ -46,8 +48,9 @@ namespace Bellhop.Dashboard.Tests;
 /// exclusiveMinimum) may not be added or rise, an upper bound (the max ones) may not be added or fall.</item>
 /// </list>
 /// <para>
-/// An anyOf or oneOf of a schema and the null type is that schema made nullable; any other anyOf or oneOf, and any keyword
-/// not named here, must stay as it is. Added paths, operations, optional parameters, response statuses, media types,
+/// An anyOf or oneOf of a schema and the null type is that schema made nullable. The members of any other anyOf, oneOf or
+/// allOf are compared one by one, in order, and their number may not change. Any keyword not named here must stay as it is,
+/// and one that holds a <c>$ref</c> is reported as one the comparison cannot follow, so the rule is extended before it is used. Added paths, operations, optional parameters, response statuses, media types,
 /// properties and schemas are compatible. Not compared: info (its version is set when the document is served), servers,
 /// security (dashboard auth behaviour has its own contract), tags, response headers and links, and the descriptive keywords
 /// description, summary, title, example, examples, deprecated, default, operationId and $comment.
@@ -69,7 +72,7 @@ internal sealed class OpenApiCompatibility
     // The keywords the comparison reads itself; any other must stay as it is.
     private static readonly HashSet<string> Compared = new(StringComparer.Ordinal)
     {
-        "$ref", "type", "enum", "const", "format", "pattern", "properties", "required", "additionalProperties", "items", "anyOf", "oneOf",
+        "$ref", "type", "enum", "const", "format", "pattern", "properties", "required", "additionalProperties", "items", "anyOf", "oneOf", "allOf",
         "minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum", "maxLength", "maxItems", "maxProperties", "maximum", "exclusiveMaximum",
     };
 
@@ -78,6 +81,7 @@ internal sealed class OpenApiCompatibility
     private readonly List<string> _violations = [];
     private readonly HashSet<string> _reported = new(StringComparer.Ordinal);
     private readonly HashSet<string> _compared = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _reached = new(StringComparer.Ordinal);
 
     private OpenApiCompatibility(JsonNode baseline, JsonNode build)
     {
@@ -95,6 +99,7 @@ internal sealed class OpenApiCompatibility
     {
         var comparison = new OpenApiCompatibility(baseline, build);
         comparison.ComparePaths();
+        comparison.CompareUnreachedSchemas();
         return comparison._violations;
     }
 
@@ -141,6 +146,28 @@ internal sealed class OpenApiCompatibility
                 CompareRequestBody(operation, oldOperation["requestBody"], newOperation["requestBody"]);
                 CompareResponses(operation, Members(oldOperation["responses"]), Members(newOperation["responses"]));
             }
+        }
+    }
+
+    // The baseline's schemas no operation reached, compared by name as responses, since only descriptions name them.
+    private void CompareUnreachedSchemas()
+    {
+        var after = Members(_build["components"]?["schemas"]);
+        foreach (var name in Members(_baseline["components"]?["schemas"]).Select(s => s.Key).ToList())
+        {
+            if (_reached.Contains(name))
+            {
+                continue;
+            }
+
+            if (!after.ContainsKey(name))
+            {
+                Report($"removes schema {name}");
+                continue;
+            }
+
+            var reference = "#/components/schemas/" + name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
+            CompareSchema(new JsonObject { ["$ref"] = reference }, new JsonObject { ["$ref"] = reference }, response: true, name);
         }
     }
 
@@ -240,6 +267,10 @@ internal sealed class OpenApiCompatibility
         if (oldReference is not null)
         {
             location = oldReference[(oldReference.LastIndexOf('/') + 1)..];
+            if (oldReference.StartsWith("#/components/schemas/", StringComparison.Ordinal))
+            {
+                _reached.Add(location.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal));
+            }
         }
 
         // Inline schemas form a tree; only references can lead back to a schema being compared.
@@ -261,11 +292,22 @@ internal sealed class OpenApiCompatibility
 
         foreach (var keyword in old.Select(p => p.Key).Union(now.Select(p => p.Key), StringComparer.Ordinal))
         {
-            if (!Compared.Contains(keyword) && !Descriptive.Contains(keyword) && Canonical(old[keyword]) != Canonical(now[keyword]))
+            if (Compared.Contains(keyword) || Descriptive.Contains(keyword))
+            {
+                continue;
+            }
+
+            if (HoldsReference(old[keyword]) || HoldsReference(now[keyword]))
+            {
+                Report($"cannot compare {keyword} of {location}, which holds a $ref ({direction})");
+            }
+            else if (Canonical(old[keyword]) != Canonical(now[keyword]))
             {
                 Report($"changes {keyword} of {location} ({direction})");
             }
         }
+
+        CompareMembers("allOf", [.. old["allOf"] as JsonArray ?? []], [.. now["allOf"] as JsonArray ?? []], response, location);
 
         var oldAlternatives = Alternatives(_baseline, old);
         var newAlternatives = Alternatives(_build, now);
@@ -281,9 +323,24 @@ internal sealed class OpenApiCompatibility
         {
             CompareSchema(oldParts[0], newParts[0], response, location);
         }
-        else if (Canonical(oldParts) != Canonical(newParts))
+        else
         {
-            Report($"changes the alternatives of {location} ({direction})");
+            CompareMembers(old.ContainsKey("oneOf") ? "oneOf" : "anyOf", oldParts, newParts, response, location);
+        }
+    }
+
+    // The members of an anyOf, oneOf or allOf, one by one in order; a member added or removed changes what they admit.
+    private void CompareMembers(string keyword, IReadOnlyList<JsonNode?> before, IReadOnlyList<JsonNode?> after, bool response, string location)
+    {
+        if (before.Count != after.Count)
+        {
+            Report($"changes the {keyword} of {location} from {before.Count} to {after.Count} members ({(response ? "response" : "request")})");
+            return;
+        }
+
+        for (var i = 0; i < before.Count; i++)
+        {
+            CompareSchema(before[i], after[i], response, $"{location} {keyword}[{i}]");
         }
     }
 
@@ -529,6 +586,13 @@ internal sealed class OpenApiCompatibility
             ? [.. alternatives.Where(a => Types(document, Resolve(document, a)) is not { Count: 1 } only || !only.Contains("null"))]
             : null;
 
+    private static bool HoldsReference(JsonNode? node) => node switch
+    {
+        JsonObject members => members.Any(m => m.Key == "$ref" || HoldsReference(m.Value)),
+        JsonArray items => items.Any(HoldsReference),
+        _ => false,
+    };
+
     private static bool Covers(HashSet<string> types, string type) =>
         types.Contains(type) || (type == "integer" && types.Contains("number"));
 
@@ -641,6 +705,4 @@ internal sealed class OpenApiCompatibility
             }
         }
     }
-
-    private static string Canonical(IReadOnlyList<JsonNode?> nodes) => string.Join("|", nodes.Select(Canonical));
 }

@@ -44,6 +44,8 @@ public sealed class OpenApiCompatibilityTests
     [InlineData("a removed response enum value", "removes value \"operate\" from Access.permission (response)")]
     [InlineData("a request field that stops taking null", "stops accepting null for ScheduleEdit.timeZone (request)")]
     [InlineData("a removed request field", "removes property ScheduleEdit.timeZone from a schema that refuses unknown properties (request)")]
+    [InlineData("a removed field of an event stream's payload", "removes property JobStreamDetail.cancellationRequested (response)")]
+    [InlineData("a removed event stream payload", "removes schema JobLogUpdate")]
     public void ABreakingChange_ToTheBuildsDocument_IsReported(string what, string expected)
     {
         var build = BuildDocument();
@@ -110,7 +112,10 @@ public sealed class OpenApiCompatibilityTests
     [InlineData("""{"type":"string","format":"date-time"}""", """{"type":"string"}""", "changes the format of Out from date-time to none (response)")]
     [InlineData("""{"type":"array","items":{"type":"object","properties":{"a":{"type":"string"}}}}""", """{"type":"array","items":{"type":"object"}}""", "removes property Out[].a (response)")]
     [InlineData("""{"type":"object","additionalProperties":{"type":"string"}}""", """{"type":"object","additionalProperties":{"type":"integer"}}""", "changes the type of Out{} from string to integer (response)")]
-    [InlineData("""{"anyOf":[{"enum":["a"]},{"pattern":"^[0-9]+$"}]}""", """{"anyOf":[{"enum":["a"]},{"pattern":"^[0-9]*$"}]}""", "changes the alternatives of Out (response)")]
+    [InlineData("""{"anyOf":[{"enum":["a"]},{"pattern":"^[0-9]+$"}]}""", """{"anyOf":[{"enum":["a"]},{"pattern":"^[0-9]+$"},{"type":"integer"}]}""", "changes the anyOf of Out from 2 to 3 members (response)")]
+    [InlineData("""{"anyOf":[{"type":"object","properties":{"a":{"type":"string"}}},{"type":"string"}]}""", """{"anyOf":[{"type":"object"},{"type":"string"}]}""", "removes property Out anyOf[0].a (response)")]
+    [InlineData("""{"allOf":[{"type":"object","properties":{"a":{"type":"string"}}}]}""", """{"allOf":[{"type":"object","properties":{"a":{"type":"string"}}},{"required":["a"]}]}""", "changes the allOf of Out from 1 to 2 members (response)")]
+    [InlineData("""{"not":{"$ref":"#/components/schemas/In"}}""", """{"not":{"$ref":"#/components/schemas/In"}}""", "cannot compare not of Out, which holds a $ref (response)")]
     [InlineData("""{"type":"string"}""", """{"type":"string","const":"a","not":{"const":"b"}}""", "changes not of Out (response)")]
     [InlineData("""{"type":"object","properties":{"a":{"type":"string"}}}""", """{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"integer"}},"required":["a","b"]}""", null)]
     [InlineData("""{"type":"string","enum":["a"]}""", """{"type":"string","enum":["a","b"]}""", null)]
@@ -214,6 +219,44 @@ public sealed class OpenApiCompatibilityTests
         ChangeOperation(after, change);
 
         OpenApiCompatibility.Violations(before, after).Should().BeEmpty(change);
+    }
+
+    [Theory]
+    [Trait("Req", "NFR-20")]
+    [Trait("Req", "TECH-92")]
+    [InlineData("anyOf")]
+    [InlineData("oneOf")]
+    [InlineData("allOf")]
+    public void AChangeInsideAReferencedMember_OfAnyOfOneOfOrAllOf_IsReported(string keyword)
+    {
+        var response = """{"members":[{"$ref":"#/components/schemas/Part"},{"type":"object","properties":{"z":{"type":"integer"}}}]}"""
+            .Replace("members", keyword, StringComparison.Ordinal);
+
+        var violations = OpenApiCompatibility.Violations(
+            Document(response: response, extra: """{"Part":{"type":"object","properties":{"x":{"type":"string"},"y":{"type":"string"}}}}"""),
+            Document(response: response, extra: """{"Part":{"type":"object","properties":{"y":{"type":"string"}}}}"""));
+
+        violations.Should().Equal("removes property Part.x (response)");
+    }
+
+    [Theory]
+    [Trait("Req", "NFR-20")]
+    [Trait("Req", "TECH-92")]
+    [InlineData("""{"Event":{"type":"object","properties":{"x":{"type":"string"}}}}""", """{"Event":{"type":"object","properties":{}}}""", "removes property Event.x (response)")]
+    [InlineData("""{"Event":{"type":"object","properties":{"x":{"type":"string"}}}}""", """{}""", "removes schema Event")]
+    [InlineData("""{"Event":{"type":"object","properties":{"x":{"type":"string"}}}}""", """{"Event":{"type":"object","properties":{"x":{"type":"string"},"y":{"type":"string"}}}}""", null)]
+    public void ASchemaNoOperationReaches_IsComparedByName_AsAResponse(string before, string after, string? expected)
+    {
+        var violations = OpenApiCompatibility.Violations(Document(extra: before), Document(extra: after));
+
+        if (expected is null)
+        {
+            violations.Should().BeEmpty();
+        }
+        else
+        {
+            violations.Should().Equal(expected);
+        }
     }
 
     [Fact]
@@ -329,6 +372,12 @@ public sealed class OpenApiCompatibilityTests
             case "a removed request field":
                 RemoveProperty(Schema(document, "ScheduleEdit"), "timeZone");
                 break;
+            case "a removed field of an event stream's payload":
+                RemoveProperty(Schema(document, "JobStreamDetail"), "cancellationRequested");
+                break;
+            case "a removed event stream payload":
+                document["components"]!["schemas"]!.AsObject().Remove("JobLogUpdate");
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(what), what, "No such breaking change.");
         }
@@ -423,8 +472,9 @@ public sealed class OpenApiCompatibilityTests
         }
     }
 
-    // A document of one operation, POST /things, taking In as its body and a query parameter page, and answering Out; and GET /others.
-    private static JsonNode Document(string response = """{"type":"string"}""", string request = """{"type":"string"}""") =>
+    // A document of one operation, POST /things, taking In as its body and a query parameter page, and answering Out; and
+    // GET /others. The extra schemas are reached by no operation.
+    private static JsonNode Document(string response = """{"type":"string"}""", string request = """{"type":"string"}""", string extra = "{}") =>
         new JsonObject
         {
             ["openapi"] = "3.1.0",
@@ -458,9 +508,20 @@ public sealed class OpenApiCompatibilityTests
             },
             ["components"] = new JsonObject
             {
-                ["schemas"] = new JsonObject { ["Out"] = JsonNode.Parse(response), ["In"] = JsonNode.Parse(request) },
+                ["schemas"] = Schemas(response, request, extra),
             },
         };
+
+    private static JsonObject Schemas(string response, string request, string extra)
+    {
+        var schemas = new JsonObject { ["Out"] = JsonNode.Parse(response), ["In"] = JsonNode.Parse(request) };
+        foreach (var (name, schema) in JsonNode.Parse(extra)!.AsObject())
+        {
+            schemas[name] = schema!.DeepClone();
+        }
+
+        return schemas;
+    }
 
     private static void ChangeOperation(JsonNode document, string change)
     {
