@@ -44,7 +44,7 @@ public sealed class AdditiveMigrationTests(PostgresServer server)
         [17] = "fdb1f7e9e81943c5bfa8a9d52702a42ba052f6a2009d6e514b055dbd1034f4a9",
         [18] = "56c004f20e4a261f350e81446a8966797e52caa970e893dbeed8f876038cd313",
         [19] = "9a384e22815c693d8f143b3ebb716e12025ba7582cfc3c0436e99de71da09753",
-        [20] = "2598568a77138bd79d9cbc7696fc2a7e828d7fb69f2c664d60d6a8c7546598f8",
+        [20] = "90a9c08741c60640e7bde890df1a0739d4d1089943f4851745018aa46d1e770e",
     };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

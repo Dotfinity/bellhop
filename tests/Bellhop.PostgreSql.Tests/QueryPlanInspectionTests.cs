@@ -13,9 +13,8 @@ namespace Bellhop.PostgreSql.Tests;
 /// The plans of every retention cleanup statement (NFR-15) and every statement behind the dashboard (NFR-16), on a store of
 /// a million jobs and everything else a busy month leaves (<see cref="InventorySeed"/>), each run as the store sends it,
 /// with the store's parameters: none scans a table, none reads many more rows than it uses, and none reads more than half
-/// as much again when the store holds twice as many jobs, unless the case says why its reads follow its data. A case a
-/// product defect fails is skipped with the defect. Statements that write run in transactions
-/// that are rolled back. The jobs list and the dead letters are checked for every combination of their filters, and
+/// as much again when the store holds twice as many jobs, unless the case says why its reads follow its data. Statements
+/// that write run in transactions that are rolled back. The jobs list and the dead letters are checked for every combination of their filters, and
 /// every list of the JSON API is read through the dashboard on the same store. Seeding loads the server, so the class
 /// runs with the measurements.
 /// </summary>
@@ -251,14 +250,12 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     /// <summary>
     /// A page of the jobs list with a created range: every combination above that gives one, a day's range a month back
     /// and 20 days back, and the jobs created before a time a month back. Each reads at most four times the page or four
-    /// times what its fewest-matching filter matches on its own, and a thousand more. The planner expects a range's jobs
-    /// spread over the ids, so it walks the jobs' key down from the newest, or from the cursor, filtering on the creation
-    /// time, and reads every job created after the range, and every job below the cursor when the cursor is past the
-    /// range's oldest job, as on its last page.
+    /// times what its fewest-matching filter matches on its own, and a thousand more. Ids rise with creation time, so a
+    /// walk of the jobs' key down from the newest, or from the cursor, filtering on the creation time, would read every
+    /// job created after the range, and every job below the cursor when the cursor is past the range's oldest job, as on
+    /// its last page.
     /// </summary>
-    [Fact(Skip = "Blocked by a defect of StoreSql.QueryJobs on PostgreSQL: a created range walks jobs_pkey and reads every job outside "
-        + "the range between the newest or the cursor and the range's jobs: about 990,000 rows at 1M jobs for a day's range a month "
-        + "back, and 900,000 for the page after the range's last; unskip once the statement is fixed.")]
+    [Fact]
     [Trait("Req", "NFR-16")]
     [Trait("Req", "REQ-308")]
     [Trait("Req", "TECH-37")]
@@ -424,7 +421,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     }
 
     private static IEnumerable<TheoryDataRow<string>> Rows(IEnumerable<InventoryCase> cases) =>
-        cases.Select(c => new TheoryDataRow<string>(c.Name) { Skip = c.Blocked is null ? null : "Blocked by " + c.Blocked + "; unskip once the statement is fixed." });
+        cases.Select(c => new TheoryDataRow<string>(c.Name));
 
     /// <summary>
     /// Four times the page or four times the fewest jobs a filter matches, and a thousand more: about one filter's jobs, far

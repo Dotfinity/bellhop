@@ -35,7 +35,7 @@ public sealed class InventoryDatabase(PostgresServer server) : IAsyncLifetime
         Anchor = await _db.ScalarAsync<DateTimeOffset>("SELECT date_trunc('second', now())");
         await InventorySeed.SeedAsync(_db, Anchor, half: 0);
         _atHalf = new Dictionary<string, MeasuredPlan>(StringComparer.Ordinal);
-        foreach (var inventoryCase in InventoryCases.Cleanup.Concat(InventoryCases.Dashboard).Where(c => c.Blocked is null))
+        foreach (var inventoryCase in InventoryCases.Cleanup.Concat(InventoryCases.Dashboard))
         {
             _atHalf.Add(inventoryCase.Name, await inventoryCase.MeasureAsync(_db, Anchor));
         }

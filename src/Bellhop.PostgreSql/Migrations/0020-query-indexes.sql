@@ -17,9 +17,8 @@ CREATE INDEX IF NOT EXISTS jobs_by_name ON {schema}.jobs (namespace, name, id);
 CREATE INDEX IF NOT EXISTS jobs_by_queue ON {schema}.jobs (namespace, queue, id);
 CREATE INDEX IF NOT EXISTS jobs_by_parent ON {schema}.jobs (parent_id, id) WHERE parent_id IS NOT NULL;
 -- The jobs list's creation time range. Ids rise with creation time but not strictly, so a range cannot be turned into
--- one of ids: the list reads the jobs created in it and sorts them by id, or, for a range of many jobs, walks the ids
--- down from the newest.
-CREATE INDEX IF NOT EXISTS jobs_by_created ON {schema}.jobs (namespace, created_at);
+-- one of ids: the list reads the ids of the jobs created in it and sorts them, from the index alone, as it holds the id.
+CREATE INDEX IF NOT EXISTS jobs_by_created ON {schema}.jobs (namespace, created_at) INCLUDE (id);
 
 -- The overview's failed attempts within its window (the successes are read from job_transitions_finished).
 CREATE INDEX IF NOT EXISTS job_transitions_failed_at ON {schema}.job_transitions (at) INCLUDE (job_id)

@@ -2461,13 +2461,24 @@ internal sealed class StoreSql
     /// serves it, whether it plans the statement for its values or, once prepared, for any: <c>@x IS NULL OR col = @x</c>
     /// can be neither. The values stay parameters, and the text is one of a closed set. With statistics the planner picks
     /// the index of the criterion that matches fewest jobs and filters the others: a common value walks jobs_pkey from
-    /// the cursor and stops at the page's end. A creation time range is read through jobs_by_created and sorted by id, or,
-    /// when the planner expects many jobs in it, filtered on a walk of jobs_pkey, which passes every job created after
-    /// it: ids rise with creation time but not strictly, so the range bounds no walk by id.
+    /// the cursor and stops at the page's end. The planner expects a creation time range's jobs spread over the ids, but
+    /// ids rise with creation time, so a walk of jobs_pkey filtered on a range far back passed every newer job; where no
+    /// other index serves the page, it is composed so that no such walk can be chosen. Several names, unless a parent is
+    /// given, are each walked through jobs_by_name from the cursor, a page at most, and merged. A creation time range with
+    /// no parent, name, queue or state is read as the ids of the jobs created in it, from jobs_by_created alone, and
+    /// those below the cursor are sorted, so the reads are bounded by the range, never by jobs outside it: a broad range
+    /// reads every job in it.
     /// </remarks>
     public string QueryJobs(JobQuery query, int nameCount, bool afterId)
     {
         ArgumentNullException.ThrowIfNull(query);
+        var created = query.CreatedFrom is not null || query.CreatedBefore is not null;
+        if (created && query.ParentId is null && nameCount == 0 && query.Queue is null && query.State is null)
+        {
+            return QueryJobsCreatedIn(query, afterId);
+        }
+
+        var byNames = nameCount > 1 && query.ParentId is null;
         var filters = new List<string> { "j.namespace = @namespace" };
         if (afterId)
         {
@@ -2479,7 +2490,15 @@ internal sealed class StoreSql
             filters.Add("j.state = @state");
         }
 
-        AddNames(filters, nameCount);
+        if (byNames)
+        {
+            filters.Add("j.name = n.name");
+        }
+        else
+        {
+            AddNames(filters, nameCount);
+        }
+
         if (query.Queue is not null)
         {
             filters.Add("j.queue = @queue");
@@ -2491,12 +2510,46 @@ internal sealed class StoreSql
         }
 
         AddRange(filters, "j.created_at", query.CreatedFrom is not null, query.CreatedBefore is not null);
-        return $"""
+        var page = $"""
             SELECT {SummaryColumns("j")}
             FROM {_schema}.jobs AS j
             WHERE {string.Join("\n    AND ", filters)}
             ORDER BY j.id DESC
             LIMIT @size
+            """;
+        return byNames
+            ? $"""
+                SELECT p.*
+                FROM (SELECT DISTINCT x FROM unnest(@names) AS x) AS n (name)
+                CROSS JOIN LATERAL ({page}) AS p
+                ORDER BY p.id DESC
+                LIMIT @size
+                """
+            : page;
+    }
+
+    /// <summary>
+    /// The jobs list for a creation time range alone, below <c>@after_id</c> when <paramref name="afterId"/>. OFFSET 0
+    /// keeps the cursor and the order out of the range's read, so the planner cannot walk jobs_pkey instead.
+    /// </summary>
+    private string QueryJobsCreatedIn(JobQuery query, bool afterId)
+    {
+        var range = new List<string> { "c.namespace = @namespace" };
+        AddRange(range, "c.created_at", query.CreatedFrom is not null, query.CreatedBefore is not null);
+        var below = afterId ? "WHERE r.id < @after_id" : string.Empty;
+        return $"""
+            SELECT {SummaryColumns("j")}
+            FROM {_schema}.jobs AS j
+            WHERE j.id = ANY(ARRAY(
+                SELECT r.id FROM (
+                    SELECT c.id FROM {_schema}.jobs AS c
+                    WHERE {string.Join(" AND ", range)}
+                    OFFSET 0
+                ) AS r
+                {below}
+                ORDER BY r.id DESC
+                LIMIT @size))
+            ORDER BY j.id DESC
             """;
     }
 

@@ -24,9 +24,6 @@ internal sealed record InventoryCase(string Name, Func<InventoryScope, Task<Inve
     /// </summary>
     public double? MaxRows { get; init; }
 
-    /// <summary>The product defect that makes the statement read more than it should, while it is not fixed; null for none.</summary>
-    public string? Blocked { get; init; }
-
     /// <summary>
     /// The tables the statement reads whole by design, each a table of settings or of one row, which do not grow with the
     /// jobs; a scan of any other table fails the case.
