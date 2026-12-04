@@ -37,7 +37,7 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await RedisScripts.CreateApiKey.EvaluateAsync(
-            database, [_keys.ApiKeys, _keys.ApiKeyNames, _keys.ExpiringApiKeys, _keys.ApiKeysByName, _keys.ApiKeysOfDashboard(key.Dashboard)], now, key.KeyHash, key.Name, record, expires).ConfigureAwait(false);
+            database, [_keys.ApiKeys, _keys.ApiKeyNames, _keys.ExpiringApiKeys, _keys.ApiKeysOfDashboard(key.Dashboard)], now, key.KeyHash, key.Name, record, expires).ConfigureAwait(false);
         return (long)reply == 1;
     }
 
