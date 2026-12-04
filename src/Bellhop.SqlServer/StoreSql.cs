@@ -2170,24 +2170,26 @@ internal sealed class StoreSql
         // of which are below it, and do not end in white space); for the same reason every key is greater than the empty
         // text. Running counts every namespace's holders, as a claim judges the Max; holders and waiting are the
         // namespace's. The waiting jobs are found through jobs_enqueued_concurrency_key, which leads with the key: a key's
-        // waiting jobs of every namespace are read. Jobs another session holds are passed over.
+        // waiting jobs of every namespace are read. Jobs another session holds are passed over. Every read of jobs is a
+        // FORCESEEK: the plan is cached, and one compiled for a store of few waiting jobs counts each key's by reading all
+        // of them through jobs_enqueued_with_concurrency_key, once for every key listed.
         GetThrottleKeys = $"""
             WITH listed AS (
                 SELECT TOP (@max_count) k.[key]
                 FROM (
                     SELECT t.[key] FROM {s}.throttles AS t WHERE t.[key] > COALESCE(@after, N'')
                     UNION
-                    SELECT j.concurrency_key FROM {s}.jobs AS j WITH (READPAST)
+                    SELECT j.concurrency_key FROM {s}.jobs AS j WITH (READPAST, FORCESEEK)
                     WHERE j.state = {processing} AND j.concurrency_key IS NOT NULL AND j.concurrency_key > COALESCE(@after, N'')
                 ) AS k
                 ORDER BY k.[key]
             )
             SELECT l.[key], t.concurrency_key_max, t.rate_limit, t.window_ticks, t.sliding,
-                (SELECT COUNT_BIG(*) FROM {s}.jobs AS r WITH (READPAST)
+                (SELECT COUNT_BIG(*) FROM {s}.jobs AS r WITH (READPAST, FORCESEEK)
                     WHERE r.state = {processing} AND r.concurrency_key IS NOT NULL AND r.concurrency_key = l.[key]) AS running,
                 (SELECT STRING_AGG(CAST(h.id AS varchar(20)), ',') WITHIN GROUP (ORDER BY h.id)
                     FROM (
-                        SELECT TOP ({ThrottleKeyState.MaxListedHolders}) p.id FROM {s}.jobs AS p WITH (READPAST)
+                        SELECT TOP ({ThrottleKeyState.MaxListedHolders}) p.id FROM {s}.jobs AS p WITH (READPAST, FORCESEEK)
                         WHERE p.state = {processing} AND p.concurrency_key IS NOT NULL AND p.concurrency_key = l.[key]
                             AND p.namespace = @namespace
                         ORDER BY p.id
@@ -2197,7 +2199,7 @@ internal sealed class StoreSql
             LEFT JOIN {s}.throttles AS t ON t.[key] = l.[key]
             CROSS APPLY (
                 SELECT COUNT_BIG(*) AS waiting, MIN(e.enqueued_at) AS since
-                FROM {s}.jobs AS e WITH (READPAST)
+                FROM {s}.jobs AS e WITH (READPAST, FORCESEEK)
                 WHERE e.state = {enqueued} AND e.concurrency_key IS NOT NULL AND e.concurrency_key = l.[key] AND e.namespace = @namespace
             ) AS w
             ORDER BY l.[key]
