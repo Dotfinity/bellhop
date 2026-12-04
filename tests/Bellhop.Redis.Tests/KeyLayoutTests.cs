@@ -1,3 +1,7 @@
+using System.Reflection;
+using Bellhop.Jobs;
+using StackExchange.Redis;
+
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
@@ -7,6 +11,8 @@ namespace Bellhop.Redis.Tests;
 public sealed class KeyLayoutTests
 {
     private static KeyLayout Layout => KeyLayout.Document;
+
+    private static readonly object[] AlertLogs = ["dead-letters", "failures:3", "misses", "starts"];
 
     [Fact]
     [Trait("Req", "TECH-56")]
@@ -119,6 +125,58 @@ public sealed class KeyLayoutTests
             .Should().Equal("<prefix>{_shared}{<namespace>}:node-samples:node:<node>");
         Layout.Match(keys.Children("0000000000000000042").ToString(), "orders:").Select(p => p.Pattern)
             .Should().Equal("<prefix>{_shared}{<namespace>}:job:<id>:children");
+    }
+
+    /// <summary>
+    /// Every key <see cref="RedisKeys"/> composes, each property and each method called with a sample of every value its
+    /// parameters take, matches exactly one row; only <see cref="RedisKeys.StoreRoute"/>, the namespace's prefix alone,
+    /// which is never written, has none.
+    /// </summary>
+    [Fact]
+    [Trait("Req", "TECH-56")]
+    [Trait("Req", "TECH-68")]
+    public void EveryKeyRedisKeysComposes_MatchesOneRow()
+    {
+        var keys = new RedisKeys("orders:", "billing");
+        var composed = new List<(string Member, string Key)>();
+        foreach (var property in typeof(RedisKeys).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (property.PropertyType == typeof(RedisKey) && property.Name != nameof(RedisKeys.StoreRoute))
+            {
+                composed.Add((property.Name, ((RedisKey)property.GetValue(keys)!).ToString()));
+            }
+            else if (property.PropertyType == typeof(RedisKey[]))
+            {
+                composed.AddRange(((RedisKey[])property.GetValue(keys)!).Select(k => (property.Name, k.ToString())));
+            }
+        }
+
+        // Namespace and Shared put any rest under the prefixes: the keys above are made with them.
+        foreach (var method in typeof(RedisKeys).GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Where(m => !m.IsSpecialName && m.ReturnType == typeof(RedisKey) && m.Name is not (nameof(RedisKeys.Namespace) or nameof(RedisKeys.Shared))))
+        {
+            IEnumerable<object[]> calls = [[]];
+            foreach (var parameter in method.GetParameters())
+            {
+                var type = parameter.ParameterType;
+
+                // Ids and alert logs go into the key as they are, so they take only the values the store gives them; any
+                // other name is escaped, so it takes one with the separators too.
+                object[] samples = type.IsEnum ? [.. Enum.GetValues(type).Cast<object>()]
+                    : type == typeof(JobId) ? [new JobId("0000000000000000042")]
+                    : type == typeof(string) && parameter.Name == "id" ? ["0000000000000000042"]
+                    : type == typeof(string) && parameter.Name == "log" ? method.Name == nameof(RedisKeys.AlertMarks) ? [.. AlertLogs, "nodes"] : AlertLogs
+                    : type == typeof(string) ? ["0000000000000000042", "a:b{c}"]
+                    : type == typeof(int) ? [0, -7]
+                    : throw new InvalidOperationException($"{method.Name} takes a {type}, which the test has no sample of.");
+                calls = [.. calls.SelectMany(call => samples.Select(sample => (object[])[.. call, sample]))];
+            }
+
+            composed.AddRange(calls.Select(call => (method.Name, ((RedisKey)method.Invoke(keys, call)!).ToString())));
+        }
+
+        composed.Should().HaveCountGreaterThan(80, "RedisKeys composes the store's keys");
+        composed.Where(c => Layout.Match(c.Key, "orders:").Count != 1).Should().BeEmpty("every key the store composes has exactly one row");
     }
 
     [Theory]
