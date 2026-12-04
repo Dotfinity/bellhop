@@ -1,6 +1,6 @@
 # ST-076 — Prepare the 1.0 release: API compatibility, upgrades, changelog and package audit
 
-**Milestone:** M2 · **Epic:** m2-1-0 · **Priority:** must · **Depends on:** ST-052, ST-053, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075
+**Milestone:** M2 · **Epic:** m2-1-0 · **Priority:** must · **Depends on:** ST-052, ST-053, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075, ST-101
 
 ## Context
 

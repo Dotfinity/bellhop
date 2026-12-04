@@ -23,17 +23,6 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ## To watch
 
-### SQL Server: `JobLogConformanceTests.SetJobProgress_StoresTheFractionMessageAttemptAndTheStoresTime_EachReportReplacingTheLast_AndRefusesInvalidValues`
-
-- **Seen:** once, in ST-100's gate on 2026-12-03 (`story/st-100`, tip 9f321fc7). The log is `.claude/worktrees/st-100/artifacts/gate-final.log`.
-- **Failure:** "Expected second.ReportedAt to be after <2026-12-03 18:14:20.6419476 +0h> because each report is stored with the store's time when it is made, but it was <2026-12-03 18:14:20.6419476 +0h>."
-- **Known:**
-  - ST-100 does not touch job progress or this check; its only SQL Server store change is the promotion batch.
-  - Not rerun: the coordinator ruled out another SQL Server run for it.
-  - Likely cause, unverified: SQL Server keeps a real clock (`PassTimeAsync` does not move it), and two progress reports in a row can read the same `SYSUTCDATETIME()`, whose resolution is coarser than the gap between the calls. The check requires strictly later times, so it may be the check's assumption rather than the store.
-- **Same suspected cause, another check:** ST-067's gate on 2026-12-04 (`story/st-067`, tip 1703e4dc; log `.claude/worktrees/st-067/artifacts/gate-final.log`) failed `PromotionConformanceReadCommittedSnapshotTests.RacingPromotions_MoveEachDueJobOnce_AndEachReportsTheJobStillAhead` with a time 7 µs short. Two conformance checks now point at SQL Server's real clock against checks that expect exact or strictly later times.
-- **Next step:** investigate the check's ordering rule against `TimeResolution`.
-
 ### Test support: `JobNode` declares an hourly recurring job by default
 
 - **Seen:** on 2026-12-03, as the cause of `TransactionalEnqueueNodeTests` finding one job more than committed in ST-073's gate 1. The same flake was then shown, by injection, in `BulkEnqueueTests`, `RecurringWriteStoreTests` and `ThrottleNodeTests`. All four are fixed.
@@ -65,16 +54,6 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Known:** it passed in every Release whole-project run and in the gate. The sampling seems sensitive to what the node and the runtime keep during the measured window in Debug.
 - **If it comes back:** record the baseline and each sample with the GC's own counts, and check whether a forced full collection before each sample steadies them.
 
-### Redis: `GenerationPropertyTests.RandomRuns_ReportOneResetPerDetectedLoss_AndNoneWithout_AndAdvanceOnlyUnflaggedValuesOnce(loss: "flush")`, one unexplained failure
-
-- **Seen:** once, on 2026-12-02, in a filtered run during ST-060's review fixes (`story/st-060`), just after the commit that stamps each generation call (28209338). Its output was not kept, so the message and the failing seed are not known.
-- **Known:**
-  - Three later runs of the class passed 3 of 3, and so did two whole Bellhop.Redis.Tests runs and ST-060's gate.
-  - A reading of the reset, join and clear paths found no way for a flush run alone to give zero resets or two.
-  - The runs make no overlapping calls on one store, so the rule for crossed replies does not come into play.
-  - An unconfirmed guess: under load, a late connection event from StackExchange.Redis, or the 30-second timeout in the run's reconnection step.
-- **If it comes back:** first make every failure name its seed. Today only the per-seed reset count names it; a timeout thrown inside a run, and the coverage checks after the loop, do not. Wrap each seed's run so that any failure carries `seed <n>`, then replay that seed.
-
 ### Redis: `NotificationConformanceTests.DueDeliveries_ArePendingOnesDueByTheStoresClock_EarliestDueFirstThenById_UpToTheCount`
 
 - **Seen:** once, on 2026-12-03, in a whole Bellhop.Redis.Tests run on ST-061's branch (`story/st-061`, tip 440cab5f's parent). The log is `.claude/worktrees/st-061/artifacts/st061-redis-tests-full.log`.
@@ -84,21 +63,6 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - The class passed 20/20 in a filtered run right after, and the check passed in ST-061's gate and in a second whole run.
   - An empty first read suggests the deliveries' due time was after the store's clock at the read, under the whole project's load.
 - **If it comes back:** compare the due time the create wrote with the TIME the read used; check whether the conformance store's time offset is applied to both.
-
-### Redis: `ReconcilingHostTests.AfterAFlush_AWorkerReseedsItsRecurringJobsAndRegistration_ClearsTheFlag_AndClaimsAgain`
-
-- **Seen:** once, in ST-074's gate on 2026-12-03 (`story/st-074`, tip 9fa7f0c3 on main c92e0220). The log is `.claude/worktrees/st-074/artifacts/gate-final.log`.
-- **Failure:** "Expected (store.GetNodesAsync(Ct)) to contain a single item, but the collection is empty" (`ReconcilingHostTests.cs:105`). After the flush, the worker's registration was not back yet when the test read the nodes.
-- **Known:** ST-074 changes no product code and no existing test project. Not investigated.
-- **If it comes back:** check whether the test waits for the re-registration itself, or only for the flag to clear, which may come first.
-
-### Redis: `ReconcilingHostTests.AWorkerWithEverySlotBusy_WritesAMissingMarker_AtItsNextLeaseRenewal`, end-runs before renew-lease
-
-- **Seen:** once, in ST-074's gate on 2026-12-03 (`story/st-074`, tip 9fa7f0c3 on main c92e0220). The log is `.claude/worktrees/st-074/artifacts/gate-final.log`.
-- **Failure:** "Expected Writer(lines)[0] to be the same string because with no slot free the lease renewal is the read that finds the marker missing, but they differ at index 0": the first write of the marker was by `end-runs`, not `renew-lease` (`ReconcilingHostTests.cs:69`).
-- **Seen again:** ST-068's gate on 2026-12-03 (`story/st-068`, tip 18c3ddc7 on main e0917012), with the same message: "Expected Writer(lines)[0] to be the same string because with no slot free the lease renewal is the read that finds the marker missing", actual `end-runs`, expected `renew-lease`. The log is `.claude/worktrees/st-068/artifacts/gate-final.log`. ST-068 changes no reconciliation, run-ending or lease code.
-- **Known:** an earlier cause of this test's failure was fixed in ST-060 (62c0bc02: the marker is removed inside the recording; see ST-060's notes). This is a different ordering: a run ended, and its `end-runs` call found the marker missing, before the next lease renewal did. ST-074 changes no product code and no existing test project. Not investigated.
-- **If it comes back:** check whether a held run can end (its handler's hold released, or a timeout) before the renewal the test waits for, under a loaded machine.
 
 ### PostgreSQL: `DashboardJobsTests.AShutdownRelease_IsReleasedAtShutdown_AndTheNextAttemptReusesItsNumber_AndARequeueStartsAgain`
 
@@ -165,13 +129,6 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Known:** ST-072 does not touch batches. The class passed 27/27 three times in a row right after. An unverified guess: `RunUntilAsync` returns once the members `r-1` and `r-2` have run, which can be before the handler's creations are all written to the test's `CreatedLog`, so the test reads that log too early.
 - **If it comes back:** check when `CreatedLog` records each creation against when the members run, and wait for the three creations before reading them.
 
-### Redis: `FlushallScenarioTests.Scn500_FlushallIsDetected_AndRecurringJobsComeBack`
-
-- **Seen:** once, in ST-072's gate on 2026-12-03 (`story/st-072`, tip 0aa28922 on main b2a543e1). The log is `.claude/worktrees/st-072/artifacts/gate-final.log`.
-- **Failure:** "Expected acknowledged.Select(r => r.Status) to be equal to {HealthStatus.Degraded, HealthStatus.Degraded, HealthStatus.Healthy} because the node recovers through HealthyAfterPasses passing runs, but {HealthStatus.Unhealthy, HealthStatus.Unhealthy, HealthStatus.Unhealthy} differs at index 0" (`FlushallScenarioTests.cs:100`). The health stayed Unhealthy after the reset was acknowledged.
-- **Known:** reset health belongs to ST-061. ST-072 changes no Redis health, reset or reconciliation code; its only Redis change is the read-only `GetLatestOccurrencesAsync`. Not re-run (it needs a container) and not investigated.
-- **If it comes back:** log each health check's result and its reason across the acknowledgement, and check what kept the node Unhealthy rather than Degraded: the store's state, a failed check, or the run order of the health passes.
-
 ### Acceptance: `DashboardBrowser.cs` expects an outdated dashboard
 
 - **Seen:** on 2026-12-04, while ST-070 added the tags and throttles pages; not as a failing run.
@@ -188,8 +145,3 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Failure:** Playwright: "Cannot fast-forward to the past".
 - **Known:** ST-070's test; ST-067 does not touch the throttles page. It passed 3/3 when its class ran alone. Not investigated.
 - **If it comes back:** check whether the test moves the browser clock to an instant the page's own clock has already passed under load.
-
-### Redis: `ResetRecoveryScenarioTests.Scn504_ARunKeepsItsConcurrencyKeyHoldAcrossAFlush`
-
-- **Seen:** once, in ST-067's gate on 2026-12-04 (`story/st-067`, tip 1703e4dc). The log is `.claude/worktrees/st-067/artifacts/gate-final.log`.
-- **Known:** ST-061's scenario; ST-067 does not touch Redis. Not investigated. It is the fifth Redis reset or reconciliation test on this list (with `GenerationPropertyTests`, both `ReconcilingHostTests` entries and `FlushallScenarioTests.Scn500`), so those real-time reset tests are worth one look together.

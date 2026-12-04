@@ -49,7 +49,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 73 | [ST-073 Publish the 1.0 option reference, guides and samples](../completed/m2-1-0/073-docs-1-0.md) | ST-035, ST-041, ST-044, ST-055, ST-061, ST-062 | 37 | done (2026-12-03) |
 | 74 | [ST-074 Benchmark enqueue, scheduling, throughput and cron punctuality](../completed/m2-1-0/074-benchmarks.md) | ST-055, ST-062 | 37 | done (2026-12-03) |
 | 75 | [ST-075 Prove every cleanup and dashboard query is indexed and paged](075-query-plans.md) | ST-055, ST-056, ST-062, ST-068, ST-069, ST-070, ST-071, ST-072 | 40 | not started |
-| 76 | [ST-076 Prepare the 1.0 release: API compatibility, upgrades, changelog and package audit](076-release-1-0.md) | ST-052, ST-053, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075 | 41 | not started |
+| 76 | [ST-076 Prepare the 1.0 release: API compatibility, upgrades, changelog and package audit](076-release-1-0.md) | ST-052, ST-053, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075, ST-101 | 41 | not started |
 | 77 | [ST-077 Accept M2: run 1.0 end to end on every store](077-m2-acceptance.md) | ST-076 | 42 | not started |
 | 94 | [ST-094 Make the gate pass on a correct tree: fix the tests that fail intermittently](../completed/m2-1-0/094-flaky-tests.md) | ST-043 | 28 | done (2026-11-29) |
 | 95 | [ST-095 Stop Bellhop.Tests freezing under the gate's load, when tests hold pool threads](../completed/m2-1-0/095-thread-pool-freeze.md) | ST-094 | 28 | done (2026-11-30) |
@@ -58,4 +58,5 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 98 | [ST-098 Stop counting a fast schedule's on-time instants as missed](../completed/m2-1-0/098-recurring-misfire-fast-schedules.md) | ST-026, ST-074 | 38 | done (2026-12-03) |
 | 99 | [ST-099 Keep the claim's cost flat as the backlog grows](../completed/m2-1-0/099-claim-cost-with-backlog.md) | ST-074 | 38 | done (2026-12-03) |
 | 100 | [ST-100 Start a scheduled job close to its due time when notifications are on](../completed/m2-1-0/100-promotion-latency.md) | ST-007, ST-074 | 38 | done (2026-12-03) |
+| 101 | [ST-101 Fix the Redis reset tests and the SQL Server clock checks that fail intermittently](101-reset-and-clock-flakes.md) | ST-060, ST-061 | 40 | not started |
 <!-- refiner-stories:end stories -->
