@@ -14,8 +14,10 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// hand" for each version above the baseline's, so operators who migrate by hand can follow.</item>
 /// </list>
 /// <para>
-/// What a key holds and who writes it (the Score or value and Written by columns), and what a field or a channel carries,
-/// are prose: a change to them is for review, not this check.
+/// Not compared, so a change to them is for review: what a key holds and who writes it (the Score or value and Written by
+/// columns), and what a field or a channel carries; the fields of every hash but the job hash, such as the recurring job,
+/// notification, dashboard API key, node sample, store, generation, reset and throttle hashes, which the document
+/// describes in prose rather than a table; and the packed forms of history entries and captured log lines.
 /// </para>
 /// </remarks>
 internal static class KeyLayoutCompatibility
