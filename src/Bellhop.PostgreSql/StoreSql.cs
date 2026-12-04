@@ -1895,7 +1895,9 @@ internal sealed class StoreSql
         // Removes the batches @batch_ids names that still qualify by this snapshot, taken once every row is locked, so a
         // member requeued meanwhile keeps its batch; each with its stored members, their history by its foreign key and
         // their index entries. Every stored member is locked: LockRemovableBatches locked all a batch had, and a batch
-        // gains none. One row per batch removed with each member removed with it, or nulls for none.
+        // gains none. One row per batch removed with each member removed with it, or nulls for none. The deletes take
+        // their ids as arrays, so each probes its key: a join to removable or removed follows its row estimate, which
+        // swings with ANALYZE's sample of the mostly null batch_id, and was at times hashed over a scan of batches.
         RemoveBatches = $"""
             WITH removable AS (
                 SELECT {BatchColumns("b")}
@@ -1906,17 +1908,14 @@ internal sealed class StoreSql
                         WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND NOT ({Expired("m")}))
             ), removed_batches AS (
                 DELETE FROM {s}.batches AS b
-                USING removable AS r
-                WHERE b.id = r.id
+                WHERE b.id = ANY(ARRAY(SELECT r.id FROM removable AS r))
             ), removed AS (
                 DELETE FROM {s}.jobs AS j
-                USING removable AS r
-                WHERE j.batch_id = r.id AND j.continuation_condition IS NULL
+                WHERE j.batch_id = ANY(ARRAY(SELECT r.id FROM removable AS r)) AND j.continuation_condition IS NULL
                 RETURNING {JobColumns("j")}
             ), unindexed AS (
                 DELETE FROM {s}.job_index AS x
-                USING removed
-                WHERE x.job_id = lpad(removed.id::text, 19, '0') AND x.namespace = @namespace
+                WHERE x.job_id = ANY(ARRAY(SELECT lpad(d.id::text, 19, '0') FROM removed AS d)) AND x.namespace = @namespace
             )
             SELECT {BatchColumns("r")}, removed.*
             FROM removable AS r
