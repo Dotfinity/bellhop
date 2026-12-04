@@ -147,6 +147,23 @@ internal static partial class OptionReference
         return text.ToString();
     }
 
+    /// <summary>
+    /// The options types the page lists, in page order: each section's type name and line, the configuration section its
+    /// prose says the type is read from (the first <c>read from the `...` configuration section</c>; null when it says
+    /// none), and the option names its rows give.
+    /// </summary>
+    public static IReadOnlyList<ListedType> Listed(string markdown)
+    {
+        var entries = Read(markdown).ToList();
+        return [.. entries.OfType<Heading>().Where(heading => heading.Name is not null).Select(heading => new ListedType(
+            heading.Name!,
+            heading.Line,
+            entries.OfType<Prose>().Where(prose => prose.Section == heading)
+                .Select(prose => ConfigurationSectionPattern().Match(prose.Text))
+                .FirstOrDefault(match => match.Success)?.Groups["section"].Value,
+            [.. entries.OfType<Row>().Where(row => row.Section == heading).Select(row => OptionName(row.Cells[0])).OfType<string>()]))];
+    }
+
     private static void CheckRow(
         string page,
         Row row,
@@ -288,9 +305,16 @@ internal static partial class OptionReference
                 section = new Heading(i + 1, name.Success ? name.Groups["name"].Value : null);
                 yield return section;
             }
-            else if (line.StartsWith('|') && Cells(line) is var cells && !IsHeaderOrSeparator(cells))
+            else if (line.StartsWith('|'))
             {
-                yield return new Row(i + 1, section, cells);
+                if (Cells(line) is var cells && !IsHeaderOrSeparator(cells))
+                {
+                    yield return new Row(i + 1, section, cells);
+                }
+            }
+            else if (line.Length > 0)
+            {
+                yield return new Prose(i + 1, section, line);
             }
         }
     }
@@ -331,9 +355,14 @@ internal static partial class OptionReference
     [GeneratedRegex(@"(?<!\\)\|")]
     private static partial Regex CellBorderPattern();
 
+    [GeneratedRegex("read from the `(?<section>[^`]+)` configuration section")]
+    private static partial Regex ConfigurationSectionPattern();
+
     private abstract record Entry(int Line);
 
     private sealed record Heading(int Line, string? Name) : Entry(Line);
 
     private sealed record Row(int Line, Heading? Section, List<string> Cells) : Entry(Line);
+
+    private sealed record Prose(int Line, Heading? Section, string Text) : Entry(Line);
 }

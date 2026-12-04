@@ -32,6 +32,8 @@
 
   <ItemGroup>
     <Compile Include="..\Bellhop.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
+    <!-- The release checks compare this build's pages with the release baseline's. -->
+    <Compile Include="..\Bellhop.Packaging.Tests\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
   </ItemGroup>
 
 </Project>
