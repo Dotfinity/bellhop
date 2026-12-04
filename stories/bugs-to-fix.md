@@ -32,6 +32,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Known:** each class passed on its own straight after, at tip 2675105f: ReplicationTests 7/7, ThrottleRaceTests 7/7. Not investigated. The Redis one ran under the full gate's load; the PostgreSQL one looks like a timing window where no retry had come due yet.
 - **Seen again:** ST-076's gate 2, on 2026-12-04 (tip 283aae7e; `.claude/worktrees/st-076/artifacts/gate-final-2.log`): Docs `HealthEndpointsTests.WithTheStoreReachable_ReadinessPasses_AndReportsHealthyFromItsThirdPassingRun` ("Expected probes to be equal to ..."), which ST-049 also saw under load. It passed alone straight after, 2/2.
 - **Seen again:** ST-102's gate, on 2026-12-04 (`story/st-102`, tip 2108c44c on main 9cf03c12; `.claude/worktrees/st-102/artifacts/gate-final.log`). Docs `HealthEndpointsTests.WithTheStoreReachable_ReadinessPasses_AndReportsHealthyFromItsThirdPassingRun` failed at `HealthEndpointsTests.cs:57`: the probes were {503 Unhealthy, 503 Unhealthy, 200 Degraded}, not {200 Degraded, 200 Degraded, 200 Healthy}. ST-102 changes only Redis tests. The class passed alone straight after, 2/2. This is its third sighting under a gate's load.
+- **Seen again:** ST-108's gate, on 2026-12-05 (`story/st-108`, tip bc1fcc61; `.claude/worktrees/st-108/artifacts/gate-final.log`), with other worktrees' gates running: Docs `HealthEndpointsTests.WithTheStoreReachable_ReadinessPasses_AndReportsHealthyFromItsThirdPassingRun`, "Expected probes to be equal to ...". ST-108 moves only tests. The class passed alone straight after, 3/3.
 - **Taken up:** Redis `ResetRecoveryScenarioTests.Scn504` and `RecurringScaleTests`, which failed in both of ST-076's gates, are ST-102 (2026-12-04).
 - **If it comes back:** for the throttle test, check whether it waits for a retry's due time by the database's clock before counting claims; for ReplicationTests, compare against its earlier fix in ST-059.
 
@@ -151,6 +152,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Seen:** once, in ST-074's gate on 2026-12-03 (`story/st-074`, tip 9fa7f0c3 on main c92e0220). The log is `.claude/worktrees/st-074/artifacts/gate-final.log`.
 - **Failure:** "System.TimeoutException : Timed out waiting until the sender claimed an attempt at delivery 1" (`ChannelHarness.cs:152`, from `ChannelOutboundRulesTests.cs:43`), after 30 s.
 - **Known:** the same channel test support as `ChannelHttpClientTests` above, and another delivery whose attempt was not where the test looked in time. ST-074 changes no product code and no existing test project. Not investigated.
+- **Seen again:** a third sibling, in ST-108's gate on 2026-12-05 (`story/st-108`, tip bc1fcc61; `.claude/worktrees/st-108/artifacts/gate-final.log`): `ASameOriginRedirectThatWouldTurnThePostIntoAGet_IsNotFollowed_SoTheMessageIsNeverDropped_AndItIsARejection(type: Webhook, status: "303")`, whose delivery's LastError was "... channel did not answer within 10 s." instead of the 303 rejection, under other worktrees' gates. ST-108 moves only tests. The class passed alone straight after, 60/60 three times.
 - **If it comes back:** check whether the sender ran at all in the 30 s (its loop, its clock) before treating it as the read-between-writes shape above.
 
 ### SQL Server: `LoneStatementDeadlockTests`, one unexplained failure
@@ -188,6 +190,12 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - Its `Ready` selector also lacks the markers of the nodes, launch, tags and throttles pages, so changing the count alone would not fix it.
   - It runs only with `BELLHOP_ACCEPTANCE=1`, and CI sets that only for the traits NFR-57, TECH-105 and NFR-18, which DashboardRunTests does not carry; so neither the gate nor CI runs it. It was not run here.
 - **Next step:** take the links and the Ready markers from `tests/Bellhop.Dashboard.Tests/Browser/DashboardPages.cs`, which the dashboard's own browser tests keep up to date, and run the acceptance dashboard tests once with Docker.
+
+### Acceptance: `DashboardRunTests.EveryPageAndAction_IsReachedAndOperatedWithTheKeyboardAlone_WithAVisibleFocus`
+
+- **Seen:** once, in ST-108's opt-in acceptance run on 2026-12-05 (`story/st-108`, at 0919bd24 with the comment fixes of bc1fcc61). The record is `.claude/worktrees/st-108/artifacts/acceptance/dashboard-keyboard-postgres/record.md`.
+- **Failure:** on `#/dead-letters`, "each control ... is told apart by its description, but items {input#dl-filter-name, input#dl-filter-queue, input#dl-filter-tag, Apply filters, Clear} are not unique": `DashboardBrowser.ControlsAsync` saw the filter form's controls twice.
+- **Known:** the other seven DashboardRunTests, the four widths included, passed in the same run. ST-108 renames the acceptance app's job names and touches no dashboard or `DashboardBrowser` code; the filter form (`ui/src/pages/dead-letters-page.tsx`) has one of each control. ST-077 last ran the class, 13 of 13, before ST-075's dashboard changes. Neither the gate nor CI runs it (see the entry above). Not investigated: a read of the controls while the page re-renders its filter form is one guess.
 
 
 ### Dashboard browser: `ThrottlesPageBrowserTests.TheList_IsReadAgainAsTheOverviewChanges_AtMostOnceEveryFifteenSeconds`

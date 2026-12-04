@@ -65,7 +65,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 105 | [ST-105 Keep a node stalled inside a SQL Server write from blocking every other node](../completed/m2-1-0/105-sqlserver-stalled-node-blocks-store.md) | ST-055, ST-077, ST-104 | 44 | done (2026-12-05) |
 | 106 | [ST-106 Give the dashboard package and its tests feature folders](../completed/m2-1-0/106-dashboard-folders.md) | ST-103 | 45 | done (2026-12-05) |
 | 107 | [ST-107 Group the store conformance suite's base classes by area](../completed/m2-1-0/107-conformance-folders.md) | ST-103 | 45 | done (2026-12-05) |
-| 108 | [ST-108 Give the packaging, acceptance and testing-package tests feature folders](108-tooling-tests-folders.md) | ST-103 | 45 | not started |
+| 108 | [ST-108 Give the packaging, acceptance and testing-package tests feature folders](../completed/m2-1-0/108-tooling-tests-folders.md) | ST-103 | 45 | done (2026-12-05) |
 | 109 | [ST-109 Give the Redis store and its tests feature folders](109-redis-folders.md) | ST-106, ST-107, ST-108 | 46 | not started |
 | 110 | [ST-110 Give the PostgreSQL store and its tests feature folders](110-postgresql-folders.md) | ST-106, ST-107, ST-108 | 46 | not started |
 | 111 | [ST-111 Give the SQL Server and SQLite stores and their tests feature folders](111-sqlserver-sqlite-folders.md) | ST-106, ST-107, ST-108 | 46 | not started |
