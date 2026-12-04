@@ -28,6 +28,14 @@
     <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
   </PropertyGroup>
 
+  <!--
+    xUnit's Fact and Theory take the caller's file path and line as arguments, so every conformance check's attribute
+    differs between any two builds; they mark tests, not API, so their arguments are not compared.
+  -->
+  <ItemGroup Condition="'$(BellhopBaselinePackages)' != ''">
+    <ApiCompatExcludeAttributesFile Include="$(MSBuildThisFileDirectory)ApiCompatExcludedAttributes.txt" />
+  </ItemGroup>
+
   <Target Name="BellhopPackageValidationBaseline" BeforeTargets="RunPackageValidation" Condition="'$(BellhopBaselinePackages)' != '' and '$(IsPackable)' == 'true'">
     <Error Condition="'$(BellhopBaselineVersion)' == ''" Text="BellhopBaselinePackages is set without BellhopBaselineVersion." />
     <PropertyGroup>
