@@ -1035,7 +1035,7 @@ internal sealed class StoreSql
                         SELECT c.id, {Number(JobTransitionReason.BatchRemoved)}, CAST(NULL AS bigint), c.batch_id
                         FROM @orphan_batches AS r
                         JOIN {s}.jobs AS c ON c.batch_id = r.id
-                        WHERE NOT EXISTS (SELECT 1 FROM {s}.batches AS b WHERE b.id = r.id AND b.namespace = @namespace)
+                        WHERE NOT EXISTS (SELECT 1 FROM {s}.batches AS b WITH (FORCESEEK) WHERE b.id = r.id AND b.namespace = @namespace)
                             AND c.batch_id IS NOT NULL AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions})
                             AND c.namespace = @namespace
                     ), orphans AS (
@@ -1723,6 +1723,8 @@ internal sealed class StoreSql
         // first however many it has, and only those are locked. One row per batch taken and member locked: the batch,
         // how many members it has, whether its row was locked, and the member, or null for none; a batch whose row or one
         // of whose members was passed over, or deleted since, cannot be removed now, and the caller picks again without it.
+        // Members and batches are probed by FORCESEEK: left to itself the optimizer reads every batch member of the store
+        // by a scan of jobs for the hash join it picks, on every run of the cleanup.
         LockRemovableBatches = $"""
             {retentionCutoffs}
             DECLARE @candidate TABLE (id bigint NOT NULL PRIMARY KEY, stored bigint NULL);
@@ -1736,13 +1738,13 @@ internal sealed class StoreSql
                 WHERE b.state <> {batchOpen} AND b.namespace = @namespace
                     AND b.id NOT IN (SELECT CAST(x.value AS bigint) FROM OPENJSON(@skipped) AS x)
                     AND NOT EXISTS (
-                        SELECT 1 FROM {s}.jobs AS m
+                        SELECT 1 FROM {s}.jobs AS m WITH (FORCESEEK)
                         WHERE m.batch_id = b.id AND m.batch_id IS NOT NULL AND m.continuation_condition IS NULL AND NOT ({Expired("m")}))
                 ORDER BY b.id;
 
                 UPDATE c
                 SET stored = (
-                    SELECT COUNT_BIG(*) FROM {s}.jobs AS m
+                    SELECT COUNT_BIG(*) FROM {s}.jobs AS m WITH (FORCESEEK)
                     WHERE m.batch_id = c.id AND m.batch_id IS NOT NULL AND m.continuation_condition IS NULL)
                 FROM @candidate AS c;
 
@@ -1757,7 +1759,7 @@ internal sealed class StoreSql
 
                 INSERT INTO @locked_batches (id)
                 SELECT b.id
-                FROM {s}.batches AS b WITH (UPDLOCK, READPAST, ROWLOCK)
+                FROM {s}.batches AS b WITH (UPDLOCK, READPAST, ROWLOCK, FORCESEEK)
                 JOIN @taken AS t ON t.id = b.id
                 WHERE b.namespace = @namespace AND b.state <> {batchOpen};
 
@@ -1783,7 +1785,10 @@ internal sealed class StoreSql
         // its stored members, their history and log lines by their foreign keys, and their index entries. Every stored
         // member is locked: LockRemovableBatches locked all a batch had, and a batch gains none. Then the continuations of
         // the removed batches and of the removed members among @member_ids are cancelled. Two results: a row per batch
-        // removed with each member removed with it, or nulls for none; then the continuations cancelled.
+        // removed with each member removed with it, or nulls for none; then the continuations cancelled. Members and
+        // batches are probed by FORCESEEK, and the members' history and log lines removed by LOOP JOIN: left to itself the
+        // optimizer checks the members by a spool over a scan of jobs, and merges the batches, and the members' log lines,
+        // from the table's first row, the rows of every batch and job kept below them too.
         RemoveBatches = $"""
             {retentionCutoffs}
             DECLARE @parent_ids TABLE (id bigint NOT NULL PRIMARY KEY);
@@ -1803,17 +1808,17 @@ internal sealed class StoreSql
 
                 INSERT INTO @removable (id)
                 SELECT b.id
-                FROM {s}.batches AS b
+                FROM {s}.batches AS b WITH (FORCESEEK)
                 JOIN @orphan_batches AS r ON r.id = b.id
                 WHERE b.namespace = @namespace AND b.state <> {batchOpen}
                     AND NOT EXISTS (
-                        SELECT 1 FROM {s}.jobs AS m
+                        SELECT 1 FROM {s}.jobs AS m WITH (FORCESEEK)
                         WHERE m.batch_id = b.id AND m.batch_id IS NOT NULL AND m.continuation_condition IS NULL AND NOT ({Expired("m")}));
 
                 SELECT {BatchColumns("b")}, {JobColumns("j")}
                 FROM @removable AS r
-                JOIN {s}.batches AS b ON b.id = r.id
-                LEFT JOIN {s}.jobs AS j ON j.batch_id = r.id AND j.batch_id IS NOT NULL AND j.continuation_condition IS NULL
+                JOIN {s}.batches AS b WITH (FORCESEEK) ON b.id = r.id
+                LEFT JOIN {s}.jobs AS j WITH (FORCESEEK) ON j.batch_id = r.id AND j.batch_id IS NOT NULL AND j.continuation_condition IS NULL
                 ORDER BY r.id, j.id;
 
                 DELETE x
@@ -1825,10 +1830,11 @@ internal sealed class StoreSql
                 DELETE j
                 FROM {s}.jobs AS j
                 JOIN @removable AS r ON j.batch_id = r.id
-                WHERE j.batch_id IS NOT NULL AND j.continuation_condition IS NULL;
+                WHERE j.batch_id IS NOT NULL AND j.continuation_condition IS NULL
+                OPTION (LOOP JOIN);
 
                 DELETE b
-                FROM {s}.batches AS b
+                FROM {s}.batches AS b WITH (FORCESEEK)
                 JOIN @removable AS r ON r.id = b.id;
 
                 {CancelOrphans()}
