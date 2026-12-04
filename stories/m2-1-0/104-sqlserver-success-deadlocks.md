@@ -36,18 +36,57 @@ Found by ST-077, the M2 acceptance run, on SQL Server only.
 
 ## Notes
 
-Status: not started
+Status: in progress: everything but the acceptance rerun (criterion 5), which waits for ST-077 on main
 
-Leads only; nothing was tried.
+### What the deadlock graphs show
 
-- **Get the deadlock graph first.** Read `system_health`'s `xml_deadlock_report`, or turn on trace flag 1222, while the step's burst runs. That shows which statements and which index keys or pages cross: `MarkJobSucceeded` against the other successes, lease recovery (`RecoverExpiredLeases`) and the recurring job write.
-- **Lock order.**
-  - `SucceedAsync` runs `_sql.MarkJobSucceeded` (`SqlServerJobStore.cs`, around line 781) in one transaction. It updates the job, inserts its transition, and resolves continuations and keys.
-  - Check whether successes of different jobs lock shared rows or index ranges in different orders: the transitions table, the continuation and key tables, the queue index on `jobs`.
-  - Check whether lease recovery scans `jobs` in an order that crosses them.
-- **The retry budget.**
-  - `RunAgainAfterDeadlockAsync` retries up to 5 times with no limit tied to the lease.
-  - `ClaimLoop.RecordAsync` gives up as soon as `lease.Remaining <= 0` after one failed write.
-  - Each deadlock costs up to SQL Server's deadlock-monitor interval (5 s by default, shorter once deadlocks are frequent), so a few deadlocks use up a 10 s lease. The default LeaseDuration is longer, which makes the loss rarer but not impossible.
-  - Consider whether renewals continue while the write retries, and whether the retry should stop before the lease ends rather than after.
-- **ST-055's deadlock work** (`fix/st-055-deadlocks`, `DeadlockRetryStoreTests`) added the retry. The question here is why six plain successes deadlock at all.
+- **Capture.** `SuccessBurstDeadlockTests`' burst (6 plain successes of one node, plus the previous round's occurrence job, beside `RecoverExpiredLeasesAsync` and a recurring trigger, 40 rounds) was run on SQL Server 2025 and the `xml_deadlock_report` events read from `system_health`. The graphs and a summary are in this worktree's `artifacts/st104-deadlocks/` (`graphs3.xml`, 43 deadlocks, and `graphs3-summary.txt`; `graphs1.xml` and `graphs2.xml` are earlier captures of the same burst).
+- **Nothing deadlocked on the test databases as they were.** They run with `DELAYED_DURABILITY = FORCED`, which shortens every transaction. On a durable database the burst deadlocked at once.
+- **42 of the 43 were the recurring trigger's `GetOpenOccurrences` (the victim) against `MarkJobSucceeded` of an occurrence's job**, in two forms:
+  - **Lock order.** The success held X on its job's row and then wanted S on the `recurring_jobs` row, read by `RecordOutcomes`' holder check (`NOT EXISTS (... recurring_jobs AS holder ...)`) when the outcome replaces the name's last one. The trigger held X on that `recurring_jobs` row (its compare-and-set write) and then wanted U on the job's row.
+  - **Key lookup.** The trigger found the open occurrences' jobs through the filtered index `jobs_open_occurrence` and looked up each row for its namespace. It held S on the index key while it waited for the row, which the success held X; the success needed X on that index key to move the job out of the filtered index.
+- **The 43rd** had three parties: the same pair, plus `GetDueRecurringJobs` (victim) taking the `recurring_jobs_next_run` key and then the row, against `ReplaceRecurringJob` taking the row and then the key. That read is retried at once and holds no lease, so it is left alone (see below).
+- **Not reproduced:** a deadlock between plain successes, or one with lease recovery as a party. With full durability, plain-against-plain successes of one node never deadlocked in any capture, and probes showed a plain success is not blocked by other jobs' rows. So the fix covers only what the graphs prove. Whether the incident's plain-success and lease-recovery retries had another cause is for the acceptance rerun to show; if they remain, capture graphs from that run.
+
+### Root cause and fix
+
+- **Cause.** Two orders of the same two locks (job row and recurring job row) between an outcome write and the trigger, and a trigger that held an index key while it waited. Neither was seen before because the test databases hid it: delayed durability made the transactions too short to overlap.
+- **Lock order (`StoreSql.LockOutcomeHolder`).** `MarkSucceeded`, `MarkJobFailed` and `MarkJobCancelled` now lock the occurrence's `recurring_jobs` row (S, `HOLDLOCK, ROWLOCK`) before they touch the job, which is the trigger's order. Plain jobs read one row of `jobs` by its key and skip it. With no recurring job of the name, the range lock keeps one from being added until the write ends, which is what `RecordOutcomes`' holder read decides by.
+- **Index key (`GetOpenOccurrences`).** The finding reads `jobs_open_occurrence` alone (`INDEX(jobs_open_occurrence), FORCESEEK`, its filter as the predicate) and the namespace moved to the statement that locks the rows (`UPDLOCK, ROWLOCK`), so the trigger holds no index key while it waits.
+- **PostgreSQL and SQLite** are unchanged: only `Bellhop.SqlServer`'s SQL changed. PostgreSQL's MVCC reads never wait on a writer's row locks, and SQLite has one writer.
+
+### The retry budget now
+
+- The store's deadlock retries (`MaxDeadlockAttempts`, 5) are unchanged.
+- `ClaimLoop.RecordAsync`: a write still failing when the node's reckoning of the lease runs out no longer gives up at once. It renews the lease once through the store (`RenewLeaseAsync`, which renews an expired lease while the job is still processing under the run's token) and tries again every PollInterval until the renewed lease runs out. So a run whose lease is still live is not abandoned because the store's retries used its time, and the loop stays bounded (at most about two leases) for a store that fails for good.
+  - Renewed: event 2019 `JobCompletionLeaseRenewed` (Warning).
+  - Refused: the job's history is checked as for a refused write, since a try that threw may have been applied; otherwise 2033 at once.
+  - The renewal threw, or did not answer within a lease: it counts as applied (the slot is held for the lease it may have given, as the heartbeat does), event 2048 `JobCompletionLeaseRenewalFailed`, and the write goes on.
+- **2033 names its reason:** the worker is stopping; the store no longer holds the job under this run's claim; the write still failed when the lease, renewed once for it, ran out again; or the same after a renewal that failed too.
+- The heartbeat is unchanged: it still stops before the outcome write.
+
+### Reproduction and runs
+
+- `tests/Bellhop.SqlServer.Tests/SuccessBurstDeadlockTests.cs`:
+  - the burst above on a durable database, asserting no 4101 and every success marked in each round;
+  - the success of an occurrence's job against a session standing in for the trigger (holds the recurring job, then locks the job);
+  - the trigger's `CreateOccurrenceAsync` against a session standing in for the success (holds the job's row, then moves it out of the filtered index), on 5000 seeded jobs, as on a few rows the old plan scanned instead of looking up.
+- **Against the old SQL** (`StoreSql.cs` from c09e4b0d): all three failed. The burst at round 3 and round 4 with a "recurring job write" retried; the success test with "job success" retried; the trigger test with "occurrence create" retried (`artifacts/st104-deadlocks/old-code-run*.log`). The first version of the two targeted tests passed on the old SQL; they were fixed until they failed (commit 9f8060a5).
+- **With the fix:** 10 runs in a row passed (`fixed-run-2.log` to `fixed-run-11.log`). Run 1 never started: the container exited while starting, the known start crash.
+- **Touched SQL Server classes,** filtered: DeadlockRetryStoreTests, ClaimConformanceTests, ClaimConformanceReadCommittedSnapshotTests, ClaimByIdConformanceTests, ClaimLockingStoreTests, LeaseTokenStoreTests, OccurrenceLockingStoreTests, RecurringTriggerConformanceTests, RecurringHistoryConformanceTests, RecurringDefinitionConformanceTests, ContinuationConformanceTests, ResultConformanceTests, BatchConformanceTests, StoreTransactionDeadlockTests, LoneStatementDeadlockTests, AppLockDeadlockTests, NamespaceConformanceTests and TagSummaryStoreTests: 308 passed (`artifacts/st104-deadlocks/touched-classes.log`).
+- **Unit tests** (`ClaimAndRunTests`): the write renewed once and recorded; refused renewal abandoned with its reason; an applied try recognised when the renewal is refused; the two give-up reasons after the renewed lease (renewed, renewal failed with 2048); the stopping reason. The existing tests of the lease and slot (`SuccessWriteThatKeepsFailing_IsGivenUpWhenTheLeaseRunsOut_AndOnlyThenIsTheSlotFree`, `RenewalWhoseAnswerIsLost_CountsAsApplied_...`) pass unchanged.
+
+### DELAYED_DURABILITY in the SQL Server tests
+
+- **Where and why.** `tests/Bellhop.SqlServer.Tests/TestSupport/SqlServerServer.CreateDatabaseAsync` sets `DELAYED_DURABILITY = FORCED` on every test database. It came with ST-055 (b31e5162), "as PostgreSQL's server runs with fsync off: no test survives the server, and the run writes far less".
+- **What it costs.** Commits return before the log flush, so transactions are much shorter than on a production server, and races between writes that deadlock there pass in the tests. This story's deadlocks never showed until a test asked for a durable database (`CreateDatabaseAsync(durable: true)`, added here).
+- **Proposal (not done here).** Keep FORCED for the bulk of the suite, for speed, but run the race and deadlock classes durable: `SuccessBurstDeadlockTests` (done), `DeadlockRetryStoreTests`, `StoreTransactionDeadlockTests`, `LoneStatementDeadlockTests`, `AppLockDeadlockTests`, `OccurrenceLockingStoreTests`, `ClaimLockingStoreTests` and the conformance race suites (claim, recurring trigger, notification evaluation, unique keys). Measure the suite's time both ways before deciding; switching the whole suite is the owner's call.
+
+### Left alone, and where to look hardest
+
+- **Left alone, all retried and holding no lease:**
+  - `GetDueRecurringJobs` against `ReplaceRecurringJob` on `recurring_jobs_next_run` (the 43rd graph);
+  - `CancelJob` and `RecoverExpiredLeases` still lock the job before `RecordOutcomes` reads the recurring job, so either can cross a trigger the old way when it finishes an occurrence's job. The burst's recovery found nothing expired, so no graph shows it.
+- **Side effects of the lock-order fix.** The holder lock also blocks on databases with READ_COMMITTED_SNAPSHOT on, where the old read did not (blocking, no cycle). For a removed name the range lock reaches the next name's row, so that name's trigger waits for the outcome write.
+- **ST-105** (a node stalled mid-write blocks the other nodes) is a different cause: other nodes' reads waiting, without READPAST, on a stalled transaction's locks until their command timeout. This change does not widen it. A stalled success of an occurrence's job now holds S on its recurring job from the start of the write, but that name's trigger was already blocked on the job's row.
+- **Look hardest at:** the new lock order in `StoreSql.LockOutcomeHolder` against any statement that locks a job and then X on a `recurring_jobs` row (none was found); the plan of `GetOpenOccurrences` (a key lookup would come back silently if the index filter and the predicate ever stop matching, which the third test would catch); and `ClaimLoop.RecordAsync`'s give-up paths and the slot invariant.
