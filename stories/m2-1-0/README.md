@@ -58,5 +58,5 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 98 | [ST-098 Stop counting a fast schedule's on-time instants as missed](../completed/m2-1-0/098-recurring-misfire-fast-schedules.md) | ST-026, ST-074 | 38 | done (2026-12-03) |
 | 99 | [ST-099 Keep the claim's cost flat as the backlog grows](../completed/m2-1-0/099-claim-cost-with-backlog.md) | ST-074 | 38 | done (2026-12-03) |
 | 100 | [ST-100 Start a scheduled job close to its due time when notifications are on](../completed/m2-1-0/100-promotion-latency.md) | ST-007, ST-074 | 38 | done (2026-12-03) |
-| 101 | [ST-101 Fix the Redis reset tests and the SQL Server clock checks that fail intermittently](101-reset-and-clock-flakes.md) | ST-060, ST-061 | 40 | not started |
+| 101 | [ST-101 Fix the Redis reset tests and the SQL Server clock checks that fail intermittently](../completed/m2-1-0/101-reset-and-clock-flakes.md) | ST-060, ST-061 | 40 | done (2026-12-04) |
 <!-- refiner-stories:end stories -->
