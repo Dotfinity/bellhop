@@ -3246,9 +3246,11 @@ internal sealed class StoreSql
     /// ids below the cursor sorted: the optimizer expects a range's jobs spread over the ids, but ids rise with creation
     /// time, so a walk of the primary key filtered on the range passed every newer job, and every job below the cursor
     /// on a range's later pages. The derived table's TOP keeps the cursor out of the range read, and its order makes the
-    /// read a seek of jobs_by_created rather than of the primary key; a broad range reads every job in it. RECOMPILE plans
-    /// each request for its values, as a dashboard read runs once per request; the values stay parameters, and the text
-    /// is one of a closed set. A job another session holds when it is probed is passed over and the walk goes on.
+    /// read a seek of jobs_by_created rather than of the primary key; a broad range reads every job in it. No performance
+    /// spool: one under a probe, filled by a seek of the cursor's range, read every job below the cursor for each job
+    /// walked. RECOMPILE plans each request for its values, as a dashboard read runs once per request; the values stay
+    /// parameters, and the text is one of a closed set. A job another session holds when it is probed is passed over and
+    /// the walk goes on.
     /// </remarks>
     public string QueryJobs(JobQuery query, int nameCount, bool afterId)
     {
@@ -3325,7 +3327,7 @@ internal sealed class StoreSql
             {probed}
             {(filters.Count == 0 ? string.Empty : $"WHERE {string.Join("\n    AND ", filters)}")}
             ORDER BY j.id DESC
-            OPTION (RECOMPILE, LOOP JOIN, FORCE ORDER)
+            OPTION (RECOMPILE, LOOP JOIN, FORCE ORDER, NO_PERFORMANCE_SPOOL)
             """;
     }
 
