@@ -76,10 +76,14 @@ internal static class PagedReadStoreChecks
             (after, count) => store.GetSeenNodePageAsync(now.AddDays(-1), null, after, count, Ct), n => n.Node, workers, "worker-b", withRecord);
         await ShouldPageAsync(
             (after, count) => store.GetSeenNodePageAsync(later, since, after, count, Ct), n => n.Node, sampledSince, "worker-b", withRecord);
+        List<string> seen = [.. workers.Union(sampledSince, StringComparer.Ordinal)];
         await ShouldPageAsync(
-            (after, count) => store.GetSeenNodePageAsync(now.AddDays(-1), since, after, count, Ct),
+            (after, count) => store.GetSeenNodePageAsync(now.AddDays(-1), since, after, count, Ct), n => n.Node, seen, "client-b", withRecord);
+        await ShouldPageAsync(
+            (after, count) => store.GetSeenNodePageAsync(
+                now.AddDays(-1).ToOffset(TimeSpan.FromHours(2)), since.ToOffset(TimeSpan.FromHours(-5)), after, count, Ct),
             n => n.Node,
-            [.. workers.Union(sampledSince, StringComparer.Ordinal)],
+            seen,
             "client-b",
             withRecord);
         (await store.GetSeenNodePageAsync(later, null, null, MaxCount, Ct)).Should().BeEmpty("no heartbeat is that recent, and samples are not judged");

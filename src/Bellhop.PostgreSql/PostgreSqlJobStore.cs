@@ -1279,8 +1279,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         StorePages.ValidateNodePage(after, maxCount);
         ct.ThrowIfCancellationRequested();
         await using var command = Command(_sql.GetSeenNodePage);
-        Add(command.Parameters, "heartbeat_since", NpgsqlDbType.TimestampTz, heartbeatSince);
-        Add(command.Parameters, "sample_since", NpgsqlDbType.TimestampTz, sampleSince);
+        Add(command.Parameters, "heartbeat_since", NpgsqlDbType.TimestampTz, heartbeatSince.ToUniversalTime());
+        Add(command.Parameters, "sample_since", NpgsqlDbType.TimestampTz, sampleSince?.ToUniversalTime());
         Add(command.Parameters, "after", NpgsqlDbType.Text, after);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         Add(command.Parameters, "unnamed", NpgsqlDbType.Boolean, string.Equals(_namespace, StoreNamespace.Default, StringComparison.Ordinal));
