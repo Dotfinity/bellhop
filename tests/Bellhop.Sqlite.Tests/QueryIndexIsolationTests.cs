@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using SQLitePCL;
 
@@ -13,24 +14,14 @@ namespace Bellhop.Sqlite.Tests;
 /// poll keep their own partial indexes. Every statement of <see cref="SqliteStoreSql"/>, of the alerts store and of its
 /// rule evaluator is compared.
 /// </summary>
-public sealed class QueryIndexIsolationTests
+public sealed partial class QueryIndexIsolationTests
 {
-    /// <summary>The indexes of migration 0005-query-indexes.sql.</summary>
+    /// <summary>Migration 5 (0005-query-indexes.sql) as the store renders it.</summary>
+    private static readonly string QueryIndexScript = EmbeddedMigrations.All.Single(static m => m.Version == 5).Render("bellhop");
+
+    /// <summary>The indexes migration 5 creates, read from its script.</summary>
     private static readonly string[] QueryIndexes =
-    [
-        "bellhop_job_transitions_finished",
-        "bellhop_jobs_by_state",
-        "bellhop_jobs_by_name",
-        "bellhop_jobs_by_queue",
-        "bellhop_jobs_by_parent",
-        "bellhop_jobs_by_created",
-        "bellhop_jobs_by_namespace",
-        "bellhop_job_transitions_failed_at",
-        "bellhop_recurring_jobs_by_namespace",
-        "bellhop_api_keys_by_dashboard",
-        "bellhop_api_keys_expiring",
-        "bellhop_nodes_by_heartbeat",
-    ];
+        [.. CreatedIndex().Matches(QueryIndexScript).Select(static m => m.Groups["name"].Value)];
 
     /// <summary>The statements written to read through those indexes: retention's walk of expired jobs and the dashboard's reads.</summary>
     private static readonly string[] ReadThroughQueryIndexes =
@@ -58,6 +49,7 @@ public sealed class QueryIndexIsolationTests
     {
         await using var db = SqliteTestDatabase.Create();
         await db.CreateStore().MigrateAsync(Ct);
+        QueryIndexes.Should().NotBeEmpty().And.HaveCount(QueryIndexScript.Split("CREATE INDEX").Length - 1, "every index migration 5 creates is compared");
         var statements = Statements();
 
         var withIndexes = await PlansAsync(db, statements);
@@ -150,4 +142,7 @@ public sealed class QueryIndexIsolationTests
 
         return plans;
     }
+
+    [GeneratedRegex("CREATE INDEX IF NOT EXISTS \"(?<name>[a-z_]+)\"")]
+    private static partial Regex CreatedIndex();
 }
