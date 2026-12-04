@@ -31,7 +31,8 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public static TheoryData<string> Passes => ["lease recovery", "claim", "limited claim", "retention", "success"];
+    public static TheoryData<string> Passes =>
+        ["lease recovery", "claim", "limited claim", "retention", "batch retention", "promotion", "unroutable", "success"];
 
     [Theory]
     [MemberData(nameof(Passes))]
@@ -89,6 +90,15 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
             case "retention":
                 (await RemoveAsync(other)).Jobs.Select(j => j.Id).Should().Contain(scene.Finished);
                 break;
+            case "batch retention":
+                (await RemoveBatchesAsync(other)).Select(b => b.Batch.Id).Should().Equal(scene.Batch);
+                break;
+            case "promotion":
+                (await other.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(5), OtherNode, Ct)).Promoted.Should().Equal(scene.Due);
+                break;
+            case "unroutable":
+                (await MarkUnroutableAsync(other)).Select(j => j.Id).Should().Contain(scene.Waiting, "no node routes its name");
+                break;
             default:
                 var claimed = (await other.ClaimJobAsync(new JobClaim(OtherNode, ["default"], ["PlainJob"], Lease), Ct))!;
                 (await other.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, OtherNode, parameters: null, Ct)).Should().NotBeNull();
@@ -96,11 +106,12 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
         }
     }
 
-    private sealed record Scene(ClaimedJob Stalled, JobId Expired, JobId Waiting, JobId WaitingLimited, JobId Finished);
+    private sealed record Scene(ClaimedJob Stalled, JobId Expired, JobId Waiting, JobId WaitingLimited, JobId Finished, string Batch, JobId Due);
 
     // The recurring jobs, then every pass once on the empty store; then the stalled node's jobs: an earlier occurrence's
     // job succeeded, so the stalled success replaces the name's outcome, and the one whose success stalls; a finished job
-    // for retention; one whose lease has ended, for recovery; and one waiting in each queue for claims.
+    // and a finished batch for retention; one whose lease has ended, for recovery; one waiting in each queue for claims;
+    // and a scheduled one that has come due.
     private static async Task<Scene> SetUpAsync(TestDatabase db, SqlServerJobStore stalled, SqlServerJobStore other)
     {
         var now = await db.NowAsync();
@@ -114,6 +125,9 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
         await other.RecoverExpiredLeasesAsync(100, OtherNode, Ct);
         await other.ClaimJobAsync(new JobClaim(OtherNode, [Limited, "default"], ["PlainJob"], Lease), Ct);
         await RemoveAsync(other);
+        await RemoveBatchesAsync(other);
+        await other.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(5), OtherNode, Ct);
+        await MarkUnroutableAsync(other);
         await TriggerAsync(other, Other);
         await TriggerAsync(other, Skipper);
 
@@ -128,15 +142,20 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
         await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
         var done = (await stalled.ClaimJobAsync(plainClaim, Ct))!;
         (await stalled.MarkJobSucceededAsync(done.Job.Id, done.LeaseToken, StalledNode, parameters: null, Ct)).Should().NotBeNull();
+        var batch = (await stalled.CreateBatchAsync(new NewBatch("nightly", [new NewJob("PlainJob", "{}", "batch")], []), "client", Ct)).BatchId!;
+        var member = (await stalled.ClaimJobAsync(new JobClaim(StalledNode, ["batch"], ["PlainJob"], Lease), Ct))!;
+        (await stalled.MarkJobSucceededAsync(member.Job.Id, member.LeaseToken, StalledNode, parameters: null, Ct)).Should().NotBeNull();
+        var due = (await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", "later", scheduledAt: now.AddHours(1)), "client", Ct)).JobId;
         await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
         var expired = (await stalled.ClaimJobAsync(plainClaim, Ct))!;
         var waiting = (await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var waitingLimited = (await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", Limited), "client", Ct)).JobId;
 
-        // Both leases ended while the node was stalled.
+        // Both leases ended while the node was stalled, and the scheduled job came due.
         await db.ExecuteAsync(
-            $"UPDATE bellhop.jobs SET lease_expires_at = DATEADD(SECOND, -30, SYSUTCDATETIME()) WHERE id IN ({running.Job.Id.Value}, {expired.Job.Id.Value});");
-        return new Scene(running, expired.Job.Id, waiting, waitingLimited, done.Job.Id);
+            $"UPDATE bellhop.jobs SET lease_expires_at = DATEADD(SECOND, -30, SYSUTCDATETIME()) WHERE id IN ({running.Job.Id.Value}, {expired.Job.Id.Value});" +
+            $"UPDATE bellhop.jobs SET scheduled_at = DATEADD(SECOND, -30, SYSUTCDATETIME()) WHERE id = {due.Value};");
+        return new Scene(running, expired.Job.Id, waiting, waitingLimited, done.Job.Id, batch, due);
     }
 
     // The skipper's occurrences go to a queue no claim here reads, so its first job stays enqueued.
@@ -154,6 +173,13 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
 
     private static Task<JobRemoval> RemoveAsync(SqlServerJobStore store) =>
         store.RemoveExpiredJobsAsync(TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), 100, OtherNode, Ct);
+
+    private static Task<IReadOnlyList<BatchRemoval>> RemoveBatchesAsync(SqlServerJobStore store) =>
+        store.RemoveExpiredBatchesAsync(TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), 100, OtherNode, Ct);
+
+    // No node has sent a heartbeat, so every job that has waited at all is unroutable.
+    private static Task<IReadOnlyList<JobInfo>> MarkUnroutableAsync(SqlServerJobStore store) =>
+        store.MarkUnroutableJobsAsync(TimeSpan.FromTicks(1), TimeSpan.FromMinutes(1), 100, OtherNode, Ct);
 
     // The store's own success statement, run in a transaction the test keeps open: the node stalled after the statement
     // and before its commit, holding every lock the write took.

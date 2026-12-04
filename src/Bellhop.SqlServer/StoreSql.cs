@@ -372,7 +372,8 @@ internal sealed class StoreSql
 
         // The due jobs are locked as they are read, skipping any another session holds; the two states are read by their
         // own filtered indexes and merged in due order. Their enqueue orders are one range of the sequence, drawn in that
-        // order.
+        // order. The update seeks them by id: a plan made while the table was small scans it and waits on any row another
+        // session holds, such as that of a node stalled inside a write.
         PromoteDueJobs = $"""
             DECLARE @now datetime2(7) = SYSUTCDATETIME();
             DECLARE @count int, @range_first sql_variant, @first_order bigint;
@@ -404,7 +405,7 @@ internal sealed class StoreSql
 
                     UPDATE j
                     SET state = {enqueued}, retry_at = NULL, enqueued_at = @now, enqueue_order = @first_order + d.position - 1
-                    FROM {s}.jobs AS j
+                    FROM {s}.jobs AS j WITH (FORCESEEK)
                     JOIN @due AS d ON d.id = j.id;
 
                     INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
@@ -1831,7 +1832,7 @@ internal sealed class StoreSql
 
                 INSERT INTO @continuations_locked (id)
                 SELECT c.id
-                FROM {s}.jobs AS c WITH (UPDLOCK, ROWLOCK)
+                FROM {s}.jobs AS c WITH (UPDLOCK, ROWLOCK, FORCESEEK)
                 JOIN @orphan_batches AS r ON c.batch_id = r.id
                 WHERE c.batch_id IS NOT NULL AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions})
                     AND c.namespace = @namespace;
@@ -1852,13 +1853,13 @@ internal sealed class StoreSql
                 ORDER BY r.id, j.id;
 
                 DELETE x
-                FROM {s}.job_index AS x
-                JOIN {s}.jobs AS j ON x.job_id = {IdText("j.id")}
+                FROM {s}.job_index AS x WITH (FORCESEEK)
+                JOIN {s}.jobs AS j WITH (FORCESEEK) ON x.job_id = {IdText("j.id")}
                 JOIN @removable AS r ON j.batch_id = r.id
                 WHERE j.batch_id IS NOT NULL AND j.continuation_condition IS NULL AND x.namespace = @namespace;
 
                 DELETE j
-                FROM {s}.jobs AS j
+                FROM {s}.jobs AS j WITH (FORCESEEK)
                 JOIN @removable AS r ON j.batch_id = r.id
                 WHERE j.batch_id IS NOT NULL AND j.continuation_condition IS NULL
                 OPTION (LOOP JOIN);
@@ -2244,7 +2245,7 @@ internal sealed class StoreSql
             """;
 
         // The parked jobs are locked as they are read, skipping any another session holds, oldest first; their enqueue
-        // orders are one range of the sequence, drawn in that order.
+        // orders are one range of the sequence, drawn in that order. The update seeks them by id, as PromoteDueJobs' does.
         ReturnUnroutableJobs = $"""
             DECLARE @now datetime2(7) = SYSUTCDATETIME();
             DECLARE @count int, @range_first sql_variant, @first_order bigint;
@@ -2260,7 +2261,7 @@ internal sealed class StoreSql
 
                 UPDATE j
                 SET state = {enqueued}, enqueued_at = @now, enqueue_order = @first_order + p.position - 1
-                FROM {s}.jobs AS j
+                FROM {s}.jobs AS j WITH (FORCESEEK)
                 JOIN @parked AS p ON p.id = j.id;
 
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
@@ -2277,7 +2278,8 @@ internal sealed class StoreSql
         // run side by side, so the marking reads every heartbeat committed before it and no job is marked while a live
         // node lists its name. Only the namespace's live nodes route its jobs; a node that records no namespace counts as
         // the default's. The stale jobs are locked as they are read, skipping any another session holds. The cutoffs are
-        // the earliest time when a duration reaches back past it. One result: the jobs marked, longest waiting first.
+        // the earliest time when a duration reaches back past it. The marked jobs are sought by id, as PromoteDueJobs'
+        // are. One result: the jobs marked, longest waiting first.
         MarkUnroutableJobs = $"""
             DECLARE @nodes int, @now datetime2(7), @now_ticks bigint, @lost_before datetime2(7), @stale_before datetime2(7);
             DECLARE @routable TABLE (name nvarchar(200) COLLATE {Binary} NOT NULL PRIMARY KEY);
@@ -2305,7 +2307,7 @@ internal sealed class StoreSql
 
                 UPDATE j
                 SET state = {unroutable}
-                FROM {s}.jobs AS j
+                FROM {s}.jobs AS j WITH (FORCESEEK)
                 JOIN @stale AS st ON st.id = j.id;
 
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
@@ -2316,7 +2318,7 @@ internal sealed class StoreSql
             END CATCH;
             SELECT {JobColumns("j")}
             FROM @stale AS st
-            JOIN {s}.jobs AS j ON j.id = st.id
+            JOIN {s}.jobs AS j WITH (FORCESEEK) ON j.id = st.id
             ORDER BY st.enqueued_at, st.id;
             """;
 
