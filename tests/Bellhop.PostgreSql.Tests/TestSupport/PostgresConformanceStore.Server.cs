@@ -19,4 +19,30 @@ internal sealed partial class PostgresConformanceStore
         var db = await server.CreateDatabaseAsync();
         return await CreateAsync(db.ConnectionString, db, loggerFactory, migrate: true, configure, TestContext.Current.CancellationToken);
     }
+
+    /// <summary>
+    /// Creates a database of its own on <paramref name="server"/> holding the store's migrations up to
+    /// <paramref name="version"/> alone, as a node of an earlier release left it, and puts the store on it as it is, as a
+    /// node with AutoMigrate off runs on it.
+    /// </summary>
+    /// <param name="server">The suite's server.</param>
+    /// <param name="version">The last migration applied.</param>
+    public static async Task<PostgresConformanceStore> CreateAtVersionAsync(PostgresServer server, int version)
+    {
+        var db = await server.CreateDatabaseAsync();
+        try
+        {
+            foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version <= version))
+            {
+                await db.ExecuteAsync($"BEGIN;\n{migration.Render("bellhop")}\nCOMMIT;");
+            }
+        }
+        catch
+        {
+            await db.DisposeAsync();
+            throw;
+        }
+
+        return await CreateAsync(db.ConnectionString, db, loggerFactory: null, migrate: false, TestContext.Current.CancellationToken);
+    }
 }

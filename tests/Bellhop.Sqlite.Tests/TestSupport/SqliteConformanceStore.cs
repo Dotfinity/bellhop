@@ -58,6 +58,28 @@ internal sealed class SqliteConformanceStore : ConformanceStore
         }
     }
 
+    /// <summary>
+    /// Creates a database file of its own holding the store's migrations up to <paramref name="version"/> alone, as a node
+    /// of an earlier release left it, and puts the store on it as it is, as a node with AutoMigrate off runs on it.
+    /// </summary>
+    /// <param name="version">The last migration applied.</param>
+    public static async Task<SqliteConformanceStore> CreateAtVersionAsync(int version)
+    {
+        var database = SqliteTestDatabase.Create();
+        try
+        {
+            await database.ExecuteAsync("PRAGMA journal_mode = WAL");
+            await database.ExecuteAsync(string.Concat(EmbeddedMigrations.All.Where(m => m.Version <= version).Select(m => m.Render("bellhop"))));
+            var clock = new FakeTimeProvider(ConformanceTime.Start);
+            return new SqliteConformanceStore(database, clock, database.CreateStore(clock: clock));
+        }
+        catch
+        {
+            await database.DisposeAsync();
+            throw;
+        }
+    }
+
     public override Task<IJobStore> ForNamespaceAsync(string namespaceName, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
