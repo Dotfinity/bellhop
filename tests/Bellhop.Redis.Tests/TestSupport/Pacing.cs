@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>
@@ -7,12 +9,22 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// </summary>
 internal static class Pacing
 {
-    /// <summary>How far each step moves the hosts' clocks.</summary>
+    /// <summary>How far each step moves the hosts' clocks at least.</summary>
     public static readonly TimeSpan Step = TimeSpan.FromMilliseconds(200);
 
-    /// <summary>Moves the hosts' clocks on a step at a time until <paramref name="done"/> holds, checked before each step.</summary>
-    public static Task HostsUntilAsync(IReadOnlyList<RedisHost> hosts, Func<Task<bool>> done, string what) =>
-        Polling.UntilAsync(
+    /// <summary>
+    /// Moves the hosts' clocks on a step at a time until <paramref name="done"/> holds, checked before each step. A step is
+    /// <see cref="Step"/>, or the real time since the last one when that is longer.
+    /// </summary>
+    /// <remarks>
+    /// Leases and the reconciliation's wait end by the server's clock, which runs in real time, and a host renews its
+    /// leases by its own. On a slow machine fixed steps would leave the hosts' clocks behind the server's, and a lease of a
+    /// few seconds would end before its holder renewed it.
+    /// </remarks>
+    public static Task HostsUntilAsync(IReadOnlyList<RedisHost> hosts, Func<Task<bool>> done, string what)
+    {
+        var last = Stopwatch.GetTimestamp();
+        return Polling.UntilAsync(
             async () =>
             {
                 if (await done())
@@ -20,15 +32,20 @@ internal static class Pacing
                     return true;
                 }
 
+                var now = Stopwatch.GetTimestamp();
+                var elapsed = Stopwatch.GetElapsedTime(last, now);
+                var step = elapsed > Step ? elapsed : Step;
+                last = now;
                 foreach (var host in hosts)
                 {
-                    host.Clock.Advance(Step);
+                    host.Clock.Advance(step);
                 }
 
                 await Task.Delay(20, TestContext.Current.CancellationToken);
                 return false;
             },
             what);
+    }
 
     /// <inheritdoc cref="HostsUntilAsync(IReadOnlyList{RedisHost}, Func{Task{bool}}, string)"/>
     public static Task HostsUntilAsync(IReadOnlyList<RedisHost> hosts, Func<bool> done, string what) =>
