@@ -807,33 +807,6 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct);
 
     /// <summary>
-    /// Reads one page of the node records <see cref="GetNodesAsync(CancellationToken)"/> reads: those whose node id
-    /// follows <paramref name="after"/>, ascending by node id, at most <paramref name="maxCount"/> of them. Changes
-    /// nothing.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Node ids are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
-    /// point; the two orders differ only where, at the first position two ids differ, one holds a character from U+E000
-    /// to U+FFFF and the other one beyond U+FFFF. Every page is read in the same order, and <paramref name="after"/> is
-    /// compared in it.
-    /// </para>
-    /// <para>
-    /// The read costs one page however many nodes and jobs the store holds. While a caller pages through, passing the last
-    /// node id of each page as <paramref name="after"/>, a record kept the whole time is returned exactly once; one that
-    /// comes or goes meanwhile may or may not be.
-    /// </para>
-    /// </remarks>
-    /// <param name="after">The node id the page starts after, or null for the first page. It need not be a node's.</param>
-    /// <param name="maxCount">The most records to read, 1 to 1000.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The records; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
-    /// <exception cref="ArgumentException"><paramref name="after"/> is not a node id every store can keep. The message never quotes it.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct);
-
-    /// <summary>
     /// Reads the latest heartbeat among the node records <see cref="GetNodesAsync(CancellationToken)"/> reads that count
     /// as the store namespace's (<see cref="NodeRecord.BelongsTo"/>), stopped nodes' included: whether a worker runs, and
     /// when one was last seen. Changes nothing.
@@ -853,7 +826,10 @@ public interface IJobStore : IJobIndex
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Node ids are compared as <see cref="GetNodePageAsync"/> compares them, and every page is read in the same order.
+    /// Node ids are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
+    /// point; the two orders differ only where, at the first position two ids differ, one holds a character from U+E000
+    /// to U+FFFF and the other one beyond U+FFFF. Every page is read in the same order, and <paramref name="after"/> is
+    /// compared in it.
     /// </para>
     /// <para>
     /// The read never reads the samples themselves: it costs about one probe per node whose samples the store keeps, from

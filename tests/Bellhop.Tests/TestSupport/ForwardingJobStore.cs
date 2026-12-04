@@ -659,12 +659,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.GetThrottleKeysAsync(after, maxCount, ct);
     }
 
-    public virtual Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct)
-    {
-        Called(nameof(GetNodePageAsync));
-        return Inner.GetNodePageAsync(after, maxCount, ct);
-    }
-
     public virtual Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
     {
         Called(nameof(GetSamplesOfNodesAsync));

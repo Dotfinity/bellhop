@@ -1013,25 +1013,6 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    /// <remarks>This store compares node ids ordinally, by UTF-16 code unit.</remarks>
-    public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct)
-    {
-        StorePages.ValidateNodePage(after, maxCount);
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            return Task.FromResult<IReadOnlyList<NodeRecord>>(
-                _shared.Nodes.Values
-                    .Where(record => (record.Namespace is null || string.Equals(record.Namespace, _namespace, StringComparison.Ordinal))
-                        && (after is null || string.CompareOrdinal(record.Node, after) > 0))
-                    .OrderBy(record => record.Node, StringComparer.Ordinal)
-                    .Take(maxCount)
-                    .ToList());
-        }
-    }
-
-    /// <inheritdoc/>
     /// <remarks>This store reads every record it holds.</remarks>
     public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct)
     {

@@ -558,16 +558,6 @@ internal sealed class SqliteStoreSql
             ORDER BY node
             """;
 
-        // The dashboard's page of nodes, through nodes_by_namespace from the cursor; the statement repeats the index's
-        // term. BINARY order is byte order over UTF-8, so code point order.
-        GetNodePage = $"""
-            SELECT node, names, recurring_jobs, last_heartbeat_at, namespace, stopped_at
-            FROM {Nodes}
-            WHERE namespace = @namespace AND namespace <> '' AND node > coalesce(@after, '')
-            ORDER BY node
-            LIMIT @max_count
-            """;
-
         // The overview's latest heartbeat: one backward seek of nodes_by_heartbeat, whose term the statement repeats.
         GetLatestHeartbeat = $"""
             SELECT max(n.last_heartbeat_at) FROM {Nodes} AS n WHERE n.namespace = @namespace AND n.{DashboardTerm}
@@ -577,9 +567,8 @@ internal sealed class SqliteStoreSql
         // primary key: each step one seek to the next node past the one before, and a node counts when one probe of the key
         // finds a sample at or after @sample_since. The walk counts the nodes that count and stops once the page is full,
         // as a recursive query runs to its end otherwise; it reads no sample. The nodes with a recent heartbeat come from
-        // nodes_by_heartbeat, whose term the statement repeats; the unary + keeps the cursor's term off nodes_by_namespace,
-        // which would read every node of the namespace past the cursor. BINARY order is byte order over UTF-8, so code
-        // point order.
+        // nodes_by_heartbeat, whose term the statement repeats; the unary + keeps the cursor's term off the primary key,
+        // which would read every node past the cursor. BINARY order is byte order over UTF-8, so code point order.
         GetSeenNodePage = $"""
             WITH RECURSIVE walk (node, taken) AS (
                 SELECT (SELECT t.node FROM {NodeSamples} AS t
@@ -1514,9 +1503,6 @@ internal sealed class SqliteStoreSql
     public string GetStaleJobs { get; }
 
     public string GetNodes { get; }
-
-    /// <summary>The namespace's nodes after <c>@after</c> (null for the first), by node in byte order, at most <c>@max_count</c>, in <see cref="GetNodes"/>'s columns.</summary>
-    public string GetNodePage { get; }
 
     /// <summary>
     /// The namespace's nodes after <c>@after</c> (null for the first) with a heartbeat at or after <c>@heartbeat_since</c>

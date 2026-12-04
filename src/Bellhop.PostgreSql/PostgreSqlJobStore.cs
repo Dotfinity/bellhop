@@ -1256,21 +1256,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    /// <remarks>
-    /// One statement through the index of nodes by namespace. Node ids are compared by Unicode code point, as the "C"
-    /// collation orders their UTF-8 bytes.
-    /// </remarks>
-    public async Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct)
-    {
-        StorePages.ValidateNodePage(after, maxCount);
-        ct.ThrowIfCancellationRequested();
-        await using var command = Command(_sql.GetNodePage);
-        Add(command.Parameters, "after", NpgsqlDbType.Text, after);
-        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
-        return await ReadAllAsync(command, ReadNode, ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement of two backward seeks of nodes_by_heartbeat, or of nodes_heartbeat on version 19.</remarks>
     public async Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct)
     {

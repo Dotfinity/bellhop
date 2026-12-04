@@ -11,18 +11,6 @@ namespace Bellhop.Storage.Conformance;
 public abstract class PagedReadConformance : StoreConformance
 {
     /// <summary>
-    /// Nodes are paged by node id, ordinally or by code point, every page size giving each node once in one order, as
-    /// GetNodesAsync reads it; a cursor need not be a node's id.
-    /// </summary>
-    [Fact]
-    [Trait("Req", "TECH-105")]
-    [Trait("Req", "TECH-31")]
-    [Trait("Req", "NFR-16")]
-    [Trait("Req", "REQ-313")]
-    public Task Nodes_ArePagedByNode_EachOnce_InOneOrder_AsTheUnpagedReadGivesThem() =>
-        StoreCheckAsync(s => Nodes_ArePagedByNode_EachOnce_InOneOrder_AsTheUnpagedReadGivesThemAsync(s.Store));
-
-    /// <summary>
     /// The nodes seen since a time are paged by node id, in the order the nodes' page reads them: those whose record holds
     /// a heartbeat in the window and those with a sample in it, each once, a worker node with its record and a node without
     /// the worker with none; samples are not judged when no time is given for them.

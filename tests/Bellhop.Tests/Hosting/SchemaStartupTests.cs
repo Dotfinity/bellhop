@@ -690,8 +690,6 @@ public sealed class SchemaStartupTests
 
         public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<ThrottleKeyState>>([]);
 
-        public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<NodeRecord>>([]);
-
         public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<NodeSample>>([]);
 

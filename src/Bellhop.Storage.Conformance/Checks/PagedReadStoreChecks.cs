@@ -32,24 +32,6 @@ internal static class PagedReadStoreChecks
     public static IReadOnlyList<string> Names(string prefix) =>
         [prefix + "B", prefix + "a1", prefix + "a2", prefix + "b3", prefix + "c", prefix + "é", prefix + "z-9", prefix + "Ａ", prefix + "\U0001F600"];
 
-    public static async Task Nodes_ArePagedByNode_EachOnce_InOneOrder_AsTheUnpagedReadGivesThemAsync(IJobStore store)
-    {
-        (await store.GetNodePageAsync(null, MaxCount, Ct)).Should().BeEmpty("no node has sent a heartbeat");
-        var nodes = Names("node-");
-        foreach (var node in nodes)
-        {
-            await store.RecordHeartbeatAsync(new NodeHeartbeat(node, [Name], new Dictionary<string, string> { ["hourly"] = "code:" + node }), Ct);
-        }
-
-        var unpaged = (await store.GetNodesAsync(Ct)).ToDictionary(n => n.Node, StringComparer.Ordinal);
-        await ShouldPageAsync(
-            (after, count) => store.GetNodePageAsync(after, count, Ct),
-            n => n.Node,
-            nodes,
-            "node-b",
-            (read, what) => read.Should().BeEquivalentTo(unpaged[read.Node], "{0} reads as GetNodesAsync reads it", what));
-    }
-
     public static async Task SeenNodes_ArePagedByNode_ThoseWithAHeartbeatOrASampleInTheWindow_EachOnce_WithTheirRecordsAsync(IJobStore store)
     {
         var now = await store.GetUtcNowAsync(Ct);
@@ -366,7 +348,6 @@ internal static class PagedReadStoreChecks
 
         foreach (var (store, side, other) in new[] { (a, "a", "b"), (b, "b", "a") })
         {
-            (await store.GetNodePageAsync(null, MaxCount, Ct)).Select(n => n.Node).Should().Equal(["node-" + side], "{0} pages its own nodes alone", side);
             (await store.GetLatestHeartbeatAsync(Ct)).Should().Be(
                 (await store.GetNodesAsync(Ct)).Single(n => n.Node == "node-" + side).LastHeartbeatAt, "{0} reads its own latest heartbeat", side);
             (await store.GetSeenNodePageAsync(ConformanceTime.Start.AddYears(-1), ConformanceTime.Start, null, MaxCount, Ct))
@@ -538,7 +519,6 @@ internal static class PagedReadStoreChecks
     /// <summary>Every paged read with the cursor and count given, by its member's name.</summary>
     private static IEnumerable<(string What, Func<Task> Read)> Pages(IJobStore store, string? after, int maxCount, CancellationToken ct) =>
     [
-        (nameof(IJobStore.GetNodePageAsync), () => store.GetNodePageAsync(after, maxCount, ct)),
         (nameof(IJobStore.GetSeenNodePageAsync), () => store.GetSeenNodePageAsync(ConformanceTime.Start, ConformanceTime.Start, after, maxCount, ct)),
         (nameof(IJobStore.GetRecurringJobPageAsync), () => store.GetRecurringJobPageAsync(after, maxCount, ct)),
         (nameof(IJobStore.GetApiKeyPageAsync), () => store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, after, maxCount, ct)),

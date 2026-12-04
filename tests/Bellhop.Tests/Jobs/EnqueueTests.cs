@@ -946,8 +946,6 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) => _inner.GetThrottleKeysAsync(after, maxCount, ct);
 
-        public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct) => _inner.GetNodePageAsync(after, maxCount, ct);
-
         public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
             _inner.GetSamplesOfNodesAsync(since, nodes, ct);
 

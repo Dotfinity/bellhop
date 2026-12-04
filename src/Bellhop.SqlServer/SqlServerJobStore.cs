@@ -1481,27 +1481,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    /// <remarks>
-    /// One statement through the index of nodes by namespace: the store's namespace's nodes, and every node that records
-    /// none. The binary collation compares node ids ordinally, by UTF-16 code unit.
-    /// </remarks>
-    public async Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct)
-    {
-        StorePages.ValidateNodePage(after, maxCount);
-        ct.ThrowIfCancellationRequested();
-        return await OnConnectionAsync(
-            "nodes page read",
-            async connection =>
-            {
-                await using var command = Command(_sql.GetNodePage, connection);
-                Add(command.Parameters, "after", SqlDbType.NVarChar, after, JobTransition.MaxNodeLength);
-                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-                return await ReadAllAsync(command, ReadNode, ct).ConfigureAwait(false);
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     public async Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

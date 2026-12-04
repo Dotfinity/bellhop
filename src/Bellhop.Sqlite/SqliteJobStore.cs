@@ -1200,24 +1200,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    /// <remarks>
-    /// One statement through the index of nodes by namespace. Node ids are compared by Unicode code point, as SQLite's
-    /// BINARY collation orders their UTF-8 bytes.
-    /// </remarks>
-    public async Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct)
-    {
-        StorePages.ValidateNodePage(after, maxCount);
-        ct.ThrowIfCancellationRequested();
-        return await ReadAsync(async connection =>
-        {
-            await using var command = Command(_sql.GetNodePage, connection);
-            Add(command.Parameters, "after", SqliteType.Text, after);
-            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
-            return await ReadAllAsync(command, ReadNode, ct).ConfigureAwait(false);
-        }, ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement: a backward seek of nodes_by_heartbeat.</remarks>
     public async Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct)
     {

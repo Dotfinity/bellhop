@@ -300,9 +300,6 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
         Record<IReadOnlyList<ThrottleKeyState>>(nameof(GetThrottleKeysAsync));
 
-    public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct) =>
-        Record<IReadOnlyList<NodeRecord>>(nameof(GetNodePageAsync));
-
     public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
         Record<IReadOnlyList<NodeSample>>(nameof(GetSamplesOfNodesAsync));
 

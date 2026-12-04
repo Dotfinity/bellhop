@@ -889,21 +889,6 @@ internal sealed class StoreSql
             ORDER BY node
             """;
 
-        // The dashboard's page of nodes: the namespace's and those of a release before namespaces, each read through
-        // nodes_by_namespace from the cursor in node order, merged. It runs on a schema of this release only.
-        const string NodeColumns = "node, names, recurring_jobs::text, last_heartbeat_at, namespace, stopped_at";
-        GetNodePage = $"""
-            SELECT n.* FROM (
-                (SELECT {NodeColumns} FROM {s}.nodes
-                    WHERE namespace = @namespace AND node > coalesce(@after, '') ORDER BY node LIMIT @max_count)
-                UNION ALL
-                (SELECT {NodeColumns} FROM {s}.nodes
-                    WHERE namespace IS NULL AND node > coalesce(@after, '') ORDER BY node LIMIT @max_count)
-            ) AS n
-            ORDER BY n.node
-            LIMIT @max_count
-            """;
-
         // The overview's latest heartbeat: one backward seek of nodes_by_heartbeat for the namespace and, in the default
         // namespace, one for the nodes of a release before namespaces (@unnamed). greatest ignores a null. The order names
         // the namespace too, as IS NULL does not make it a constant of the order: max(), or an order by the heartbeat
@@ -922,7 +907,7 @@ internal sealed class StoreSql
         // nodes with a recent heartbeat are read as a range of nodes_by_heartbeat, the namespace's and, in the default
         // namespace, those of a release before namespaces (@unnamed), then those past the cursor are sorted: the reads are
         // bounded by the nodes seen since @heartbeat_since. OFFSET 0 keeps the cursor and the order out of the range read;
-        // given them, the planner walked nodes_by_namespace from the cursor through every stopped node's record. Each page
+        // given them, the planner walked the nodes in node order from the cursor through every stopped node's record. Each page
         // node's record is one probe of the key: LIMIT 1 keeps the lookup from being planned as a join, which for a small
         // page hashed every record of the namespace, read whole. Names compare in the "C" collation, by UTF-8 byte, so by
         // code point.
@@ -2220,12 +2205,6 @@ internal sealed class StoreSql
     public string MarkUnroutableJobs { get; }
 
     public string GetNodes { get; }
-
-    /// <summary>
-    /// The nodes after <c>@after</c> (null for the first) of the namespace and of a release before namespaces, by node in
-    /// byte order, at most <c>@max_count</c>, in <see cref="GetNodes"/>'s columns.
-    /// </summary>
-    public string GetNodePage { get; }
 
     /// <summary>
     /// The namespace's nodes after <c>@after</c> (null for the first) with a heartbeat at or after <c>@heartbeat_since</c>

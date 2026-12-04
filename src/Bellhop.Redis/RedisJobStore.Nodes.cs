@@ -41,8 +41,8 @@ internal sealed partial class RedisJobStore
         // A reset may have emptied the register of namespaces, so every heartbeat records it again while reconciling.
         var records = RecordsNamespace || _readiness.State == RedisStoreState.Reconciling;
         RedisKey[] keys = records
-            ? [_keys.Nodes, _keys.NodeHeartbeats, _keys.Node(heartbeat.Node), _keys.NodesByName, _keys.Namespaces]
-            : [_keys.Nodes, _keys.NodeHeartbeats, _keys.Node(heartbeat.Node), _keys.NodesByName];
+            ? [_keys.Nodes, _keys.NodeHeartbeats, _keys.Node(heartbeat.Node), _keys.Namespaces]
+            : [_keys.Nodes, _keys.NodeHeartbeats, _keys.Node(heartbeat.Node)];
         await RedisScripts.RecordHeartbeat.EvaluateAsync(
             database,
             keys,
@@ -93,27 +93,8 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var nodes = await database.SortedSetRangeByScoreAsync(_keys.Nodes, now - _staleNodeAge, double.PositiveInfinity).ConfigureAwait(false);
-        var records = await ReadNodesAsync(database, [.. nodes.Select(n => (string)n!)], long.MinValue).ConfigureAwait(false);
+        var records = await ReadNodesAsync(database, [.. nodes.Select(n => (string)n!)]).ConfigureAwait(false);
         return [.. records.OrderBy(r => r.Node, StringComparer.Ordinal)];
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
-    /// The node ids come from the registry's names in byte order, a page at a time by the page-names script, and each
-    /// node's record from its hash, read in one more round trip; a node whose last heartbeat is older than StaleNodeAge is
-    /// passed over, as <see cref="GetNodesAsync"/> leaves it out. Node ids are compared by Unicode code point, the byte
-    /// order of their UTF-8 text. A node registered by a build of the layout before the names' set is not in it until
-    /// its next heartbeat.
-    /// </remarks>
-    public async Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct)
-    {
-        StorePages.ValidateNodePage(after, maxCount);
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        return await PageByNameAsync(
-            database, now, _keys.NodesByName, after, maxCount, names => ReadNodesAsync(database, names, now - _staleNodeAge), ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -155,7 +136,7 @@ internal sealed partial class RedisJobStore
             .Order(Comparer<string>.Create(CompareByCodePoint))
             .Take(maxCount)
             .ToList();
-        var records = (await ReadNodesAsync(database, nodes, long.MinValue).ConfigureAwait(false)).ToDictionary(r => r.Node, StringComparer.Ordinal);
+        var records = (await ReadNodesAsync(database, nodes).ConfigureAwait(false)).ToDictionary(r => r.Node, StringComparer.Ordinal);
         return [.. nodes.Select(node => new SeenNode { Node = node, Record = records.GetValueOrDefault(node) })];
     }
 
@@ -182,9 +163,9 @@ internal sealed partial class RedisJobStore
 
     /// <summary>
     /// The records of the nodes named, in the order given, read from their hashes in one round trip: those whose hash
-    /// holds a heartbeat at or after <paramref name="liveSince"/>.
+    /// holds a heartbeat.
     /// </summary>
-    private async Task<IReadOnlyList<NodeRecord>> ReadNodesAsync(IDatabaseAsync database, IReadOnlyList<string> nodes, long liveSince)
+    private async Task<IReadOnlyList<NodeRecord>> ReadNodesAsync(IDatabaseAsync database, List<string> nodes)
     {
         var reads = nodes.Select(n => database.HashGetAllAsync(_keys.Node(n))).ToList();
         var records = new List<NodeRecord>(nodes.Count);
@@ -197,11 +178,6 @@ internal sealed partial class RedisJobStore
             }
 
             var heartbeat = RedisText.ParseInteger(text);
-            if (heartbeat < liveSince)
-            {
-                continue;
-            }
-
             var recurring = RedisText.Unpack(fields.GetValueOrDefault(NodeFields.Recurring, ""));
             records.Add(new NodeRecord
             {

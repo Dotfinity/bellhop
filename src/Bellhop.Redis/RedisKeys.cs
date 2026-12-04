@@ -78,9 +78,6 @@ internal sealed class RedisKeys
     /// <summary>The registry of the namespace's worker nodes, by latest heartbeat.</summary>
     public RedisKey Nodes => Namespace("nodes");
 
-    /// <summary>The registry's nodes, as <see cref="Nodes"/> holds them, all scored 0, so they are in byte order.</summary>
-    public RedisKey NodesByName => Namespace("nodes:by-name");
-
     /// <summary>The namespace's worker nodes by latest heartbeat, kept after the registry lets a node go.</summary>
     public RedisKey NodeHeartbeats => Namespace("node-heartbeats");
 

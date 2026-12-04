@@ -254,8 +254,6 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
 
     public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) => inner.GetThrottleKeysAsync(after, maxCount, ct);
 
-    public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct) => inner.GetNodePageAsync(after, maxCount, ct);
-
     public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
         inner.GetSamplesOfNodesAsync(since, nodes, ct);
 

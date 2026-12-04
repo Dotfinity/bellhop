@@ -2290,28 +2290,6 @@ internal sealed class StoreSql
             ORDER BY node
             """;
 
-        // The dashboard's page of nodes: the namespace's and those that record none, each read through nodes_by_namespace
-        // from the cursor in node order, merged, then each node's record by its key. Read from the records alone, the
-        // optimizer walked the primary key in node order, filtering each by its namespace, which reads every node for a
-        // namespace that has few. LOOP JOIN keeps the records a probe each. Node ids hold neither white space at their end
-        // nor a control character, so the binary collation's padding with spaces changes no comparison, and every id is
-        // greater than the empty text.
-        GetNodePage = $"""
-            SELECT TOP (@max_count) r.node, r.names, r.recurring_jobs, r.last_heartbeat_at, r.namespace, r.stopped_at
-            FROM (
-                SELECT a.node FROM (
-                    SELECT TOP (@max_count) node FROM {s}.nodes
-                    WHERE namespace = @namespace AND node > COALESCE(@after, N'') ORDER BY node) AS a
-                UNION ALL
-                SELECT b.node FROM (
-                    SELECT TOP (@max_count) node FROM {s}.nodes
-                    WHERE namespace IS NULL AND node > COALESCE(@after, N'') ORDER BY node) AS b
-            ) AS k
-            JOIN {s}.nodes AS r ON r.node = k.node
-            ORDER BY k.node
-            OPTION (LOOP JOIN)
-            """;
-
         // The overview's latest heartbeat: one backward seek of nodes_by_heartbeat for the namespace and, in the default
         // namespace, one for the nodes of a release before namespaces (@unnamed); MAX ignores a null.
         GetLatestHeartbeat = $"""
@@ -3033,12 +3011,6 @@ internal sealed class StoreSql
     public string MarkUnroutableJobs { get; }
 
     public string GetNodes { get; }
-
-    /// <summary>
-    /// The nodes after <c>@after</c> (null for the first) of the namespace and of those that record none, by node, at most
-    /// <c>@max_count</c>, in <see cref="GetNodes"/>'s columns.
-    /// </summary>
-    public string GetNodePage { get; }
 
     /// <summary>
     /// The namespace's nodes after <c>@after</c> (null for the first) with a heartbeat at or after <c>@heartbeat_since</c>

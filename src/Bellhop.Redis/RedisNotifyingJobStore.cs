@@ -502,10 +502,6 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
         _inner.GetThrottleKeysAsync(after, maxCount, ct);
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct) =>
-        _inner.GetNodePageAsync(after, maxCount, ct);
-
-    /// <inheritdoc/>
     public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
         _inner.GetSamplesOfNodesAsync(since, nodes, ct);
 
