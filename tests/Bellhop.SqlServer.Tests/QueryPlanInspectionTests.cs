@@ -157,6 +157,45 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     }
 
     /// <summary>
+    /// The overview's counts on a timer, whose plan the server caches for the window of the first call: compiled for a
+    /// window reaching back past the whole seed, the overview's one-minute window reads its counts through the same
+    /// indexes and no more pages than with a plan of its own, and the reverse.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Req", "NFR-16")]
+    [Trait("Req", "REQ-307")]
+    [Trait("Req", "TECH-40")]
+    public async Task TheOverviewsCounts_WithThePlanAnotherWindowCompiled_ReadAsLittleAsWithTheirOwn(bool wholeSeedFirst)
+    {
+        var minute = JobCounts(TimeSpan.FromMinutes(1));
+        var wholeSeed = JobCounts(TimeSpan.FromDays(90));
+        var (run, compiledFor) = wholeSeedFirst ? (minute, wholeSeed) : (wholeSeed, minute);
+
+        var own = await MeasureAsync(run);
+        var cached = await MeasureAsync(run, compiledFor);
+
+        TestContext.Current.TestOutputHelper?.WriteLine($"Its own plan:{Environment.NewLine}{own.Describe()}The plan the other window compiled:{Environment.NewLine}{cached.Describe()}");
+        cached.Rows.Should().Be(own.Rows);
+        Scanned(cached, []).Should().BeEmpty("a cached plan seeks as a fresh one does: {0}", cached.Describe());
+        cached.ReadsOf("jobs").Where(static o => o.Index != "jobs_by_state").Should().OnlyContain(
+            static o => o.Index == "jobs_pkey" && o.Seek != null && o.Seek.StartsWith("id EQ", StringComparison.Ordinal),
+            "the cached plan reads no row of the table but the window's transitions' jobs, each by its id: {0}",
+            cached.Describe());
+        ((double)cached.AllRowsRead).Should().BeLessThanOrEqualTo(
+            (own.AllRowsRead * 3.0 / 2) + Slack,
+            "the cached plan reads about the rows its own does, {0}: {1}",
+            own.AllRowsRead,
+            cached.Describe());
+        ((double)cached.LogicalReads).Should().BeLessThanOrEqualTo(
+            (own.LogicalReads * 3.0 / 2) + PageSlack,
+            "the cached plan reads about the pages its own does, {0}: {1}",
+            own.LogicalReads,
+            cached.Describe());
+    }
+
+    /// <summary>
     /// The API keys page reads its dashboard's keys from api_keys_by_dashboard alone, which holds every column it reads,
     /// and the expiry finds the due keys in api_keys_expiring and probes each by its key: neither statement can name the
     /// index, as the store also runs on a schema without it, so the optimizer must pick each unhinted.
@@ -721,6 +760,9 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         CountAsync($"SELECT COUNT_BIG(*) FROM bellhop.jobs WHERE namespace = N'default' AND {condition}");
 
     private Task<long> CountAsync(string sql) => inventory.CountAsync(sql);
+
+    private static InventoryStatement JobCounts(TimeSpan window) =>
+        new(Sql.GetJobCounts, p => InventoryCases.Add(p, "window", SqlDbType.BigInt, window.Ticks));
 
     /// <summary>
     /// Measures <paramref name="statement"/> with a plan compiled for it; or, given <paramref name="compiledFor"/>, with
