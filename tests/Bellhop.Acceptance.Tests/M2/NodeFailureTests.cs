@@ -15,6 +15,9 @@ public sealed class NodeFailureTests(DemoApps apps)
     // Bellhop's ShutdownTimeout is cut to keep a graceful stop short.
     private const string Settings = """{ "Bellhop": { "ShutdownTimeout": "00:00:02" } }""";
 
+    // Held jobs created at most until both workers run one: a worker left idle claims long before.
+    private const int MaxHolds = 20;
+
     // A recovery waits for the lease to end, on a machine that may be loaded.
     private static readonly TimeSpan RecoveryTimeout = TimeSpan.FromSeconds(90);
 
@@ -48,7 +51,7 @@ public sealed class NodeFailureTests(DemoApps apps)
             record.NotRun(KillStep, KillExpected, Why);
             record.NotRun(PauseStep, PauseExpected, Why);
             record.NotRun(StopStep, StopExpected, Why);
-            record.ShouldHavePassedEveryStep();
+            record.ShouldHaveRunAStep();
             return;
         }
 
@@ -57,8 +60,8 @@ public sealed class NodeFailureTests(DemoApps apps)
         await record.StepAsync(KillStep, KillExpected, async observed =>
         {
             var id = await cluster.Client.CreateJobAsync("hold default killed-1");
-            var first = await RunOfAsync(cluster, id, attempt: 1);
-            var killed = Node(cluster, first);
+            var killed = await cluster.RunOfAsync(id);
+            var aliveAt = await StoreNowAsync(cluster);
             await killed.KillAsync();
             observed.Add($"job {id} ran on {killed.Name} (pid {killed.Id}), which was killed");
 
@@ -72,8 +75,7 @@ public sealed class NodeFailureTests(DemoApps apps)
                 survivor = cluster.Workers.Single(w => w != killed);
             }
 
-            var second = await RunOfAsync(cluster, id, attempt: 2, RecoveryTimeout);
-            second.Should().Be(survivor.Name);
+            (await cluster.RunOfAsync(id, attempt: 2, RecoveryTimeout)).Should().BeSameAs(survivor);
             await survivor.ReleaseAsync("killed-1");
             var job = await survivor.UntilFinishedAsync(id);
             var history = (await survivor.ReadHistoryAsync(id))!;
@@ -88,6 +90,7 @@ public sealed class NodeFailureTests(DemoApps apps)
             interrupted.To.Should().Be(JobState.Enqueued);
             interrupted.Node.Should().Contain($":{survivor.Id}:", "a running node recovers it");
             interrupted.At.Should().BeOnOrAfter(history[1].At + M2Cluster.LeaseDuration, "the lease, which only grows from the claim, ended first by the store's clock");
+            interrupted.At.Should().BeOnOrAfter(aliveAt, "its holder renewed the lease until it was killed");
             history[3].Node.Should().Contain($":{survivor.Id}:");
             history[4].Node.Should().Contain($":{survivor.Id}:");
             survivor.Logs.Should().Contain(l => l.IsBellhop && l.EventId == 2080 && l.Message.Contains(id, StringComparison.Ordinal), "the recovering node logs the interruption");
@@ -103,13 +106,21 @@ public sealed class NodeFailureTests(DemoApps apps)
             {
                 await cluster.StartNodeAsync("worker-3", M2Roles.Worker);
                 var id = await cluster.Client.CreateJobAsync("hold default paused-1");
-                var paused = Node(cluster, await RunOfAsync(cluster, id, attempt: 1));
+                var paused = await cluster.RunOfAsync(id);
+                NodeProcess recovering;
+                M2Job claimed;
                 await paused.SuspendAsync();
-                var recovering = Node(cluster, await RunOfAsync(cluster, id, attempt: 2, RecoveryTimeout));
-                var claimed = (await cluster.Client.GetJobAsync(id))!;
-                observed.Add($"job {id} ran on {paused.Name}, which was paused; {recovering.Name} runs attempt {claimed.Attempt}, {claimed.State}");
+                try
+                {
+                    recovering = await cluster.RunOfAsync(id, attempt: 2, RecoveryTimeout);
+                    claimed = (await cluster.Client.GetJobAsync(id))!;
+                }
+                finally
+                {
+                    await paused.ResumeAsync();
+                }
 
-                await paused.ResumeAsync();
+                observed.Add($"job {id} ran on {paused.Name}, which was paused; {recovering.Name} runs attempt {claimed.Attempt}, {claimed.State}; then it was resumed");
                 var renewal = await paused.WaitForLogAsync(l => l.IsBellhop && l.EventId == 2028 && l.Message.Contains(id, StringComparison.Ordinal), "logs that its renewal was refused");
                 await paused.ReleaseAsync("paused-1");
                 var completion = await paused.WaitForLogAsync(l => l.IsBellhop && l.EventId == 2034 && l.Message.Contains(id, StringComparison.Ordinal), "logs that its result was refused");
@@ -141,14 +152,14 @@ public sealed class NodeFailureTests(DemoApps apps)
                 ids.Add(await client.CreateJobAsync($"hold default {tag}"));
             }
 
-            var runs = new List<string>();
+            var runs = new List<NodeProcess>();
             foreach (var id in ids)
             {
-                runs.Add(await RunOfAsync(cluster, id, attempt: 1));
+                runs.Add(await cluster.RunOfAsync(id));
             }
 
-            var stopping = Node(cluster, runs.GroupBy(r => r).MaxBy(g => g.Count())!.Key);
-            var held = ids.Where((_, i) => runs[i] == stopping.Name).ToList();
+            var stopping = runs.GroupBy(r => r).MaxBy(g => g.Count())!.Key;
+            var held = ids.Where((_, i) => runs[i] == stopping).ToList();
             var exitCode = await stopping.StopAsync();
             observed.Add($"{stopping.Name} held {held.Count} of {ids.Count} jobs and was stopped: exit code {exitCode}");
             exitCode.Should().Be(0);
@@ -183,6 +194,7 @@ public sealed class NodeFailureTests(DemoApps apps)
 
         cluster.ShouldNotHaveLeakedSecrets();
         record.ShouldHavePassedEveryStep();
+        record.ShouldHaveRunAStep();
     }
 
     [Theory(SkipTestWithoutData = true)]
@@ -206,7 +218,8 @@ public sealed class NodeFailureTests(DemoApps apps)
         var record = cluster.Record;
 
         const string ManyStep = "Kill a worker running several jobs";
-        const string ManyExpected = "SCN-102, REQ-132, LIV-101: every job the killed node ran is recovered as Interrupted once its lease ends and completes as attempt 2 on another node, none is lost, and no run of a job starts before the killed one ended; INV-104: the jobs another node runs through the kill are never recovered";
+        const string ManyExpected = "SCN-102, REQ-132, LIV-101: every job the killed node ran is recovered as Interrupted once its lease ends and completes as attempt 2 on another node, none is lost, and no run of a job starts before the killed one ended";
+        const string KeptExpected = "; INV-104: the jobs another node runs through the kill are never recovered";
         const string KeyStep = "Kill a worker holding a concurrency key";
         const string KeyExpected = "INV-108, SCN-106, REQ-156: the killed run holds its key (Max 1) until its lease is recovered, so a second job with the key waits Enqueued with no attempt counted; after the recovery one job at a time holds the key, and no two Processing spans of the two jobs overlap; INV-111: the waiting job, enqueued before the recovery enqueued the killed one again, takes the key first";
         const string LastStep = "Kill a worker at a job's last attempt";
@@ -218,16 +231,18 @@ public sealed class NodeFailureTests(DemoApps apps)
         const string AlertsStep = "Kill the notification lease holder";
         const string AlertsExpected = "SCN-406: another alerts node takes the notification lease, and no alert is lost or repeated";
 
+        // On SQLite one node runs every job, so none runs through the kill on another node.
+        var manyExpected = cluster.IsClustered ? ManyExpected + KeptExpected : ManyExpected;
         if (store == M2Store.InMemory)
         {
             const string Why = "the in-memory store lives in the node's process: the jobs die with it, and no other process shares it";
-            record.NotRun(ManyStep, ManyExpected, Why);
+            record.NotRun(ManyStep, manyExpected, Why);
             record.NotRun(KeyStep, KeyExpected, Why);
             record.NotRun(LastStep, LastExpected, Why);
             record.NotRun(ParentStep, ParentExpected, Why);
             record.NotRun(TriggerStep, TriggerExpected, Why);
             record.NotRun(AlertsStep, AlertsExpected, Why);
-            record.ShouldHavePassedEveryStep();
+            record.ShouldHaveRunAStep();
             return;
         }
 
@@ -236,12 +251,13 @@ public sealed class NodeFailureTests(DemoApps apps)
         var kills = new List<DateTimeOffset>();
 
         // Kills the node and starts another worker in its place, on SQLite the same app again on the file, and returns
-        // the store's time read once the killed runs had surely ended.
-        async Task<DateTimeOffset> KillAsync(NodeProcess victim, List<string> observed)
+        // the store's time read just before the kill, while its runs still renewed their leases, and once they had
+        // surely ended.
+        async Task<(DateTimeOffset AliveAt, DateTimeOffset KilledBy)> KillAsync(NodeProcess victim, List<string> observed)
         {
+            var aliveAt = await StoreNowAsync(cluster);
             await victim.KillAsync();
-            // SQLite's clock is its node's, which is this machine's; the other stores' is read through the client node.
-            var killedBy = cluster.IsClustered ? (await cluster.Client.ReadClocksAsync()).Store : DateTimeOffset.UtcNow;
+            var killedBy = await StoreNowAsync(cluster);
             kills.Add(killedBy);
             workers.Remove(victim);
             var replacement = await cluster.StartNodeAsync(cluster.IsClustered ? $"worker-{kills.Count + 2}" : $"node-{kills.Count + 1}", M2Roles.Worker);
@@ -251,8 +267,8 @@ public sealed class NodeFailureTests(DemoApps apps)
                 client = replacement;
             }
 
-            observed.Add($"{victim.Name} (pid {victim.Id}) was killed by {killedBy:HH:mm:ss.fff} by the store's clock; {replacement.Name} (pid {replacement.Id}) started");
-            return killedBy;
+            observed.Add($"{victim.Name} (pid {victim.Id}) was killed after {aliveAt:HH:mm:ss.fff} and by {killedBy:HH:mm:ss.fff} by the store's clock; {replacement.Name} (pid {replacement.Id}) started");
+            return (aliveAt, killedBy);
         }
 
         async Task ReleaseAsync(string tag)
@@ -263,33 +279,59 @@ public sealed class NodeFailureTests(DemoApps apps)
             }
         }
 
-        await record.StepAsync(ManyStep, ManyExpected, async observed =>
+        await record.StepAsync(ManyStep, manyExpected, async observed =>
         {
             // The trigger step reads m2-tick's instants around the kills, so the first kill comes after one.
             await Poll.UntilAsync(() => client.GetOccurrencesAsync("m2-tick"), o => o.Count > 0, "m2-tick has an occurrence");
-            string[] tags = ["many-1", "many-2", "many-3", "many-4", "many-5", "many-6"];
+            var tags = new List<string>();
             var ids = new List<string>();
-            foreach (var tag in tags)
+            async Task HoldAsync()
             {
+                var tag = $"many-{tags.Count + 1}";
+                tags.Add(tag);
                 ids.Add(await client.CreateJobAsync($"hold default {tag}"));
             }
 
-            var runs = new List<string>();
-            foreach (var id in ids)
+            for (var i = 0; i < 6; i++)
             {
-                runs.Add(await RunOfAsync(cluster, id, attempt: 1));
+                await HoldAsync();
             }
 
-            var victim = Node(cluster, runs.GroupBy(r => r).MaxBy(g => g.Count())!.Key);
-            var killed = ids.Where((_, i) => runs[i] == victim.Name).ToList();
+            var runs = new List<NodeProcess>();
+            foreach (var id in ids)
+            {
+                runs.Add(await cluster.RunOfAsync(id));
+            }
+
+            // One worker may claim all six: more are held until each worker runs one, so the worker that is not killed
+            // runs some through the kill.
+            while (cluster.IsClustered && runs.Distinct().Count() < workers.Count)
+            {
+                ids.Count.Should().BeLessThan(MaxHolds, "a worker that runs none of {0} held jobs claims the next", ids.Count);
+                await HoldAsync();
+                runs.Add(await cluster.RunOfAsync(ids[^1]));
+            }
+
+            var victim = runs.GroupBy(r => r).MaxBy(g => g.Count())!.Key;
+            var killed = ids.Where((_, i) => runs[i] == victim).ToList();
             var kept = ids.Except(killed).ToList();
-            observed.Add($"{ids.Count} held jobs ran on {string.Join(", ", runs.GroupBy(r => r).Select(g => $"{g.Key} {g.Count()}"))}");
-            killed.Should().HaveCountGreaterThanOrEqualTo(3, "six jobs held at once on at most two workers put three or more on one");
-            var killedBy = await KillAsync(victim, observed);
+            observed.Add($"{ids.Count} held jobs ran on {string.Join(", ", runs.GroupBy(r => r).Select(g => $"{g.Key.Name} {g.Count()}"))}");
+            if (!cluster.IsClustered)
+            {
+                observed.Add("INV-104 not run: one node runs every job, so none runs through the kill on another node");
+            }
+
+            killed.Should().HaveCountGreaterThanOrEqualTo(3, "six or more jobs held at once on at most two workers put three or more on one");
+            if (cluster.IsClustered)
+            {
+                kept.Should().NotBeEmpty("each worker runs a held job, so the one not killed runs some through the kill");
+            }
+
+            var (aliveAt, killedBy) = await KillAsync(victim, observed);
 
             foreach (var id in killed)
             {
-                Node(cluster, await RunOfAsync(cluster, id, attempt: 2, RecoveryTimeout)).Should().NotBe(victim);
+                (await cluster.RunOfAsync(id, attempt: 2, RecoveryTimeout)).Should().NotBeSameAs(victim);
             }
 
             foreach (var tag in tags)
@@ -317,6 +359,7 @@ public sealed class NodeFailureTests(DemoApps apps)
                     JobTransitionReason.Created, JobTransitionReason.Claimed, JobTransitionReason.Interrupted, JobTransitionReason.Claimed, JobTransitionReason.Succeeded);
                 history[1].Node.Should().Contain($":{victim.Id}:");
                 history[2].At.Should().BeOnOrAfter(history[1].At + M2Cluster.LeaseDuration, "the lease ended first by the store's clock");
+                history[2].At.Should().BeOnOrAfter(aliveAt, "its holder renewed the lease until it was killed");
                 history[2].Node.Should().NotContain($":{victim.Id}:", "a running node recovers it");
                 history[3].At.Should().BeAfter(killedBy, "the second run starts only after the killed one ended");
                 appRuns.Select(r => r.Attempt).Should().Equal([1, 2], "each attempt ran once");
@@ -331,14 +374,14 @@ public sealed class NodeFailureTests(DemoApps apps)
         await record.StepAsync(KeyStep, KeyExpected, async observed =>
         {
             var first = await client.CreateJobAsync("hold-keyed kill key-1");
-            var victim = Node(cluster, await RunOfAsync(cluster, first, attempt: 1));
+            var victim = await cluster.RunOfAsync(first);
             var second = await client.CreateJobAsync("hold-keyed kill key-2");
             await Task.Delay(Settle, AcceptanceRun.Ct);
             var waiting = (await client.GetJobAsync(second))!;
             observed.Add($"{first} holds held:kill on {victim.Name}; {second} created after it reads {waiting.State}, attempt {waiting.Attempt}, {Settle.TotalSeconds:0} s later");
             waiting.State.Should().Be(JobState.Enqueued, "the key is held by the first job's run");
             waiting.Attempt.Should().Be(0, "waiting for a key counts no attempt");
-            var killedBy = await KillAsync(victim, observed);
+            var (_, killedBy) = await KillAsync(victim, observed);
 
             var next = await Poll.UntilAsync(
                 () => Task.FromResult(cluster.Runs().FirstOrDefault(r => (r.Job == first && r.Attempt == 2) || (r.Job == second && r.Attempt == 1))),
@@ -355,7 +398,7 @@ public sealed class NodeFailureTests(DemoApps apps)
             cluster.Runs().Should().NotContain(r => r.Job == later && r.Attempt > laterAttempt);
 
             await ReleaseAsync(next.Tag);
-            await RunOfAsync(cluster, later, laterAttempt + 1, RecoveryTimeout);
+            await cluster.RunOfAsync(later, laterAttempt + 1, RecoveryTimeout);
             await ReleaseAsync(laterTag);
             var firstJob = await client.UntilFinishedAsync(first);
             var secondJob = await client.UntilFinishedAsync(second);
@@ -384,8 +427,8 @@ public sealed class NodeFailureTests(DemoApps apps)
         await record.StepAsync(LastStep, LastExpected, async observed =>
         {
             var id = await client.CreateJobAsync("hold-last-attempt last-1");
-            var victim = Node(cluster, await RunOfAsync(cluster, id, attempt: 2));
-            var killedBy = await KillAsync(victim, observed);
+            var victim = await cluster.RunOfAsync(id, attempt: 2);
+            var (_, killedBy) = await KillAsync(victim, observed);
 
             var job = await client.UntilFinishedAsync(id, RecoveryTimeout);
             await Task.Delay(Settle, AcceptanceRun.Ct);
@@ -412,10 +455,10 @@ public sealed class NodeFailureTests(DemoApps apps)
         {
             var parent = await client.CreateJobAsync("hold default parent-1");
             var continuation = await client.CreateJobAsync($"continue {parent} OnSuccess child-1");
-            var victim = Node(cluster, await RunOfAsync(cluster, parent, attempt: 1));
+            var victim = await cluster.RunOfAsync(parent);
             await KillAsync(victim, observed);
 
-            await RunOfAsync(cluster, parent, attempt: 2, RecoveryTimeout);
+            await cluster.RunOfAsync(parent, attempt: 2, RecoveryTimeout);
             var awaiting = (await client.GetJobAsync(continuation))!;
             observed.Add($"while the recovered {parent} runs, {continuation} reads {awaiting.State}");
             awaiting.State.Should().Be(JobState.Awaiting, "an interrupted attempt is no outcome of the parent");
@@ -441,12 +484,18 @@ public sealed class NodeFailureTests(DemoApps apps)
 
         await record.StepAsync(TriggerStep, TriggerExpected, async observed =>
         {
+            // The runs are read first: a tick runs only once its occurrence is stored, so each one read has its occurrence.
+            var ticks = cluster.Runs().Where(r => r.Tag == "tick").ToList();
             var occurrences = await client.GetOccurrencesAsync("m2-tick");
             var instants = occurrences.Select(o => o.ScheduledFor).ToList();
             var gaps = instants.Zip(instants.Skip(1), (a, b) => b - a).ToList();
+            var jobs = occurrences.Where(o => o.JobId is not null).Select(o => o.JobId!).ToList();
             observed.Add($"{occurrences.Count} occurrences from {instants[0]:HH:mm:ss.fff} to {instants[^1]:HH:mm:ss.fff}, {occurrences.Count(o => o.JobId is null)} without a job (skipped as an overlap); kills by {string.Join(", ", kills.Select(k => k.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)))}; gaps {string.Join(" ", gaps.Distinct().Select(g => $"{g.TotalSeconds:0.###} s"))}");
+            observed.Add($"{ticks.Count} tick runs of {ticks.Select(t => t.Job).Distinct().Count()} jobs, {ticks.Count(t => t.Attempt > 1)} of them a later attempt");
             instants.Should().OnlyHaveUniqueItems("each due instant gets one occurrence");
-            occurrences.Where(o => o.JobId is not null).Select(o => o.JobId).Should().OnlyHaveUniqueItems("each occurrence gets its own job");
+            jobs.Should().OnlyHaveUniqueItems("each occurrence gets its own job");
+            ticks.Should().OnlyContain(t => jobs.Contains(t.Job), "every tick that runs is an occurrence's job");
+            ticks.GroupBy(t => (t.Job, t.Attempt)).Should().OnlyContain(g => g.Count() == 1, "no attempt of an occurrence's job runs twice");
             gaps.Should().OnlyContain(g => g == TimeSpan.FromSeconds(2), "no instant is lost");
             instants[0].Should().BeBefore(kills[0]);
             instants[^1].Should().BeAfter(kills[^1]);
@@ -456,6 +505,7 @@ public sealed class NodeFailureTests(DemoApps apps)
 
         cluster.ShouldNotHaveLeakedSecrets();
         record.ShouldHavePassedEveryStep();
+        record.ShouldHaveRunAStep();
     }
 
     // The spans a job was Processing in, by the store's clock: from each claim to the transition that ended it.
@@ -464,13 +514,8 @@ public sealed class NodeFailureTests(DemoApps apps)
             .Where(x => x.t.To == JobState.Processing)
             .Select(x => (x.t.At, x.i + 1 < history.Count ? history[x.i + 1].At : DateTimeOffset.MaxValue));
 
-    // The node that logged the job's run with that attempt, once one has.
-    private static async Task<string> RunOfAsync(M2Cluster cluster, string job, int attempt, TimeSpan? timeout = null) =>
-        (await Poll.UntilAsync(
-            () => Task.FromResult(cluster.Runs().FirstOrDefault(r => r.Job == job && r.Attempt == attempt)),
-            r => r.Node is not null,
-            $"a node runs attempt {attempt} of job {job}",
-            timeout)).Node;
-
-    private static NodeProcess Node(M2Cluster cluster, string name) => cluster.Nodes.Single(n => n.Name == name);
+    // SQLite's clock is its node's, which is this machine's, and its node may be the one killed; the other stores' clock
+    // is read through the client node.
+    private static async Task<DateTimeOffset> StoreNowAsync(M2Cluster cluster) =>
+        cluster.IsClustered ? (await cluster.Client.ReadClocksAsync()).Store : DateTimeOffset.UtcNow;
 }

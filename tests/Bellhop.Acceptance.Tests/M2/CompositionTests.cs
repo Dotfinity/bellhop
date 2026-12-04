@@ -127,12 +127,13 @@ public sealed class CompositionTests(DemoApps apps)
 
         cluster.ShouldNotHaveLeakedSecrets();
         record.ShouldHavePassedEveryStep();
+        record.ShouldHaveRunAStep();
     }
 
     // The nodes that logged one of the events about the batch.
     private static string Logged(M2Cluster cluster, string batch, params int[] eventIds) => string.Join(
         ", ",
-        cluster.Nodes.SelectMany(n => n.Logs
-            .Where(l => l.IsBellhop && eventIds.Contains(l.EventId) && l.State.GetValueOrDefault("BatchId") == batch)
-            .Select(l => $"{n.Name} {l.EventId} {l.State.GetValueOrDefault("State")}")));
+        cluster.Logged(eventIds)
+            .Where(l => l.Line.State.GetValueOrDefault("BatchId") == batch)
+            .Select(l => $"{l.Node} {l.Line.EventId} {l.Line.State.GetValueOrDefault("State")}"));
 }

@@ -19,6 +19,11 @@ public sealed class SkewedClockTests(DemoApps apps)
     // How far a measured skew may be from the offset: the container's clock and the machine's may differ a little.
     private static readonly TimeSpan SkewTolerance = TimeSpan.FromSeconds(5);
 
+    // How far a stamp of the store's may be from a read of its clock around it: a statement's now and a later read's.
+    private static readonly TimeSpan StampTolerance = TimeSpan.FromSeconds(1);
+
+    private static readonly TimeSpan Delay = TimeSpan.FromSeconds(10);
+
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(M2Stores.Selected), MemberType = typeof(M2Stores))]
     [Trait("Req", "REQ-26")]
@@ -41,7 +46,7 @@ public sealed class SkewedClockTests(DemoApps apps)
             record.NotRun(WarningStep, WarningExpected, why);
             record.NotRun(DueStep, DueExpected, why);
             record.NotRun(LeaseStep, LeaseExpected, why);
-            record.ShouldHavePassedEveryStep();
+            record.ShouldHaveRunAStep();
             return;
         }
 
@@ -50,11 +55,12 @@ public sealed class SkewedClockTests(DemoApps apps)
 
         await record.StepAsync(WarningStep, WarningExpected, async observed =>
         {
-            foreach (var (node, direction) in new[] { (ahead, "ahead of"), (behind, "behind") })
+            foreach (var (node, direction, offset) in new[] { (ahead, "ahead of", Skew), (behind, "behind", -Skew) })
             {
                 var clocks = await node.ReadClocksAsync();
                 var warning = await node.WaitForEventAsync(1018, "warns that its clock is skewed from the store's");
                 observed.Add($"{node.Name} reads {clocks.Node:O} while the store reads {clocks.Store:O}; {warning.EventId} {warning.Level}: {warning.Message}");
+                (clocks.Node - clocks.Store).Should().BeCloseTo(offset, SkewTolerance, "the node's clock is skewed by its offset from the store's, which keeps the machine's");
                 warning.Level.Should().Be("Warning");
                 warning.State["Direction"].Should().Be(direction);
                 TimeSpan.Parse(warning.State["Skew"], CultureInfo.InvariantCulture).Should().BeCloseTo(Skew, SkewTolerance, "the warning names the measured skew");
@@ -63,15 +69,24 @@ public sealed class SkewedClockTests(DemoApps apps)
 
         await record.StepAsync(DueStep, DueExpected, async observed =>
         {
-            var id = await ahead.CreateJobAsync("schedule-to ahead 10 skew-due");
+            // The store's clock is also read on the client node, which is not skewed: stamps compared only with each
+            // other would agree as well if the store took its now from the node ahead.
+            var before = (await cluster.Client.ReadClocksAsync()).Store;
+            var id = await ahead.CreateJobAsync($"schedule-to ahead {Delay.TotalSeconds:0} skew-due");
+            var created = (await cluster.Client.ReadClocksAsync()).Store;
             var scheduled = (await ahead.GetJobAsync(id))!;
             var job = await ahead.UntilFinishedAsync(id, TimeSpan.FromSeconds(90));
+            var after = (await cluster.Client.ReadClocksAsync()).Store;
             var history = (await ahead.ReadHistoryAsync(id))!;
+            observed.Add($"the store's clock, read on {cluster.Client.Name}: {before:O} before the create, {created:O} after it, {after:O} once the job finished");
             observed.Add($"job {id} created {scheduled.CreatedAt:O}, due {scheduled.ScheduledAt:O}; {history.Describe()}; runs {cluster.RunsOf(id)}");
-            (scheduled.ScheduledAt!.Value - scheduled.CreatedAt).Should().BeCloseTo(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(1), "the delay counts from the store's now");
+            scheduled.CreatedAt.Should().BeOnOrAfter(before - StampTolerance).And.BeOnOrBefore(created + StampTolerance, "the store stamps the job with its own now, not the node's");
+            scheduled.ScheduledAt!.Value.Should().BeOnOrAfter(before + Delay - StampTolerance).And.BeOnOrBefore(created + Delay + StampTolerance, "the delay counts from the store's now");
+            (scheduled.ScheduledAt.Value - scheduled.CreatedAt).Should().BeCloseTo(Delay, TimeSpan.FromSeconds(1), "the delay counts from the store's now");
             job.State.Should().Be(JobState.Succeeded);
             var promoted = history.Single(t => t.To == JobState.Enqueued);
             var claimed = history.Single(t => t.Reason == JobTransitionReason.Claimed);
+            claimed.At.Should().BeOnOrBefore(after + StampTolerance, "the store stamps the claim with its own now, not the node's");
             promoted.At.Should().BeOnOrAfter(scheduled.ScheduledAt.Value, "it is enqueued once the store's clock reaches its due time");
             claimed.At.Should().BeOnOrAfter(scheduled.ScheduledAt.Value, "it is claimed once the store's clock reaches its due time");
             claimed.Node.Should().Contain($":{ahead.Id}:", "only the node ahead drains its queue");
@@ -113,5 +128,6 @@ public sealed class SkewedClockTests(DemoApps apps)
 
         cluster.ShouldNotHaveLeakedSecrets();
         record.ShouldHavePassedEveryStep();
+        record.ShouldHaveRunAStep();
     }
 }

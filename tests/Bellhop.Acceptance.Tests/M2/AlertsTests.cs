@@ -60,7 +60,10 @@ public sealed partial class AlertsTests(DemoApps apps)
             }
 
             var id = await DeadLetterAsync(client, "e0");
-            var alerts = await AlertedAsync(cluster, server, id);
+            await AlertedAsync(cluster, server, id);
+            // Read again once a resend would have come.
+            await Task.Delay(Settle, AcceptanceRun.Ct);
+            var alerts = Alerts(cluster, server).Where(a => a.Subject == id).ToList();
             observed.Add($"{holder.Name} logged {taken.EventId}: {taken.Message}; job {id} dead-lettered; {Describe(alerts)}");
             ShouldBeOncePerRule(alerts, id);
             alerts.Where(a => a.Channel == "logger").Should().OnlyContain(a => a.Node == holder.Name, "the lease holder sends");
@@ -92,11 +95,18 @@ public sealed partial class AlertsTests(DemoApps apps)
                     // The spec's handover: the holder pauses past the lease while another alerts node runs.
                     taker = await cluster.StartNodeAsync("alerts-2", M2Roles.Alerts);
                     await holder.SuspendAsync();
-                    e2 = await DeadLetterAsync(client, "e2");
-                    observed.Add($"e1 {e1} alerted, then {holder.Name} was paused and e2 {e2} dead-lettered");
-                    await taker.WaitForEventAsync(1035, "takes the notification lease", AlertTimeout);
-                    await AlertedAsync(cluster, server, e2);
-                    await holder.ResumeAsync();
+                    try
+                    {
+                        e2 = await DeadLetterAsync(client, "e2");
+                        observed.Add($"e1 {e1} alerted, then {holder.Name} was paused and e2 {e2} dead-lettered");
+                        await taker.WaitForEventAsync(1035, "takes the notification lease", AlertTimeout);
+                        await AlertedAsync(cluster, server, e2);
+                    }
+                    finally
+                    {
+                        await holder.ResumeAsync();
+                    }
+
                     var lost = await holder.WaitForEventAsync(1036, "logs that it lost the notification lease");
                     observed.Add($"{taker.Name} took the lease; {holder.Name} resumed and logged {lost.EventId}");
                     lostWorker = cluster.Workers[0];
@@ -154,6 +164,7 @@ public sealed partial class AlertsTests(DemoApps apps)
 
         cluster.ShouldNotHaveLeakedSecrets();
         record.ShouldHavePassedEveryStep();
+        record.ShouldHaveRunAStep();
     }
 
     private static string Settings(Uri server)
@@ -221,8 +232,9 @@ public sealed partial class AlertsTests(DemoApps apps)
     {
         foreach (var (rule, channel) in DeadLetterRules)
         {
-            alerts.Where(a => a.Subject == job && a.Rule == rule).Select(a => a.DeliveryId).Distinct()
-                .Should().ContainSingle("rule {0} alerts job {1} in one delivery", rule, job);
+            // Every request counts, so a delivery sent twice fails as two deliveries would.
+            alerts.Where(a => a.Subject == job && a.Rule == rule)
+                .Should().ContainSingle("rule {0} alerts job {1} with one request", rule, job);
             alerts.Where(a => a.Subject == job && a.Rule == rule).Should().OnlyContain(a => a.Channel == channel, "rule {0} sends through {1}", rule, channel);
         }
     }
@@ -239,7 +251,7 @@ public sealed partial class AlertsTests(DemoApps apps)
     };
 
     // Slack and Teams defang every value with a zero-width space after each '.', ':' and '@'.
-    private static string Plain(string text) => text.Replace("​", "", StringComparison.Ordinal);
+    private static string Plain(string text) => text.Replace("\u200B", "", StringComparison.Ordinal);
 
     [GeneratedRegex(@"^alert (?<rule>\S+) (?<subject>\S+) (?<delivery>\d+)$")]
     private static partial Regex AlertMessage();

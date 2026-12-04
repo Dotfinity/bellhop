@@ -41,7 +41,7 @@ public sealed class RedisResetTests(DemoApps apps)
     {
         await using var cluster = await M2Cluster.StartAsync(apps, store, "m2-redis-failures");
         var record = cluster.Record;
-        using var dashboard = Dashboard(cluster);
+        using var dashboard = cluster.DashboardClient(cluster.AdminToken);
 
         await record.StepAsync(
             "Start on a new, empty server",
@@ -52,8 +52,8 @@ public sealed class RedisResetTests(DemoApps apps)
                 var reset = await ReadResetAsync(dashboard);
                 var health = await AllHealthyAsync(cluster);
                 observed.Add($"{initialised.Node} logged 4316; events {RedisEvents(cluster, new())}; GET store/reset: {reset}; then {health}");
-                Logged(cluster, 4316).Should().ContainSingle("one node initialises the new server");
-                Logged(cluster, 4315, 4320).Should().BeEmpty("a new server is no reset");
+                cluster.Logged(4316).Should().ContainSingle("one node initialises the new server");
+                cluster.Logged(4315, 4320).Should().BeEmpty("a new server is no reset");
                 reset.Should().Be("""{"reset":null}""");
             });
 
@@ -77,7 +77,7 @@ public sealed class RedisResetTests(DemoApps apps)
                 var created = (await cluster.Client.AskForAsync($"hold-unique default {UniqueKey} unique-held", "created ")).Split(' ');
                 created[1].Should().Be("new");
                 held = created[0];
-                runner = Node(cluster, (await RunOfAsync(cluster, held)).Node);
+                runner = await cluster.RunOfAsync(held, timeout: RecoveryTimeout);
 
                 // The runner is frozen across the flush and the enqueue, so its lease renewal, every third of a lease,
                 // cannot re-create its job's record, and take the key back, before the duplicate is created.
@@ -102,7 +102,13 @@ public sealed class RedisResetTests(DemoApps apps)
                 var (detector, line) = await cluster.WaitForEventAsync(4315, "a worker detected the reset", timeout: RecoveryTimeout);
                 detected = line;
                 detectorName = detector;
-                var reconciled = await cluster.WaitForEventAsync(4318, "a worker finished reconciling", timeout: RecoveryTimeout);
+                var workers = cluster.Workers.Select(w => w.Name).ToList();
+                var reconciled = await Poll.UntilAsync(
+                    () => Task.FromResult(Since(cluster, flushMarks).Where(l => l.Line.EventId == 4318).Select(l => l.Node).Distinct().ToList()),
+                    nodes => workers.All(nodes.Contains),
+                    "every worker finished reconciling",
+                    RecoveryTimeout);
+                var joined = Since(cluster, flushMarks).Where(l => l.Line.EventId == 4317).Select(l => l.Node).Distinct().ToList();
                 var ticksBefore = cluster.Runs().Count(r => r.Tag == "tick");
                 var tick = await Poll.UntilAsync(
                     () => cluster.Client.GetRecurringAsync(Recurring),
@@ -115,10 +121,11 @@ public sealed class RedisResetTests(DemoApps apps)
                     $"{Recurring} runs again after the reconciliation",
                     RecoveryTimeout);
                 observed.Add($"{detector} logged 4315 {line.Level} (LastSeen {line.State.GetValueOrDefault("LastSeen")}, Marker {line.State.GetValueOrDefault("Marker")}); " +
-                    $"{reconciled.Node} logged 4318; {Recurring} reads {tick}; tick runs {ticksBefore} when it did, then {ticks}; events {RedisEvents(cluster, flushMarks)}");
-                Logged(cluster, 4315).Should().ContainSingle("one node reports the reset");
+                    $"4317 by {string.Join(", ", joined)}, 4318 by {string.Join(", ", reconciled)}; {Recurring} reads {tick}; tick runs {ticksBefore} when they had, then {ticks}; events {RedisEvents(cluster, flushMarks)}");
+                cluster.Logged(4315).Should().ContainSingle("one node reports the reset");
                 line.Level.Should().Be("Error");
-                Logged(cluster, 4320).Should().ContainSingle().Which.Node.Should().Be(detector, "the node that detected the reset says what it erased");
+                cluster.Logged(4320).Should().ContainSingle().Which.Node.Should().Be(detector, "the node that detected the reset says what it erased");
+                joined.Should().Contain(workers.Where(w => w != detector), "every other worker joins the reconciliation the detecting one started");
                 (tick!.Origin, tick.State).Should().Be(("Code", "Active"));
             });
 
@@ -205,18 +212,13 @@ public sealed class RedisResetTests(DemoApps apps)
             async observed =>
             {
                 var marks = Marks(cluster);
-                // The snapshot holds the held job as Processing: a run of it after the restore finishes at once.
-                foreach (var worker in cluster.Workers)
-                {
-                    await worker.ReleaseAsync("unique-held");
-                }
-
                 await cluster.Server.RestartRedisFromSnapshotAsync(Snapshot);
                 var (detector, line) = await Poll.UntilAsync(
                     () => Task.FromResult(Since(cluster, marks).FirstOrDefault(l => l.Line.EventId == 4315)),
                     l => l.Line is not null,
                     "a worker detected the restore",
                     RecoveryTimeout);
+                var afterRestore = await cluster.Client.CreateJobAsync("enqueue after-restore");
                 var read = await Poll.UntilAsync(
                     () => ReadResetAsync(dashboard),
                     r => r.Contains("\"acknowledged\":false", StringComparison.Ordinal),
@@ -229,10 +231,17 @@ public sealed class RedisResetTests(DemoApps apps)
                     RecoveryTimeout);
                 observed.Add($"{detector} logged 4315 {line.Level} (LastSeen {line.State.GetValueOrDefault("LastSeen")}, Marker {line.State.GetValueOrDefault("Marker")}); " +
                     $"GET store/reset: {read}; {cluster.Client.Name}: {degraded}; events {RedisEvents(cluster, marks)}");
+                var resetAt = ResetAt(read);
+                var job = await cluster.Client.UntilFinishedAsync(afterRestore, RecoveryTimeout);
+                var history = (await cluster.Client.ReadHistoryAsync(afterRestore))!;
+                observed.Add($"job {afterRestore}, enqueued once the restore was detected: {history.Describe()}; runs {cluster.RunsOf(afterRestore)}");
+                job.State.Should().Be(JobState.Succeeded);
+                history.Should().ContainSingle(t => t.Reason == JobTransitionReason.Claimed)
+                    .Which.At.Should().BeOnOrAfter(resetAt + M2Cluster.LeaseDuration, "claims resume one LeaseDuration after the restore's reset too");
                 var lastSeen = long.Parse(line.State["LastSeen"], CultureInfo.InvariantCulture);
                 var flushMarker = long.Parse((detected ?? throw new InvalidOperationException("The flush step saw no reset.")).State["Marker"], CultureInfo.InvariantCulture);
                 lastSeen.Should().BeGreaterThanOrEqualTo(flushMarker, "the worker had seen the marker written after the flush, which the snapshot predates");
-                ResetAt(read).Should().BeAfter(firstResetAt ?? DateTimeOffset.MinValue, "the restore is a reset of its own");
+                resetAt.Should().BeAfter(firstResetAt ?? DateTimeOffset.MinValue, "the restore is a reset of its own");
             });
 
         await record.StepAsync(
@@ -249,7 +258,7 @@ public sealed class RedisResetTests(DemoApps apps)
                     var events = node.Logs.Where(l => l.Level is "Error" or "Critical" || (l.IsBellhop && l.EventId >= 1000))
                         .Select(l => $"{l.EventId} {l.Level} ({l.Category})").Distinct();
                     observed.Add($"maxmemory-policy allkeys-lru; {node.Name} exited with {exitCode}; logged {string.Join(", ", events)}; " +
-                        $"1002 \"{failed?.Message}\": {FirstLine(failed?.Error)}");
+                        $"1002 \"{failed?.Message}\": {Lines.FirstLine(failed?.Error)}");
                     exitCode.Should().NotBe(0);
                     failed.Should().NotBeNull("the node logs that it failed to start");
                     failed!.Error.Should().Contain("maxmemory-policy").And.Contain("allkeys-lru");
@@ -263,14 +272,7 @@ public sealed class RedisResetTests(DemoApps apps)
 
         cluster.ShouldNotHaveLeakedSecrets();
         record.ShouldHavePassedEveryStep();
-    }
-
-    private static HttpClient Dashboard(M2Cluster cluster)
-    {
-        var http = new HttpClient { BaseAddress = new Uri(cluster.Client.BaseAddress, "/jobs/") };
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", cluster.AdminToken);
-        http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        return http;
+        record.ShouldHaveRunAStep();
     }
 
     // GET store/reset, as the dashboard's page reads it: {"reset":null}, or the reset with resetAt and acknowledged.
@@ -316,9 +318,6 @@ public sealed class RedisResetTests(DemoApps apps)
         return string.Join(" / ", answers);
     }
 
-    private static List<(string Node, LogLine Line)> Logged(M2Cluster cluster, params int[] eventIds) =>
-        [.. cluster.Nodes.SelectMany(n => n.Logs.Where(l => l.IsBellhop && eventIds.Contains(l.EventId)).Select(l => (n.Name, l)))];
-
     // How many lines each node has logged so far, to read what it logs after.
     private static Dictionary<string, int> Marks(M2Cluster cluster) => cluster.Nodes.ToDictionary(n => n.Name, n => n.Logs.Count);
 
@@ -332,15 +331,4 @@ public sealed class RedisResetTests(DemoApps apps)
             .Where(l => l.Line.EventId is (>= 4300 and < 4400) or 3012)
             .GroupBy(l => l.Node)
             .Select(g => $"{g.Key}: {string.Join(' ', g.Select(l => l.Line.EventId))}"));
-
-    private static string FirstLine(string? text) => text?.Split('\n')[0].Trim() ?? "no exception";
-
-    private static Task<(string Node, string Job, int Attempt, string Tag)> RunOfAsync(M2Cluster cluster, string job) =>
-        Poll.UntilAsync(
-            () => Task.FromResult(cluster.Runs().FirstOrDefault(r => r.Job == job)),
-            r => r.Node is not null,
-            $"a worker runs job {job}",
-            RecoveryTimeout);
-
-    private static NodeProcess Node(M2Cluster cluster, string name) => cluster.Nodes.Single(n => n.Name == name);
 }

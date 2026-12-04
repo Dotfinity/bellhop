@@ -32,19 +32,19 @@ public sealed class SimultaneousNodeStartTests(DemoApps apps)
             var why = $"{store} runs one node, so no two nodes start together; a node restarted in turn tests nothing simultaneous";
             record.NotRun(DefinitionStep, DefinitionExpected, why);
             record.NotRun(OccurrenceStep, OccurrenceExpected, why);
-            record.ShouldHavePassedEveryStep();
+            record.ShouldHaveRunAStep();
             return;
         }
 
         await record.StepAsync(DefinitionStep, DefinitionExpected, async observed =>
         {
             var names = (await cluster.Client.AskForAsync("recurring-names", "names")).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var created = Logged(cluster, 2100);
-            var migrations = Logged(cluster, 1008, 1029);
-            observed.Add($"stored recurring jobs: {string.Join(", ", names)}; 2100 by {Describe(created)}; 2101 by {Describe(Logged(cluster, 2101))}; 2107 by {Describe(Logged(cluster, 2107))}; migrations {Describe(migrations)}");
+            var created = cluster.Logged(2100);
+            var migrations = cluster.Logged(1008, 1029);
+            observed.Add($"stored recurring jobs: {string.Join(", ", names)}; 2100 by {Describe(created)}; 2101 by {Describe(cluster.Logged(2101))}; 2107 by {Describe(cluster.Logged(2107))}; migrations {Describe(migrations)}");
             names.Should().ContainSingle(n => n == Recurring);
             created.Should().ContainSingle(l => l.Line.State["RecurringJobName"] == Recurring, "one node stores the definition");
-            Logged(cluster, 2101, 2107, 1002).Should().BeEmpty("no node updates it, fails to reconcile it or fails its start");
+            cluster.Logged(2101, 2107, 1002).Should().BeEmpty("no node updates it, fails to reconcile it or fails its start");
             cluster.Nodes.SelectMany(n => n.Logs).Where(l => l.IsBellhop && l.Level is "Error" or "Critical").Should().BeEmpty();
         });
 
@@ -60,14 +60,13 @@ public sealed class SimultaneousNodeStartTests(DemoApps apps)
             observed.Add($"{occurrences.Count} occurrences: {string.Join(", ", occurrences.Select(o => $"{o.ScheduledFor.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)} {o.JobId ?? "no job"}"))}; tick runs by worker: {string.Join(", ", ticks)}; runs per job: {string.Join(" ", runs)}");
             occurrences.Select(o => o.ScheduledFor).Should().OnlyHaveUniqueItems("each due instant gets one occurrence");
             started.Select(o => o.JobId).Should().OnlyHaveUniqueItems("each occurrence gets its own job");
+            runs.Should().OnlyContain(n => n <= 1, "each occurrence's job runs once, though both workers trigger it");
         });
 
         cluster.ShouldNotHaveLeakedSecrets();
         record.ShouldHavePassedEveryStep();
+        record.ShouldHaveRunAStep();
     }
-
-    private static List<(string Node, LogLine Line)> Logged(M2Cluster cluster, params int[] eventIds) =>
-        [.. cluster.Nodes.SelectMany(n => n.Logs.Where(l => l.IsBellhop && eventIds.Contains(l.EventId)).Select(l => (n.Name, l)))];
 
     private static string Describe(List<(string Node, LogLine Line)> logged) =>
         logged.Count == 0 ? "none" : string.Join(", ", logged.Select(l => $"{l.Node} {l.Line.EventId}"));

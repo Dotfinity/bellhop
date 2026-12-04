@@ -91,8 +91,8 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
         await RequireSuitePassesAsync(apps, app, postgres, records, new Dictionary<string, string>(), ["InMemory", "Postgres"]);
     }
 
-    // Not tagged TECH-105: CI's acceptance job selects that item to run the fact above, and this theory runs SQL Server
-    // too unless BELLHOP_ACCEPTANCE_STORES leaves it out.
+    // Not tagged with the item CI's acceptance job selects to run the fact above: this theory runs SQL Server too unless
+    // BELLHOP_ACCEPTANCE_STORES leaves it out.
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(M2Stores.Selected), MemberType = typeof(M2Stores))]
     [Trait("Req", "TECH-31")]
@@ -184,6 +184,7 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
         }
 
         record.ShouldHavePassedEveryStep();
+        record.ShouldHaveRunAStep();
     }
 
     /// <summary>

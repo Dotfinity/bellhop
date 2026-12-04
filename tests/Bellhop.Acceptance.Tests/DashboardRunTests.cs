@@ -428,7 +428,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
             var lines = page.GetByTestId("job-logs").GetByTestId("job-log-line");
             await Expect(lines).ToHaveCountAsync(1, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardBrowser.Timeout });
             await Expect(lines).ToContainTextAsync("Halfway through r1.");
-            return $"searching Halfway: \"{OneLine(await page.GetByTestId("job-log-search-status").InnerTextAsync())}\"";
+            return $"searching Halfway: \"{Lines.OneLine(await page.GetByTestId("job-log-search-status").InnerTextAsync())}\"";
         });
 
         await ActAsync("a job's page: follow a relation", $"#/jobs/{run.Tagged}", async page =>
@@ -445,7 +445,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
             await activate(page, page.GetByTestId("launch-submit"));
             var result = page.GetByTestId("launch-result");
             await Expect(result).ToHaveAttributeAsync("data-launch-kind", "now", new LocatorAssertionsToHaveAttributeOptions { Timeout = DashboardBrowser.Timeout });
-            return $"\"{OneLine(await result.InnerTextAsync())}\"";
+            return $"\"{Lines.OneLine(await result.InnerTextAsync())}\"";
         });
 
         await ActAsync("launch with Make recurring, its schedule previewed", "#/launch", async page =>
@@ -456,11 +456,11 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
             await enter(page, page.Locator("#launch-recurring-name"), "built-weekly");
             await enter(page, page.Locator("#launch-recurring-schedule"), "0 9 * * 1");
             await Expect(page.GetByTestId("schedule-preview").Locator("li")).ToHaveCountAsync(5, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardBrowser.Timeout });
-            var preview = OneLine(await page.GetByTestId("schedule-preview").InnerTextAsync());
+            var preview = Lines.OneLine(await page.GetByTestId("schedule-preview").InnerTextAsync());
             await activate(page, page.GetByTestId("launch-submit"));
             var result = page.GetByTestId("launch-result");
             await Expect(result).ToHaveAttributeAsync("data-launch-kind", "recurring", new LocatorAssertionsToHaveAttributeOptions { Timeout = DashboardBrowser.Timeout });
-            return $"preview {preview}; \"{OneLine(await result.InnerTextAsync())}\"";
+            return $"preview {preview}; \"{Lines.OneLine(await result.InnerTextAsync())}\"";
         });
 
         await ActAsync("tags: refresh", "#/tags", async page =>
@@ -576,6 +576,4 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
     private static string Fragment(string url) => new Uri(url).Fragment is { Length: > 0 } fragment ? fragment : "#/";
 
     private static string Slug(string url) => url[(url.IndexOf('#', StringComparison.Ordinal) + 1)..].Trim('/').Replace('/', '-') is { Length: > 0 } slug ? slug : "overview";
-
-    private static string OneLine(string text) => string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 }

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Net.Http.Headers;
@@ -47,9 +48,18 @@ internal sealed class M2Cluster : IAsyncDisposable
     private readonly Stopwatch _clock;
     private readonly string? _settings;
     private readonly IReadOnlyList<string> _dashboard;
+    private readonly IReadOnlyDictionary<string, string> _dashboardEnvironment;
     private RunRecord? _record;
 
-    private M2Cluster(M2Store store, BuiltApp app, UpgradeStore server, string records, string? settings, IReadOnlyList<string> dashboard, Stopwatch clock)
+    private M2Cluster(
+        M2Store store,
+        BuiltApp app,
+        UpgradeStore server,
+        string records,
+        string? settings,
+        IReadOnlyList<string> dashboard,
+        IReadOnlyDictionary<string, string> dashboardEnvironment,
+        Stopwatch clock)
     {
         Store = store;
         _app = app;
@@ -57,6 +67,7 @@ internal sealed class M2Cluster : IAsyncDisposable
         Records = records;
         _settings = settings;
         _dashboard = dashboard;
+        _dashboardEnvironment = dashboardEnvironment;
         _clock = clock;
     }
 
@@ -92,10 +103,17 @@ internal sealed class M2Cluster : IAsyncDisposable
     /// header. <paramref name="settings"/>, when given, is the JSON of a settings file every node reads with reload on
     /// change (see <see cref="ChangeSettingsAsync"/>). <paramref name="simultaneous"/> starts every node at once instead,
     /// on the empty store. <paramref name="dashboard"/> are further command-line arguments of the nodes that map the
-    /// dashboard, such as its M2:Dashboard settings.
+    /// dashboard, such as its M2:Dashboard settings, and <paramref name="dashboardEnvironment"/> further environment
+    /// variables of theirs, for a setting that must not show on a command line, such as a password hash.
     /// </summary>
     public static async Task<M2Cluster> StartAsync(
-        DemoApps apps, M2Store store, string test, string? settings = null, bool simultaneous = false, IReadOnlyList<string>? dashboard = null)
+        DemoApps apps,
+        M2Store store,
+        string test,
+        string? settings = null,
+        bool simultaneous = false,
+        IReadOnlyList<string>? dashboard = null,
+        IReadOnlyDictionary<string, string>? dashboardEnvironment = null)
     {
         AcceptanceRun.RequireEnabled();
         var clock = Stopwatch.StartNew();
@@ -103,6 +121,14 @@ internal sealed class M2Cluster : IAsyncDisposable
         var suffix = store == M2Store.Redis && UpgradeStore.RedisImageSuffix is { } image ? "-" + image : "";
         var records = AcceptanceRun.RecordsDirectory($"{test}-{store.ToString().ToLowerInvariant()}{suffix}");
         var app = await apps.GetM2Async();
+        string? settingsFile = null;
+        if (settings is not null)
+        {
+            settingsFile = Path.Combine(records, "settings.json");
+            await File.WriteAllTextAsync(settingsFile, settings, AcceptanceRun.Ct);
+        }
+
+        // Nothing that can fail runs between the server's start and the try that removes it.
         var server = store switch
         {
             M2Store.InMemory => UpgradeStore.InMemory(),
@@ -113,14 +139,7 @@ internal sealed class M2Cluster : IAsyncDisposable
             _ => throw new ArgumentOutOfRangeException(nameof(store), store, null),
         };
 
-        string? settingsFile = null;
-        if (settings is not null)
-        {
-            settingsFile = Path.Combine(records, "settings.json");
-            await File.WriteAllTextAsync(settingsFile, settings, AcceptanceRun.Ct);
-        }
-
-        var cluster = new M2Cluster(store, app, server, records, settingsFile, dashboard ?? [], clock);
+        var cluster = new M2Cluster(store, app, server, records, settingsFile, dashboard ?? [], dashboardEnvironment ?? new Dictionary<string, string>(), clock);
         try
         {
             await cluster.StartNodesAsync(apps.Version, test, simultaneous);
@@ -145,18 +164,16 @@ internal sealed class M2Cluster : IAsyncDisposable
     public UpgradeStore Server => _store;
 
     /// <summary>Starts one more node of the app on the store, and waits until its Bellhop node runs.</summary>
-    public async Task<NodeProcess> StartNodeAsync(string name, M2Roles roles, params string[] arguments)
-    {
-        var node = await LaunchNodeAsync(name, roles, arguments);
-        await node.WaitForEventAsync(1004, "logs that its Bellhop node runs");
-        return node;
-    }
+    public Task<NodeProcess> StartNodeAsync(string name, M2Roles roles, params string[] arguments) => StartAsync(name, roles, arguments, environment: null);
 
     /// <summary>Starts one more node of the app on the store, and waits only until its host has started.</summary>
-    public Task<NodeProcess> LaunchNodeAsync(string name, M2Roles roles, params string[] arguments) => LaunchAsync(name, roles, ready: true, arguments);
+    public Task<NodeProcess> LaunchNodeAsync(string name, M2Roles roles, params string[] arguments) => LaunchAsync(name, roles, ready: true, arguments, environment: null);
 
     /// <summary>Starts one more node of the app on the store and returns at once, for a node whose start is expected to fail.</summary>
-    public Task<NodeProcess> SpawnNodeAsync(string name, M2Roles roles, params string[] arguments) => LaunchAsync(name, roles, ready: false, arguments);
+    public Task<NodeProcess> SpawnNodeAsync(string name, M2Roles roles, params string[] arguments) => LaunchAsync(name, roles, ready: false, arguments, environment: null);
+
+    /// <summary>The node of that name, started or killed.</summary>
+    public NodeProcess Node(string name) => _nodes.Single(n => n.Name == name);
 
     /// <summary>A client of the dashboard at <paramref name="path"/> on <see cref="Client"/>, signed in with the bearer token, when given.</summary>
     public HttpClient DashboardClient(string? token, string path = "jobs")
@@ -179,9 +196,16 @@ internal sealed class M2Cluster : IAsyncDisposable
         return browser.NewContextAsync(options);
     }
 
-    private async Task<NodeProcess> LaunchAsync(string name, M2Roles roles, bool ready, string[] arguments)
+    private async Task<NodeProcess> StartAsync(string name, M2Roles roles, string[] arguments, IReadOnlyDictionary<string, string>? environment)
     {
-        var environment = new Dictionary<string, string>
+        var node = await LaunchAsync(name, roles, ready: true, arguments, environment);
+        await node.WaitForEventAsync(1004, "logs that its Bellhop node runs");
+        return node;
+    }
+
+    private async Task<NodeProcess> LaunchAsync(string name, M2Roles roles, bool ready, string[] arguments, IReadOnlyDictionary<string, string>? environment)
+    {
+        var variables = new Dictionary<string, string>
         {
             ["M2__Store"] = _store.Kind,
             ["M2__AdminToken"] = AdminToken,
@@ -191,7 +215,12 @@ internal sealed class M2Cluster : IAsyncDisposable
         };
         if (_store.ConnectionString.Length > 0)
         {
-            environment["ConnectionStrings__Bellhop"] = _store.ConnectionString;
+            variables["ConnectionStrings__Bellhop"] = _store.ConnectionString;
+        }
+
+        foreach (var (key, value) in environment ?? new Dictionary<string, string>())
+        {
+            variables[key] = value;
         }
 
         string[] settings = _settings is null ? [] : [$"--M2:Settings={_settings}"];
@@ -199,7 +228,7 @@ internal sealed class M2Cluster : IAsyncDisposable
             _app,
             name,
             Records,
-            environment,
+            variables,
             [
                 "--urls", "http://127.0.0.1:0",
                 $"--M2:Worker={roles.HasFlag(M2Roles.Worker)}",
@@ -229,6 +258,18 @@ internal sealed class M2Cluster : IAsyncDisposable
 
     /// <summary>The runs of the job the nodes logged, as "node attempt n", for the record.</summary>
     public string RunsOf(string job) => string.Join(", ", Runs().Where(r => r.Job == job).Select(r => $"{r.Node} attempt {r.Attempt}"));
+
+    /// <summary>The node that logged the job's run with that attempt, once one has.</summary>
+    public async Task<NodeProcess> RunOfAsync(string job, int attempt = 1, TimeSpan? timeout = null) =>
+        Node((await Poll.UntilAsync(
+            () => Task.FromResult(Runs().FirstOrDefault(r => r.Job == job && r.Attempt == attempt)),
+            r => r.Node is not null,
+            $"a node runs attempt {attempt} of job {job}",
+            timeout)).Node);
+
+    /// <summary>Every line of the Bellhop events every node logged so far, with the node that logged it.</summary>
+    public List<(string Node, LogLine Line)> Logged(params int[] eventIds) =>
+        [.. _nodes.SelectMany(n => n.Logs.Where(l => l.IsBellhop && eventIds.Contains(l.EventId)).Select(l => (n.Name, l)))];
 
     /// <summary>Waits until any node logged a line that <paramref name="match"/> accepts, and returns the first.</summary>
     public Task<(string Node, LogLine Line)> WaitForLogAsync(Func<LogLine, bool> match, string what, TimeSpan? timeout = null) =>
@@ -265,14 +306,26 @@ internal sealed class M2Cluster : IAsyncDisposable
         }
     }
 
-    /// <summary>Kills what still runs, ends the record, and removes the store's container even when the test was cancelled.</summary>
+    /// <summary>
+    /// Kills what still runs, ends the record, and removes the store's container even when the test was cancelled. A node
+    /// that could not be killed is reported once every other node is killed and the container removed, as it may still
+    /// run and hold its records' files.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
+        var unkilled = new List<Exception>();
         try
         {
             foreach (var node in _nodes)
             {
-                await node.DisposeAsync();
+                try
+                {
+                    await node.DisposeAsync();
+                }
+                catch (Exception exception) when (exception is Win32Exception or NotSupportedException)
+                {
+                    unkilled.Add(new InvalidOperationException($"The node {node.Name} could not be killed: {exception.Message}", exception));
+                }
             }
 
             _record?.End(_clock.Elapsed);
@@ -280,6 +333,11 @@ internal sealed class M2Cluster : IAsyncDisposable
         finally
         {
             await _store.DisposeAsync();
+        }
+
+        if (unkilled.Count > 0)
+        {
+            throw new AggregateException("Some of the cluster's nodes could not be killed and may still run.", unkilled);
         }
     }
 
@@ -289,12 +347,12 @@ internal sealed class M2Cluster : IAsyncDisposable
         NodeProcess[] nodes;
         if (simultaneous)
         {
-            nodes = await Task.WhenAll(topology.Select(n => StartNodeAsync(n.Name, n.Roles, Arguments(n.Roles))));
+            nodes = await Task.WhenAll(topology.Select(n => StartInTopologyAsync(n.Name, n.Roles)));
         }
         else
         {
-            var first = await StartNodeAsync(topology[0].Name, topology[0].Roles, Arguments(topology[0].Roles));
-            nodes = [first, .. await Task.WhenAll(topology.Skip(1).Select(n => StartNodeAsync(n.Name, n.Roles, Arguments(n.Roles))))];
+            var first = await StartInTopologyAsync(topology[0].Name, topology[0].Roles);
+            nodes = [first, .. await Task.WhenAll(topology.Skip(1).Select(n => StartInTopologyAsync(n.Name, n.Roles)))];
         }
 
         Workers = [.. nodes.Where((_, i) => topology[i].Roles.HasFlag(M2Roles.Worker))];
@@ -314,5 +372,6 @@ internal sealed class M2Cluster : IAsyncDisposable
             ]);
     }
 
-    private string[] Arguments(M2Roles roles) => roles.HasFlag(M2Roles.Dashboard) ? [.. _dashboard] : [];
+    private Task<NodeProcess> StartInTopologyAsync(string name, M2Roles roles) =>
+        roles.HasFlag(M2Roles.Dashboard) ? StartAsync(name, roles, [.. _dashboard], _dashboardEnvironment) : StartAsync(name, roles, [], environment: null);
 }

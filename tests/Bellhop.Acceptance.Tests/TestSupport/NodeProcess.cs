@@ -236,7 +236,10 @@ internal sealed class NodeProcess : IAsyncDisposable
         output.Should().NotContain(line => line.Contains(secret, StringComparison.Ordinal), because);
     }
 
-    /// <summary>Kills the process if it still runs; it never throws, so it cannot hide a failure already thrown.</summary>
+    /// <summary>
+    /// Kills the process if it still runs. A process already gone is no error, so it cannot hide a failure already
+    /// thrown; a kill the system refuses throws its <see cref="System.ComponentModel.Win32Exception"/>.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
         try

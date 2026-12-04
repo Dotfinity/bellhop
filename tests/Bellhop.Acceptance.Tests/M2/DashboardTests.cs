@@ -138,7 +138,7 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
             async observed =>
             {
                 var (created, body) = await M2DashboardRun.SendAsync(admin, HttpMethod.Post, "api/keys/create", new { name = "ci-script", scope = "operate" });
-                created.Should().Be(HttpStatusCode.OK, body);
+                created.Should().Be(HttpStatusCode.OK, "{0}", body);
                 var key = Read(body, "key");
                 secrets.Add(key);
                 var expiresAt = DateTimeOffset.Parse(Read(body, "expiresAt"), CultureInfo.InvariantCulture);
@@ -147,12 +147,13 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
                 var minted = await M2DashboardRun.SendAsync(admin, HttpMethod.Post, "api/keys/create", new { name = "minted-by-key", scope = "view" }, key);
                 observed.Add($"created ci-script, {key[..8]}…, expiring {expiresAt:O}; with it: GET access {(int)access.Status} {access.Body}; " +
                     $"POST launch {(int)launched.Status}; POST keys/create {(int)minted.Status}");
-                key.Should().MatchRegex("^bellhop_[0-9a-f]{64}$");
+                // Not MatchRegex: its failure message would put the key in the record.
+                Regex.IsMatch(key, "^bellhop_[0-9a-f]{64}$").Should().BeTrue("a key is bellhop_ and 64 hexadecimal digits");
                 expiresAt.Should().BeCloseTo(DateTimeOffset.UtcNow.AddDays(90), TimeSpan.FromMinutes(5));
                 access.Status.Should().Be(HttpStatusCode.OK);
                 Read(access.Body, "principal").Should().Be("apikey:ci-script");
                 Read(access.Body, "permission").Should().Be("operate");
-                launched.Status.Should().Be(HttpStatusCode.OK, launched.Body);
+                launched.Status.Should().Be(HttpStatusCode.OK, "{0}", launched.Body);
                 minted.Status.Should().Be(HttpStatusCode.Forbidden, "a key never creates a key");
                 var job = Read(launched.Body, "jobId");
                 (await cluster.Client.UntilFinishedAsync(job)).State.Should().Be(JobState.Succeeded);
@@ -175,7 +176,7 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
                 var expiry = DateTimeOffset.UtcNow.AddSeconds(8);
                 var (created, body) = await M2DashboardRun.SendAsync(
                     admin, HttpMethod.Post, "api/keys/create", new { name = "short-lived", scope = "view", expiresAt = expiry.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture) });
-                created.Should().Be(HttpStatusCode.OK, body);
+                created.Should().Be(HttpStatusCode.OK, "{0}", body);
                 var key = Read(body, "key");
                 secrets.Add(key);
                 var before = await M2DashboardRun.SendAsync(admin, HttpMethod.Get, "api/access", apiKey: key);
@@ -209,7 +210,7 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
                 Read(olgaAccess.Body, "principal").Should().Be(M2DashboardRun.Operator);
                 Read(olgaAccess.Body, "permission").Should().Be("operate");
                 Read(vicAccess.Body, "permission").Should().Be("view");
-                created.Should().Be(HttpStatusCode.OK, body);
+                created.Should().Be(HttpStatusCode.OK, "{0}", body);
                 officeKey = Read(body, "key");
                 secrets.Add(officeKey);
 
@@ -248,7 +249,7 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
                 keyAccess.Status.Should().Be(HttpStatusCode.OK, "a lockout never blocks an API key");
                 Read(keyAccess.Body, "principal").Should().Be("apikey:ci-office");
                 Read(keyAccess.Body, "permission").Should().Be("operate");
-                keyLaunch.Status.Should().Be(HttpStatusCode.OK, keyLaunch.Body);
+                keyLaunch.Status.Should().Be(HttpStatusCode.OK, "{0}", keyLaunch.Body);
             });
 
         await record.StepAsync(
@@ -259,7 +260,7 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
                 var node = await cluster.SpawnNodeAsync("unprotected-dashboard", M2Roles.Dashboard, "--M2:Dashboard:Access=None");
                 var exitCode = await node.WaitForExitAsync(TimeSpan.FromSeconds(90));
                 var refused = node.Logs.FirstOrDefault(l => $"{l.Message} {l.Error}".Contains("has no authorization requirement", StringComparison.Ordinal));
-                observed.Add($"{node.Name} exited with {exitCode}; logged {refused?.EventId} {refused?.Level} ({refused?.Category}): {FirstLine(refused?.Error ?? refused?.Message)}");
+                observed.Add($"{node.Name} exited with {exitCode}; logged {refused?.EventId} {refused?.Level} ({refused?.Category}): {Lines.FirstLine(refused?.Error ?? refused?.Message)}");
                 exitCode.Should().NotBe(0);
                 refused.Should().NotBeNull("the node says why it does not start");
                 $"{refused!.Message} {refused.Error}".Should().Contain("RequireAuthorization").And.Contain("AllowAnonymous()");
@@ -289,7 +290,7 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
                 await Expect(banner).ToHaveCountAsync(0, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardBrowser.Timeout });
                 var (node, performed) = await cluster.WaitForEventAsync(3012, "logs the acknowledgement", l => l.Message.Contains("reset", StringComparison.OrdinalIgnoreCase));
                 var (_, after) = await M2DashboardRun.SendAsync(admin, HttpMethod.Get, "api/store/reset");
-                observed.Add($"the banner said \"{OneLine(shown)}\"; acknowledged on the page; {node} logged 3012 \"{performed.Message}\"; GET store/reset: {after}");
+                observed.Add($"the banner said \"{Lines.OneLine(shown)}\"; acknowledged on the page; {node} logged 3012 \"{performed.Message}\"; GET store/reset: {after}");
                 await page.CloseAsync();
                 after.Should().Contain("\"acknowledged\":true");
             });
@@ -309,6 +310,7 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
         }
 
         record.ShouldHavePassedEveryStep();
+        record.ShouldHaveRunAStep();
     }
 
     /// <summary>Checks that the open page shows what the run stored there, and says what it saw.</summary>
@@ -331,7 +333,7 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
                 return $"jobs: the run's {await page.Locator("tr[data-job-id]").CountAsync()} newest jobs, the seeded ones among them";
             case "#/recurring":
                 await Expect(page.Locator($"[data-recurring='{M2DashboardRun.Recurring}']")).ToBeVisibleAsync(DashboardBrowser.Visible);
-                return $"recurring: {M2DashboardRun.Recurring}, {OneLine(await page.Locator($"[data-recurring='{M2DashboardRun.Recurring}']").First.InnerTextAsync())}";
+                return $"recurring: {M2DashboardRun.Recurring}, {Lines.OneLine(await page.Locator($"[data-recurring='{M2DashboardRun.Recurring}']").First.InnerTextAsync())}";
             case "#/dead-letters":
                 await Expect(page.GetByTestId("dead-letters").Locator($"tr[data-job-id='{run.DeadLettered}']")).ToBeVisibleAsync(DashboardBrowser.Visible);
                 return $"dead letters: job {run.DeadLettered}";
@@ -352,7 +354,7 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
                 return $"nodes: {await page.Locator("tr[data-node]").CountAsync()} nodes, {run.Cluster.Workers.Count} with a worker";
             case "#/notifications":
                 var rules = await page.Locator("[data-testid=notification-rules] [data-rule]").CountAsync();
-                var lease = await page.GetByTestId("lease").CountAsync() > 0 ? OneLine(await page.GetByTestId("lease").InnerTextAsync()) : "no lease shown";
+                var lease = await page.GetByTestId("lease").CountAsync() > 0 ? Lines.OneLine(await page.GetByTestId("lease").InnerTextAsync()) : "no lease shown";
                 return $"notifications: {rules} rules; {lease}";
             case "#/launch":
                 await Expect(page.Locator("#launch-job-type option[value='m2-step']")).ToHaveCountAsync(1);
@@ -385,10 +387,6 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
     }
 
     private static string Slug(string fragment) => fragment.TrimStart('#').Trim('/').Replace('/', '-') is { Length: > 0 } slug ? slug : "overview";
-
-    private static string OneLine(string text) => string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-
-    private static string FirstLine(string? text) => text?.Split('\n')[0].Trim() ?? "nothing";
 
     [GeneratedRegex("^Acknowledge the store reset at ")]
     private static partial Regex AcknowledgeButton();

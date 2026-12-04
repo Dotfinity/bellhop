@@ -110,6 +110,7 @@ public sealed class JobKindsTests(DemoApps apps)
 
         cluster.ShouldNotHaveLeakedSecrets();
         record.ShouldHavePassedEveryStep();
+        record.ShouldHaveRunAStep();
     }
 
     private static string Settings(bool added)
@@ -152,7 +153,6 @@ public sealed class JobKindsTests(DemoApps apps)
     }
 
     // The nodes that logged the event about the recurring job.
-    private static string Logged(M2Cluster cluster, int eventId, string name) => string.Join(
-        ", ",
-        cluster.Nodes.Where(n => n.Logs.Any(l => l.IsBellhop && l.EventId == eventId && l.State.GetValueOrDefault("RecurringJobName") == name)).Select(n => n.Name));
+    private static string Logged(M2Cluster cluster, int eventId, string name) =>
+        string.Join(", ", cluster.Logged(eventId).Where(l => l.Line.State.GetValueOrDefault("RecurringJobName") == name).Select(l => l.Node).Distinct());
 }

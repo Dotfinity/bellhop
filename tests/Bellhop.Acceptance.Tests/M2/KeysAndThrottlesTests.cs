@@ -96,5 +96,6 @@ public sealed class KeysAndThrottlesTests(DemoApps apps)
 
         cluster.ShouldNotHaveLeakedSecrets();
         record.ShouldHavePassedEveryStep();
+        record.ShouldHaveRunAStep();
     }
 }

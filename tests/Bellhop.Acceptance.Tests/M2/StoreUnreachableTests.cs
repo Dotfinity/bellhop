@@ -1,3 +1,4 @@
+using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
@@ -31,7 +32,7 @@ public sealed class StoreUnreachableTests(DemoApps apps)
         if (!cluster.CanStopStore)
         {
             record.NotRun(Step, Expected, $"the {store} store lives in the node's process, so it cannot be unreachable from it");
-            record.ShouldHavePassedEveryStep();
+            record.ShouldHaveRunAStep();
             return;
         }
 
@@ -61,10 +62,15 @@ public sealed class StoreUnreachableTests(DemoApps apps)
             }
             while (DateTimeOffset.UtcNow < due + TimeSpan.FromSeconds(5));
 
-            var meanwhile = node.Logs.Where(l => l.IsBellhop && l.EventId is 1002 or 1004 or 1015 or 1016 or 2020).Select(l => l.EventId).ToList();
-            observed.Add($"until 5 s past the due time, health answered {string.Join(" / ", answers)}; {node.Name} logged {string.Join(" ", meanwhile)}, ran {node.M2Runs().Count} jobs");
+            var meanwhile = node.Logs.Where(l => l.IsBellhop && l.EventId is 1002 or 1004 or 1015 or 1016 or 2020).ToList();
+            // Each failed attempt is logged with the wait before the next one.
+            var waits = meanwhile.Where(l => l.EventId is 1015 or 1016).Select(l => TimeSpan.Parse(l.State["RetryIn"], CultureInfo.InvariantCulture)).ToList();
+            observed.Add($"until 5 s past the due time, health answered {string.Join(" / ", answers)}; {node.Name} logged {string.Join(" ", meanwhile.Select(l => l.EventId))}, " +
+                $"waiting {string.Join(", ", waits.Select(w => $"{w.TotalSeconds:0} s"))} after its failed attempts, and ran {node.M2Runs().Count} jobs");
             answers.Should().OnlyContain(a => a.Contains("starting", StringComparison.Ordinal), "the node is still Starting");
-            meanwhile.Should().NotContain(e => e == 1002 || e == 1004 || e == 2020, "the node neither runs, nor fails, nor claims while the store is unreachable");
+            meanwhile.Select(l => l.EventId).Should().NotContain(e => e == 1002 || e == 1004 || e == 2020, "the node neither runs, nor fails, nor claims while the store is unreachable");
+            waits.Should().HaveCountGreaterThanOrEqualTo(2, "the node tries again while the store is unreachable");
+            waits.Zip(waits.Skip(1)).Should().OnlyContain(w => w.Second > w.First, "each wait is longer than the one before, as the waits of the first 30 s stay below the longest");
             node.M2Runs().Should().BeEmpty();
 
             await cluster.StartStoreAgainAsync();
@@ -82,5 +88,6 @@ public sealed class StoreUnreachableTests(DemoApps apps)
 
         cluster.ShouldNotHaveLeakedSecrets();
         record.ShouldHavePassedEveryStep();
+        record.ShouldHaveRunAStep();
     }
 }

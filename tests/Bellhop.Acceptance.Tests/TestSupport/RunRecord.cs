@@ -6,12 +6,14 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// The record of one M2 test on one store, <c>record.md</c> in its records folder: a header with the store, its server's
 /// version, the Bellhop version and the OS, then one table row per step, appended as the step ends, with the item whose
 /// behaviour it expected, what was observed and PASS or FINDING. A step that throws is recorded as a FINDING and the next
-/// steps still run; <see cref="ShouldHavePassedEveryStep"/> then fails the test with every finding.
+/// steps still run; <see cref="ShouldHavePassedEveryStep"/> then fails the test with every finding, and
+/// <see cref="ShouldHaveRunAStep"/> skips a test of which no step applied to the store.
 /// </summary>
 internal sealed class RunRecord
 {
     private readonly string _path;
     private readonly List<string> _findings = [];
+    private readonly List<string> _notRun = [];
     private int _passed;
 
     private RunRecord(string path) => _path = path;
@@ -42,7 +44,7 @@ internal sealed class RunRecord
         }
         catch (Exception exception) when (!AcceptanceRun.Ct.IsCancellationRequested)
         {
-            var finding = $"{exception.GetType().Name}: {OneLine(exception.Message)}";
+            var finding = $"{exception.GetType().Name}: {Lines.OneLine(exception.Message)}";
             _findings.Add($"{step}: {finding}");
             result = "FINDING: " + finding;
         }
@@ -52,7 +54,11 @@ internal sealed class RunRecord
     }
 
     /// <summary>Records a step that does not apply to this store, and why.</summary>
-    public void NotRun(string step, string expected, string why) => Append(step, expected, why, "not run");
+    public void NotRun(string step, string expected, string why)
+    {
+        _notRun.Add($"{step}: {why}");
+        Append(step, expected, why, "not run");
+    }
 
     /// <summary>Ends the record with how long the run took and its tally.</summary>
     public void End(TimeSpan took) =>
@@ -61,10 +67,23 @@ internal sealed class RunRecord
     public void ShouldHavePassedEveryStep() =>
         _findings.Should().BeEmpty("every step of the run passes; the findings are in {0}", _path);
 
+    /// <summary>
+    /// Skips the test when no step passed or found anything, as every one was not run on this store: it would otherwise
+    /// report Passed under every item its traits name, having proved none of them.
+    /// </summary>
+    public void ShouldHaveRunAStep()
+    {
+        if (_passed > 0 || _findings.Count > 0)
+        {
+            return;
+        }
+
+        File.AppendAllLines(_path, ["", "- Skipped: no step applies to this store."]);
+        Assert.Skip($"No step applies to this store ({_path}): {string.Join(" ", _notRun.Select(n => n.TrimEnd('.') + "."))}");
+    }
+
     private void Append(string step, string expected, string observed, string result) =>
         File.AppendAllLines(_path, [$"| {Cell(step)} | {Cell(expected)} | {Cell(observed)} | {Cell(result)} |"]);
 
-    private static string Cell(string text) => OneLine(text).Replace("|", "\\|", StringComparison.Ordinal);
-
-    private static string OneLine(string text) => string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    private static string Cell(string text) => Lines.OneLine(text).Replace("|", "\\|", StringComparison.Ordinal);
 }

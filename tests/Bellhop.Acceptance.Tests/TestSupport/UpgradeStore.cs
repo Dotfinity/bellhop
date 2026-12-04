@@ -27,7 +27,7 @@ internal sealed class UpgradeStore : IAsyncDisposable
     private const string Label = "bellhop-tests=acceptance";
     private const string Database = "upgrade";
 
-    // The password is named only, so docker reads it from the container's environment and no command line holds it.
+    // The shell in the container passes the password to redis-cli in its environment, so no command line holds it.
     private const string RedisCli = """REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli""";
 
     // As the SQL Server tests wait: recovering its system databases can take minutes on a busy machine.
@@ -161,8 +161,10 @@ internal sealed class UpgradeStore : IAsyncDisposable
         var port = ClockedPostgres.FreePort();
         try
         {
-            // The password is named only, so docker reads it from its own environment and no command line holds it.
-            // Valkey's images have redis-server and redis-cli too, as links to valkey-server and valkey-cli.
+            // The password is named only, so docker reads it from its own environment and no command line on this machine
+            // holds it; inside the container the shell expands it into redis-server's arguments, which only that
+            // container, the test's own, can see. Valkey's images have redis-server and redis-cli too, as links to
+            // valkey-server and valkey-cli.
             await DockerAsync(
                 secret,
                 "run", "--detach", "--name", container, "--label", Label, "--publish", $"127.0.0.1:{port}:6379", "--env", "REDIS_PASSWORD",
@@ -178,7 +180,7 @@ internal sealed class UpgradeStore : IAsyncDisposable
                 {
                     // The server keeps nothing on disk by itself, so the stop saves a snapshot first, as a server with
                     // persistence would at its shutdown, and the restart loads it.
-                    await DockerAsync(null, "exec", container, "sh", "-c", """REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli save""");
+                    await DockerAsync(null, "exec", container, "sh", "-c", RedisCli + " save");
                     await DockerAsync(null, "stop", "-t", "5", container);
                 },
                 async () =>
@@ -296,7 +298,7 @@ internal sealed class UpgradeStore : IAsyncDisposable
     {
         try
         {
-            var answer = await DockerAsync(null, "exec", container, "sh", "-c", """REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping""");
+            var answer = await DockerAsync(null, "exec", container, "sh", "-c", RedisCli + " ping");
             return answer.Trim() == "PONG";
         }
         catch (InvalidOperationException)

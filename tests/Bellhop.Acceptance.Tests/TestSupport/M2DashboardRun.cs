@@ -67,19 +67,23 @@ internal sealed class M2DashboardRun : IAsyncDisposable
     public static async Task<M2DashboardRun> StartAsync(DemoApps apps, M2Store store, string test)
     {
         var password = RandomNumberGenerator.GetHexString(24, lowercase: true);
-        const string Users = "--Bellhop:Dashboard:BasicAuth:Users";
-        var cluster = await M2Cluster.StartAsync(apps, store, test, dashboard:
-        [
-            "--M2:Dashboard:Access=Roles",
-            "--M2:Dashboard:ApiKeys=true",
-            "--M2:Dashboard:BasicAuth=true",
-            $"{Users}:0:Name={Operator}",
-            $"{Users}:0:PasswordHash={Hash(password)}",
-            $"{Users}:0:Permission=Operate",
-            $"{Users}:1:Name={Viewer}",
-            $"{Users}:1:PasswordHash={Hash(password)}",
-            $"{Users}:1:Permission=View",
-        ]);
+        // The users go in the environment, as the connection string does: a password hash on a command line is
+        // readable by every process of the machine.
+        const string Users = "Bellhop__Dashboard__BasicAuth__Users";
+        var cluster = await M2Cluster.StartAsync(
+            apps,
+            store,
+            test,
+            dashboard: ["--M2:Dashboard:Access=Roles", "--M2:Dashboard:ApiKeys=true", "--M2:Dashboard:BasicAuth=true"],
+            dashboardEnvironment: new Dictionary<string, string>
+            {
+                [$"{Users}__0__Name"] = Operator,
+                [$"{Users}__0__PasswordHash"] = Hash(password),
+                [$"{Users}__0__Permission"] = "Operate",
+                [$"{Users}__1__Name"] = Viewer,
+                [$"{Users}__1__PasswordHash"] = Hash(password),
+                [$"{Users}__1__Permission"] = "View",
+            });
         var run = new M2DashboardRun(cluster, password);
         try
         {
