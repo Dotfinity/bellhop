@@ -1485,8 +1485,10 @@ internal sealed class StoreSql
         // from before job_transitions_finished, and the plan suits any cutoff, so it is cached, not compiled each
         // minute. The candidates are locked by a probe of each, also by LOOP JOIN: taken oldest finished first, their
         // ids can lie across the whole table, which the merge join the optimizer picks for a full batch reads from its
-        // start. History and log lines go with each job by their foreign keys; index entries are removed by the jobs'
-        // ids. Two results: the jobs removed, in ascending id order, then the continuations their removal cancelled.
+        // start. History and log lines go with each job by their foreign keys, which the removal's LOOP JOIN makes a seek
+        // of each job's rows: the merge join the optimizer picks for the log lines reads them from the lowest job's up to
+        // the batch's highest, the lines of every job kept below it too. Index entries are removed by the jobs' ids. Two
+        // results: the jobs removed, in ascending id order, then the continuations their removal cancelled.
         RemoveExpiredJobs = $"""
             {retentionCutoffs}
             DECLARE @candidates TABLE (id bigint NOT NULL PRIMARY KEY);
@@ -1524,7 +1526,8 @@ internal sealed class StoreSql
 
                 DELETE j
                 FROM {s}.jobs AS j
-                JOIN @parent_ids AS r ON r.id = j.id;
+                JOIN @parent_ids AS r ON r.id = j.id
+                OPTION (LOOP JOIN);
 
                 {CancelOrphans()}
             END TRY
