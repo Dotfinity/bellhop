@@ -19,7 +19,8 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// page's split-process web API, which registers the client instead of the worker. <see cref="FromPage"/> is built
 /// apart from them, as a reader with only the page would build it: <c>dotnet new web</c>, the page's commands, and the
 /// files the page shows at the paths it names. <see cref="Conformance"/>, a store author's test project that runs the
-/// conformance suite, is built apart too, with the PostgreSQL adapter's sources from the PostgreSQL tests. The worker app
+/// conformance suite, is built apart too, with the PostgreSQL adapter's sources from the PostgreSQL tests, and so is each
+/// <see cref="StoreSuite"/>: a store's own conformance classes and the files they run on, from its tests. The worker app
 /// is also built a second time, in a run folder of its own, against the previous build's packages. <see cref="Upgrade"/>
 /// is built apart, once against the packages under test and once, in a run folder of its own, against the release
 /// baseline's. <see cref="M2"/>, the M2 run's host, is built apart too.
@@ -64,6 +65,7 @@ public sealed partial class DemoApps : IAsyncDisposable
         """;
 
     private readonly Lock _lock = new();
+    private readonly Dictionary<M2Store, Task<BuiltApp>> _storeSuites = [];
     private PackedPackages? _packages;
     private string? _root;
     private Dictionary<string, string> _environment = [];
@@ -119,6 +121,25 @@ public sealed partial class DemoApps : IAsyncDisposable
         lock (_lock)
         {
             return _conformance ??= Task.Run(BuildConformanceAsync);
+        }
+    }
+
+    /// <summary>
+    /// The app that runs <paramref name="store"/>'s own conformance classes (<see cref="StoreSuite.For"/>), built the first
+    /// time a test asks for it: a failed build fails only the tests that run it.
+    /// </summary>
+    internal Task<BuiltApp> GetStoreSuiteAsync(M2Store store)
+    {
+        var suite = StoreSuite.For(store);
+        lock (_lock)
+        {
+            if (!_storeSuites.TryGetValue(store, out var app))
+            {
+                app = Task.Run(() => BuildStoreSuiteAsync(suite));
+                _storeSuites.Add(store, app);
+            }
+
+            return app;
         }
     }
 
@@ -402,6 +423,39 @@ public sealed partial class DemoApps : IAsyncDisposable
         return new BuiltApp(Conformance, directory, project, Path.Combine(directory, "bin", "Release", "net10.0", "AcceptanceConformance.dll"), _environment);
     }
 
+    // The store's test files keep their folders under the sources folder, and the core's go to Shared/; the repository
+    // files the classes read go into the app's folder, beside an empty Bellhop.slnx that marks it as their root.
+    private async Task<BuiltApp> BuildStoreSuiteAsync(StoreSuite suite)
+    {
+        await PrepareAsync();
+        var tests = Path.Combine(Repository.Root, "tests");
+        var store = Path.Combine(tests, suite.TestProject);
+        var sources = Path.Combine(_root!, suite.Sources);
+        var classes = Directory.GetFiles(Path.Combine(store, suite.ClassFolder), suite.ClassPattern);
+        classes.Should().NotBeEmpty("{0} derives the suite's classes", suite.TestProject);
+        foreach (var file in classes.Concat(suite.Support.Select(f => Path.Combine(store, f))))
+        {
+            CopyFile(file, Path.Combine(sources, Path.GetRelativePath(store, file)));
+        }
+
+        foreach (var file in suite.CoreSupport)
+        {
+            CopyFile(Path.Combine(tests, "Bellhop.Tests", "TestSupport", file), Path.Combine(sources, "Shared", file));
+        }
+
+        var directory = Path.Combine(_root!, suite.App);
+        if (suite.RepositoryFiles.Count > 0)
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "Bellhop.slnx"), "<Solution />\n", AcceptanceRun.Ct);
+            foreach (var file in suite.RepositoryFiles)
+            {
+                CopyFile(Path.Combine(Repository.Root, file), Path.Combine(directory, file));
+            }
+        }
+
+        return await BuildAppAsync(suite.App, directory, suite.Project, _environment);
+    }
+
     private async Task<IReadOnlyDictionary<string, BuiltApp>> BuildAllAsync()
     {
         await PrepareAsync();
@@ -498,6 +552,12 @@ public sealed partial class DemoApps : IAsyncDisposable
           </packageSourceMapping>
         </configuration>
         """;
+
+    private static void CopyFile(string source, string target)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.Copy(source, target);
+    }
 
     private static void CopyDirectory(string source, string target)
     {

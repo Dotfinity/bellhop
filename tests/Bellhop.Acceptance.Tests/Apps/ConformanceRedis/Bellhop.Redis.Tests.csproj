@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Redis tests' conformance classes, with the server fixture, key scopes and recording checks they run on, built
+    against the packed packages: the harness copies those files from tests/Bellhop.Redis.Tests, and the core tests'
+    secret scan they use, to ../RedisSuite. The project takes the Redis tests' assembly name because the adapter reaches
+    the store's internals (its keys, and the clock offset that lets time pass), which the package shows to that assembly
+    alone. The fixture uses the server BELLHOP_REDIS names. The layout check reads docs/redis-key-layout.md from the
+    folder above it that holds a Bellhop.slnx, as in the repository; the harness puts both in this folder.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Bellhop.Redis.Tests</RootNamespace>
+    <!-- As the store's tests run: their race checks hold pool threads at a barrier. -->
+    <ThreadPoolMinThreads>128</ThreadPoolMinThreads>
+    <!-- The repository's rules for tests, which the run folder's .editorconfig applies only under tests/. -->
+    <NoWarn>$(NoWarn);CA1707;CA1515;CA2007;CA1859</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Bellhop.Storage.Conformance" Version="$(BellhopVersion)" />
+    <PackageReference Include="Bellhop.Redis" Version="$(BellhopVersion)" />
+    <PackageReference Include="xunit.v3" Version="$(XunitVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\RedisSuite\**\*.cs" Link="%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="AwesomeAssertions" />
+    <Using Include="Xunit" />
+    <Using Include="Bellhop.Storage.Conformance.Checks" />
+    <Using Include="Bellhop.Redis.Tests.TestSupport" />
+    <Using Include="Bellhop.Tests.TestSupport" />
+  </ItemGroup>
+
+</Project>
