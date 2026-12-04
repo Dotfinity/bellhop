@@ -31,8 +31,19 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - Redis `ReplicationTests.PrimaryWithAReplica_NotesAsynchronousReplicationAfterEachConnection_ButNotOnLeavingReconciling`: "Expected store.Readiness.EnterReconciling()[0] to be True, but found False" (`ReplicationTests.cs:32`).
 - **Known:** each class passed on its own straight after, at tip 2675105f: ReplicationTests 7/7, ThrottleRaceTests 7/7. Not investigated. The Redis one ran under the full gate's load; the PostgreSQL one looks like a timing window where no retry had come due yet.
 - **Seen again:** ST-076's gate 2, on 2026-12-04 (tip 283aae7e; `.claude/worktrees/st-076/artifacts/gate-final-2.log`): Docs `HealthEndpointsTests.WithTheStoreReachable_ReadinessPasses_AndReportsHealthyFromItsThirdPassingRun` ("Expected probes to be equal to ..."), which ST-049 also saw under load. It passed alone straight after, 2/2.
+- **Seen again:** ST-102's gate, on 2026-12-04 (`story/st-102`, tip 2108c44c on main 9cf03c12; `.claude/worktrees/st-102/artifacts/gate-final.log`). Docs `HealthEndpointsTests.WithTheStoreReachable_ReadinessPasses_AndReportsHealthyFromItsThirdPassingRun` failed at `HealthEndpointsTests.cs:57`: the probes were {503 Unhealthy, 503 Unhealthy, 200 Degraded}, not {200 Degraded, 200 Degraded, 200 Healthy}. ST-102 changes only Redis tests. The class passed alone straight after, 2/2. This is its third sighting under a gate's load.
 - **Taken up:** Redis `ResetRecoveryScenarioTests.Scn504` and `RecurringScaleTests`, which failed in both of ST-076's gates, are ST-102 (2026-12-04).
 - **If it comes back:** for the throttle test, check whether it waits for a retry's due time by the database's clock before counting claims; for ReplicationTests, compare against its earlier fix in ST-059.
+
+### SQL Server: `ClaimCostTests.ClaimingAndCompletingAJob_With60000JobsEnqueued_DoesAsManyLogicalReadsAsWith2000`
+
+- **Seen:** once, in ST-102's gate on 2026-12-04 (`story/st-102`, tip 2108c44c on main 9cf03c12). The log is `.claude/worktrees/st-102/artifacts/gate-final.log`.
+- **Failure:** "Expected [2] to be empty because a claim and a completion seek the same few entries whatever the backlog" (`ClaimCostTests.cs:48`). The check compares the logical reads per execution of each statement at 2,000 jobs enqueued with those at 60,000. The statement over the allowance was the claim's `UPDATE [bellhop].jobs SET state = 2, …`: 569 reads in 20 executions at 2,000, against 671 at 60,000, 5.1 more per execution where the allowance (`Slack`) is 5. Several others also read a little more at 60,000, within the allowance: the pick 136 to 184, the completion's update 623 to 654.
+- **Known:**
+  - ST-102 changes only Redis tests.
+  - Rerun alone straight after, the class first hit a SQL Server container start crash ("stopped while it was starting", exit 1, sqlpal.dll; the kind already recorded by ST-101). Its retry passed, 1/1 (`artifacts/st102-recheck-ClaimCostTests-2.log` in that worktree).
+  - Not investigated.
+- **If it comes back:** compare the per-statement reads at both sizes in the message. A plan that changes under load (statistics updated part way, a parallel plan) would show as one statement's reads growing with the backlog.
 
 ### Test support: `JobNode` declares an hourly recurring job by default
 
