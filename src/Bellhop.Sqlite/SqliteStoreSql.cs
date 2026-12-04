@@ -749,6 +749,9 @@ internal sealed class SqliteStoreSql
 
         // The dashboard's page of recurring jobs, through recurring_jobs_by_namespace from the cursor; the statement repeats
         // the index's term. BINARY order is code point order.
+        // One probe of the primary key.
+        GetRecurringJob = $"SELECT {RecurringColumns} FROM {RecurringJobs} WHERE name = @name AND namespace = @namespace";
+
         GetRecurringJobPage = $"""
             SELECT {RecurringColumns} FROM {RecurringJobs}
             WHERE namespace = @namespace AND namespace <> '' AND name > coalesce(@after, '')
@@ -1556,6 +1559,8 @@ internal sealed class SqliteStoreSql
 
     /// <summary>The namespace's recurring jobs after <c>@after</c> (null for the first), by name in byte order, at most <c>@max_count</c>.</summary>
     public string GetRecurringJobPage { get; }
+
+    public string GetRecurringJob { get; }
 
     public string GetOpenOccurrences { get; }
 

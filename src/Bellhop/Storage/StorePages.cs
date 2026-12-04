@@ -62,6 +62,17 @@ internal static class StorePages
     public static IReadOnlyList<string> ValidateRecurringJobNames(IReadOnlyCollection<string> names, string parameterName) =>
         ValidateNames(names, FindRecurringNameProblem, "recurring job name", parameterName);
 
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is not a recurring job name every store can keep.</exception>
+    public static void ValidateRecurringJobName(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (FindRecurringNameProblem(name) is { } problem)
+        {
+            throw new ArgumentException($"The name is not a valid recurring job name. {problem}", nameof(name));
+        }
+    }
+
     // A recurring job is named as a job is (RecurringJobRecord's own check).
     private static string? FindRecurringNameProblem(string name) => NewJob.FindIdentifierProblem(name, NewJob.MaxNameLength);
 

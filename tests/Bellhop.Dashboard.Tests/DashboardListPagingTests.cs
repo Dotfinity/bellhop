@@ -69,6 +69,34 @@ public sealed class DashboardListPagingTests
 
     [Fact]
     [Trait("Req", "NFR-16")]
+    [Trait("Req", "REQ-329")]
+    public async Task OneRecurringJob_IsReadByItsName_PastTheListsFirstPage_AndANameNoJobHasIs404()
+    {
+        await using var app = await ApiKeyApp.StartAsync();
+        var names = Names("recurring", DashboardRecurring.PageSize + 1);
+        foreach (var name in names)
+        {
+            (await app.Memory.AddRecurringJobAsync(OperateApiChecks.Runtime(name, "0 * * * *", OverviewApp.Start.AddHours(1)), Ct)).Should().BeTrue();
+        }
+
+        var reads = app.Overview.Store.RecurringReads;
+        var (status, body) = await app.GetAsync($"/api/recurring/job?name={names[^1]}", ApiKeyApp.Viewer);
+
+        status.Should().Be(HttpStatusCode.OK, body);
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.GetProperty("name").GetString().Should().Be(names[^1]);
+        document.RootElement.GetProperty("nextRuns").GetArrayLength().Should().Be(DashboardRecurring.NextRunCount);
+        (app.Overview.Store.RecurringReads - reads).Should().Be(1, "the job is read by its name alone");
+        (status, body) = await app.GetAsync("/api/recurring/job?name=never-stored", ApiKeyApp.Viewer);
+        (status, ApiKeyApp.Detail(body)).Should().Be((HttpStatusCode.NotFound, DashboardRecurring.UnknownJob));
+        (status, _) = await app.GetAsync("/api/recurring/job?name=%20lead", ApiKeyApp.Viewer);
+        status.Should().Be(HttpStatusCode.BadRequest);
+        (status, _) = await app.GetAsync("/api/recurring/job", ApiKeyApp.Viewer);
+        status.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-16")]
     [Trait("Req", "REQ-337")]
     [Trait("Req", "INV-301")]
     public async Task TheApiKeysList_IsPaged_AndWalkingNext_ListsEveryKeyOfThisDashboardOnce_AndNoPageOrNextNamesAnotherDashboardsKey()

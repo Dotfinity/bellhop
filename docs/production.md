@@ -314,7 +314,7 @@ Proved by `DashboardLaunchTests.TheLaunchPage_OffersEveryRegisteredJobType_ByNam
 
 ## Recurring jobs in the dashboard
 
-The **Recurring** page lists the recurring jobs, 100 at a time by name, each with its schedule and time zone, its next five runs in that zone, its last outcome, and its misfire policy, overlap policy and validity window. Operators trigger, pause, resume and edit a job from it. Each job's name links to the job's own page, which finds the job by reading the list's pages in order until one holds it.
+The **Recurring** page lists the recurring jobs, 100 at a time by name, each with its schedule and time zone, its next five runs in that zone, its last outcome, and its misfire policy, overlap policy and validity window. Operators trigger, pause, resume and edit a job from it. Each job's name links to the job's own page, which reads the job by its name alone.
 
 **The schedule preview.** While an operator types a schedule into a job's edit form, or into Make recurring on the Launch page, its next five runs show under the fields, in the chosen zone with that zone's offset at each run, so a daylight-saving change shows. The server computes them once the form has not changed for 300 ms, the way adding or editing the job computes its next run, so the preview is what saving a new or changed schedule would store; an edit that keeps the schedule keeps the stored next run instead:
 
@@ -332,6 +332,7 @@ The **Recurring** page lists the recurring jobs, 100 at a time by name, each wit
 Both pages read the store again as the overview changes. The JSON API behind them, which a script can call with a view API key:
 
 - `GET /jobs/api/recurring/preview?schedule=…&timeMode=utc|local&timeZone=…&name=…` answers `timeZone` and up to five `occurrences` in that zone's offset. A refused query or schedule is 400 with the explanation in `detail`; `name`, optional, names the stored job whose window trims the runs, and is 404 when no such job is stored.
+- `GET /jobs/api/recurring/job?name=…` answers one job as the list shows each, read by its name alone, and 404 when no job with the name is stored.
 - `GET /jobs/api/recurring/history?name=…` answers the job's last 50 occurrences, newest first, each with its `state`, `scheduledFor`, `jobId`, `skipReason`, its job's `jobState`, an `outcome` (`succeeded`, `deadLettered`, `cancelled`, `unfinished`, `jobRemoved`, `waiting` or `skipped`), the attempt's `startedAt` and `endedAt`, and `durationSeconds`. The job need not be stored any more.
 - `GET /jobs/api/recurring?after=…` answers a page of 100 jobs and the `next` page's `after`, and gives each job's `misfirePolicy`, `maxRunAllOccurrences`, `overlapPolicy`, `maxQueuedOccurrences`, `activeFrom` and `activeUntil` too.
 

@@ -1290,6 +1290,19 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
+    public async Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct)
+    {
+        StorePages.ValidateRecurringJobName(name);
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetRecurringJob, connection);
+            Add(command.Parameters, "name", SqliteType.Text, name);
+            return await ReadFirstAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One statement through the index of recurring jobs by namespace and name. Names are compared by Unicode code point,
     /// as SQLite's BINARY collation orders their UTF-8 bytes.

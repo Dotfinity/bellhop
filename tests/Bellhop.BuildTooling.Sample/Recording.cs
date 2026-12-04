@@ -319,6 +319,8 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct) =>
         Record<IReadOnlyList<SeenNode>>(nameof(GetSeenNodePageAsync));
     public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct) => Record<DateTimeOffset?>(nameof(GetLatestHeartbeatAsync));
+    public Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct) => Record<RecurringJobRecord?>(nameof(GetRecurringJobAsync));
+
 
 
 

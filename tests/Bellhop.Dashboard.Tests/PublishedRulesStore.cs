@@ -270,6 +270,8 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct) =>
         inner.GetSeenNodePageAsync(heartbeatSince, sampleSince, after, maxCount, ct);
     public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct) => inner.GetLatestHeartbeatAsync(ct);
+    public Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct) => inner.GetRecurringJobAsync(name, ct);
+
 
 
 

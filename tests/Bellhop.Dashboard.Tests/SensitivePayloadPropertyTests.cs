@@ -60,6 +60,7 @@ public sealed class SensitivePayloadPropertyTests
             b.AddJob<ShapeJob, ShapeJobHandler>();
         });
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        await DashboardAccessTests.StoreSampleRecurringJobAsync(store);
 
         await RandomCases.ForAllAsync(Cases, async random =>
         {

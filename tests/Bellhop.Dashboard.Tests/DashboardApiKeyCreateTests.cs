@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Bellhop.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Dashboard.Tests;
@@ -69,6 +70,7 @@ public sealed class DashboardApiKeyCreateTests
     {
         await using var app = await ApiKeyApp.StartAsync();
         var routeValues = await DashboardAccessTests.SampleRouteValuesAsync(app.App);
+        await DashboardAccessTests.StoreSampleRecurringJobAsync(app.App.App.Services.GetRequiredService<IJobStore>());
         var key = await app.CreateKeyAsync("reports", "view");
         var hash = ApiKeySecrets.Hash(key);
         ApiKeySecrets.Find(key).Should().NotBeEmpty("the client's scan learned the key from the create answer, so it scans every later answer for it");

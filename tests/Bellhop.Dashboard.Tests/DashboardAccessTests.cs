@@ -474,7 +474,7 @@ public sealed class DashboardAccessTests
         var store = app.App.Services.GetRequiredService<IJobStore>();
         ResetRecordingStore.Of(app).Record(SampleResetAt);
         var now = await store.GetUtcNowAsync(ct);
-        (await store.AddRecurringJobAsync(OperateApiChecks.Runtime("sample-recurring", "0 * * * *", now.AddHours(1)), ct)).Should().BeTrue();
+        await StoreSampleRecurringJobAsync(store);
         await OperateApiChecks.DeadLetterAsync(store, "sample-letter", "default");
         await store.CreateJobAsync(new NewJob("sample", "{}", "sample-queue"), "sample-node", ct);
         var lease = await store.TakeNotificationLeaseAsync("sample-node", TimeSpan.FromMinutes(1), ct);
@@ -550,13 +550,25 @@ public sealed class DashboardAccessTests
     internal static readonly DateTimeOffset SampleResetAt = DateTimeOffset.Parse(SampleResetAtText, CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// The query string a read that needs one is served with, so it answers 200 on any node and store; empty for every
-    /// other path.
+    /// The query string a read that needs one is served with, so it answers 200 on any node and store, the read of one
+    /// recurring job once <see cref="StoreSampleRecurringJobAsync"/> has stored the job it names; empty for every other path.
     /// </summary>
     internal static string SampleQuery(string path) =>
         path.EndsWith("/recurring/preview", StringComparison.Ordinal) ? "?schedule=0%20*%20*%20*%20*&timeMode=utc"
-        : path.EndsWith("/recurring/history", StringComparison.Ordinal) ? "?name=sample-recurring"
+        : path.EndsWith("/recurring/history", StringComparison.Ordinal) || path.EndsWith("/recurring/job", StringComparison.Ordinal) ? "?name=sample-recurring"
         : string.Empty;
+
+    /// <summary>
+    /// Stores the recurring job <see cref="SampleQuery"/> names, due in an hour, or keeps the one stored, so a test that
+    /// reads every GET of the dashboard reads that job too.
+    /// </summary>
+    internal static async Task StoreSampleRecurringJobAsync(IJobStore store)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var now = await store.GetUtcNowAsync(ct);
+        await store.AddRecurringJobAsync(OperateApiChecks.Runtime("sample-recurring", "0 * * * *", now.AddHours(1)), ct);
+        (await store.GetRecurringJobAsync("sample-recurring", ct)).Should().NotBeNull("the sample recurring job is stored");
+    }
 
     /// <summary>What an action of the sample bodies answers when it is performed.</summary>
     internal static HttpStatusCode Performed(string path) =>

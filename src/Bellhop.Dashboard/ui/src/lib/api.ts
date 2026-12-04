@@ -323,18 +323,20 @@ export function fetchRecurring(url: string, signal: AbortSignal): Promise<Recurr
   return fetchJson<RecurringList>(url, signal, false);
 }
 
-// One recurring job, found by reading the list's pages in order until one holds its name, as the JSON API has no read
-// of one job; null once every page is read without it. Each request reads one page.
-export async function findRecurringJob(name: string, signal: AbortSignal): Promise<{ job: RecurringJob | null }> {
-  let after: string | undefined;
-  for (;;) {
-    const page = await fetchRecurring(recurringUrl(after), signal);
-    const job = page.jobs.find((j) => j.name === name);
-    if (job !== undefined || page.next === null) {
-      return { job: job ?? null };
+export function recurringJobUrl(name: string): string {
+  return `api/recurring/job?${new URLSearchParams({ name }).toString()}`;
+}
+
+// One recurring job, read by its name; null when no recurring job with the name is stored, which the server answers 404.
+export async function fetchRecurringJob(url: string, signal: AbortSignal): Promise<{ job: RecurringJob | null }> {
+  try {
+    return { job: await fetchJson<RecurringJob>(url, signal, false) };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      return { job: null };
     }
 
-    after = page.next;
+    throw error;
   }
 }
 

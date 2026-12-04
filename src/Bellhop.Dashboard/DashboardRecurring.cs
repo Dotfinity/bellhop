@@ -44,6 +44,12 @@ internal sealed class DashboardRecurring(
     /// <summary>How many of a recurring job's latest occurrences its history shows.</summary>
     public const int HistoryCount = 50;
 
+    /// <summary>The <c>detail</c> of a read of one recurring job whose <c>name</c> no stored recurring job has.</summary>
+    public const string UnknownJob = "No recurring job with this name is stored; its occurrences, if it had any, are still kept.";
+
+    /// <summary>Every query parameter the read of one recurring job takes, as the OpenAPI document names them.</summary>
+    public static readonly ImmutableArray<string> JobParameters = ["name"];
+
     /// <summary>The <c>detail</c> of a preview whose <c>name</c> no stored recurring job has.</summary>
     public const string UnknownPreviewJob =
         "No recurring job with this name is stored, so its validity window cannot be applied to the preview.";
@@ -96,6 +102,37 @@ internal sealed class DashboardRecurring(
     }
 
     /// <summary>
+    /// <c>GET {path}/api/recurring/job</c>: one recurring job by its name, as the list shows each, read by its name alone.
+    /// </summary>
+    public async Task WriteJobAsync(HttpContext context)
+    {
+        var name = string.Empty;
+        if ((DashboardQuery.FindProblem(context.Request.QueryString.Value, JobParameters, "the read of a recurring job", out var values)
+            ?? FindNameProblem(values, Query, out name)) is { } problem)
+        {
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status400BadRequest, problem).ConfigureAwait(false);
+            return;
+        }
+
+        await reads.ServeAsync(context, async (store, ct) =>
+        {
+            if (await ReadRecurringJobAsync(store, name, ct).ConfigureAwait(false) is not { } job)
+            {
+                await DashboardResponses.ProblemAsync(context, StatusCodes.Status404NotFound, UnknownJob).ConfigureAwait(false);
+                return;
+            }
+
+            var outcomes = await reads.ReadAsync(
+                async c => await store.GetLastOutcomesAsync([job.Name], c).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned nothing from GetLastOutcomesAsync."),
+                ct).ConfigureAwait(false);
+            var now = await reads.ReadAsync(store.GetUtcNowAsync, ct).ConfigureAwait(false);
+            var view = View(job, now, outcomes.GetValueOrDefault(job.Name));
+            await reads.RespondAsync(context, writer => RecurringJson.WriteOne(writer, view)).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// <c>GET {path}/api/recurring/preview</c>: the next runs of a schedule that is not saved yet, from the store's
     /// time, as adding the job or changing its schedule would compute them, so the preview equals what saving a new or
     /// changed schedule stores. Given a stored job's name, its validity window trims them, as the scheduler does.
@@ -113,8 +150,7 @@ internal sealed class DashboardRecurring(
             RecurringJobRecord? stored = null;
             if (name is not null)
             {
-                stored = (await ReadRecurringJobsAsync(store, ct).ConfigureAwait(false))
-                    .FirstOrDefault(j => string.Equals(j.Name, name, StringComparison.Ordinal));
+                stored = await ReadRecurringJobAsync(store, name, ct).ConfigureAwait(false);
                 if (stored is null)
                 {
                     await DashboardResponses.ProblemAsync(context, StatusCodes.Status404NotFound, UnknownPreviewJob).ConfigureAwait(false);
@@ -211,11 +247,8 @@ internal sealed class DashboardRecurring(
                     return DashboardActionResult.Changed(changed, "schedule edited", "already had this schedule");
                 }));
 
-    private Task<IReadOnlyList<RecurringJobRecord>> ReadRecurringJobsAsync(IJobStore store, CancellationToken ct) =>
-        reads.ReadAsync(
-            async ct => await store.GetRecurringJobsAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
-                $"The store {store.GetType().FullName} returned no list from GetRecurringJobsAsync."),
-            ct);
+    private Task<RecurringJobRecord?> ReadRecurringJobAsync(IJobStore store, string name, CancellationToken ct) =>
+        reads.ReadAsync(c => store.GetRecurringJobAsync(name, c), ct);
 
     private static string? FindPageProblem(string? queryString, out string? after)
     {
@@ -349,8 +382,7 @@ internal sealed class DashboardRecurring(
     /// <exception cref="DashboardActionRefusedException">The job is not stored, or its job type is not registered here.</exception>
     private async Task RequireTriggerableAsync(IJobStore store, string name, CancellationToken ct)
     {
-        var stored = (await store.GetRecurringJobsAsync(ct).ConfigureAwait(false) ?? [])
-            .FirstOrDefault(j => string.Equals(j.Name, name, StringComparison.Ordinal))
+        var stored = await store.GetRecurringJobAsync(name, ct).ConfigureAwait(false)
             ?? throw new DashboardActionRefusedException(StatusCodes.Status404NotFound, nameof(RecurringJobRejection.NotFound), DashboardActions.UnknownRecurringJob);
         if (!jobs.TryResolve(stored.JobName, out _))
         {

@@ -198,6 +198,7 @@ public sealed class DashboardEndpointTests
                         "/jobs" => JobListRequest.Parameters,
                         "/recurring/preview" => DashboardRecurring.PreviewParameters,
                         "/recurring/history" => DashboardRecurring.HistoryParameters,
+                        "/recurring/job" => DashboardRecurring.JobParameters,
                         "/tags" => DashboardTags.ListParameters,
                         "/throttles" => DashboardThrottles.ListParameters,
                         "/queues" => DashboardQueues.ListParameters,
@@ -252,6 +253,8 @@ public sealed class DashboardEndpointTests
             var failed = await NotificationSeed.CreateAsync(store, token, "dead-letters", "job-2", isTest: true);
             return await NotificationSeed.WriteAsync(store, token, failed.Id, NotificationDeliveryState.Failed, 5, "The channel answered 503.");
         });
+        // The recurring job the sample query names, so the read of one recurring job answers it, and the list holds one.
+        await DashboardAccessTests.StoreSampleRecurringJobAsync(store);
         var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
         var schemas = document.GetProperty("components").GetProperty("schemas");
 

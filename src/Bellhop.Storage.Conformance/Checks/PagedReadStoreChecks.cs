@@ -141,6 +141,14 @@ internal static class PagedReadStoreChecks
             names,
             "job-b",
             (read, what) => read.Should().BeEquivalentTo(unpaged[read.Name], "{0} reads as GetRecurringJobsAsync reads it, version included", what));
+        foreach (var name in names)
+        {
+            (await store.GetRecurringJobAsync(name, Ct)).Should().BeEquivalentTo(
+                unpaged[name], "{0} is read by its name as GetRecurringJobsAsync reads it, version included", name);
+        }
+
+        (await store.GetRecurringJobAsync("job-gone", Ct)).Should().BeNull("a removed job is not read by its name");
+        (await store.GetRecurringJobAsync("job-never", Ct)).Should().BeNull("no job has the name");
     }
 
     public static async Task ApiKeys_ArePagedByName_EachOnce_Ordinally_AsTheUnpagedReadGivesThemAsync(IJobStore store)
@@ -365,6 +373,8 @@ internal static class PagedReadStoreChecks
                 .Select(n => (n.Node, n.Record?.Node)).Should().Equal(
                     [("node-" + side, "node-" + side), ("node-shared", null)], "{0} sees its own nodes by their heartbeats and its own samples", side);
             (await store.GetRecurringJobPageAsync(null, MaxCount, Ct)).Select(j => j.Name).Should().Equal(["job-" + side], "{0} pages its own recurring jobs", side);
+            (await store.GetRecurringJobAsync("job-" + other, Ct)).Should().BeNull("{0} does not read {1}'s recurring job by its name", side, other);
+            (await store.GetRecurringJobAsync("job-" + side, Ct))!.Name.Should().Be("job-" + side);
             (await store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, "key-a", MaxCount, Ct)).Select(k => k.Name).Should().Equal(
                 ["key-b"], "{0}'s page after a name it holds or not starts past it", side);
             (await store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, null, MaxCount, Ct)).Select(k => k.Name).Should().Equal(
@@ -423,6 +433,14 @@ internal static class PagedReadStoreChecks
 
         (await FluentActions.Awaiting(() => store.FindApiKeyByNameAsync(null!, Ct)).Should().ThrowExactlyAsync<ArgumentNullException>())
             .Which.ParamName.Should().Be("name");
+        foreach (var name in new[] { "", " lead", "a\0b", new string('j', NewJob.MaxNameLength + 1) })
+        {
+            (await FluentActions.Awaiting(() => store.GetRecurringJobAsync(name, Ct)).Should().ThrowExactlyAsync<ArgumentException>())
+                .Which.ParamName.Should().Be("name");
+        }
+
+        (await FluentActions.Awaiting(() => store.GetRecurringJobAsync(null!, Ct)).Should().ThrowExactlyAsync<ArgumentNullException>())
+            .Which.ParamName.Should().Be("name");
 
         string[][] badNames = [[null!], ["ok", " x"], ["a\0b"], [.. Enumerable.Range(0, MaxCount + 1).Select(i => $"n-{i}")]];
         foreach (var names in badNames)
@@ -449,6 +467,7 @@ internal static class PagedReadStoreChecks
         await FluentActions.Awaiting(() => store.GetLastOutcomesAsync(["job"], cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.FindApiKeyByNameAsync("key", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetLatestHeartbeatAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.GetRecurringJobAsync("job", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         (await SnapshotAsync(store)).Should().BeEquivalentTo(before, "a refused read changes nothing");
     }

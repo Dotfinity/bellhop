@@ -1332,6 +1332,17 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    public async Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct)
+    {
+        StorePages.ValidateRecurringJobName(name);
+        ct.ThrowIfCancellationRequested();
+        await using var command = Command(_sql.GetRecurringJob);
+        Add(command.Parameters, "name", NpgsqlDbType.Text, name);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadRecurringJob(reader) : null;
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One statement through the index of recurring jobs by namespace and name. Names are compared by Unicode code point,
     /// as the "C" collation orders their UTF-8 bytes.

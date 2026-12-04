@@ -518,6 +518,9 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
         _inner.GetLastOutcomesAsync(recurringJobNames, ct);
 
     /// <inheritdoc/>
+    public Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct) => _inner.GetRecurringJobAsync(name, ct);
+
+    /// <inheritdoc/>
     public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct) => _inner.GetLatestHeartbeatAsync(ct);
 
     /// <inheritdoc/>

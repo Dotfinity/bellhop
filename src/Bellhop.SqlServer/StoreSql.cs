@@ -2556,6 +2556,9 @@ internal sealed class StoreSql
         // The dashboard's page of recurring jobs: one range seek of the filtered index recurring_jobs_by_namespace from the
         // cursor, whose filter the statement repeats. Recurring job names hold neither white space at their end nor a
         // control character, so the binary collation's padding changes no comparison.
+        // One probe of the primary key.
+        GetRecurringJob = $"SELECT {RecurringColumns} FROM {s}.recurring_jobs WHERE name = @name AND namespace = @namespace";
+
         GetRecurringJobPage = $"""
             SELECT TOP (@max_count) {RecurringColumns}
             FROM {s}.recurring_jobs
@@ -3051,6 +3054,9 @@ internal sealed class StoreSql
 
     /// <summary>The namespace's recurring jobs after <c>@after</c> (null for the first), by name, at most <c>@max_count</c>.</summary>
     public string GetRecurringJobPage { get; }
+
+    /// <summary>The namespace's recurring job named <c>@name</c>; no row for none.</summary>
+    public string GetRecurringJob { get; }
 
     /// <summary>Takes the controls lock shared, for the rest of the caller's transaction.</summary>
     public string TakeControlsShared { get; }

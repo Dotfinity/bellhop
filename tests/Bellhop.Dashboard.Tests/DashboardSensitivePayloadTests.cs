@@ -60,6 +60,7 @@ public sealed class DashboardSensitivePayloadTests
         await Eventually.Async(() => State(store, id) == JobState.DeadLettered, "the job is dead-lettered", () => worker.Clock.Advance(worker.PollInterval));
 
         script.Received["dashboard"].Should().Equal([enqueued], "the handler receives the payload as enqueued");
+        await DashboardAccessTests.StoreSampleRecurringJobAsync(store);
         var paths = DashboardAccessTests.Classify(app.DashboardEndpoints(), new Dictionary<string, string> { [DashboardJobs.IdParameter] = id.Value })
             .Where(e => e.Method == HttpMethod.Get)
             .Select(e => e.Path)

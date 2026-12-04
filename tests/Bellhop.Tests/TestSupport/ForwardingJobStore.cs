@@ -703,6 +703,12 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         Called(nameof(GetLatestHeartbeatAsync));
         return Inner.GetLatestHeartbeatAsync(ct);
     }
+    public virtual Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct)
+    {
+        Called(nameof(GetRecurringJobAsync));
+        return Inner.GetRecurringJobAsync(name, ct);
+    }
+
 
 
 

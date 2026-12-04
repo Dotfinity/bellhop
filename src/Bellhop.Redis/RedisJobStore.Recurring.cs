@@ -28,6 +28,17 @@ internal sealed partial class RedisJobStore
     }
 
     /// <inheritdoc/>
+    /// <remarks>One read of the job's hash.</remarks>
+    public async Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct)
+    {
+        StorePages.ValidateRecurringJobName(name);
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        return (await ReadRecurringAsync(database, [name]).ConfigureAwait(false)).SingleOrDefault();
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// The names come from the namespace's recurring jobs in byte order, a page at a time by the page-names script, and
     /// each job from its hash, read in one more round trip; a job removed between the two is passed over. Names are

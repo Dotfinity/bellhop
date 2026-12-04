@@ -1537,6 +1537,23 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
+    public async Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct)
+    {
+        StorePages.ValidateRecurringJobName(name);
+        ct.ThrowIfCancellationRequested();
+        return await OnConnectionAsync<RecurringJobRecord?>(
+            "recurring job read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetRecurringJob, connection);
+                Add(command.Parameters, "name", SqlDbType.NVarChar, name, NewJob.MaxNameLength);
+                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadRecurringJob(reader) : null;
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One statement through the index of recurring jobs by namespace and name. The binary collation compares names
     /// ordinally, by UTF-16 code unit.

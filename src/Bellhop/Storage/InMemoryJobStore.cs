@@ -1122,6 +1122,18 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    public Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct)
+    {
+        StorePages.ValidateRecurringJobName(name);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult(_recurring.GetValueOrDefault(name));
+        }
+    }
+
+    /// <inheritdoc/>
     /// <remarks>This store compares names ordinally, by UTF-16 code unit.</remarks>
     public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
     {

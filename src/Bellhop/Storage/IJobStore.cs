@@ -936,6 +936,22 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct);
 
     /// <summary>
+    /// Reads the recurring job of the store's namespace named <paramref name="name"/>, of any origin and state, in its
+    /// current version, by its name alone: a read whose cost does not grow with the recurring jobs stored. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// It reads the job as <see cref="GetRecurringJobsAsync(CancellationToken)"/> reads it, and needs the store's current
+    /// schema, as <see cref="GetRecurringJobPageAsync"/> does.
+    /// </remarks>
+    /// <param name="name">The recurring job's name.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The recurring job; null when the namespace holds none with that name.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is not a recurring job name every store can keep. The message never quotes it.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct);
+
+    /// <summary>
     /// Stores a new recurring job in the store's namespace, only if no recurring job of any origin, in any namespace, has
     /// its name: the store keeps at most one per name however many callers on any number of nodes add it at once. The
     /// store gives the record a new version and ignores the one it is given. Changes nothing else, but for an add that

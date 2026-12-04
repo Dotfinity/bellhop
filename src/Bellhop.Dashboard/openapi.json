@@ -412,6 +412,70 @@
         }
       }
     },
+    "/recurring/job": {
+      "get": {
+        "operationId": "getRecurringJob",
+        "summary": "One recurring job, with its next runs in its own time zone and its last outcome",
+        "description": "The recurring job with this name, as the list shows each, read by its name alone. Its next runs are computed on the dashboard's node from its stored schedule, as IRecurringJobManager.GetNextOccurrencesAsync computes them. The parameter may be given once. The store is read for each request.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The recurring job's name, matched exactly and case-sensitively.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The recurring job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has a parameter this operation does not take or a parameter more than once, lacks the name, or has a name that is not a recurring job name a store keeps; the detail says which, without quoting the value.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "No recurring job with this name is stored: it never was, or it was removed. Its occurrences are kept under the name, as GET /recurring/history reads them. The detail never quotes the name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
     "/recurring/preview": {
       "get": {
         "operationId": "previewSchedule",

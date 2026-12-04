@@ -42,6 +42,9 @@ internal static class RecurringJson
         writer.WriteEndObject();
     }
 
+    /// <summary>One job, as the list writes each: its last outcome, and its next runs, each in its own zone's offset, or why there are none.</summary>
+    public static void WriteOne(Utf8JsonWriter writer, RecurringJobView view) => WriteJob(writer, view);
+
     /// <summary>A schedule's preview: its next runs, each in the zone's offset at that instant, or why there are none.</summary>
     public static void WritePreview(Utf8JsonWriter writer, string timeZone, IReadOnlyList<DateTimeOffset> occurrences)
     {

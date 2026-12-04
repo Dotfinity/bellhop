@@ -57,6 +57,7 @@ public sealed class DashboardHttpJobTests
         await Eventually.Async(() => store.GetJobAsync(id, CancellationToken.None).GetAwaiter().GetResult()!.State == JobState.DeadLettered, "the job is dead-lettered");
 
         transport.Requests.Should().HaveCount(3).And.OnlyContain(r => r.Header("X-Api-Key") == Canary);
+        await DashboardAccessTests.StoreSampleRecurringJobAsync(store);
         var paths = DashboardAccessTests.Classify(app.DashboardEndpoints(), new Dictionary<string, string> { [DashboardJobs.IdParameter] = id.Value })
             .Where(e => e.Method == HttpMethod.Get)
             .Select(e => e.Path)

@@ -533,8 +533,9 @@ internal sealed class RecurringJobManager(
         ?? throw new RecurringJobRejectedException(
             name, RecurringJobRejection.NotFound, origin: null, $"No recurring job named \"{name}\" is stored, so nothing was changed.");
 
-    private async Task<RecurringJobRecord?> FindAsync(IJobStore store, string name, string action, CancellationToken ct) =>
-        (await ReadAsync(store, action, ct).ConfigureAwait(false)).FirstOrDefault(j => string.Equals(j.Name, name, StringComparison.Ordinal));
+    // One job by its name, so the cost does not grow with the recurring jobs stored.
+    private Task<RecurringJobRecord?> FindAsync(IJobStore store, string name, string action, CancellationToken ct) =>
+        CallStoreAsync(() => store.GetRecurringJobAsync(name, ct), action, ct);
 
     private Task<IReadOnlyList<RecurringJobRecord>> ReadAsync(IJobStore store, string action, CancellationToken ct) =>
         CallStoreAsync(

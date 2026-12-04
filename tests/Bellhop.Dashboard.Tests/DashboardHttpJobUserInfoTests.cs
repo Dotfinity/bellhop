@@ -36,6 +36,7 @@ public sealed class DashboardHttpJobUserInfoTests
         using var payload = JsonDocument.Parse(document.RootElement.GetProperty("payload").GetString()!);
         payload.RootElement.GetProperty("url").GetString().Should().Be("https://***@api.example.com/hooks?id=7");
         payload.RootElement.GetProperty("headers").GetProperty("X-Trace").GetString().Should().Be("shown");
+        await DashboardAccessTests.StoreSampleRecurringJobAsync(store);
         var paths = DashboardAccessTests.Classify(app.DashboardEndpoints(), new Dictionary<string, string> { [DashboardJobs.IdParameter] = id.Value })
             .Where(e => e.Method == HttpMethod.Get)
             .Select(e => e.Path)

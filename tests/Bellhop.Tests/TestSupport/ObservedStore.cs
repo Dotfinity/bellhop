@@ -121,10 +121,10 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by RecordHeartbeatAsync instead of recording the heartbeat.</summary>
     public Exception? HeartbeatFailure { get; set; }
 
-    /// <summary>How many times GetRecurringJobsAsync was called, failed or not.</summary>
+    /// <summary>How many times GetRecurringJobsAsync or GetRecurringJobAsync was called, failed or not.</summary>
     public int RecurringReads => Volatile.Read(ref _recurringReads);
 
-    /// <summary>Thrown by GetRecurringJobsAsync instead of reading the recurring jobs.</summary>
+    /// <summary>Thrown by GetRecurringJobsAsync and GetRecurringJobAsync instead of reading the recurring jobs.</summary>
     public Exception? RecurringReadFailure { get; set; }
 
     /// <summary>How many of the reads <see cref="FailNextRecurringReads"/> armed are still to fail.</summary>
@@ -1664,6 +1664,28 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         Interlocked.Increment(ref _nodeReads);
         return CallAsync(() => inner.GetLatestHeartbeatAsync(ct), null);
     }
+    public async Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct)
+    {
+        try
+        {
+            if (RecurringReadFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            if (TakeArmedReadFailure() is { } armed)
+            {
+                throw armed;
+            }
+
+            return await inner.GetRecurringJobAsync(name, ct);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _recurringReads);
+        }
+    }
+
 
 
 

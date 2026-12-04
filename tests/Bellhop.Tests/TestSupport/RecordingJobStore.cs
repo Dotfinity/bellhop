@@ -221,6 +221,9 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) => Task.FromResult(RecurringJobs);
 
+    public Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct) =>
+        Task.FromResult(RecurringJobs.FirstOrDefault(job => string.Equals(job.Name, name, StringComparison.Ordinal)));
+
     /// <summary>Records the call and accepts the job, but keeps nothing: the recurring jobs read back are always <see cref="RecurringJobs"/>.</summary>
     public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
     {
