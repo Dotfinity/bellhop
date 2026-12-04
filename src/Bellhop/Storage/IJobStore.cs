@@ -2251,23 +2251,42 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct);
 
     /// <summary>
-    /// Reads one page of the store namespace's dashboard API keys, in every state: those whose name follows
+    /// Reads one page of the dashboard API keys of the store's namespace created on one dashboard, in every state: those
+    /// whose <see cref="ApiKeyInfo.Dashboard"/> is <paramref name="dashboard"/> exactly and whose name follows
     /// <paramref name="after"/>, ascending by name, compared ordinally, at most <paramref name="maxCount"/> of them.
     /// Changes nothing.
     /// </summary>
     /// <remarks>
-    /// The read costs one page however many keys the namespace holds. While a caller pages through, passing the last name
-    /// of each page as <paramref name="after"/>, a key is returned exactly once, as keys are never removed; one created
-    /// meanwhile may or may not be.
+    /// The read costs one page however many keys the namespace holds, of this dashboard or any other: no other
+    /// dashboard's key is read, so neither a page nor its last name reveals one. While a caller pages through, passing the
+    /// last name of each page as <paramref name="after"/>, a key is returned exactly once, as keys are never removed; one
+    /// created meanwhile may or may not be.
     /// </remarks>
+    /// <param name="dashboard">The dashboard's path, as <see cref="NewApiKey.Dashboard"/> holds it.</param>
     /// <param name="after">The name the page starts after, or null for the first page. It need not be a key's.</param>
     /// <param name="maxCount">The most keys to read, 1 to 1000.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>The keys' records; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
-    /// <exception cref="ArgumentException"><paramref name="after"/> is not a key name (<see cref="NewApiKey.Name"/>). The message never quotes it.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="dashboard"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="dashboard"/> is not a dashboard a key can be created on (<see cref="NewApiKey.Dashboard"/>), or
+    /// <paramref name="after"/> is not a key name (<see cref="NewApiKey.Name"/>). The message never quotes either.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct);
+    Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the dashboard API key of the store's namespace named <paramref name="name"/>, in any state, by its name
+    /// alone: a read whose cost does not grow with the keys stored. Changes nothing.
+    /// </summary>
+    /// <param name="name">The key's name.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The key's record; null when the namespace holds no key with that name.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is not a key name (<see cref="NewApiKey.Name"/>); the message never quotes it.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct);
 
     /// <summary>
     /// Marks the dashboard API key named <paramref name="name"/> in the store's namespace <see cref="ApiKeyState.Revoked"/>

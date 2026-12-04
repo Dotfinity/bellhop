@@ -22,10 +22,22 @@ internal static class StorePages
     public static void ValidateRecurringJobPage(string? after, int maxCount) =>
         ValidatePage(after, maxCount, FindRecurringNameProblem, "recurring job name");
 
-    /// <exception cref="ArgumentException"><paramref name="after"/> is not a key name (<see cref="NewApiKey.Name"/>).</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="dashboard"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="dashboard"/> is not a key's dashboard (<see cref="NewApiKey.Dashboard"/>), or <paramref name="after"/>
+    /// is not a key name (<see cref="NewApiKey.Name"/>).
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is outside 1 to <see cref="MaxCount"/>.</exception>
-    public static void ValidateApiKeyPage(string? after, int maxCount) =>
+    public static void ValidateApiKeyPage(string dashboard, string? after, int maxCount)
+    {
+        ArgumentNullException.ThrowIfNull(dashboard);
+        if (NewApiKey.FindDashboardProblem(dashboard) is { } problem)
+        {
+            throw new ArgumentException($"The dashboard is not one a key can be created on. {problem}", nameof(dashboard));
+        }
+
         ValidatePage(after, maxCount, NewApiKey.FindNameProblem, "key name");
+    }
 
     /// <exception cref="ArgumentException"><paramref name="after"/> is not a queue name every store can keep.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is outside 1 to <see cref="MaxCount"/>.</exception>

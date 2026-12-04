@@ -16,7 +16,8 @@ internal sealed partial class RedisJobStore
     /// <inheritdoc/>
     /// <remarks>
     /// One script checks the namespace's names hash and records hash and writes both, the name's place among the names in
-    /// byte order, and the key's place among the expiring keys when it has an expiry, in one step. The times are the calling node's, kept as whole microseconds.
+    /// byte order, of the namespace and of the key's dashboard, and the key's place among the expiring keys when it has an
+    /// expiry, in one step. The times are the calling node's, kept as whole microseconds.
     /// </remarks>
     public async Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct)
     {
@@ -36,7 +37,7 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await RedisScripts.CreateApiKey.EvaluateAsync(
-            database, [_keys.ApiKeys, _keys.ApiKeyNames, _keys.ExpiringApiKeys, _keys.ApiKeysByName], now, key.KeyHash, key.Name, record, expires).ConfigureAwait(false);
+            database, [_keys.ApiKeys, _keys.ApiKeyNames, _keys.ExpiringApiKeys, _keys.ApiKeysByName, _keys.ApiKeysOfDashboard(key.Dashboard)], now, key.KeyHash, key.Name, record, expires).ConfigureAwait(false);
         return (long)reply == 1;
     }
 
@@ -65,18 +66,30 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The names come from the namespace's key names in byte order, a page at a time by the page-names script, then the
+    /// The names come from the dashboard's key names in byte order, a page at a time by the page-names script, then the
     /// keys' hashes from the names hash and their records from the records hash, an HMGET each. Key names are ASCII, so
-    /// byte order is ordinal order. A key created by a build of the layout before the names' set is not in it.
+    /// byte order is ordinal order. A key created by a build of the layout before the dashboard's set is not in it.
     /// </remarks>
-    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
-        StorePages.ValidateApiKeyPage(after, maxCount);
+        StorePages.ValidateApiKeyPage(dashboard, after, maxCount);
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        return await PageByNameAsync(database, now, _keys.ApiKeysByName, after, maxCount, names => ReadApiKeysAsync(database, names), ct).ConfigureAwait(false);
+        return await PageByNameAsync(
+            database, now, _keys.ApiKeysOfDashboard(dashboard), after, maxCount, names => ReadApiKeysAsync(database, names), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>An HGET of the names hash for the key's hash, then one of the records hash.</remarks>
+    public async Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct)
+    {
+        NewApiKey.RequireName(name, nameof(name));
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        return (await ReadApiKeysAsync(database, [name]).ConfigureAwait(false)).SingleOrDefault();
     }
 
     /// <summary>The keys named, in the order given, but one whose hash or record is not stored.</summary>

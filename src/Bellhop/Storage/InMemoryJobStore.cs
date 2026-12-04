@@ -2037,9 +2037,9 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct)
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
-        StorePages.ValidateApiKeyPage(after, maxCount);
+        StorePages.ValidateApiKeyPage(dashboard, after, maxCount);
         ct.ThrowIfCancellationRequested();
 
         lock (_shared.Gate)
@@ -2047,10 +2047,23 @@ public sealed class InMemoryJobStore : IJobStore
             return Task.FromResult<IReadOnlyList<ApiKeyInfo>>(
             [
                 .. _apiKeys.Values
+                    .Where(k => string.Equals(k.Dashboard, dashboard, StringComparison.Ordinal))
                     .Where(k => after is null || string.CompareOrdinal(k.Name, after) > 0)
                     .OrderBy(k => k.Name, StringComparer.Ordinal)
                     .Take(maxCount),
             ]);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct)
+    {
+        NewApiKey.RequireName(name, nameof(name));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult(_apiKeys.GetValueOrDefault(name));
         }
     }
 

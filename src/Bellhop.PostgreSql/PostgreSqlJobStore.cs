@@ -1968,14 +1968,26 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>One statement through the primary key.</remarks>
-    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
-        StorePages.ValidateApiKeyPage(after, maxCount);
+        StorePages.ValidateApiKeyPage(dashboard, after, maxCount);
         ct.ThrowIfCancellationRequested();
         await using var command = Command(_sql.GetApiKeyPage);
+        Add(command.Parameters, "dashboard", NpgsqlDbType.Text, dashboard);
         Add(command.Parameters, "after", NpgsqlDbType.Text, after);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct)
+    {
+        NewApiKey.RequireName(name, nameof(name));
+        ct.ThrowIfCancellationRequested();
+        await using var command = Command(_sql.FindApiKeyByName);
+        Add(command.Parameters, "name", NpgsqlDbType.Text, name);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadApiKey(reader) : null;
     }
 
     /// <inheritdoc/>

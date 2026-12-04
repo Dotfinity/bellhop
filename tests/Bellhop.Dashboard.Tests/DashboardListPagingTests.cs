@@ -70,22 +70,26 @@ public sealed class DashboardListPagingTests
     [Fact]
     [Trait("Req", "NFR-16")]
     [Trait("Req", "REQ-337")]
-    public async Task TheApiKeysList_IsPaged_AndWalkingNext_ListsEveryKeyOfThisDashboardOnce()
+    [Trait("Req", "INV-301")]
+    public async Task TheApiKeysList_IsPaged_AndWalkingNext_ListsEveryKeyOfThisDashboardOnce_AndNoPageOrNextNamesAnotherDashboardsKey()
     {
         await using var app = await ApiKeyApp.StartAsync();
         var names = Names("key", DashboardApiKeys.PageSize + 1);
-        foreach (var name in names)
+        var others = names.Select(name => name + "-other").ToList();
+
+        // Each of the other dashboard's keys sorts right after one of this dashboard's.
+        foreach (var (name, other) in names.Zip(others))
         {
             await app.SeedKeyAsync(name, ApiKeyScope.View);
+            await app.SeedKeyAsync(other, ApiKeyScope.View, dashboard: "/other");
         }
 
-        // Another dashboard's key sorts first: the store's page holds it, and the dashboard leaves it out.
-        await app.SeedKeyAsync("aaa-other", ApiKeyScope.View, dashboard: "/other");
+        var nexts = new List<string>();
+        var pages = await WalkAsync(app, "/api/keys", "keys", nexts);
 
-        var pages = await WalkAsync(app, "/api/keys", "keys");
-
-        pages.Select(p => p.Count).Should().Equal(DashboardApiKeys.PageSize - 1, 2);
+        pages.Select(p => p.Count).Should().Equal(DashboardApiKeys.PageSize, 1);
         pages.SelectMany(p => p).Select(k => k.GetProperty("name").GetString()).Should().Equal(names);
+        nexts.Should().Equal([names[DashboardApiKeys.PageSize - 1]], "a page's next is its last key, never another dashboard's");
     }
 
     [Theory]
@@ -114,7 +118,7 @@ public sealed class DashboardListPagingTests
     private static List<string> Names(string prefix, int count) => [.. Enumerable.Range(0, count).Select(i => $"{prefix}-{i:D3}")];
 
     /// <summary>Every page of a list, from the first, following each page's <c>next</c>, which names its last record.</summary>
-    private static async Task<List<List<JsonElement>>> WalkAsync(ApiKeyApp app, string path, string items)
+    private static async Task<List<List<JsonElement>>> WalkAsync(ApiKeyApp app, string path, string items, List<string>? nexts = null)
     {
         var pages = new List<List<JsonElement>>();
         string? after = null;
@@ -126,6 +130,11 @@ public sealed class DashboardListPagingTests
             var page = document.RootElement.GetProperty(items).EnumerateArray().Select(e => e.Clone()).ToList();
             pages.Add(page);
             after = document.RootElement.GetProperty("next").GetString();
+            if (after is not null)
+            {
+                nexts?.Add(after);
+            }
+
             pages.Count.Should().BeLessThan(10, "the walk ends");
         }
         while (after is not null);

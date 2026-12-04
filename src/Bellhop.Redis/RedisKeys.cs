@@ -201,6 +201,12 @@ internal sealed class RedisKeys
     /// <summary>The names of <see cref="ApiKeyNames"/>, all scored 0, so they are in byte order.</summary>
     public RedisKey ApiKeysByName => Namespace("api-keys:by-name");
 
+    /// <summary>
+    /// The names of the namespace's dashboard API keys created on one dashboard, all scored 0, so they are in byte order;
+    /// the dashboard's path is a part of the key's name, encoded as <see cref="RedisText.Part"/> encodes one.
+    /// </summary>
+    public RedisKey ApiKeysOfDashboard(string dashboard) => Namespace("api-keys:by-dashboard:" + RedisText.Part(dashboard));
+
     /// <summary>The namespace's Active dashboard API keys that expire, by key hash, scored by their expiry.</summary>
     public RedisKey ExpiringApiKeys => Namespace("api-keys:expiring");
 

@@ -607,8 +607,7 @@ export interface ApiKeyList {
   // Whether this dashboard accepts API keys; keys are listed either way, so old ones can be revoked.
   apiKeys: boolean;
   keys: ApiKey[];
-  // The last name of the store's page, which may be another dashboard's key: the next page's after; null when no more
-  // keys follow.
+  // The page's last name, the next page's after; null when no more keys follow.
   next: string | null;
 }
 

@@ -22,8 +22,7 @@ import { cn } from "@/lib/utils";
 // The dashboard's API keys, a page at a time in the order the server lists them, with the create and revoke actions.
 // A new key is shown once, from this page's state only: nothing stores it, and leaving the page or dismissing it drops
 // it. The list is read on entry and after each action, not as the overview changes: reading it marks expired keys, a
-// write to the store. A page is the store's, of every dashboard's keys, so it can list fewer, none even, while more
-// follow.
+// write to the store.
 export function ApiKeysPage({ after }: { after: string | undefined }) {
   const [key, reread] = useReread("");
   const access = useAccess();
@@ -63,11 +62,7 @@ export function ApiKeysPage({ after }: { after: string | undefined }) {
         <>
           {data.keys.length === 0 ? (
             <p role="status" data-testid="api-keys-empty" className="text-sm text-muted-foreground">
-              {data.next !== null
-                ? "This page holds no key of this dashboard; the next may."
-                : after === undefined
-                  ? "No API key is stored."
-                  : "No more API keys follow."}
+              {after === undefined ? "No API key is stored." : "No more API keys follow."}
             </p>
           ) : (
             <KeyTable keys={data.keys} manage={manage} onDone={reread} />

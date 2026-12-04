@@ -47,6 +47,18 @@ public abstract class PagedReadConformance : StoreConformance
         StoreCheckAsync(s => ApiKeys_ArePagedByName_EachOnce_Ordinally_AsTheUnpagedReadGivesThemAsync(s.Store));
 
     /// <summary>
+    /// A dashboard's page of API keys holds its own keys alone, compared exactly, however the others' names interleave
+    /// with them, so neither a page nor its last name reveals another dashboard's key; a key is read by its name alone.
+    /// </summary>
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "TECH-31")]
+    [Trait("Req", "NFR-16")]
+    [Trait("Req", "REQ-337")]
+    public Task ApiKeys_ArePagedPerDashboard_AndNoPageOrCursorHoldsAnotherDashboardsKey() =>
+        StoreCheckAsync(s => ApiKeys_ArePagedPerDashboard_AndNoPageOrCursorHoldsAnotherDashboardsKeyAsync(s.Store));
+
+    /// <summary>
     /// Queues are paged by name, those with an enqueued job of the namespace or a setting alone, each with the depth
     /// GetQueueDepthsAsync counts and the settings GetProcessingControlsAsync reads; a queue whose jobs are scheduled,
     /// processing or finished, or whose setting was removed, is not listed.

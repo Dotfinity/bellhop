@@ -1744,7 +1744,7 @@
       "get": {
         "operationId": "listApiKeys",
         "summary": "A page of the API keys, in every state, without their hashes or keys",
-        "description": "The API keys created on this dashboard that the store keeps, active, revoked or expired, ascending by name (ordinal); keys created on another dashboard of the store are not listed; keys are never removed, and neither the key nor its hash is ever listed. A page is read as 100 of the store's keys, of every dashboard, and lists this dashboard's among them, so it can hold fewer, none even, while next is not null. To read the next page, pass the response's next as after. While a caller pages through, a key is listed exactly once; one created meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. Before reading, it marks expired every active key whose expiry has passed, by the serving node's clock, so the list shows them expired; a key stops authenticating at its expiry whether or not it is marked yet. The keys are listed also where the dashboard does not accept API keys, so they can still be revoked. The store is read for each request.",
+        "description": "The API keys created on this dashboard that the store keeps, active, revoked or expired, ascending by name (ordinal); keys created on another dashboard of the store are not listed; keys are never removed, and neither the key nor its hash is ever listed. A page holds at most 100 keys; another dashboard's keys are never read, so no page or next names one. To read the next page, pass the response's next as after. While a caller pages through, a key is listed exactly once; one created meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. Before reading, it marks expired every active key whose expiry has passed, by the serving node's clock, so the list shows them expired; a key stops authenticating at its expiry whether or not it is marked yet. The keys are listed also where the dashboard does not accept API keys, so they can still be revoked. The store is read for each request.",
         "parameters": [
           {
             "name": "after",
@@ -4664,7 +4664,7 @@
               "string",
               "null"
             ],
-            "description": "The last key name of the store's page, to pass as after for the next page; null when no more keys follow. It may name another dashboard's key."
+            "description": "The page's last key name, to pass as after for the next page; null when no more keys follow."
           }
         }
       },

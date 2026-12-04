@@ -68,10 +68,10 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
             var now = time.GetUtcNow();
             await reads.ReadAsync(c => store.ExpireApiKeysAsync(now, c), ct).ConfigureAwait(false);
 
-            // One more than the page holds, which says whether another page follows. The page is the store's, so keys of
-            // other dashboards on the store leave it short, possibly empty, while more follow.
+            // One more than the page holds, which says whether another page follows. The store reads this dashboard's
+            // keys alone, so neither the page nor its next names another dashboard's key.
             var keys = await reads.ReadAsync(
-                async c => await store.GetApiKeyPageAsync(after, PageSize + 1, c).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                async c => await store.GetApiKeyPageAsync(Display, after, PageSize + 1, c).ConfigureAwait(false) ?? throw new InvalidOperationException(
                     $"The store {store.GetType().FullName} returned nothing from GetApiKeyPageAsync."),
                 ct).ConfigureAwait(false);
             var page = keys.Take(PageSize).ToList();
@@ -80,7 +80,7 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
                 writer.WriteStartObject();
                 writer.WriteBoolean("apiKeys", dashboard.AcceptsApiKeys);
                 writer.WriteStartArray("keys");
-                foreach (var key in page.Where(IsThisDashboards))
+                foreach (var key in page)
                 {
                     writer.WriteStartObject();
                     WriteRecord(writer, key.Name, key.Scope, key.State, key.CreatedBy, key.CreatedAt, key.ExpiresAt);
@@ -147,9 +147,7 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
                     async (store, ct) =>
                     {
                         // Read before the revocation: a key's dashboard never changes, so nothing can move it here between.
-                        var keys = await store.GetApiKeysAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
-                            $"The store {store.GetType().FullName} returned nothing from GetApiKeysAsync.");
-                        if (!keys.Any(k => string.Equals(k.Name, name, StringComparison.Ordinal) && IsThisDashboards(k)))
+                        if (await store.FindApiKeyByNameAsync(name, ct).ConfigureAwait(false) is not { } key || !IsThisDashboards(key))
                         {
                             throw new DashboardActionRefusedException(StatusCodes.Status404NotFound, "NotFound", UnknownKey);
                         }
@@ -237,8 +235,10 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
         });
     }
 
-    private bool IsThisDashboards(ApiKeyInfo key) =>
-        string.Equals(key.Dashboard, DashboardPath.Display(dashboard.Path), StringComparison.Ordinal);
+    // The dashboard's path as its keys record it.
+    private string Display => DashboardPath.Display(dashboard.Path);
+
+    private bool IsThisDashboards(ApiKeyInfo key) => string.Equals(key.Dashboard, Display, StringComparison.Ordinal);
 
     private static string Target(string name) => $"API key {DashboardActions.Quote(name)}";
 

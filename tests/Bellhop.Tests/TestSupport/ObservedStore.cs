@@ -1650,8 +1650,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
         CallAsync(() => inner.GetLastOutcomesAsync(recurringJobNames, ct), null);
 
-    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct) =>
-        ApiKeyFailure is { } failure ? Task.FromException<IReadOnlyList<ApiKeyInfo>>(failure) : CallAsync(() => inner.GetApiKeyPageAsync(after, maxCount, ct), null);
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct) =>
+        ApiKeyFailure is { } failure ? Task.FromException<IReadOnlyList<ApiKeyInfo>>(failure) : CallAsync(() => inner.GetApiKeyPageAsync(dashboard, after, maxCount, ct), null);
+    public Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct) =>
+        ApiKeyFailure is { } failure ? Task.FromException<ApiKeyInfo?>(failure) : CallAsync(() => inner.FindApiKeyByNameAsync(name, ct), null);
+
 
     public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) =>
         CallAsync(() => inner.GetQueuesAsync(after, maxCount, ct), null);

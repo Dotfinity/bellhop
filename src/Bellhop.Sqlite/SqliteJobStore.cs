@@ -1917,6 +1917,19 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
+    public async Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct)
+    {
+        NewApiKey.RequireName(name, nameof(name));
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.FindApiKeyByName, connection);
+            Add(command.Parameters, "name", SqliteType.Text, name);
+            return await ReadFirstAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -1929,13 +1942,14 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     /// <inheritdoc/>
     /// <remarks>One statement through the primary key.</remarks>
-    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
-        StorePages.ValidateApiKeyPage(after, maxCount);
+        StorePages.ValidateApiKeyPage(dashboard, after, maxCount);
         ct.ThrowIfCancellationRequested();
         return await ReadAsync(async connection =>
         {
             await using var command = Command(_sql.GetApiKeyPage, connection);
+            Add(command.Parameters, "dashboard", SqliteType.Text, dashboard);
             Add(command.Parameters, "after", SqliteType.Text, after);
             Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
             return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);

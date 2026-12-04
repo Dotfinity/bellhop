@@ -957,7 +957,9 @@ public sealed class EnqueueTests
         public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
             _inner.GetLastOutcomesAsync(recurringJobNames, ct);
 
-        public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct) => _inner.GetApiKeyPageAsync(after, maxCount, ct);
+        public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct) => _inner.GetApiKeyPageAsync(dashboard, after, maxCount, ct);
+        public Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct) => _inner.FindApiKeyByNameAsync(name, ct);
+
 
         public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) => _inner.GetQueuesAsync(after, maxCount, ct);
 

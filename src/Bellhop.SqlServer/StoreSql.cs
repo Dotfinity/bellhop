@@ -1962,13 +1962,22 @@ internal sealed class StoreSql
         // keys even with READ_COMMITTED_SNAPSHOT off, when a plain read lets go of each row once past it.
         GetApiKeys = $"SELECT {apiKeyColumns} FROM {s}.api_keys WITH (HOLDLOCK) WHERE namespace = @namespace ORDER BY name";
 
-        // Through the primary key from the cursor. Key names hold neither white space nor anything below it, so the binary
-        // collation's padding with spaces changes no comparison, and every name is greater than the empty text.
+        // Through api_keys_by_dashboard from the cursor, so no other dashboard's key is read; the statement repeats the
+        // index's filter. The dashboard column has the database's collation, which may ignore case, and every collation
+        // ignores trailing spaces, so the seek may also find a dashboard that equals this one only so: the binary
+        // comparison and the byte length keep this dashboard's keys alone. Key names hold neither white space nor
+        // anything below it, so the binary collation's padding with spaces changes no comparison of names, and every
+        // name is greater than the empty text.
         GetApiKeyPage = $"""
             SELECT TOP (@max_count) {apiKeyColumns} FROM {s}.api_keys
-            WHERE namespace = @namespace AND name > COALESCE(@after, N'')
+            WHERE namespace = @namespace AND namespace <> N'' AND dashboard = @dashboard
+                AND dashboard = @dashboard COLLATE Latin1_General_100_BIN2 AND DATALENGTH(dashboard) = DATALENGTH(@dashboard)
+                AND name > COALESCE(@after, N'')
             ORDER BY name
             """;
+
+        // One probe of the primary key.
+        FindApiKeyByName = $"SELECT {apiKeyColumns} FROM {s}.api_keys WHERE namespace = @namespace AND name = @name";
 
         // Only the update decides: when it changed nothing, the key was not active or not there. No key becomes active
         // again and none is removed, so a key the read finds not active answers NotActive, and an active one can only
@@ -2888,6 +2897,9 @@ internal sealed class StoreSql
 
     /// <summary>The namespace's API keys after <c>@after</c> (null for the first), by name, at most <c>@max_count</c>.</summary>
     public string GetApiKeyPage { get; }
+
+    /// <summary>The namespace's API key named <c>@name</c>; no row for none.</summary>
+    public string FindApiKeyByName { get; }
 
     /// <summary>Revokes an active API key; one row, the <see cref="ApiKeyRevocationOutcome"/>.</summary>
     public string RevokeApiKey { get; }

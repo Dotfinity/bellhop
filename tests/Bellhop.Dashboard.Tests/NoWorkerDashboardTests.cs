@@ -321,7 +321,9 @@ public sealed class NoWorkerDashboardTests
         public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
             inner.GetLastOutcomesAsync(recurringJobNames, ct);
 
-        public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct) => inner.GetApiKeyPageAsync(after, maxCount, ct);
+        public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct) => inner.GetApiKeyPageAsync(dashboard, after, maxCount, ct);
+        public Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct) => inner.FindApiKeyByNameAsync(name, ct);
+
 
         public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) => inner.GetQueuesAsync(after, maxCount, ct);
 

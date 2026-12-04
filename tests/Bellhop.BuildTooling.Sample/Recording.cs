@@ -312,8 +312,11 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
         Record<IReadOnlyDictionary<string, RecurringJobOutcome>>(nameof(GetLastOutcomesAsync));
 
-    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct) =>
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct) =>
         Record<IReadOnlyList<ApiKeyInfo>>(nameof(GetApiKeyPageAsync));
+    public Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct) =>
+        Record<ApiKeyInfo?>(nameof(FindApiKeyByNameAsync));
+
 
     public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) =>
         Record<IReadOnlyList<QueueSummary>>(nameof(GetQueuesAsync));

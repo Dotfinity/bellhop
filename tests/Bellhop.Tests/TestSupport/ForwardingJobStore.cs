@@ -683,11 +683,17 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.GetLastOutcomesAsync(recurringJobNames, ct);
     }
 
-    public virtual Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct)
+    public virtual Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
         Called(nameof(GetApiKeyPageAsync));
-        return Inner.GetApiKeyPageAsync(after, maxCount, ct);
+        return Inner.GetApiKeyPageAsync(dashboard, after, maxCount, ct);
     }
+    public virtual Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct)
+    {
+        Called(nameof(FindApiKeyByNameAsync));
+        return Inner.FindApiKeyByNameAsync(name, ct);
+    }
+
 
     public virtual Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct)
     {

@@ -2271,6 +2271,24 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
+    public async Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct)
+    {
+        NewApiKey.RequireName(name, nameof(name));
+        ct.ThrowIfCancellationRequested();
+
+        return await OnConnectionAsync<ApiKeyInfo?>(
+            "API key read by name",
+            async connection =>
+            {
+                await using var command = Command(_sql.FindApiKeyByName, connection);
+                Add(command.Parameters, "name", SqlDbType.NVarChar, name, NewApiKey.MaxNameLength);
+                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadApiKey(reader) : null;
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     public async Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct)
     {
         NewApiKey.RequireKeyHash(keyHash, nameof(keyHash));
@@ -2305,15 +2323,16 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <inheritdoc/>
     /// <remarks>One statement through the primary key.</remarks>
-    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string? after, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
-        StorePages.ValidateApiKeyPage(after, maxCount);
+        StorePages.ValidateApiKeyPage(dashboard, after, maxCount);
         ct.ThrowIfCancellationRequested();
         return await OnConnectionAsync(
             "API keys page read",
             async connection =>
             {
                 await using var command = Command(_sql.GetApiKeyPage, connection);
+                Add(command.Parameters, "dashboard", SqlDbType.NVarChar, dashboard, NewApiKey.MaxDashboardLength);
                 Add(command.Parameters, "after", SqlDbType.NVarChar, after, NewApiKey.MaxNameLength);
                 Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
                 return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);

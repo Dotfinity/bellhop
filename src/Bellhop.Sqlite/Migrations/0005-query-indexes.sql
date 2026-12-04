@@ -37,3 +37,13 @@ CREATE INDEX IF NOT EXISTS "{prefix}_job_transitions_failed_at" ON "{prefix}_job
 CREATE INDEX IF NOT EXISTS "{prefix}_nodes_by_namespace" ON "{prefix}_nodes" (namespace, node) WHERE namespace <> '';
 CREATE INDEX IF NOT EXISTS "{prefix}_recurring_jobs_by_namespace" ON "{prefix}_recurring_jobs" (namespace, name)
     WHERE namespace <> '';
+
+-- The dashboard's page of API keys, led by the namespace and the dashboard the keys were created on, so a dashboard
+-- reads its own keys in name order from the page's cursor and never another dashboard's. Partial on namespace <> '', as
+-- the indexes above are; the page repeats the term.
+CREATE INDEX IF NOT EXISTS "{prefix}_api_keys_by_dashboard" ON "{prefix}_api_keys" (namespace, dashboard, name)
+    WHERE namespace <> '';
+
+-- The active keys that expire, by expiry, so marking the expired ones reads only those due, not every key of the
+-- namespace. The update repeats the state term.
+CREATE INDEX IF NOT EXISTS "{prefix}_api_keys_expiring" ON "{prefix}_api_keys" (namespace, expires_at) WHERE state = 0;

@@ -1882,12 +1882,18 @@ internal sealed class StoreSql
             ORDER BY name
             """;
 
-        // Read through the primary key from the cursor.
+        // Read through api_keys_by_dashboard from the cursor, so no other dashboard's key is read.
         GetApiKeyPage = $"""
             SELECT {ApiKeyColumns} FROM {s}.api_keys
-            WHERE namespace = @namespace AND name > coalesce(@after, '')
+            WHERE namespace = @namespace AND dashboard = @dashboard AND name > coalesce(@after, '')
             ORDER BY name
             LIMIT @max_count
+            """;
+
+        // One probe of the primary key.
+        FindApiKeyByName = $"""
+            SELECT {ApiKeyColumns} FROM {s}.api_keys
+            WHERE namespace = @namespace AND name = @name
             """;
 
         // One row: the outcome. The update waits for a concurrent revoke or expiry of the key and then judges its state
@@ -2301,8 +2307,14 @@ internal sealed class StoreSql
     /// <summary>The namespace's API keys in <see cref="ApiKeyColumns"/>, by name in byte order.</summary>
     public string GetApiKeys { get; }
 
-    /// <summary>The namespace's API keys after <c>@after</c> (null for the first) in <see cref="ApiKeyColumns"/>, by name, at most <c>@max_count</c>.</summary>
+    /// <summary>
+    /// The namespace's API keys of the dashboard <c>@dashboard</c> after <c>@after</c> (null for the first) in
+    /// <see cref="ApiKeyColumns"/>, by name, at most <c>@max_count</c>.
+    /// </summary>
     public string GetApiKeyPage { get; }
+
+    /// <summary>The namespace's API key named <c>@name</c>, in <see cref="ApiKeyColumns"/>; no row for none.</summary>
+    public string FindApiKeyByName { get; }
 
     /// <summary>Revokes the API key <c>@name</c> when it is active; one row with the <see cref="ApiKeyRevocationOutcome"/> as a number.</summary>
     public string RevokeApiKey { get; }

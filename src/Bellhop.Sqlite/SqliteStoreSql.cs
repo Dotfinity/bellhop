@@ -1149,13 +1149,17 @@ internal sealed class SqliteStoreSql
         // BINARY order is byte order over UTF-8, which is ordinal order for the ASCII names keys have.
         GetApiKeys = $"SELECT {ApiKeyColumns} FROM {ApiKeys} WHERE namespace = @namespace ORDER BY name";
 
-        // Through the primary key from the cursor.
+        // Through api_keys_by_dashboard from the cursor, so no other dashboard's key is read. The index's partial term is
+        // repeated, as SQLite uses a partial index only for a query that names its terms.
         GetApiKeyPage = $"""
             SELECT {ApiKeyColumns} FROM {ApiKeys}
-            WHERE namespace = @namespace AND name > coalesce(@after, '')
+            WHERE namespace = @namespace AND namespace <> '' AND dashboard = @dashboard AND name > coalesce(@after, '')
             ORDER BY name
             LIMIT @max_count
             """;
+
+        // One probe of the primary key.
+        FindApiKeyByName = $"SELECT {ApiKeyColumns} FROM {ApiKeys} WHERE namespace = @namespace AND name = @name";
 
         RevokeApiKey = $"""
             UPDATE {ApiKeys} SET state = {Number(ApiKeyState.Revoked)}
@@ -1604,6 +1608,8 @@ internal sealed class SqliteStoreSql
 
     /// <summary>The namespace's API keys after <c>@after</c> (null for the first), by name, at most <c>@max_count</c>.</summary>
     public string GetApiKeyPage { get; }
+
+    public string FindApiKeyByName { get; }
 
     /// <summary>Marks the namespace's key <c>@name</c> revoked when it is active: one changed row, or none.</summary>
     public string RevokeApiKey { get; }
