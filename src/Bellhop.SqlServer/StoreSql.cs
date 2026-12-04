@@ -3242,9 +3242,13 @@ internal sealed class StoreSql
     /// so a name or a parent whose jobs were few, old or of another namespace read the whole table. FORCE ORDER keeps the
     /// walk first and LOOP JOIN the probes probes; neither names an index, so the statement runs on a schema without the
     /// dashboard's indexes too. Several names are read first, then each name's jobs by a seek, sorted. The parent's
-    /// index holds no namespace, which the probe judges. RECOMPILE plans each request for its values, as a dashboard read
-    /// runs once per request; the values stay parameters, and the text is one of a closed set. A job another session
-    /// holds when it is probed is passed over and the walk goes on.
+    /// index holds no namespace, which the probe judges. A creation time range is read whole, in creation order, and its
+    /// ids below the cursor sorted: the optimizer expects a range's jobs spread over the ids, but ids rise with creation
+    /// time, so a walk of the primary key filtered on the range passed every newer job, and every job below the cursor
+    /// on a range's later pages. The derived table's TOP keeps the cursor out of the range read, and its order makes the
+    /// read a seek of jobs_by_created rather than of the primary key; a broad range reads every job in it. RECOMPILE plans
+    /// each request for its values, as a dashboard read runs once per request; the values stay parameters, and the text
+    /// is one of a closed set. A job another session holds when it is probed is passed over and the walk goes on.
     /// </remarks>
     public string QueryJobs(JobQuery query, int nameCount, bool afterId)
     {
@@ -3269,9 +3273,10 @@ internal sealed class StoreSql
             walk.Add("j.namespace = @namespace");
         }
 
+        var cursor = lead == Lead.Created ? new List<string>() : walk;
         if (afterId)
         {
-            walk.Add("j.id < @after_id");
+            cursor.Add("j.id < @after_id");
         }
 
         if (query.ParentId is not null)
@@ -3303,11 +3308,22 @@ internal sealed class StoreSql
 
         // With the namespace alone the walk is the primary key's, which holds the page's columns itself.
         var probed = lead == Lead.None ? string.Empty : $"JOIN {_schema}.jobs AS r WITH (READPAST) ON {string.Join("\n    AND ", probe)}";
+        var walked = lead == Lead.Created
+            ? $"""
+                (
+                    SELECT TOP (9223372036854775807) j.id
+                    FROM {_schema}.jobs AS j WITH (READPAST)
+                    WHERE {string.Join("\n    AND ", walk)}
+                    ORDER BY j.created_at
+                ) AS j
+                """
+            : Walked(nameCount > 1 && lead == Lead.Names);
+        var filters = lead == Lead.Created ? cursor : walk;
         return $"""
             SELECT TOP (@size) {SummaryColumns(lead == Lead.None ? "j" : "r")}
-            FROM {Walked(nameCount > 1 && lead == Lead.Names)}
+            FROM {walked}
             {probed}
-            WHERE {string.Join("\n    AND ", walk)}
+            {(filters.Count == 0 ? string.Empty : $"WHERE {string.Join("\n    AND ", filters)}")}
             ORDER BY j.id DESC
             OPTION (RECOMPILE, LOOP JOIN, FORCE ORDER)
             """;
