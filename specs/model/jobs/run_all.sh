@@ -1,10 +1,11 @@
 #!/bin/sh
 # Reproduces every TLC run for the jobs module, one property set per cfg, stopping at the first violation
-# (TLC's -continue mode crashes on large trace sets). Usage: sh run_all.sh   (from specs/model/jobs)
+# (TLC's -continue mode crashes on large trace sets). Usage: sh run_all.sh   (from specs/model/jobs, with RUN_TLC naming run_tlc.py)
 # TLC_WORKERS (default 4) and TLC_TIMEOUT (default 170 s) override the defaults, e.g. when other models run.
 # Each run is wrapped in `timeout 170` because run_tlc.py's own --timeout does not stop TLC on Windows;
 # if a run is cut off, kill the java process whose command line names the cfg before rerunning.
-R="python $HOME/.claude-personal/skills/refiner-model/scripts/run_tlc.py"
+: "${RUN_TLC:?RUN_TLC is not set: set it to the path of run_tlc.py, the TLC runner these checks use}"
+R="python $RUN_TLC"
 run() { m=$1; c=$2; shift 2; rm -f run_$c.json run_$c.md
         timeout ${TLC_TIMEOUT:-170} $R $m.tla --config $c.cfg --workers ${TLC_WORKERS:-4} --stop-at-first --timeout $(( ${TLC_TIMEOUT:-170} - 10 )) "$@" --out run_$c.json --md run_$c.md >/dev/null 2>&1
         python -c "import json;d=json.load(open('run_$c.json'));print('$c',d['status'],d['property'],d['stats'].get('distinctStates'),d['stats'].get('seconds'),'stutter',d.get('stutter'),'back',d.get('backToState'),[e for e in d['errors'] if 'xception' in e][:1])" 2>/dev/null || echo "$c NO RESULT (timeout or crash)"; }

@@ -1,11 +1,11 @@
 #!/bin/sh
 # Reruns every check of the Recurring model, one cfg per TLC run, the way recurring.findings.md was produced.
-# Run from specs/model/recurring:   sh run_all.sh [cfg-suffix ...]   (no argument = all)
+# Run from specs/model/recurring, with RUN_TLC naming run_tlc.py:   sh run_all.sh [cfg-suffix ...]   (no argument = all)
 # Every run uses --stop-at-first: TLC 2.19 throws an internal exception under -continue and stops early.
 # run_tlc.py's --timeout does not stop TLC on Windows, so each run is also wrapped in `timeout`, and a TLC left
 # running after that is killed. The largest cfgs need 2-4 minutes; the per-run limit is TLC_TIMEOUT, 400 s by default.
 # Race_* and RSCN* cfgs use RecurringRace.tla (runs 7 and 8, INV-212); the rest use Recurring.tla.
-R=${RUN_TLC:-$HOME/.claude-personal/skills/refiner-model/scripts/run_tlc.py}
+R=${RUN_TLC:?RUN_TLC is not set: set it to the path of run_tlc.py, the TLC runner these checks use}
 T=${TLC_TIMEOUT:-400}
 ALL="Defs Main MainR Misfire OverlapAll OverlapQueue OverlapQueue2 F_WaitingRace F_RerouteOverlap F_RerouteQueue F_RunningHandlers
      P_QueueTwoWaiters P_StaleDefinition P_StaleDefinition2 P_RuntimeTakenOver P_UnroutableBlocks P_Req225Unroutable P_TriggerNowSuperseded

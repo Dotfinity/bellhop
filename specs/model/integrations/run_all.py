@@ -7,12 +7,12 @@ Each INVARIANT/PROPERTY of each cfg runs alone with --stop-at-first (TLC 2.19 cr
 deadlock checking is a separate TypeInv-only run where a deadlock means something, and scenario cfgs run
 as they are with --no-deadlock. A run that exceeds TIMEOUT seconds is killed with its whole process tree
 (run_tlc.py's own --timeout does not stop java on Windows). Results: runs/<cfg>__<check>.json/.md and
-runs/summary.md (all gitignored). Set RUN_TLC to point at run_tlc.py if it is not in the default place.
+runs/summary.md (all gitignored). RUN_TLC names run_tlc.py, the TLC runner.
 """
 import json, os, pathlib, re, subprocess, sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-RUN_TLC = os.environ.get("RUN_TLC", str(pathlib.Path.home() / ".claude-personal/skills/refiner-model/scripts/run_tlc.py"))
+RUN_TLC = os.environ.get("RUN_TLC") or sys.exit("RUN_TLC is not set: set it to the path of run_tlc.py, the TLC runner these checks use.")
 TIMEOUT = 400
 # cfgs whose deadlocks are real findings; the others have a finite environment by design (A-10, A-12).
 DEADLOCK_CFGS = {"IntegrationsHttp", "IntegrationsHttp_transport", "IntegrationsHttp_wildcard",

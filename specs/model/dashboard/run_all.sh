@@ -1,9 +1,10 @@
 #!/bin/sh
-# Reruns every dashboard check the way dashboard.findings.md reports it. Run from specs/model/dashboard.
+# Reruns every dashboard check the way dashboard.findings.md reports it. Run from specs/model/dashboard, with RUN_TLC naming run_tlc.py.
 # Each invariant runs alone with --stop-at-first: TLC 2.19 crashes under -continue once it rebuilds many
 # traces. `timeout 170` is needed because run_tlc.py's own --timeout does not stop TLC on Windows.
 # Results go to runs/<name>.json and .md (gitignored); the generated one-check cfgs are removed afterwards.
-RUN="python ${RUN_TLC:-$HOME/.claude-personal/skills/refiner-model/scripts/run_tlc.py}"
+: "${RUN_TLC:?RUN_TLC is not set: set it to the path of run_tlc.py, the TLC runner these checks use}"
+RUN="python $RUN_TLC"
 mkdir -p runs
 
 run() {  # run <name> [extra run_tlc args]: runs/<name>.cfg, then removes it

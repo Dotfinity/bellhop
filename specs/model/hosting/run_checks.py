@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run every hosting check on its own, the way hosting.findings.md was produced.
 
-    python run_checks.py [name-substring ...]      (from specs/model/hosting)
+    python run_checks.py [name-substring ...]      (from specs/model/hosting, with RUN_TLC naming run_tlc.py)
 
 An argument equal to a check's full name runs only that check; otherwise it is a substring.
 
@@ -11,10 +11,10 @@ under -continue, and every result is scanned for "unexpected exception": only a 
 exception-free run counts as "holds". run_tlc.py's own timeout does not stop TLC on Windows, so
 each run is killed as a process tree after HARD_TIMEOUT seconds.
 """
-import json, pathlib, subprocess, sys
+import json, os, pathlib, subprocess, sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-RUN_TLC = pathlib.Path.home() / ".claude-personal/skills/refiner-model/scripts/run_tlc.py"
+RUN_TLC = pathlib.Path(os.environ.get("RUN_TLC") or sys.exit("RUN_TLC is not set: set it to the path of run_tlc.py, the TLC runner these checks use."))
 HARD_TIMEOUT = 600   # run 4: raised from 160 (larger state space, shared machine)
 
 # (name, base cfg, kind, property, expect)   kind: inv | prop | deadlock ; expect: holds | violated

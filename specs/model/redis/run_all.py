@@ -3,12 +3,12 @@
 Each INVARIANT is checked on its own with --stop-at-first (one clean trace per property instead of
 thousands under -continue), each PROPERTY is checked on its own (TLC reports one liveness counter-example per run), and scenario
 cfgs run as written. Results: runs/<cfg>__<check>.json/.md and an index in run.json / run.md.
-Usage: python run_all.py [cfg ...]   (default: all *.cfg here)
+Usage: python run_all.py [cfg ...]   (default: all *.cfg here), with RUN_TLC naming run_tlc.py, the TLC runner.
 """
 import json, os, pathlib, re, subprocess, sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-RUN_TLC = pathlib.Path.home() / ".claude-personal/skills/refiner-model/scripts/run_tlc.py"
+RUN_TLC = pathlib.Path(os.environ.get("RUN_TLC") or sys.exit("RUN_TLC is not set: set it to the path of run_tlc.py, the TLC runner these checks use."))
 SCENARIO = re.compile(r"_SCN\d+\w*$")
 
 
