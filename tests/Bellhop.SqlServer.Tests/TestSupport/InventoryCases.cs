@@ -189,23 +189,17 @@ internal static class InventoryCases
             Add(p, "max_count", SqlDbType.Int, 50);
         })) { MaxRows = 1000 },
 
-        // The API keys page, its revoke action, a request with a key, and the keys' expiry. A page walks the namespace's
-        // keys in name order, the other dashboard's among them, rather than probe each of the dashboard's for its columns:
-        // twice the rows of the page here, in fewer pages. The expiry reads each key of the namespace once, a few dozen
-        // pages: api_keys_expiring would serve it, but it comes with migration 5 and the store runs on schema 4, so the
-        // statement cannot name it. Neither grows with the jobs.
-        new("keys page", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, null))) { MaxRows = 300 },
-        new("keys page, later", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, "key-0300"))) { MaxRows = 300 },
+        // The API keys page, its revoke action, a request with a key, and the keys' expiry. A page reads its dashboard's
+        // keys alone, from api_keys_by_dashboard, which holds the page's columns; the expiry reads the due keys from
+        // api_keys_expiring and probes each by its key. Neither grows with the jobs.
+        new("keys page", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, null))) { MaxRows = 160 },
+        new("keys page, later", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, "key-0300"))) { MaxRows = 160 },
         new("key by name", _ => Statement(Sql.FindApiKeyByName, p => Add(p, "name", SqlDbType.NVarChar, "key-0301", NewApiKey.MaxNameLength))) { MaxRows = 50 },
         new("key by hash", _ => Statement(Sql.FindApiKey, p => Add(p, "key_hash", SqlDbType.NVarChar, "0123456789abcdef0123456789abcdef", NewApiKey.KeyHashLength)))
         {
             MaxRows = 50,
         },
-        new("key expiry", scope => Statement(Sql.ExpireApiKeys, p => SqlServerJobStore.AddTime(p, "now", scope.Anchor)))
-        {
-            MaxRows = 1800,
-            WholeTables = ["api_keys"],
-        },
+        new("key expiry", scope => Statement(Sql.ExpireApiKeys, p => SqlServerJobStore.AddTime(p, "now", scope.Anchor))) { MaxRows = 50 },
     ];
 
     /// <summary>A job id as the store presents it: its identity value as 19 digits.</summary>

@@ -2363,7 +2363,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    /// <remarks>One statement through the index of keys by namespace, dashboard and name.</remarks>
+    /// <remarks>One statement through the index of keys by namespace, dashboard and name, which holds every column read.</remarks>
     public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
         StorePages.ValidateApiKeyPage(dashboard, after, maxCount);
@@ -2405,6 +2405,10 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// One update: the due keys are found through the index of active keys by expiry, and each is marked by its primary
+    /// key while it is active, so concurrent calls and revocations change each key once.
+    /// </remarks>
     public async Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

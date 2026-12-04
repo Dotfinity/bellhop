@@ -157,6 +157,31 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     }
 
     /// <summary>
+    /// The API keys page reads its dashboard's keys from api_keys_by_dashboard alone, which holds every column it reads,
+    /// and the expiry finds the due keys in api_keys_expiring and probes each by its key: neither statement can name the
+    /// index, as the store also runs on a schema without it, so the optimizer must pick each unhinted.
+    /// </summary>
+    [Theory]
+    [InlineData("keys page", "api_keys_by_dashboard")]
+    [InlineData("keys page, later", "api_keys_by_dashboard")]
+    [InlineData("key expiry", "api_keys_expiring")]
+    [Trait("Req", "NFR-16")]
+    [Trait("Req", "REQ-337")]
+    [Trait("Req", "TECH-40")]
+    public async Task TheKeysPageAndTheKeysExpiry_ReadTheirKeysThroughTheirOwnIndex(string name, string index)
+    {
+        var plan = await InventoryCases.Dashboard.Single(c => c.Name == name).MeasureAsync(inventory.Db, inventory.Anchor);
+
+        TestContext.Current.TestOutputHelper?.WriteLine(plan.Describe());
+        var keys = plan.ReadsOf("api_keys").ToList();
+        keys.Should().Contain(o => o.Index == index && o.Seek != null, "the keys are sought in {0}: {1}", index, plan.Describe());
+        keys.Where(o => o.Index != index).Should().OnlyContain(
+            static o => o.Index == "api_keys_pkey" && o.Seek != null && o.Seek.StartsWith("namespace, name EQ", StringComparison.Ordinal),
+            "no other read walks the keys; the expiry probes each due key by its key: {0}",
+            plan.Describe());
+    }
+
+    /// <summary>
     /// The jobs list for every combination of the filters a viewer can set (state, one name or several, queue, parent,
     /// created from and before, a cursor), as the store composes it: no plan scans a table. A combination without a
     /// created range reads at most four times the page or four times what its fewest-matching filter matches on its own,

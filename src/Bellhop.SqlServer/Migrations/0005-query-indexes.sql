@@ -42,13 +42,16 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.
     CREATE INDEX recurring_jobs_by_namespace ON {schema}.recurring_jobs (namespace, name) WHERE namespace <> N'';
 
 -- The dashboard's page of API keys, led by the namespace and the dashboard the keys were created on, so a dashboard
--- reads its own keys in name order from the page's cursor and never another dashboard's. Filtered as the jobs' indexes
+-- reads its own keys in name order from the page's cursor and never another dashboard's. It holds every column the page
+-- reads: without them the optimizer walked the primary key through every dashboard's keys rather than look each row up,
+-- and the page cannot name the index, as the store also runs on a schema without it. Filtered as the jobs' indexes
 -- above are; the page repeats the filter.
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.api_keys') AND name = N'api_keys_by_dashboard')
-    CREATE INDEX api_keys_by_dashboard ON {schema}.api_keys (namespace, dashboard, name) WHERE namespace <> N'';
+    CREATE INDEX api_keys_by_dashboard ON {schema}.api_keys (namespace, dashboard, name)
+        INCLUDE (scope, key_hash, created_by, created_at, expires_at, state) WHERE namespace <> N'';
 
 -- The active keys that expire, by expiry, so marking the expired ones reads only those due, not every key of the
--- namespace. The update repeats the state filter.
+-- namespace. The update finds the due keys' names here and repeats the state filter.
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.api_keys') AND name = N'api_keys_expiring')
     CREATE INDEX api_keys_expiring ON {schema}.api_keys (namespace, expires_at) WHERE state = 0;
 

@@ -1977,7 +1977,8 @@ internal sealed class StoreSql
         GetApiKeys = $"SELECT {apiKeyColumns} FROM {s}.api_keys WITH (HOLDLOCK) WHERE namespace = @namespace ORDER BY name";
 
         // Through api_keys_by_dashboard from the cursor, so no other dashboard's key is read; the statement repeats the
-        // index's filter. The dashboard column has the database's collation, which may ignore case, and every collation
+        // index's filter, and the index holds every column read, so the optimizer picks it unhinted. The dashboard column
+        // has the database's collation, which may ignore case, and every collation
         // ignores trailing spaces, so the seek may also find a dashboard that equals this one only so: the binary
         // comparison and the byte length keep this dashboard's keys alone. Key names hold neither white space nor
         // anything below it, so the binary collation's padding with spaces changes no comparison of names, and every
@@ -2009,9 +2010,16 @@ internal sealed class StoreSql
                 END;
             """;
 
+        // The due keys' names come from api_keys_expiring, which repeats its filter, and each key is then updated by its
+        // primary key, while it is still active. Written as one update with the filter on the table, the optimizer read
+        // every key of the namespace through the primary key instead; LOOP JOIN keeps the names a probe each. On a schema
+        // without the index, the names come from the primary key, as they did.
         ExpireApiKeys = $"""
-            UPDATE {s}.api_keys SET state = {Number(ApiKeyState.Expired)}
-            WHERE namespace = @namespace AND state = {activeKey} AND expires_at <= @now
+            UPDATE k SET state = {Number(ApiKeyState.Expired)}
+            FROM {s}.api_keys AS k
+            WHERE k.namespace = @namespace AND k.state = {activeKey} AND k.name IN (
+                SELECT e.name FROM {s}.api_keys AS e WHERE e.namespace = @namespace AND e.state = {activeKey} AND e.expires_at <= @now)
+            OPTION (LOOP JOIN)
             """;
 
         var nodeSampleColumns = "node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation";
