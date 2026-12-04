@@ -1461,14 +1461,16 @@ internal sealed class StoreSql
         // filter is repeated so the optimizer matches it. A transition or job another session holds is passed over: its
         // job is being written, as by a finish not yet committed, a requeue, a claim or another node's removal. The TOP
         // applies after every filter, so the walk stops at @max_count jobs, or at the cutoff; when no job has expired it
-        // reads only the index's edge, however many finished jobs are kept.
+        // reads only the index's edge, however many finished jobs are kept. The latest transition is the one with no later
+        // one: written as an equality with the job's TOP (1), the optimizer expected a single expired job, so it read every
+        // transition before the cutoff, sorted them by job and then by time, and took the batch from the sort.
         string ExpiredIn(string state, string before) => $"""
             SELECT TOP (@max_count) j.id, t.at, t.id AS transition_id
             FROM {s}.job_transitions AS t WITH (READPAST)
             JOIN {s}.jobs AS j WITH (READPAST) ON j.id = t.job_id
             WHERE t.to_state IN ({finished}) AND t.to_state = {state} AND t.at < {before}
                 AND j.state = {state} AND j.namespace = @namespace
-                AND t.id = (SELECT TOP (1) l.id FROM {s}.job_transitions AS l WHERE l.job_id = j.id ORDER BY l.id DESC)
+                AND NOT EXISTS (SELECT 1 FROM {s}.job_transitions AS l WHERE l.job_id = j.id AND l.id > t.id)
                 AND {releasedByBatch}
             ORDER BY t.at, t.id
             """;
