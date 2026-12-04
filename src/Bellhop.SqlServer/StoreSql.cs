@@ -471,6 +471,12 @@ internal sealed class StoreSql
         // the batch's time, taken after the locks, so the claims they serialize record their starts in the order they were
         // made. A start at or after a window's start counts, with no upper bound.
         //
+        // The counts of a queue's and a key's processing jobs read their filtered index alone and pass over the keys
+        // another session holds there. Under the limits lock no other claim of such a job is in flight, so a held key is a
+        // job leaving Processing, whose handler has ended: a success, failure, cancel, release or lease recovery being
+        // written. Counting it would wait for that write, and a node stalled inside it would hold every claim of the queue
+        // or key until it woke; passed over, the job counts as gone a moment early.
+        //
         // The queues are tried in the claim's order, each by one ordered seek of its waiting jobs, so a queue's backlog
         // is never sorted; the first job found is the first by queue order, priority and enqueue order, as on the other
         // SQL stores.
@@ -520,13 +526,14 @@ internal sealed class StoreSql
                     FROM @queue_list AS q
                     LEFT JOIN {s}.queues AS c ON c.name = q.name
                     WHERE c.name IS NULL OR (c.is_paused = 0 AND (c.concurrency_limit IS NULL
-                        OR (SELECT COUNT(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.queue = q.name) < c.concurrency_limit));
+                        OR (SELECT COUNT(*) FROM {s}.jobs AS p WITH (READPAST, INDEX(jobs_processing_queue))
+                            WHERE p.state = {processing} AND p.queue = q.name) < c.concurrency_limit));
 
                 IF @limits_locked = 1
                 BEGIN
                     INSERT INTO @full_keys ([key])
                     SELECT p.concurrency_key
-                    FROM {s}.jobs AS p
+                    FROM {s}.jobs AS p WITH (READPAST, INDEX(jobs_processing_concurrency_key))
                     LEFT JOIN {s}.throttles AS t ON t.[key] = p.concurrency_key
                     WHERE p.state = {processing} AND p.concurrency_key IS NOT NULL
                     GROUP BY p.concurrency_key, t.concurrency_key_max
@@ -609,10 +616,12 @@ internal sealed class StoreSql
                     WHEN (SELECT maintenance_on FROM {s}.store_state) = 1 OR EXISTS (
                         SELECT 1 FROM {s}.queues AS c
                         WHERE c.name = @queue AND (c.is_paused = 1 OR (c.concurrency_limit IS NOT NULL
-                            AND (SELECT COUNT(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.queue = @queue) >= c.concurrency_limit)))
+                            AND (SELECT COUNT(*) FROM {s}.jobs AS p WITH (READPAST, INDEX(jobs_processing_queue))
+                                WHERE p.state = {processing} AND p.queue = @queue) >= c.concurrency_limit)))
                         THEN {Number(JobClaimByIdOutcome.ProcessingControls)}
                     WHEN @concurrency_key IS NOT NULL
-                        AND (SELECT COUNT(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.concurrency_key = @concurrency_key)
+                        AND (SELECT COUNT(*) FROM {s}.jobs AS p WITH (READPAST, INDEX(jobs_processing_concurrency_key))
+                            WHERE p.state = {processing} AND p.concurrency_key = @concurrency_key)
                             >= COALESCE((SELECT k.concurrency_key_max FROM {s}.throttles AS k WHERE k.[key] = @concurrency_key), 1)
                         THEN {Number(JobClaimByIdOutcome.ConcurrencyKeyHeld)}
                     WHEN EXISTS (SELECT 1 FROM {s}.throttles AS r WHERE r.[key] = @rate_limit_key AND {RateExhausted(s, "r")})

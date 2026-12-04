@@ -31,7 +31,7 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public static TheoryData<string> Passes => ["lease recovery", "claim", "retention", "success"];
+    public static TheoryData<string> Passes => ["lease recovery", "claim", "limited claim", "retention", "success"];
 
     [Theory]
     [MemberData(nameof(Passes))]
