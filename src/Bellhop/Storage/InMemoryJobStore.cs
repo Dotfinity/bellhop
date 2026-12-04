@@ -1032,6 +1032,18 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    /// <remarks>This store reads every record it holds.</remarks>
+    public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult(_shared.Nodes.Values.Where(record => record.BelongsTo(_namespace)).Max(record => (DateTimeOffset?)record.LastHeartbeatAt));
+        }
+    }
+
+    /// <inheritdoc/>
     /// <remarks>This store compares node ids ordinally, by UTF-16 code unit, and reads every record and sample it holds.</remarks>
     public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(
         DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct)

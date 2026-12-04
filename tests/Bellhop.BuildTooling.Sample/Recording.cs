@@ -318,6 +318,8 @@ public sealed class RecordingJobStore : IJobStore
         Record<ApiKeyInfo?>(nameof(FindApiKeyByNameAsync));
     public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct) =>
         Record<IReadOnlyList<SeenNode>>(nameof(GetSeenNodePageAsync));
+    public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct) => Record<DateTimeOffset?>(nameof(GetLatestHeartbeatAsync));
+
 
 
 

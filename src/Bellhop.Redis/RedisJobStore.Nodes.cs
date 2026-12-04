@@ -15,6 +15,9 @@ internal sealed partial class RedisJobStore
     /// </summary>
     private static readonly TimeSpan NodeRecordKept = NotificationRule.MaxDuration + TimeSpan.FromDays(1);
 
+    /// <summary>The most nodes one step of the read of the nodes seen since a time reads from a set.</summary>
+    private const int SeenNodeStep = 1000;
+
     /// <summary>The most stale registrations one heartbeat lets go; the next heartbeat lets go of the rest.</summary>
     private const int StaleNodesPerHeartbeat = 500;
 
@@ -115,8 +118,23 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The nodes seen are two ranges by score: the namespace's heartbeats from <paramref name="heartbeatSince"/>, and its
-    /// nodes by their latest sample from <paramref name="sampleSince"/>. Unlike the SQL stores' reads, these read every
+    /// One ZRANGE of the registry's last rank, its newest entry, as the registry scores each node by its latest
+    /// heartbeat; an entry older than StaleNodeAge counts as none, as <see cref="GetNodesAsync"/> leaves it out.
+    /// </remarks>
+    public async Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
+        var newest = await database.SortedSetRangeByRankWithScoresAsync(_keys.Nodes, -1, -1).ConfigureAwait(false);
+        return newest.Length == 0 || (long)newest[0].Score < now - _staleNodeAge ? null : RedisText.Time((long)newest[0].Score);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The nodes seen are two ranges by score, each read in bounded steps: the namespace's heartbeats from
+    /// <paramref name="heartbeatSince"/>, and its nodes by their latest sample from <paramref name="sampleSince"/>. Unlike the SQL stores' reads, these read every
     /// node seen in the window, which the deployment's nodes bound, not the page alone; the page is chosen here, and its
     /// records read from their hashes in one more round trip, also those older than StaleNodeAge. Node ids are compared
     /// by Unicode code point, the byte order of their UTF-8 text. A node sampled only by a build of the layout before the
@@ -129,12 +147,9 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var beating = database.SortedSetRangeByScoreAsync(_keys.NodeHeartbeats, RedisText.Microseconds(heartbeatSince), double.PositiveInfinity);
-        var sampled = sampleSince is { } since
-            ? database.SortedSetRangeByScoreAsync(_keys.NodeSampleNodes, RedisText.Microseconds(since), double.PositiveInfinity)
-            : Task.FromResult<RedisValue[]>([]);
-        var nodes = (await beating.ConfigureAwait(false)).Concat(await sampled.ConfigureAwait(false))
-            .Select(static node => (string)node!)
+        var beating = await NodesSinceAsync(database, _keys.NodeHeartbeats, heartbeatSince, ct).ConfigureAwait(false);
+        var sampled = sampleSince is { } since ? await NodesSinceAsync(database, _keys.NodeSampleNodes, since, ct).ConfigureAwait(false) : [];
+        var nodes = beating.Concat(sampled)
             .Where(node => after is null || CompareByCodePoint(node, after) > 0)
             .Distinct(StringComparer.Ordinal)
             .Order(Comparer<string>.Create(CompareByCodePoint))
@@ -142,6 +157,27 @@ internal sealed partial class RedisJobStore
             .ToList();
         var records = (await ReadNodesAsync(database, nodes, long.MinValue).ConfigureAwait(false)).ToDictionary(r => r.Node, StringComparer.Ordinal);
         return [.. nodes.Select(node => new SeenNode { Node = node, Record = records.GetValueOrDefault(node) })];
+    }
+
+    /// <summary>
+    /// The members of a set of nodes scored by time from <paramref name="since"/>, kept as whole microseconds, read in
+    /// <c>ZRANGEBYSCORE ... LIMIT</c> steps of <see cref="SeenNodeStep"/>. A member a write moves on between two steps may
+    /// be read twice; the caller reads each node once.
+    /// </summary>
+    private static async Task<List<string>> NodesSinceAsync(IDatabaseAsync database, RedisKey set, DateTimeOffset since, CancellationToken ct)
+    {
+        var nodes = new List<string>();
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var step = await database.SortedSetRangeByScoreAsync(
+                set, RedisText.Microseconds(since), double.PositiveInfinity, skip: nodes.Count, take: SeenNodeStep).ConfigureAwait(false);
+            nodes.AddRange(step.Select(static node => (string)node!));
+            if (step.Length < SeenNodeStep)
+            {
+                return nodes;
+            }
+        }
     }
 
     /// <summary>

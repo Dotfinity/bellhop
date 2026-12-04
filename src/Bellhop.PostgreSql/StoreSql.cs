@@ -904,6 +904,14 @@ internal sealed class StoreSql
             LIMIT @max_count
             """;
 
+        // The overview's latest heartbeat: one backward seek of nodes_by_heartbeat for the namespace and, in the default
+        // namespace, one for the nodes of a release before namespaces (@unnamed). greatest ignores a null.
+        GetLatestHeartbeat = $"""
+            SELECT greatest(
+                (SELECT max(n.last_heartbeat_at) FROM {s}.nodes AS n WHERE n.namespace = @namespace),
+                (SELECT max(n.last_heartbeat_at) FROM {s}.nodes AS n WHERE @unnamed AND n.namespace IS NULL))
+            """;
+
         // The dashboard's page of the nodes seen since a time. The samples' nodes are walked by a skip scan of the samples'
         // primary key: each step is one seek to the next node past the one before, and a node is kept when one probe of the
         // key finds a sample at or after @sample_since, so the walk reads no sample and stops once the page is full. The
@@ -2197,6 +2205,9 @@ internal sealed class StoreSql
     /// node, then its record in <see cref="GetNodes"/>'s other columns, null for a node without one.
     /// </summary>
     public string GetSeenNodePage { get; }
+
+    /// <summary>The latest heartbeat of the namespace's nodes, and of those of a release before namespaces when <c>@unnamed</c>; null for none.</summary>
+    public string GetLatestHeartbeat { get; }
 
     public string GetSchedulingLag { get; }
 

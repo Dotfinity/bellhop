@@ -1271,6 +1271,17 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>One statement of two backward seeks of nodes_by_heartbeat, or of nodes_heartbeat on version 19.</remarks>
+    public async Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var command = Command(_sql.GetLatestHeartbeat);
+        Add(command.Parameters, "unnamed", NpgsqlDbType.Boolean, string.Equals(_namespace, StoreNamespace.Default, StringComparison.Ordinal));
+        return await ReadSingleAsync(
+            command, static reader => reader.IsDBNull(0) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(0), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One statement: a skip scan of the samples' primary key, one seek per node and one probe for a sample in the window,
     /// stopping once the page is full, merged with the nodes whose heartbeat is in the window, read through

@@ -36,6 +36,18 @@ public abstract class PagedReadConformance : StoreConformance
         StoreCheckAsync(s => SeenNodes_ArePagedByNode_ThoseWithAHeartbeatOrASampleInTheWindow_EachOnce_WithTheirRecordsAsync(s.Store));
 
     /// <summary>
+    /// The latest heartbeat is the newest of the records GetNodesAsync reads, a stopped node's included; a node's samples
+    /// are no heartbeat; null while no node has sent one.
+    /// </summary>
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "TECH-31")]
+    [Trait("Req", "NFR-16")]
+    [Trait("Req", "REQ-307")]
+    public Task LatestHeartbeat_IsTheLatestOfTheRecordsTheNodesReadGives_StoppedOnesIncluded() =>
+        StoreCheckAsync(s => LatestHeartbeat_IsTheLatestOfTheRecordsTheNodesReadGives_StoppedOnesIncludedAsync(s.Store));
+
+    /// <summary>
     /// Recurring jobs are paged by name, ordinally or by code point, every page size giving each stored job once in its
     /// current version, as GetRecurringJobsAsync reads it, and none removed; a cursor need not be a job's name.
     /// </summary>

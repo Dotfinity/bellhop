@@ -104,6 +104,20 @@ internal static class PagedReadStoreChecks
         (await store.GetSeenNodePageAsync(later, since.AddMinutes(5), null, MaxCount, Ct)).Should().BeEmpty("no heartbeat or sample is that recent");
     }
 
+    public static async Task LatestHeartbeat_IsTheLatestOfTheRecordsTheNodesReadGives_StoppedOnesIncludedAsync(IJobStore store)
+    {
+        (await store.GetLatestHeartbeatAsync(Ct)).Should().BeNull("no node has sent a heartbeat");
+        await store.RecordHeartbeatAsync(new NodeHeartbeat("node-early", [Name]), Ct);
+        await store.WriteNodeSampleAsync(NodeSampleStoreChecks.Sample("client-only", ConformanceTime.Start.AddYears(10)), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat("node-late", [Name]), Ct);
+        await store.RecordNodeStoppedAsync("node-late", Ct);
+
+        var records = await store.GetNodesAsync(Ct);
+        records.Should().HaveCount(2);
+        (await store.GetLatestHeartbeatAsync(Ct)).Should().Be(
+            records.Max(r => r.LastHeartbeatAt), "the latest heartbeat is the newest record's, a stopped node's included, and a sample is none");
+    }
+
     public static async Task RecurringJobs_ArePagedByName_EachOnce_InOneOrder_AsTheUnpagedReadGivesThemAsync(IJobStore store)
     {
         (await store.GetRecurringJobPageAsync(null, MaxCount, Ct)).Should().BeEmpty("no recurring job is stored");
@@ -345,6 +359,8 @@ internal static class PagedReadStoreChecks
         foreach (var (store, side, other) in new[] { (a, "a", "b"), (b, "b", "a") })
         {
             (await store.GetNodePageAsync(null, MaxCount, Ct)).Select(n => n.Node).Should().Equal(["node-" + side], "{0} pages its own nodes alone", side);
+            (await store.GetLatestHeartbeatAsync(Ct)).Should().Be(
+                (await store.GetNodesAsync(Ct)).Single(n => n.Node == "node-" + side).LastHeartbeatAt, "{0} reads its own latest heartbeat", side);
             (await store.GetSeenNodePageAsync(ConformanceTime.Start.AddYears(-1), ConformanceTime.Start, null, MaxCount, Ct))
                 .Select(n => (n.Node, n.Record?.Node)).Should().Equal(
                     [("node-" + side, "node-" + side), ("node-shared", null)], "{0} sees its own nodes by their heartbeats and its own samples", side);
@@ -432,6 +448,7 @@ internal static class PagedReadStoreChecks
         await FluentActions.Awaiting(() => store.GetSamplesOfNodesAsync(ConformanceTime.Start, ["node"], cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetLastOutcomesAsync(["job"], cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.FindApiKeyByNameAsync("key", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.GetLatestHeartbeatAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         (await SnapshotAsync(store)).Should().BeEquivalentTo(before, "a refused read changes nothing");
     }

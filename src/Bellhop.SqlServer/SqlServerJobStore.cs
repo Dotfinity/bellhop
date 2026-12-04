@@ -1436,6 +1436,22 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
+    /// <remarks>One statement of two backward seeks of nodes_by_heartbeat.</remarks>
+    public async Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return await OnConnectionAsync(
+            "latest heartbeat read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetLatestHeartbeat, connection);
+                Add(command.Parameters, "unnamed", SqlDbType.Bit, string.Equals(_namespace, StoreNamespace.Default, StringComparison.Ordinal));
+                return await ReadSingleAsync(command, static reader => ReadOptionalTime(reader, 0), ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One batch: a loop of TOP (1) seeks over the samples' primary key, one per node and one probe for a sample in the
     /// window, stopping once the page is full, merged with the nodes whose heartbeat is in the window, read through

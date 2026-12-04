@@ -104,7 +104,7 @@ function OverviewContent({ overview }: { overview: Overview }) {
         </h2>
         {overview.nodes.length === 0 ? (
           <p className="text-sm text-muted-foreground" data-testid="no-nodes">
-            No worker node has sent a heartbeat to this store.
+            No worker node has sent a heartbeat to this store in the last 24 hours.
           </p>
         ) : (
           <ul className="flex flex-col gap-2" data-testid="nodes">
@@ -129,8 +129,8 @@ function OverviewContent({ overview }: { overview: Overview }) {
         )}
         {overview.moreNodes && (
           <p className="text-sm" data-testid="more-nodes">
-            Only the first {formatCount(overview.nodes.length)} worker nodes by id are shown here. The{" "}
-            <TextLink href={nodesHash()}>nodes page</TextLink> lists those that ran in the last 24 hours, a page at a time.
+            Only the first {formatCount(overview.nodes.length)} of these worker nodes by id are shown here. The{" "}
+            <TextLink href={nodesHash()}>nodes page</TextLink> lists them all, a page at a time.
           </p>
         )}
       </section>

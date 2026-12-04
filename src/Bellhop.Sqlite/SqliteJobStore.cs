@@ -1218,6 +1218,18 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
+    /// <remarks>One statement: a backward seek of nodes_by_heartbeat.</remarks>
+    public async Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetLatestHeartbeat, connection);
+            return await ReadSingleAsync(command, static r => ReadOptionalTime(r, 0), ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One statement: a skip scan of the samples' primary key, one seek per node and one probe for a sample in the window,
     /// stopping once the page is full, merged with the nodes whose heartbeat is in the window, read through

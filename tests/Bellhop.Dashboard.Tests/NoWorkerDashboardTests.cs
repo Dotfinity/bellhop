@@ -325,6 +325,8 @@ public sealed class NoWorkerDashboardTests
         public Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct) => inner.FindApiKeyByNameAsync(name, ct);
         public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct) =>
             inner.GetSeenNodePageAsync(heartbeatSince, sampleSince, after, maxCount, ct);
+        public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct) => inner.GetLatestHeartbeatAsync(ct);
+
 
 
 

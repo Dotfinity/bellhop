@@ -704,6 +704,8 @@ public sealed class SchemaStartupTests
         public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<ApiKeyInfo>>([]);
         public Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct) => Task.FromResult<ApiKeyInfo?>(null);
         public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<SeenNode>>([]);
+        public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct) => Task.FromResult<DateTimeOffset?>(null);
+
 
 
 

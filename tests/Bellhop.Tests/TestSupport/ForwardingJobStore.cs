@@ -698,6 +698,12 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         Called(nameof(GetSeenNodePageAsync));
         return Inner.GetSeenNodePageAsync(heartbeatSince, sampleSince, after, maxCount, ct);
     }
+    public virtual Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct)
+    {
+        Called(nameof(GetLatestHeartbeatAsync));
+        return Inner.GetLatestHeartbeatAsync(ct);
+    }
+
 
 
 

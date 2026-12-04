@@ -568,6 +568,11 @@ internal sealed class SqliteStoreSql
             LIMIT @max_count
             """;
 
+        // The overview's latest heartbeat: one backward seek of nodes_by_heartbeat, whose term the statement repeats.
+        GetLatestHeartbeat = $"""
+            SELECT max(n.last_heartbeat_at) FROM {Nodes} AS n WHERE n.namespace = @namespace AND n.{DashboardTerm}
+            """;
+
         // The dashboard's page of the nodes seen since a time. The samples' nodes are walked by a skip scan of the samples'
         // primary key: each step one seek to the next node past the one before, and a node counts when one probe of the key
         // finds a sample at or after @sample_since. The walk counts the nodes that count and stops once the page is full,
@@ -1516,6 +1521,9 @@ internal sealed class SqliteStoreSql
     /// node, then its record in <see cref="GetNodes"/>'s other columns, null for a node without one.
     /// </summary>
     public string GetSeenNodePage { get; }
+
+    /// <summary>The latest heartbeat of the namespace's nodes; null for none.</summary>
+    public string GetLatestHeartbeat { get; }
 
     public string GetSchedulingLag { get; }
 

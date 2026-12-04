@@ -2367,14 +2367,14 @@
           },
           "nodes": {
             "type": "array",
-            "description": "The first 25 worker nodes the store has a record of, alive or lost, ordered by id. Nodes without the worker send no heartbeat, so they are not listed.",
+            "description": "The first 25 worker nodes, by id, that sent a heartbeat in the last 24 hours by the store's clock, alive or lost. Nodes without the worker send no heartbeat, so they are not listed.",
             "items": {
               "$ref": "#/components/schemas/WorkerNode"
             }
           },
           "moreNodes": {
             "type": "boolean",
-            "description": "Whether the store has records of more worker nodes than nodes lists; the nodes page lists them."
+            "description": "Whether more worker nodes sent a heartbeat in the last 24 hours than nodes lists; the nodes page lists them."
           },
           "worker": {
             "$ref": "#/components/schemas/WorkerStatus"

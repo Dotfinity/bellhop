@@ -1659,6 +1659,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         Interlocked.Increment(ref _nodeReads);
         return CallAsync(() => inner.GetSeenNodePageAsync(heartbeatSince, sampleSince, after, maxCount, ct), null);
     }
+    public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct)
+    {
+        Interlocked.Increment(ref _nodeReads);
+        return CallAsync(() => inner.GetLatestHeartbeatAsync(ct), null);
+    }
+
 
 
 

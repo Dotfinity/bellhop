@@ -29,7 +29,8 @@ export interface WorkerStatus {
 export interface Overview {
   counts: Record<JobStateName, number>;
   recent: { seconds: number; succeeded: number; failedAttempts: number };
-  // The first worker nodes by id; moreNodes says whether the store has others, which the nodes page lists.
+  // The first worker nodes by id with a heartbeat in the last 24 hours; moreNodes says whether others follow, which the
+  // nodes page lists.
   nodes: WorkerNode[];
   moreNodes: boolean;
   worker: WorkerStatus;

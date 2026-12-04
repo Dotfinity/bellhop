@@ -161,7 +161,7 @@ Every list the dashboard shows is read a page at a time, so a page costs the sam
 | A recurring job's occurrences | `GET /jobs/api/recurring/history` | the newest 50, not paged further |
 | Queues | `GET /jobs/api/queues` | 100 |
 | Nodes | `GET /jobs/api/nodes` and its stream, `GET /jobs/api/nodes/events` | 25 |
-| Worker nodes on the overview | `GET /jobs/api/overview` | the first 25 by id |
+| Worker nodes on the overview | `GET /jobs/api/overview` | the first 25 by id of those with a heartbeat in the last 24 hours |
 | Tags | `GET /jobs/api/tags` | 100 |
 | Throttles | `GET /jobs/api/throttles` | 100 |
 | API keys | `GET /jobs/api/keys` | 100 |

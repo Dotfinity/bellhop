@@ -834,6 +834,17 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct);
 
     /// <summary>
+    /// Reads the latest heartbeat among the node records <see cref="GetNodesAsync(CancellationToken)"/> reads that count
+    /// as the store namespace's (<see cref="NodeRecord.BelongsTo"/>), stopped nodes' included: whether a worker runs, and
+    /// when one was last seen. Changes nothing.
+    /// </summary>
+    /// <remarks>The read costs one seek however many nodes the store has records of, through what it keeps them by.</remarks>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The latest <see cref="NodeRecord.LastHeartbeatAt"/>; null when no such record is kept.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct);
+
+    /// <summary>
     /// Reads one page of the nodes of the store's namespace seen since a time: those whose record, counting as the
     /// namespace's (<see cref="NodeRecord.BelongsTo"/>), holds a heartbeat at or after <paramref name="heartbeatSince"/>,
     /// and those with a metrics sample of the namespace taken at or after <paramref name="sampleSince"/>, each once, whose

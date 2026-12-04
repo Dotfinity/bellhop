@@ -134,10 +134,14 @@ public sealed class OverviewTests
     [Fact]
     [Trait("Req", "REQ-307")]
     [Trait("Req", "NFR-16")]
-    public async Task MoreNodesThanAPage_ListsTheFirstPageById_SaysMoreFollow_AndStillSeesALiveWorkerPastIt()
+    public async Task MoreNodesThanAPage_ListsTheFirstPageById_SaysMoreFollow_AndStillSeesALiveWorkerPastIt_ButNoneSilentForADay()
     {
         await using var app = await OverviewApp.StartAsync();
         var ids = Enumerable.Range(0, DashboardOverview.MaxListedNodes + 1).Select(i => $"worker-{i:D3}").ToList();
+
+        // A worker silent for longer than the nodes page's day sorts first, and is not listed.
+        await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-000-gone", []), Ct);
+        app.Clock.Advance(NodesJson.History + TimeSpan.FromMinutes(1));
         foreach (var id in ids.SkipLast(1))
         {
             await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat(id, []), Ct);
@@ -177,7 +181,7 @@ public sealed class OverviewTests
         }
 
         app.Store.JobCountReads.Should().Be(1, "{0} requests in one PollInterval share one read", requests);
-        app.Store.NodeReads.Should().Be(1);
+        app.Store.NodeReads.Should().Be(2, "the shared read reads the latest heartbeat and a page of the nodes once each");
         bodies.Distinct().Should().ContainSingle();
 
         await app.InStateAsync(JobState.Enqueued);
