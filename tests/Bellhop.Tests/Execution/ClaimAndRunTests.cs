@@ -705,7 +705,6 @@ public sealed class ClaimAndRunTests
 
     [Fact]
     [Trait("Req", "REQ-127")]
-    [Trait("Req", "INV-106")]
     public async Task SuccessWriteStillFailingWhenTheLeaseRunsOut_WhileTheStoreHoldsTheRun_RenewsTheLeaseOnce_AndTheJobSucceeds()
     {
         // The store's clock stands still, so the store holds the run however far the node's clock moves.
@@ -732,7 +731,6 @@ public sealed class ClaimAndRunTests
 
     [Fact]
     [Trait("Req", "REQ-127")]
-    [Trait("Req", "INV-106")]
     public async Task SuccessWriteStillFailingWhenTheLeaseRunsOut_WithTheJobNoLongerTheRuns_IsGivenUpSayingSo()
     {
         var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start))) { CompletionFailure = new IOException("deadlock victim") };
@@ -788,7 +786,6 @@ public sealed class ClaimAndRunTests
 
     [Theory]
     [Trait("Req", "REQ-127")]
-    [Trait("Req", "INV-106")]
     [InlineData(false, "the write still failed when the lease, renewed once for it, ran out again")]
     [InlineData(true, "the write still failed when the lease ran out again, after a renewal for it that failed too")]
     public async Task SuccessWriteThatNeverSucceeds_IsGivenUpWhenTheLeaseRenewedForItRunsOut_SayingWhy(bool renewalFails, string reason)
