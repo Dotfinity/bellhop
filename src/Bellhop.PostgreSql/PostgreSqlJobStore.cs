@@ -1995,7 +1995,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    /// <remarks>One statement through the primary key.</remarks>
+    /// <remarks>One statement through the index of keys by namespace, dashboard and name.</remarks>
     public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
         StorePages.ValidateApiKeyPage(dashboard, after, maxCount);
