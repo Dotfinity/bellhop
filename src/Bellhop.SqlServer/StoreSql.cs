@@ -2305,13 +2305,15 @@ internal sealed class StoreSql
         // heartbeat come from a range seek of nodes_by_heartbeat, the namespace's and, in the default namespace, those of a
         // release before namespaces (@unnamed): every node past the cursor that has beaten since @heartbeat_since, which is
         // the nodes running in that window. Read in node order with the page's TOP, the optimizer walked the primary key
-        // instead, filtering each node by its heartbeat, which reads every node that ever ran. Node ids hold neither white
+        // instead, filtering each node by its heartbeat, which reads every node that ever ran. Without read committed
+        // snapshot, a heartbeat committed during the range read moves its node's entry ahead of the scan, which reads the
+        // node again, so @recent ignores a duplicate key rather than failing the page. Node ids hold neither white
         // space at their end nor a control character, so the binary collation's padding with spaces changes no
         // comparison, and every id is greater than the empty text.
         GetSeenNodePage = $"""
             DECLARE @node nvarchar({JobTransition.MaxNodeLength}) = COALESCE(@after, N''), @next nvarchar({JobTransition.MaxNodeLength}), @found int = 0;
             DECLARE @page TABLE (node nvarchar({JobTransition.MaxNodeLength}) COLLATE {Binary} NOT NULL PRIMARY KEY);
-            DECLARE @recent TABLE (node nvarchar({JobTransition.MaxNodeLength}) COLLATE {Binary} NOT NULL PRIMARY KEY);
+            DECLARE @recent TABLE (node nvarchar({JobTransition.MaxNodeLength}) COLLATE {Binary} NOT NULL PRIMARY KEY WITH (IGNORE_DUP_KEY = ON));
             BEGIN TRY
                 INSERT INTO @recent (node)
                 SELECT n.node FROM {s}.nodes AS n
