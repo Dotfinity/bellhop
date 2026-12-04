@@ -222,6 +222,15 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **If it comes back:** check which session the cleanup deadlocks with, and whether the test's forcing session is closed before `DisposeAsync`.
 - **Seen again, in another test:** ST-103's gate on 2026-12-04 (`story/st-103`, tip 12901ec6 on main d7879bda), as `RedisNotifications.Tests` `Conformance.SqlServerApiKeyConformanceTests.RevokesRacingAnExpire_LeaveTheKeyRevokedOrExpired_AsExactlyOneCallAnswered`: the same deadlock-victim `SqlException` from `TestDatabase.DisposeAsync` (`TestDatabase.cs:225`), through `SqlServerConformanceStore.DisposeAsyncCore`, after the test's checks. The log is `.claude/worktrees/st-103/artifacts/gate-final.log`. ST-103 changes no store or test-support code. Not rerun alone, as SQL Server tests run only inside a gate. So the cleanup's deadlock is not specific to `DeadlockRetryStoreTests`: a racing conformance check can leave sessions that the drop deadlocks with too.
 
+### SQL Server: outcome paths that still lock an occurrence's job before its recurring job
+
+- **Seen:** ST-104's deadlock graphs on 2026-12-04 (`.claude/worktrees/st-104/artifacts/st104-deadlocks/graphs3.xml` and `graphs3-summary.txt`). ST-104 fixed the lock order only for the paths the graphs proved: `MarkSucceeded`, `MarkJobFailed` and `MarkJobCancelled` now lock the occurrence's `recurring_jobs` row before its job (`StoreSql.LockOutcomeHolder`), which is the recurring trigger's order.
+- **Still in the old order:**
+  - `CancelJob` and `RecoverExpiredLeases` lock the job first, and `RecordOutcomes` then reads the recurring job (its holder check). When either finishes an occurrence's job while that name's trigger writes, the two can deadlock the way the success did before ST-104. No graph shows it: the burst's lease recovery found nothing expired.
+  - `GetDueRecurringJobs` takes the `recurring_jobs_next_run` key and then the row, while `ReplaceRecurringJob` takes the row and then the key. One graph of 43 showed it, beside the success and trigger pair.
+- **Known:** all three are retried by the store's deadlock retries (4101), and none holds a run's lease, so a deadlock costs a retry, not a run. That is why ST-104 left them.
+- **Decided:** deferred on 2026-12-04. If 4101 for "lease recovery", "job cancel" or "due recurring jobs read" shows in an acceptance run or production logs, give them `LockOutcomeHolder`'s order (or, for the due read, read the index alone as `GetOpenOccurrences` now does) and capture graphs first.
+
 ## Redis read costs, owner decision
 
 Reads of the Redis store that ST-075's inventory at 1M jobs found to grow with the store. Each needs a new index or counter in the key layout, so each is the owner's call. `InventoryCommandTests` skips their cases with the measured numbers (`InventoryCases.NoCreatedIndex` and `TagOutcomesReadEveryJob` in `tests/Bellhop.Redis.Tests/TestSupport`).
