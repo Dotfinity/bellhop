@@ -1,7 +1,7 @@
 using System.Data;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Bellhop.Packaging.Tests;
+using Bellhop.Packaging.Tests.Schema;
 using Microsoft.Data.SqlClient;
 
 namespace Bellhop.SqlServer.Tests.TestSupport;

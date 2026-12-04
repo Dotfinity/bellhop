@@ -1,5 +1,5 @@
 using Bellhop.Dashboard.Tests.Hosting;
-using Bellhop.Packaging.Tests;
+using Bellhop.Packaging.Tests.PublicApi;
 
 namespace Bellhop.Dashboard.Tests.Security;
 

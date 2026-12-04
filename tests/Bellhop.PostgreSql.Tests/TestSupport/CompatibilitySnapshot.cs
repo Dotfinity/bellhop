@@ -1,4 +1,4 @@
-using Bellhop.Packaging.Tests;
+using Bellhop.Packaging.Tests.Schema;
 using Npgsql;
 
 namespace Bellhop.PostgreSql.Tests.TestSupport;

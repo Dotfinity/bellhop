@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using Bellhop.Packaging.Tests;
+using Bellhop.Packaging.Tests.PublicApi;
 
 namespace Bellhop.Dashboard.Tests.Endpoints;
 

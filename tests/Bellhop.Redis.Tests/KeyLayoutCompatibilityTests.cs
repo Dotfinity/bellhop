@@ -1,5 +1,5 @@
 using System.Globalization;
-using Bellhop.Packaging.Tests;
+using Bellhop.Packaging.Tests.PublicApi;
 
 namespace Bellhop.Redis.Tests;
 

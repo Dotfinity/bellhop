@@ -1,6 +1,6 @@
 using System.Reflection;
 using Bellhop.Docs.Tests.TestSupport;
-using Bellhop.Packaging.Tests;
+using Bellhop.Packaging.Tests.PublicApi;
 
 namespace Bellhop.Docs.Tests.ReleaseChecks;
 

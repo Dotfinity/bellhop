@@ -1,4 +1,5 @@
-using Bellhop.Packaging.Tests;
+using Bellhop.Packaging.Tests.PublicApi;
+using Bellhop.Packaging.Tests.Schema;
 
 namespace Bellhop.PostgreSql.Tests;
 

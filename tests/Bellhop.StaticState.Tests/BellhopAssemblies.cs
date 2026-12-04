@@ -1,5 +1,5 @@
 using System.Reflection;
-using Bellhop.Packaging.Tests;
+using Bellhop.Packaging.Tests.TestSupport;
 
 namespace Bellhop.StaticState.Tests;
 

@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Bellhop.Packaging.Tests;
+using Bellhop.Packaging.Tests.PublicApi;
 
 namespace Bellhop.Docs.Tests.ReleaseChecks;
 

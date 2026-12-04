@@ -9,4 +9,9 @@
     <ProjectReference Include="..\..\src\Bellhop.Testing\Bellhop.Testing.csproj" />
   </ItemGroup>
 
+  <!-- The fixture jobs, the script they follow and the recording fakes that nearly every test uses. -->
+  <ItemGroup>
+    <Using Include="Bellhop.Testing.Tests.TestSupport" />
+  </ItemGroup>
+
 </Project>

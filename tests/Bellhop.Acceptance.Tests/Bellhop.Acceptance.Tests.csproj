@@ -31,15 +31,15 @@
 
   <!-- The packed packages and their dependency audit, as the package checks read them, and the dashboard tests' browser. -->
   <ItemGroup>
-    <Compile Include="..\Bellhop.Packaging.Tests\Repository.cs" Link="Shared\Repository.cs" />
-    <Compile Include="..\Bellhop.Packaging.Tests\PackedPackages.cs" Link="Shared\PackedPackages.cs" />
-    <Compile Include="..\Bellhop.Packaging.Tests\PackageInfo.cs" Link="Shared\PackageInfo.cs" />
-    <Compile Include="..\Bellhop.Packaging.Tests\PackageDependency.cs" Link="Shared\PackageDependency.cs" />
-    <Compile Include="..\Bellhop.Packaging.Tests\Nuspec.cs" Link="Shared\Nuspec.cs" />
-    <Compile Include="..\Bellhop.Packaging.Tests\DependencyAudit.cs" Link="Shared\DependencyAudit.cs" />
-    <Compile Include="..\Bellhop.Packaging.Tests\ResolvedPackage.cs" Link="Shared\ResolvedPackage.cs" />
-    <Compile Include="..\Bellhop.Packaging.Tests\RuntimeDependencies.cs" Link="Shared\RuntimeDependencies.cs" />
-    <Compile Include="..\Bellhop.Packaging.Tests\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\TestSupport\Repository.cs" Link="Shared\Repository.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\TestSupport\PackedPackages.cs" Link="Shared\PackedPackages.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\Packages\PackageInfo.cs" Link="Shared\PackageInfo.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\Packages\PackageDependency.cs" Link="Shared\PackageDependency.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\Packages\Nuspec.cs" Link="Shared\Nuspec.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\Dependencies\DependencyAudit.cs" Link="Shared\DependencyAudit.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\Dependencies\ResolvedPackage.cs" Link="Shared\ResolvedPackage.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\Dependencies\RuntimeDependencies.cs" Link="Shared\RuntimeDependencies.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\PublicApi\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\Browser\BrowserFixture.cs" Link="Shared\BrowserFixture.cs" />
   </ItemGroup>
 
@@ -51,7 +51,10 @@
 
   <ItemGroup>
     <Using Include="Bellhop.Acceptance.Tests.TestSupport" />
-    <Using Include="Bellhop.Packaging.Tests" />
+    <Using Include="Bellhop.Packaging.Tests.Dependencies" />
+    <Using Include="Bellhop.Packaging.Tests.Packages" />
+    <Using Include="Bellhop.Packaging.Tests.PublicApi" />
+    <Using Include="Bellhop.Packaging.Tests.TestSupport" />
   </ItemGroup>
 
 </Project>

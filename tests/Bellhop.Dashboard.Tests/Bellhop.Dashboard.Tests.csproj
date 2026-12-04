@@ -60,7 +60,7 @@
 
   <!-- The release baseline, shared with the packaging checks, for the JSON API's comparison with the last release's. -->
   <ItemGroup>
-    <Compile Include="..\Bellhop.Packaging.Tests\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\PublicApi\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
   </ItemGroup>
 
 </Project>

@@ -20,7 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\Bellhop.Packaging.Tests\Repository.cs" Link="Shared\Repository.cs" />
+    <Compile Include="..\Bellhop.Packaging.Tests\TestSupport\Repository.cs" Link="Shared\Repository.cs" />
   </ItemGroup>
 
 </Project>
