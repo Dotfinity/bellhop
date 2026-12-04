@@ -10,7 +10,8 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// The store an upgrade test's or an M2 test's nodes share, empty at the start: PostgreSQL, SQL Server or Redis in a
 /// Docker container of the test's own, a SQLite file in its records folder, or the in-memory store, which has no server.
 /// Disposing it removes the container, also when the test was cancelled. A store on a server can be made unreachable
-/// and brought back with its data (<see cref="StopAsync"/>, <see cref="StartAgainAsync"/>).
+/// and brought back with its data (<see cref="StopAsync"/>, <see cref="StartAgainAsync"/>). A Redis server also takes
+/// redis-cli commands, and can be restarted from a snapshot it saved earlier.
 /// </summary>
 /// <remarks>
 /// The containers take the images the stores' own tests take, with the same variables to change them. Their passwords
@@ -26,6 +27,9 @@ internal sealed class UpgradeStore : IAsyncDisposable
     private const string Label = "bellhop-tests=acceptance";
     private const string Database = "upgrade";
 
+    // The password is named only, so docker reads it from the container's environment and no command line holds it.
+    private const string RedisCli = """REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli""";
+
     // As the SQL Server tests wait: recovering its system databases can take minutes on a busy machine.
     private static readonly TimeSpan SqlServerStartTimeout = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan RedisStartTimeout = TimeSpan.FromSeconds(60);
@@ -33,6 +37,7 @@ internal sealed class UpgradeStore : IAsyncDisposable
     private readonly Func<ValueTask> _remove;
     private readonly Func<Task>? _stop;
     private readonly Func<Task>? _startAgain;
+    private readonly string? _redisContainer;
 
     private UpgradeStore(
         string kind,
@@ -41,7 +46,8 @@ internal sealed class UpgradeStore : IAsyncDisposable
         string description,
         Func<ValueTask> remove,
         Func<Task>? stop = null,
-        Func<Task>? startAgain = null)
+        Func<Task>? startAgain = null,
+        string? redisContainer = null)
     {
         Kind = kind;
         ConnectionString = connectionString;
@@ -50,6 +56,7 @@ internal sealed class UpgradeStore : IAsyncDisposable
         _remove = remove;
         _stop = stop;
         _startAgain = startAgain;
+        _redisContainer = redisContainer;
     }
 
     /// <summary>The app's Upgrade:Store or M2:Store value for this store.</summary>
@@ -74,6 +81,39 @@ internal sealed class UpgradeStore : IAsyncDisposable
 
     /// <summary>Brings the store back with its data, on the same address, and waits until it answers.</summary>
     public Task StartAgainAsync() => (_startAgain ?? throw new NotSupportedException($"The {Kind} store has no server to start."))();
+
+    /// <summary>
+    /// The Redis image's name for a records folder, such as valkey-9.1.0-alpine, when <see cref="RedisImageVariable"/>
+    /// names another image than <see cref="RedisDefaultImage"/>; null for the default, whose records keep their names.
+    /// </summary>
+    public static string? RedisImageSuffix =>
+        Image(RedisImageVariable, RedisDefaultImage) is var image && image != RedisDefaultImage
+            ? image[(image.LastIndexOf('/') + 1)..].Replace(':', '-')
+            : null;
+
+    /// <summary>Runs redis-cli in the Redis server's container, signed in with its password, and returns what it writes.</summary>
+    public Task<string> RedisCliAsync(params string[] arguments) =>
+        DockerAsync(null, ["exec", RedisContainer, "sh", "-c", RedisCli + " \"$@\"", "redis-cli", .. arguments]);
+
+    /// <summary>Saves the Redis server's data now, as a backup taken at this moment, under <paramref name="snapshot"/>.</summary>
+    public async Task SaveRedisSnapshotAsync(string snapshot)
+    {
+        (await RedisCliAsync("save")).Trim().Should().Be("OK", "the server saves its snapshot");
+        await DockerAsync(null, "exec", RedisContainer, "cp", "/data/dump.rdb", $"/data/{snapshot}");
+    }
+
+    /// <summary>
+    /// Restores the snapshot <see cref="SaveRedisSnapshotAsync"/> saved, as an operator restores a backup: the server is
+    /// stopped without saving, as it keeps nothing on disk by itself, and started again on the snapshot, on the same
+    /// address. Its data is then the snapshot's, and every later write is gone.
+    /// </summary>
+    public async Task RestartRedisFromSnapshotAsync(string snapshot)
+    {
+        await DockerAsync(null, "exec", RedisContainer, "cp", $"/data/{snapshot}", "/data/dump.rdb");
+        await DockerAsync(null, "stop", "-t", "5", RedisContainer);
+        await DockerAsync(null, "start", RedisContainer);
+        await WaitForRedisAsync(RedisContainer, Description);
+    }
 
     /// <summary>A PostgreSQL server as the acceptance run starts one, with an empty database.</summary>
     public static async Task<UpgradeStore> StartPostgresAsync()
@@ -122,6 +162,7 @@ internal sealed class UpgradeStore : IAsyncDisposable
         try
         {
             // The password is named only, so docker reads it from its own environment and no command line holds it.
+            // Valkey's images have redis-server and redis-cli too, as links to valkey-server and valkey-cli.
             await DockerAsync(
                 secret,
                 "run", "--detach", "--name", container, "--label", Label, "--publish", $"127.0.0.1:{port}:6379", "--env", "REDIS_PASSWORD",
@@ -144,7 +185,8 @@ internal sealed class UpgradeStore : IAsyncDisposable
                 {
                     await DockerAsync(null, "start", container);
                     await WaitForRedisAsync(container, image);
-                });
+                },
+                container);
         }
         catch
         {
@@ -262,6 +304,8 @@ internal sealed class UpgradeStore : IAsyncDisposable
             return false;
         }
     }
+
+    private string RedisContainer => _redisContainer ?? throw new NotSupportedException($"The {Kind} store is not a Redis server.");
 
     private static string Image(string variable, string fallback) =>
         Environment.GetEnvironmentVariable(variable) is { Length: > 0 } image ? image : fallback;

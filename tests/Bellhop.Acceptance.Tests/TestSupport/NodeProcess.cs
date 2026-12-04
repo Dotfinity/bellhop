@@ -178,6 +178,14 @@ internal sealed class NodeProcess : IAsyncDisposable
     public Task<LogLine> WaitForEventAsync(int eventId, string what, TimeSpan? timeout = null) =>
         WaitForLogAsync(l => l.IsBellhop && l.EventId == eventId, what, timeout);
 
+    /// <summary>Waits until the process exits by itself, and returns its exit code once its output is all read.</summary>
+    public async Task<int> WaitForExitAsync(TimeSpan timeout)
+    {
+        await _process.WaitForExitAsync(AcceptanceRun.Ct).WaitAsync(timeout, AcceptanceRun.Ct);
+        _process.WaitForExit();
+        return _process.ExitCode;
+    }
+
     /// <summary>Kills the process at once, as a crash or an OOM kill would: no shutdown runs.</summary>
     public async Task KillAsync()
     {

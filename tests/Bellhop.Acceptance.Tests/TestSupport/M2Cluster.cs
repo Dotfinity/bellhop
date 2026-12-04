@@ -8,7 +8,8 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// One M2 test's store, empty at the start, and the nodes of the M2 app (Apps/M2) that run on it, each a process of its
 /// own: on PostgreSQL, SQL Server and Redis two worker nodes, a dashboard node and an alerts node; on SQLite and the
 /// in-memory store one node with every role. Each process's output, and the run's <see cref="RunRecord"/>, are kept in
-/// artifacts/acceptance/&lt;test&gt;-&lt;store&gt;/. Disposing it kills what still runs and removes the store's container,
+/// artifacts/acceptance/&lt;test&gt;-&lt;store&gt;/, with the image's name after it for a Redis image other than the
+/// default. Disposing it kills what still runs and removes the store's container,
 /// also when the test was cancelled.
 /// </summary>
 /// <remarks>
@@ -85,7 +86,9 @@ internal sealed class M2Cluster : IAsyncDisposable
     {
         AcceptanceRun.RequireEnabled();
         var clock = Stopwatch.StartNew();
-        var records = AcceptanceRun.RecordsDirectory($"{test}-{store.ToString().ToLowerInvariant()}");
+        // Another Redis image's records go beside the default image's, which keep their names.
+        var suffix = store == M2Store.Redis && UpgradeStore.RedisImageSuffix is { } image ? "-" + image : "";
+        var records = AcceptanceRun.RecordsDirectory($"{test}-{store.ToString().ToLowerInvariant()}{suffix}");
         var app = await apps.GetM2Async();
         var server = store switch
         {
@@ -125,6 +128,9 @@ internal sealed class M2Cluster : IAsyncDisposable
 
     public Task StartStoreAgainAsync() => _store.StartAgainAsync();
 
+    /// <summary>The store's server, for what a test does to it directly, such as a Redis FLUSHALL.</summary>
+    public UpgradeStore Server => _store;
+
     /// <summary>Starts one more node of the app on the store, and waits until its Bellhop node runs.</summary>
     public async Task<NodeProcess> StartNodeAsync(string name, M2Roles roles, params string[] arguments)
     {
@@ -134,7 +140,12 @@ internal sealed class M2Cluster : IAsyncDisposable
     }
 
     /// <summary>Starts one more node of the app on the store, and waits only until its host has started.</summary>
-    public async Task<NodeProcess> LaunchNodeAsync(string name, M2Roles roles, params string[] arguments)
+    public Task<NodeProcess> LaunchNodeAsync(string name, M2Roles roles, params string[] arguments) => LaunchAsync(name, roles, ready: true, arguments);
+
+    /// <summary>Starts one more node of the app on the store and returns at once, for a node whose start is expected to fail.</summary>
+    public Task<NodeProcess> SpawnNodeAsync(string name, M2Roles roles) => LaunchAsync(name, roles, ready: false, []);
+
+    private async Task<NodeProcess> LaunchAsync(string name, M2Roles roles, bool ready, string[] arguments)
     {
         var environment = new Dictionary<string, string>
         {
@@ -161,7 +172,8 @@ internal sealed class M2Cluster : IAsyncDisposable
                 .. Options,
                 .. settings,
                 .. arguments,
-            ]);
+            ],
+            ready);
         // Nodes start concurrently.
         lock (_nodes)
         {
