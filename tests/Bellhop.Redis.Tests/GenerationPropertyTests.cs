@@ -12,7 +12,8 @@ namespace Bellhop.Redis.Tests;
 /// store instance, which remembers nothing) and reconnections. With no flush and no rollback no node reports a reset;
 /// with one flush or one rollback written into the store, exactly one is reported, by the worker the run lets read the
 /// marker next. Throughout, the writes the server recorded on the generation hash, replayed in order, never advance a
-/// flagged marker, advance each value at most once, and without a loss only ever move the marker forward.
+/// flagged marker, advance each value at most once, and without a loss only ever move the marker forward. Every failure
+/// names its seed and step.
 /// </summary>
 public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(server), IDisposable
 {
@@ -44,7 +45,7 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
         foreach (var seed in Seeds)
         {
             var namespaceName = $"p{seed}_{loss}";
-            var run = new Run(this, factory, namespaceName, new Random(seed), seen);
+            var run = new Run(this, factory, namespaceName, seed, seen);
             await run.ExecuteAsync(loss);
             var resets = _logs.Entries.Count(e => e.EventId.Name == "StoreWasReset" && Equals(e.Value("Namespace"), namespaceName));
             resets.Should().Be(loss == "none" ? 0 : 1, $"seed {seed}: {Describe(seen)}");
@@ -52,12 +53,12 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
 
         foreach (var move in new[] { "initialised", "joined", "cleared", "advanced", "restart", "reconnect", "burst", "settle", "client claim" })
         {
-            seen.GetValueOrDefault(move).Should().BePositive($"the runs must exercise '{move}': {Describe(seen)}");
+            seen.GetValueOrDefault(move).Should().BePositive($"the runs of seeds {string.Join(", ", Seeds)} must exercise '{move}': {Describe(seen)}");
         }
 
         if (loss != "none")
         {
-            seen.GetValueOrDefault("reset").Should().Be(Seeds.Length, Describe(seen));
+            seen.GetValueOrDefault("reset").Should().Be(Seeds.Length, $"each of seeds {string.Join(", ", Seeds)} reports one reset: {Describe(seen)}");
         }
     }
 
@@ -68,13 +69,16 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
     private static JobClaim IdleClaim(string node) => new(node, ["idle"], ["PlainJob"], Lease);
 
     /// <summary>One seed's run on a namespace of its own.</summary>
-    private sealed class Run(GenerationPropertyTests test, ILoggerFactory factory, string namespaceName, Random random, Dictionary<string, int> seen)
+    private sealed class Run(GenerationPropertyTests test, ILoggerFactory factory, string namespaceName, int seed, Dictionary<string, int> seen)
     {
+        private readonly Random _random = new(seed);
         private readonly List<(RedisJobStore Store, string Name)> _workers = [];
         private readonly HashSet<long> _advancedFrom = [];
         private RedisJobStore _client = null!;
         private bool _lost;
         private int _reconnections;
+        private int _step;
+        private string _action = "";
 
         private RedisTestScope Scope => test.Scope;
 
@@ -89,20 +93,27 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
 
             _client = Scope.Own(new RedisJobStore(
                 new RedisConnection(Scope.ConnectionString()), Scope.Options(), new FakeTimeProvider(), factory, namespaceName, timeOffset: Scope.TimeOffset));
-            var lossAt = loss == "none" ? int.MaxValue : random.Next(10, 25);
-            for (var step = 0; step < Steps; step++)
+            var lossAt = loss == "none" ? int.MaxValue : _random.Next(10, 25);
+            for (_step = 0; _step < Steps; _step++)
             {
-                if (step >= lossAt && !_lost && await LoseAsync(loss))
+                try
                 {
-                    continue;
-                }
+                    if (_step >= lossAt && !_lost && await LoseAsync(loss))
+                    {
+                        continue;
+                    }
 
-                await StepAsync();
+                    await StepAsync();
+                }
+                catch (Exception exception)
+                {
+                    throw new InvalidOperationException($"Seed {seed}, step {_step} ({_action}): {exception.Message}", exception);
+                }
             }
 
             if (loss != "none")
             {
-                _lost.Should().BeTrue($"the run on {namespaceName} found a worker to detect its loss");
+                _lost.Should().BeTrue($"seed {seed}: the run on {namespaceName} found a worker to detect its loss");
             }
         }
 
@@ -117,6 +128,7 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
                 .OrderByDescending(w => w.Store.Generation.LastSeen).FirstOrDefault();
             if (detector.Store is null)
             {
+                _action = $"settle before the {loss}";
                 // Lets the reconciliations end and the interval pass, so a worker advances the first marker's lowest value.
                 foreach (var (store, _) in _workers)
                 {
@@ -128,6 +140,7 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
                 return false;
             }
 
+            _action = $"{loss}, detected by {detector.Name}";
             if (loss == "flush")
             {
                 await Scope.RemoveGenerationAsync(namespaceName);
@@ -135,7 +148,7 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
             else
             {
                 var older = detector.Store.Generation.LastSeen!.Value - 1_000_000;
-                await Scope.WriteGenerationAsync(older, random.Next(2) == 0 ? older : null, older, namespaceName);
+                await Scope.WriteGenerationAsync(older, _random.Next(2) == 0 ? older : null, older, namespaceName);
             }
 
             _lost = true;
@@ -145,35 +158,43 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
 
         private async Task StepAsync()
         {
-            var roll = random.Next(100);
-            var index = random.Next(_workers.Count);
+            var roll = _random.Next(100);
+            var index = _random.Next(_workers.Count);
             var (store, name) = _workers[index];
             switch (roll)
             {
                 case < 35:
+                    _action = $"claim on {name}";
                     await RecordedAsync(() => store.ClaimJobAsync(IdleClaim(name), Ct));
                     break;
                 case < 43:
+                    _action = "burst";
                     Count("burst");
                     await RecordedAsync(() => Task.WhenAll(_workers.Select(w => Task.Run(() => w.Store.ClaimJobAsync(IdleClaim(w.Name), Ct), Ct))));
                     break;
                 case < 58:
+                    _action = $"re-seeded pass of {name}";
                     store.Reseeded(store.ReseedPassStarting());
                     break;
                 case < 68:
+                    _action = $"heartbeat of {name}";
                     var pass = store.ReseedPassStarting();
                     await RecordedAsync(() => store.RecordHeartbeatAsync(new NodeHeartbeat(name, ["PlainJob"]), Ct));
                     store.Reseeded(pass);
                     break;
                 case < 82:
-                    Scope.PassTime(Passes[random.Next(Passes.Length)]);
+                    var time = Passes[_random.Next(Passes.Length)];
+                    _action = $"pass {time}";
+                    Scope.PassTime(time);
                     break;
                 case < 89:
+                    _action = $"restart of {name}";
                     Count("restart");
                     await store.DisposeAsync();
                     _workers[index] = Worker();
                     break;
                 case < 92 when _reconnections < 1:
+                    _action = $"reconnect of {name}";
                     Count("reconnect");
                     _reconnections++;
                     await Reconnections.KillAndReconnectAsync(test.Server.AdminServer, name, await store.Connection.GetMultiplexerAsync(Ct));
@@ -182,6 +203,7 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
                 case >= 92 and < 97:
                     // Ends the reconciliations and lets the interval pass, then every worker claims at once: clears and
                     // advances race.
+                    _action = "settle";
                     Count("settle");
                     foreach (var (worker, _) in _workers)
                     {
@@ -193,6 +215,7 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
                     await RecordedAsync(() => Task.WhenAll(_workers.Select(w => Task.Run(() => w.Store.ClaimJobAsync(IdleClaim(w.Name), Ct), Ct))));
                     break;
                 default:
+                    _action = "client claim";
                     Count("client claim");
                     var job = (await _client.CreateJobAsync(new NewJob("PlainJob", "{}", "client"), "client", Ct)).JobId;
                     await RecordedAsync(() => _client.ClaimJobByIdAsync(job, "client", Lease, Ct));
