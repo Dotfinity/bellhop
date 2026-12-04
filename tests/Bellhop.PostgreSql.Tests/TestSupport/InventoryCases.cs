@@ -30,10 +30,6 @@ internal static class InventoryCases
         "no index holds, and each listed key's running and waiting jobs are counted, so it reads the settings, the processing jobs " +
         "with a key and the listed keys' waiting jobs";
 
-    private const string SeenNodesWalk = "a defect of StoreSql.GetSeenNodePage on PostgreSQL: the heartbeat part walks nodes_by_namespace " +
-        "in node order from the cursor and filters on the heartbeat, so it reads the stopped nodes' records between the page's nodes, " +
-        "about 3,400 of 10,000 records for a page of 26, instead of the recent records through nodes_by_heartbeat";
-
     private static readonly TimeSpan Succeeded = TimeSpan.FromDays(7);
     private static readonly TimeSpan DeadLettered = TimeSpan.FromDays(30);
     private static readonly TimeSpan Forever = TimeSpan.FromDays(3650);
@@ -130,24 +126,14 @@ internal static class InventoryCases
         {
             Grows = "the counts by state read one entry of jobs_by_state per stored job of the namespace, from the index alone",
         },
-        new("overview latest heartbeat", _ => Statement(Sql.GetLatestHeartbeat, p => Add(p, "unnamed", NpgsqlDbType.Boolean, true)))
-        {
-            Grows = "the part for the nodes of a release before namespaces may walk nodes_heartbeat back from the newest heartbeat, " +
-                "past every node record with a newer one, rather than seek nodes_by_heartbeat",
-        },
-        new("overview worker nodes", scope => Statement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: false, after: null)))
-        {
-            Blocked = SeenNodesWalk,
-        },
+        new("overview latest heartbeat", _ => Statement(Sql.GetLatestHeartbeat, p => Add(p, "unnamed", NpgsqlDbType.Boolean, true))) { MaxRows = 50 },
+        new("overview worker nodes", scope => Statement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: false, after: null))) { MaxRows = 120 },
 
         // The nodes page and its stream.
-        new("nodes page", scope => Statement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: true, after: null)))
-        {
-            Blocked = SeenNodesWalk,
-        },
+        new("nodes page", scope => Statement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: true, after: null))) { MaxRows = 190 },
         new("nodes page, later", scope => Statement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: true, after: "node-05000")))
         {
-            Blocked = SeenNodesWalk,
+            MaxRows = 190,
         },
         new("nodes page's samples", async scope =>
         {

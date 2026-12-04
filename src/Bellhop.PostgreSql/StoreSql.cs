@@ -905,18 +905,27 @@ internal sealed class StoreSql
             """;
 
         // The overview's latest heartbeat: one backward seek of nodes_by_heartbeat for the namespace and, in the default
-        // namespace, one for the nodes of a release before namespaces (@unnamed). greatest ignores a null.
+        // namespace, one for the nodes of a release before namespaces (@unnamed). greatest ignores a null. The order names
+        // the namespace too, as IS NULL does not make it a constant of the order: max(), or an order by the heartbeat
+        // alone, walked nodes_heartbeat back past every node of a namespace with a newer heartbeat.
         GetLatestHeartbeat = $"""
             SELECT greatest(
-                (SELECT max(n.last_heartbeat_at) FROM {s}.nodes AS n WHERE n.namespace = @namespace),
-                (SELECT max(n.last_heartbeat_at) FROM {s}.nodes AS n WHERE @unnamed AND n.namespace IS NULL))
+                (SELECT n.last_heartbeat_at FROM {s}.nodes AS n WHERE n.namespace = @namespace
+                    ORDER BY n.namespace DESC, n.last_heartbeat_at DESC LIMIT 1),
+                (SELECT n.last_heartbeat_at FROM {s}.nodes AS n WHERE @unnamed AND n.namespace IS NULL
+                    ORDER BY n.namespace DESC, n.last_heartbeat_at DESC LIMIT 1))
             """;
 
         // The dashboard's page of the nodes seen since a time. The samples' nodes are walked by a skip scan of the samples'
         // primary key: each step is one seek to the next node past the one before, and a node is kept when one probe of the
         // key finds a sample at or after @sample_since, so the walk reads no sample and stops once the page is full. The
-        // nodes with a recent heartbeat come from nodes_by_heartbeat, the namespace's and, in the default namespace, those
-        // of a release before namespaces (@unnamed). Names compare in the "C" collation, by UTF-8 byte, so by code point.
+        // nodes with a recent heartbeat are read as a range of nodes_by_heartbeat, the namespace's and, in the default
+        // namespace, those of a release before namespaces (@unnamed), then those past the cursor are sorted: the reads are
+        // bounded by the nodes seen since @heartbeat_since. OFFSET 0 keeps the cursor and the order out of the range read;
+        // given them, the planner walked nodes_by_namespace from the cursor through every stopped node's record. Each page
+        // node's record is one probe of the key: LIMIT 1 keeps the lookup from being planned as a join, which for a small
+        // page hashed every record of the namespace, read whole. Names compare in the "C" collation, by UTF-8 byte, so by
+        // code point.
         GetSeenNodePage = $"""
             WITH RECURSIVE walk (node) AS (
                 SELECT (SELECT t.node FROM {s}.node_samples AS t
@@ -933,13 +942,15 @@ internal sealed class StoreSql
                         WHERE t.namespace = @namespace AND t.node = walk.node AND t.taken_at >= @sample_since)
                 LIMIT @max_count
             ), beating AS (
-                (SELECT n.node FROM {s}.nodes AS n
-                    WHERE n.namespace = @namespace AND n.last_heartbeat_at >= @heartbeat_since AND n.node > coalesce(@after, '')
-                    ORDER BY n.node LIMIT @max_count)
-                UNION ALL
-                (SELECT n.node FROM {s}.nodes AS n
-                    WHERE @unnamed AND n.namespace IS NULL AND n.last_heartbeat_at >= @heartbeat_since AND n.node > coalesce(@after, '')
-                    ORDER BY n.node LIMIT @max_count)
+                SELECT b.node FROM (
+                    SELECT n.node FROM {s}.nodes AS n WHERE n.namespace = @namespace AND n.last_heartbeat_at >= @heartbeat_since
+                    UNION ALL
+                    SELECT n.node FROM {s}.nodes AS n WHERE @unnamed AND n.namespace IS NULL AND n.last_heartbeat_at >= @heartbeat_since
+                    OFFSET 0
+                ) AS b
+                WHERE b.node > coalesce(@after, '')
+                ORDER BY b.node
+                LIMIT @max_count
             ), page AS (
                 SELECT sampled.node FROM sampled
                 UNION
@@ -949,7 +960,11 @@ internal sealed class StoreSql
             )
             SELECT page.node, r.names, r.recurring_jobs::text, r.last_heartbeat_at, r.namespace, r.stopped_at
             FROM page
-            LEFT JOIN {s}.nodes AS r ON r.node = page.node AND (r.namespace = @namespace OR (@unnamed AND r.namespace IS NULL))
+            LEFT JOIN LATERAL (
+                SELECT r.names, r.recurring_jobs, r.last_heartbeat_at, r.namespace, r.stopped_at FROM {s}.nodes AS r
+                WHERE r.node = page.node AND (r.namespace = @namespace OR (@unnamed AND r.namespace IS NULL))
+                LIMIT 1
+            ) AS r ON true
             ORDER BY page.node
             """;
 

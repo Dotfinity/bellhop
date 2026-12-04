@@ -287,11 +287,10 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
 
     /// <summary>
     /// The seen-nodes page, with 10,000 node records, almost all stopped, and a few with a recent heartbeat spread over
-    /// the names: the heartbeat part reads the recent records through nodes_by_heartbeat, or, walking nodes_pkey from the
-    /// cursor, reads every stale record between the page's nodes.
+    /// the names: the heartbeat part reads the recent records through nodes_by_heartbeat, not every stale record between
+    /// the page's nodes, as a walk of the nodes in name order from the cursor would.
     /// </summary>
-    [Fact(Skip = "Blocked by a defect of StoreSql.GetSeenNodePage on PostgreSQL: the heartbeat part walks nodes_by_namespace from the "
-        + "cursor and reads the stopped nodes' records between the page's nodes, about 3,400 of 10,000 for a page of 26; unskip once the statement is fixed.")]
+    [Fact]
     [Trait("Req", "NFR-16")]
     [Trait("Req", "REQ-313")]
     [Trait("Req", "TECH-37")]
