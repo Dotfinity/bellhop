@@ -280,9 +280,11 @@ internal sealed class SqlServerAlertsStore
             ORDER BY d.id DESC
             """;
 
+        // By notification_deliveries_by_state, a FORCESEEK: the optimizer walks the primary key from the newest instead,
+        // past every delivery in another state, which for a rare state is nearly all of them.
         _getLatestDeliveriesInState = $"""
             SELECT TOP (@max_count) {DeliveryColumns("d")}
-            FROM {s}.notification_deliveries AS d
+            FROM {s}.notification_deliveries AS d WITH (FORCESEEK)
             WHERE d.state = @state
             ORDER BY d.id DESC
             """;
