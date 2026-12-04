@@ -4,17 +4,32 @@ using System.Text.RegularExpressions;
 namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>
-/// The key layout as docs/redis-key-layout.md documents it, read from its one table (Pattern, Type, Score or value,
-/// Written by) and its "Layout version N" line, so the tests check the server's keys against the document itself.
+/// The key layout as docs/redis-key-layout.md documents it, read from its key table (Pattern, Type, Score or value,
+/// Written by) and its "Layout version N" line, so the tests check the server's keys against the document itself; and
+/// from its job-hash, channel and migration tables, which the release gate compares with the last release's.
 /// </summary>
 internal sealed class KeyLayout
 {
     private const string Header = "| Pattern | Type | Score or value | Written by |";
 
-    private KeyLayout(int version, IReadOnlyList<KeyPattern> patterns)
+    private const string FieldHeader = "| Field | Value |";
+
+    private const string ChannelHeader = "| Channel | Published when |";
+
+    private const string MigrationHeader = "| Version | What it changes | Command |";
+
+    private KeyLayout(
+        int version,
+        IReadOnlyList<KeyPattern> patterns,
+        IReadOnlyList<string> jobHashFields,
+        IReadOnlyList<string> channels,
+        IReadOnlyList<int> migrationVersions)
     {
         Version = version;
         Patterns = patterns;
+        JobHashFields = jobHashFields;
+        Channels = channels;
+        MigrationVersions = migrationVersions;
     }
 
     /// <summary>The layout as the repository's document gives it.</summary>
@@ -25,14 +40,23 @@ internal sealed class KeyLayout
 
     public IReadOnlyList<KeyPattern> Patterns { get; }
 
+    /// <summary>The fields of the job hash, as its table (Field, Value) writes them in backticks, such as <c>p:&lt;key&gt;</c>.</summary>
+    public IReadOnlyList<string> JobHashFields { get; }
+
+    /// <summary>The channels of every channel table (Channel, Published when), each once.</summary>
+    public IReadOnlyList<string> Channels { get; }
+
+    /// <summary>The layout versions the "Migrating by hand" table (Version, What it changes, Command) gives a row.</summary>
+    public IReadOnlyList<int> MigrationVersions { get; }
+
     /// <summary>The row of the unique keys, the only keys written with SET NX PX by the job lifecycle.</summary>
     public KeyPattern UniqueKey => Patterns.Single(p => p.Pattern.EndsWith(":unique:<key>", StringComparison.Ordinal));
 
     /// <summary>The row of the concurrency counters, which only scripts change.</summary>
     public KeyPattern ConcurrencyCounter => Patterns.Single(p => p.Pattern.EndsWith(":concurrency:<key>", StringComparison.Ordinal));
 
-    /// <summary>Reads the document's text.</summary>
-    /// <exception cref="InvalidDataException">The document has no version line or no table, or a row cannot be read.</exception>
+    /// <summary>Reads the document's text; a document without a job-hash, channel or migration table has none of their rows.</summary>
+    /// <exception cref="InvalidDataException">The document has no version line or no key table, or a row cannot be read.</exception>
     public static KeyLayout Parse(string markdown)
     {
         var lines = markdown.ReplaceLineEndings("\n").Split('\n');
@@ -56,7 +80,28 @@ internal sealed class KeyLayout
             patterns.Add(new KeyPattern(cells[0].Trim('`'), cells[1], cells[2]));
         }
 
-        return new KeyLayout(int.Parse(versionLine.Groups[1].Value, CultureInfo.InvariantCulture), patterns);
+        var fields = Rows(lines, FieldHeader).SelectMany(cells => Quoted(cells[0])).ToList();
+        var channels = Rows(lines, ChannelHeader).SelectMany(cells => Quoted(cells[0])).Distinct(StringComparer.Ordinal).ToList();
+        var migrations = Rows(lines, MigrationHeader)
+            .Select(cells => int.TryParse(cells[0], NumberStyles.None, CultureInfo.InvariantCulture, out var version)
+                ? version
+                : throw new InvalidDataException($"The key-layout migration row for \"{cells[0]}\" does not start with a layout version."))
+            .ToList();
+        return new KeyLayout(int.Parse(versionLine.Groups[1].Value, CultureInfo.InvariantCulture), patterns, fields, channels, migrations);
+    }
+
+    // The cells of the rows of every table with the header.
+    private static IEnumerable<string[]> Rows(string[] lines, string header) =>
+        lines.Select((line, index) => (line, index))
+            .Where(l => l.line.Trim() == header)
+            .SelectMany(l => lines.Skip(l.index + 2).TakeWhile(row => row.StartsWith('|')))
+            .Select(row => row.Trim().Trim('|').Split('|').Select(c => c.Trim()).ToArray());
+
+    // The names a cell writes in backticks, such as `name`, `queue`; a cell without one is not a row of names.
+    private static IEnumerable<string> Quoted(string cell)
+    {
+        var names = Regex.Matches(cell, "`([^`]+)`").Select(m => m.Groups[1].Value).ToList();
+        return names.Count > 0 ? names : throw new InvalidDataException($"The key-layout cell \"{cell}\" names nothing in backticks.");
     }
 
     /// <summary>The rows whose pattern the key, under the prefix, matches.</summary>

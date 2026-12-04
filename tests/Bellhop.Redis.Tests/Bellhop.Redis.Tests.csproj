@@ -54,4 +54,9 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\ClosedPort.cs" Link="Shared\ClosedPort.cs" />
   </ItemGroup>
 
+  <!-- The release baseline, shared with the packaging checks, for the key layout's comparison with the last release's. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop.Packaging.Tests\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
+  </ItemGroup>
+
 </Project>
