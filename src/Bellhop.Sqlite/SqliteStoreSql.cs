@@ -1753,7 +1753,7 @@ internal sealed class SqliteStoreSql
     /// SQLite plans without statistics and cannot use an index through <c>@x IS NULL OR col = @x</c>, so the statement
     /// names only the criteria given and chooses the index that drives it: the parent's, whose jobs are few; else the
     /// name's, a walk per name merged in id order; else the state's; else the queue's; else the creation time's; else
-    /// the primary key's, from the cursor. Ids rise with creation time but not strictly, so a creation time range cannot
+    /// the namespace's, from the cursor. Ids rise with creation time but not strictly, so a creation time range cannot
     /// bound a walk by id: its jobs' ids are read from the index alone and sorted, and only the page's rows are read.
     /// The other criteria are filters, written with a unary + so that SQLite cannot drive by them instead: a guess of its
     /// own read every job of the namespace and sorted them for the unfiltered list. The values stay parameters, and the
@@ -1769,7 +1769,6 @@ internal sealed class SqliteStoreSql
         var byState = !byParent && !byName && query.State is not null;
         var byQueue = !byParent && !byName && !byState && query.Queue is not null;
         var byCreated = !byParent && !byName && !byState && !byQueue && (query.CreatedFrom is not null || query.CreatedBefore is not null);
-        var byKey = !byParent && !byName && !byState && !byQueue && !byCreated;
 
         static string Term(bool drives, string term) => drives ? term : "+" + term;
 
@@ -1802,11 +1801,7 @@ internal sealed class SqliteStoreSql
                 """;
         }
 
-        var filters = new List<string> { Term(byName || byState || byQueue, "j.namespace = @namespace") };
-        if (!byKey)
-        {
-            filters.Add($"j.{DashboardTerm}");
-        }
+        var filters = new List<string> { Term(!byParent, "j.namespace = @namespace"), $"j.{DashboardTerm}" };
 
         if (afterId)
         {

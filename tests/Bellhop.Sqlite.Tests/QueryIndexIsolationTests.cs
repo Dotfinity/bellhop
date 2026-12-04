@@ -24,6 +24,7 @@ public sealed class QueryIndexIsolationTests
         "bellhop_jobs_by_queue",
         "bellhop_jobs_by_parent",
         "bellhop_jobs_by_created",
+        "bellhop_jobs_by_namespace",
         "bellhop_job_transitions_failed_at",
         "bellhop_recurring_jobs_by_namespace",
         "bellhop_api_keys_by_dashboard",

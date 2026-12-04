@@ -26,6 +26,11 @@ CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_parent" ON "{prefix}_jobs" (parent_
     WHERE parent_id IS NOT NULL AND namespace <> '';
 CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_created" ON "{prefix}_jobs" (namespace, created_at) WHERE namespace <> '';
 
+-- The dashboard's jobs list without a filter: the namespace's jobs newest first, by the id each entry ends with, so a
+-- namespace with few jobs reads those, not every other namespace's on the way. A job's namespace never changes, so it is
+-- written only when a job is created or removed. Partial on namespace <> '', as the indexes above are.
+CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_namespace" ON "{prefix}_jobs" (namespace) WHERE namespace <> '';
+
 -- The overview's failed attempts within its window (the successes are read from the finished transitions above). The
 -- count repeats the WHERE term.
 CREATE INDEX IF NOT EXISTS "{prefix}_job_transitions_failed_at" ON "{prefix}_job_transitions" (at, job_id)

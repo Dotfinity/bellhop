@@ -37,7 +37,6 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     private const int PageSize = 51;
     private const string CustomerTag = "customer:42";
     private const string Flow = "flow-62500";
-    private const string Jobs = "bellhop_jobs";
 
     // The primary key of job_index, (index_name, value, job_id), which SQLite names for the table.
     private const string JobIndexKey = "sqlite_autoindex_bellhop_job_index_1";
@@ -46,8 +45,8 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     // a row with its summary columns, filters and sort included; calibrated on the seed's walks.
     private const double StepsPerJob = 25;
 
-    // What DrivenByAsync answers for the list without a filter, walked from the newest job or the cursor.
-    private const string Rowids = "rowid";
+    // The index the list without a filter walks, from the namespace's newest job or the cursor.
+    private const string ByNamespace = "bellhop_jobs_by_namespace";
 
     private static SqliteStoreSql Sql => InventoryCases.Sql;
 
@@ -159,8 +158,8 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     /// the index the store names for the filters given (the parent's, else the name's, else the state's, else the queue's,
     /// else the creation time's: SQLite plans without statistics, so the store chooses), running at most
     /// <see cref="StepsPerJob"/> steps for each job that index holds for the filter, and two pages and a thousand more.
-    /// The unfiltered list walks the jobs' rowids from the newest, or from the cursor, under the page's LIMIT, which SQLite
-    /// shows as a scan of the table: it is bound to about two pages.
+    /// The unfiltered list walks the namespace's index from the newest job, or from the cursor, under the page's LIMIT:
+    /// most of the seed's jobs are of the default namespace, so it is bound to about two pages.
     /// </summary>
     [Fact]
     [Trait("Req", "NFR-16")]
@@ -183,6 +182,32 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         TestContext.Current.TestOutputHelper?.WriteLine(report.ToString());
         combinations.Should().HaveCount(2 * 3 * 2 * 2 * 2 * 2 * 2, "every combination of seven filters, the name given as one or as several");
         string.Join(Environment.NewLine, failures).Should().BeEmpty("each page is read through the index of a filter it gives");
+    }
+
+    /// <summary>
+    /// The jobs list without a filter for a namespace with no jobs, beside the million of the others: it walks the
+    /// namespace's own entries of jobs_by_namespace, none here, not the other namespaces' jobs, from the newest and from a
+    /// cursor alike.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(900_000L)]
+    [Trait("Req", "NFR-16")]
+    [Trait("Req", "REQ-308")]
+    [Trait("Req", "TECH-42")]
+    public async Task TheUnfilteredJobsList_OfANamespaceWithNoJobs_ReadsNoOtherNamespacesJobs(long? after)
+    {
+        var combination = new JobFilterCombination(null, null, null, null, null, null, after);
+        var statement = JobsList(combination);
+        var values = new Dictionary<string, object?>(statement.Parameters, StringComparer.Ordinal) { ["namespace"] = "empty" };
+
+        var measured = await MeasureAsync(statement with { Parameters = values });
+
+        TestContext.Current.TestOutputHelper?.WriteLine(Line($"namespace empty, {combination}", measured, 0));
+        measured.TableScans.Should().BeEmpty(measured.Describe());
+        Walks(measured, ByNamespace).Should().BeTrue("the list walks the namespace's index: {0}", measured.Describe());
+        measured.Rows.Should().Be(0);
+        ((double)measured.Steps).Should().BeLessThanOrEqualTo(1000, "the walk finds no entry of the namespace: {0}", measured.Describe());
     }
 
     /// <summary>
@@ -447,10 +472,8 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         var (index, walked) = await DrivenByAsync(combination);
         var measured = await MeasureAsync(JobsList(combination));
         report.AppendLine(Line(combination.ToString(), measured, walked));
-        var scanned = measured.TableScans.Where(t => index != Rowids || t != Jobs).ToList();
-        var driven = index == Rowids
-            ? measured.Plan.Any(s => s.Detail == "SCAN j" || s.Detail.StartsWith("SEARCH j USING INTEGER PRIMARY KEY", StringComparison.Ordinal))
-            : Walks(measured, index);
+        var scanned = measured.TableScans;
+        var driven = Walks(measured, index);
         return scanned.Count > 0 || !driven || measured.Steps > Bound(walked)
             ? string.Create(
                 CultureInfo.InvariantCulture,
@@ -562,8 +585,8 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     /// <summary>
     /// The index the store's statement for the combination is driven by, as <see cref="SqliteStoreSql.QueryJobs"/>
     /// chooses it, and the jobs that index holds for the filter: the parent's children of every namespace, else the jobs
-    /// of the default namespace of the names, the state, the queue or the created range; <see cref="Rowids"/> and none
-    /// for no filter. The cursor is where the walk starts, not a filter: a walk from it reads no more.
+    /// of the default namespace of the names, the state, the queue or the created range; <see cref="ByNamespace"/> and
+    /// none for no filter, as nearly every job it walks is listed. The cursor is where the walk starts, not a filter: a walk from it reads no more.
     /// </summary>
     private async Task<(string Index, long Jobs)> DrivenByAsync(JobFilterCombination c)
     {
@@ -593,7 +616,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
                 $"created_at >= {c.From?.UtcTicks ?? 0} AND created_at < {c.Before?.UtcTicks ?? long.MaxValue}")));
         }
 
-        return (Rowids, 0);
+        return (ByNamespace, 0);
     }
 
     private Task<long> CountJobsAsync(string condition) =>
