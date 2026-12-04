@@ -16,6 +16,9 @@ internal static class DashboardSources
         throw new InvalidOperationException($"No Bellhop.slnx above {AppContext.BaseDirectory}; the tests run from the repository's build output.");
     });
 
+    /// <summary>THIRD-PARTY-NOTICES.txt at the repository's root, which the package ships.</summary>
+    public static string Notices => Path.Combine(RepositoryRoot.Value, "THIRD-PARTY-NOTICES.txt");
+
     /// <summary>src/Bellhop.Dashboard.</summary>
     public static string Project => Path.Combine(RepositoryRoot.Value, "src", "Bellhop.Dashboard");
 

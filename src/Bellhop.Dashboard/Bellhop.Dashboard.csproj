@@ -28,6 +28,11 @@
     <EmbeddedResource Include="ui/dist/assets/*.*" LogicalName="Bellhop.Dashboard.ui/assets/%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- The embedded front end bundles third-party code, whose licences must travel with it. -->
+  <ItemGroup>
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Bellhop.Dashboard.Tests" />
   </ItemGroup>

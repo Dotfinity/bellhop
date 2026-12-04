@@ -237,6 +237,22 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
         package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.Storage.Conformance.dll", StringComparison.Ordinal));
     }
 
+    [Fact]
+    [Trait("Req", "NFR-37")]
+    public void DashboardPackage_ShipsTheThirdPartyNotices_AsTheRepositoryHasThem()
+    {
+        const string notices = "THIRD-PARTY-NOTICES.txt";
+        var path = packed.Packages.Should().ContainSingle(p => p.Value.Id == "Bellhop.Dashboard").Subject.Key;
+
+        using var zip = ZipFile.OpenRead(path);
+        var entry = zip.GetEntry(notices);
+        entry.Should().NotBeNull("the package embeds a front end that bundles third-party code, whose licences must travel with it");
+        using var reader = new StreamReader(entry!.Open());
+        reader.ReadToEnd().ReplaceLineEndings("\n").Should().Be(
+            File.ReadAllText(Path.Combine(Repository.Root, notices)).ReplaceLineEndings("\n"),
+            "the package ships the repository's {0}", notices);
+    }
+
     private static RuntimeDependencies RuntimeDependenciesOf(string project)
     {
         var path = Repository.AssetsFile(project);

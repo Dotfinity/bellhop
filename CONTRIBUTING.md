@@ -34,7 +34,7 @@ npm ci
 npm run build
 ```
 
-The gate fails while `ui/dist.sha256` does not match the sources. Pin every npm package to an exact version, with a permissive licence. Only the free, MIT-licensed Magic UI components may be used, never Magic UI Pro. Pages load nothing from another origin, use only relative URLs, and run no inline script.
+The gate fails while `ui/dist.sha256` does not match the sources. Pin every npm package to an exact version, with a permissive licence. The package ships `THIRD-PARTY-NOTICES.txt`, which holds the licence of everything the build puts into `ui/dist` and of every component copied into the source: a package the dashboard bundles needs its entry, a heading `name version (licence)` with the licence text from its package, and the gate fails until it has one. Only the free, MIT-licensed Magic UI components may be used, never Magic UI Pro. Pages load nothing from another origin, use only relative URLs, and run no inline script.
 
 ## Issues
 
