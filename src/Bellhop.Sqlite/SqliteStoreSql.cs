@@ -41,6 +41,12 @@ internal sealed class SqliteStoreSql
     /// <summary>How many columns a batch is read from, ahead of anything else in the row: see <see cref="BatchColumns"/>.</summary>
     public const int BatchColumnCount = 5;
 
+    /// <summary>
+    /// The most names <see cref="QueryJobs"/> walks one by one, each an arm of a compound SELECT: SQLite takes at most 500
+    /// arms by default (SQLITE_MAX_COMPOUND_SELECT). More names filter whichever other criterion drives the walk.
+    /// </summary>
+    public const int MaxNameWalks = 500;
+
     /// <summary>Whether a table exists, by its name as SQLite's catalog keeps it (unquoted): one row, 0 or 1.</summary>
     public const string TableExists = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @name)";
 
@@ -1739,7 +1745,8 @@ internal sealed class SqliteStoreSql
     /// The jobs list for the criteria of <paramref name="query"/> other than a tag and a correlation id, newest first: up
     /// to <c>@size</c> jobs of the namespace below <c>@after_id</c> when <paramref name="afterId"/>, of the state
     /// <c>@state</c>, one of the names <c>@name_0</c> to <c>@name_{n-1}</c> (<paramref name="nameCount"/> distinct
-    /// names), the queue <c>@queue</c>, the parent <c>@parent_id</c> and created from <c>@from</c> and before
+    /// names, at most <see cref="MaxNameWalks"/>) or, when the query has names but <paramref name="nameCount"/> is 0, one
+    /// of <c>@names</c>, the queue <c>@queue</c>, the parent <c>@parent_id</c> and created from <c>@from</c> and before
     /// <c>@before</c>, each only where the query gives it.
     /// </summary>
     /// <remarks>
@@ -1755,8 +1762,10 @@ internal sealed class SqliteStoreSql
     public string QueryJobs(JobQuery query, int nameCount, bool afterId)
     {
         ArgumentNullException.ThrowIfNull(query);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(nameCount, MaxNameWalks);
         var byParent = query.ParentId is not null;
         var byName = !byParent && nameCount > 0;
+        var namesFilter = query.Names is not null && nameCount == 0 ? "name IN (SELECT value FROM json_each(@names))" : null;
         var byState = !byParent && !byName && query.State is not null;
         var byQueue = !byParent && !byName && !byState && query.Queue is not null;
         var byCreated = !byParent && !byName && !byState && !byQueue && (query.CreatedFrom is not null || query.CreatedBefore is not null);
@@ -1775,6 +1784,11 @@ internal sealed class SqliteStoreSql
             }
 
             AddRange(range, "c.created_at", query.CreatedFrom is not null, query.CreatedBefore is not null);
+            if (namesFilter is not null)
+            {
+                range.Add("+c." + namesFilter);
+            }
+
             return $"""
                 SELECT {SummaryColumns("j.")}
                 FROM {Jobs} AS j
@@ -1813,6 +1827,11 @@ internal sealed class SqliteStoreSql
         if (query.Queue is not null)
         {
             filters.Add(Term(byQueue, "j.queue = @queue"));
+        }
+
+        if (namesFilter is not null)
+        {
+            filters.Add("+j." + namesFilter);
         }
 
         AddRange(filters, "+j.created_at", query.CreatedFrom is not null, query.CreatedBefore is not null);

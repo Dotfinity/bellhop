@@ -1794,8 +1794,14 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             return [];
         }
 
-        // Each name is a walk of its own, so a name given twice would list its jobs twice.
+        // Each name is a walk of its own, so a name given twice would list its jobs twice; past the walks SQLite takes in
+        // one statement, the names are a filter instead.
         var names = query.Names?.Distinct(StringComparer.Ordinal).ToArray() ?? [];
+        if (names.Length > SqliteStoreSql.MaxNameWalks)
+        {
+            names = [];
+        }
+
         return await ReadAsync(async connection =>
         {
             await using var command = Command(byIndex ? _sql.QueryJobsByIndex : _sql.QueryJobs(query, names.Length, afterId is not null), connection);
