@@ -38,6 +38,7 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
             await Scope.RemoveGenerationAsync();
             elapsed = await StepUntilMarkerAsync(host, step);
         });
+        await LoggedAsync(host, "StoreWasReset");
 
         elapsed.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(1) + step, "the claim loop reads the marker every PollInterval");
         Writer(lines).Should().Be("generation", "the idle claim read the marker with the generation script");
@@ -70,6 +71,7 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
             await Scope.RemoveGenerationAsync();
             elapsed = await StepUntilMarkerAsync(host, step);
         });
+        await LoggedAsync(host, "StoreWasReset");
         hold.Release.SetResult();
 
         elapsed.Should().BeLessThanOrEqualTo((TimeSpan.FromSeconds(1) / 3) + step, "the lease is renewed every LeaseDuration / 3, the HeartbeatInterval");
@@ -102,9 +104,10 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
                     (await Scope.GenerationAsync()).IsFlagged.Should().BeFalse("no job is claimed while the marker is flagged");
                 }
 
-                return state == JobState.Succeeded;
+                // The node logs StoreReconciled after it becomes Ready, so another loop can claim and run the job first.
+                return state == JobState.Succeeded && host.Logged("StoreReconciled").Count > 0;
             },
-            "the job ran after the reconciliation");
+            "the job ran after the reconciliation, which the node logged");
 
         host.Logged("StoreWasReset").Should().ContainSingle();
         host.Logged("StoreReconciled").Should().ContainSingle();
@@ -258,6 +261,12 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         }
     }
 
+    /// <summary>
+    /// Waits, without moving the clock, until the host logged <paramref name="eventName"/>: the call that wrote the marker
+    /// logs the reset once its reply is in, after the marker is already there to read.
+    /// </summary>
+    private static Task LoggedAsync(RedisHost host, string eventName) =>
+        Polling.UntilAsync(() => Task.FromResult(host.Logged(eventName).Count > 0), $"the node logged {eventName}");
 }
 
 /// <summary>A job whose handler runs until the test releases it.</summary>

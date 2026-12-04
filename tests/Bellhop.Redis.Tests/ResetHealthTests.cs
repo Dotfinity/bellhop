@@ -124,7 +124,8 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
 
         await Scope.WriteResetAsync(ResetHash.None);
         var deleted = await CheckAsync(host);
-        await Pacing.HostsUntilAsync([host], async () => (await Scope.ResetAsync()).Reset is not null, "the node wrote the record back");
+        // Waits for the log line, which the node writes once the script's reply is in: the record is back before that.
+        await Pacing.HostsUntilAsync([host], () => host.Logged("StoreResetRecordRestored").Count > 0, "the node wrote the record back and logged it");
         var back = await RunsAsync(host, 3);
 
         (await Scope.ResetAsync()).Should().Be(ResetHash.Unacknowledged(remembered!.Value), "written back as unacknowledged");
@@ -169,8 +170,10 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
             if (because == "acknowledged")
             {
                 (await other.AcknowledgeResetAsync((await other.ReadResetAsync(Ct))!.ResetAt, Ct)).Outcome.Should().Be(StoreResetAcknowledgementOutcome.Acknowledged);
-                await Pacing.HostsUntilAsync(hosts, () => detector.Generation.RememberedReset is null, "the detecting node found the reset acknowledged and forgot it");
+                // The node forgets the reset, then logs: a wait for the forgetting alone can read the log before the line.
+                await Pacing.HostsUntilAsync(hosts, () => detectingHost.Logged("StoreResetAcknowledged").Count > 0, "the detecting node found the reset acknowledged and logged it");
                 detectingHost.Logged("StoreResetAcknowledged").Should().ContainSingle();
+                detector.Generation.RememberedReset.Should().BeNull("the node forgot the reset it found acknowledged");
             }
             else
             {

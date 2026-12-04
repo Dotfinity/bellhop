@@ -69,9 +69,10 @@ public sealed class FlushallScenarioTests(RedisServer server) : RedisTest(server
                     reconciling = await CheckAsync(host);
                 }
 
-                return state == JobState.Succeeded;
+                // The node logs StoreReconciled after it becomes Ready, so another loop can claim and run the job first.
+                return state == JobState.Succeeded && host.Logged("StoreReconciled").Count > 0;
             },
-            "the job ran after the reconciliation");
+            "the job ran after the reconciliation, which the node logged");
 
         var generation = await Scope.GenerationAsync();
         (generation.IsMissing, generation.IsFlagged).Should().Be((false, false), "the marker is present without the reconciling flag");
