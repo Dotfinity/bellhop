@@ -2764,12 +2764,14 @@ internal sealed class StoreSql
             """;
 
         // The newest occurrences first, by the (name, id) index, then each one's job and its latest attempt by
-        // job_transitions (job_id, id): the latest transition into Processing and the first out of it after that.
+        // job_transitions (job_id, id): the latest transition into Processing and the first out of it after that. The
+        // index is a FORCESEEK: for a job holding most occurrences the optimizer walks the primary key from the newest
+        // instead, a plan that, cached, reads every other job's occurrences for a job with few.
         GetLatestOccurrences = $"""
             SELECT o.id, o.state, o.scheduled_for, o.job_id, o.skip_reason, j.state, attempt.started_at, attempt.ended_at
             FROM (
                 SELECT TOP (@max_count) id, state, scheduled_for, job_id, skip_reason
-                FROM {s}.recurring_occurrences
+                FROM {s}.recurring_occurrences WITH (FORCESEEK)
                 WHERE name = @name AND namespace = @namespace
                 ORDER BY id DESC
             ) AS o
