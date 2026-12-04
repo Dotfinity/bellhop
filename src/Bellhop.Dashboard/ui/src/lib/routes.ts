@@ -110,28 +110,33 @@ export function deadLettersHash(filters: DeadLetterFilters = {}): string {
   return query === "" ? "#/dead-letters" : `#/dead-letters?${query}`;
 }
 
+// A list page's address, with its cursor for any page after the first.
+function pageHash(route: string, after?: string): string {
+  return after === undefined ? `#/${route}` : `#/${route}?${new URLSearchParams({ after }).toString()}`;
+}
+
 export function tagsHash(after?: string): string {
-  return after === undefined ? "#/tags" : `#/tags?${new URLSearchParams({ after }).toString()}`;
+  return pageHash("tags", after);
 }
 
 export function throttlesHash(after?: string): string {
-  return after === undefined ? "#/throttles" : `#/throttles?${new URLSearchParams({ after }).toString()}`;
+  return pageHash("throttles", after);
 }
 
 export function nodesHash(after?: string): string {
-  return after === undefined ? "#/nodes" : `#/nodes?${new URLSearchParams({ after }).toString()}`;
+  return pageHash("nodes", after);
 }
 
 export function queuesHash(after?: string): string {
-  return after === undefined ? "#/queues" : `#/queues?${new URLSearchParams({ after }).toString()}`;
+  return pageHash("queues", after);
 }
 
 export function recurringHash(after?: string): string {
-  return after === undefined ? "#/recurring" : `#/recurring?${new URLSearchParams({ after }).toString()}`;
+  return pageHash("recurring", after);
 }
 
 export function apiKeysHash(after?: string): string {
-  return after === undefined ? "#/api-keys" : `#/api-keys?${new URLSearchParams({ after }).toString()}`;
+  return pageHash("api-keys", after);
 }
 
 // Null for an id that is not one the store gives, so no link is ever built from other text.

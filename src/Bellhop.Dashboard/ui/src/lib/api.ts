@@ -315,8 +315,13 @@ export interface RecurringList {
   next: string | null;
 }
 
+// A list's query for the page after its cursor; none for the first page.
+function pageQuery(after: string | undefined): string {
+  return after === undefined ? "" : `?${new URLSearchParams({ after }).toString()}`;
+}
+
 export function recurringUrl(after: string | undefined): string {
-  return after === undefined ? "api/recurring" : `api/recurring?${new URLSearchParams({ after }).toString()}`;
+  return `api/recurring${pageQuery(after)}`;
 }
 
 export function fetchRecurring(url: string, signal: AbortSignal): Promise<RecurringList> {
@@ -414,7 +419,7 @@ export interface QueueList {
 }
 
 export function queuesUrl(after: string | undefined): string {
-  return after === undefined ? "api/queues" : `api/queues?${new URLSearchParams({ after }).toString()}`;
+  return `api/queues${pageQuery(after)}`;
 }
 
 export function fetchQueues(url: string, signal: AbortSignal): Promise<QueueList> {
@@ -538,10 +543,6 @@ export interface NodeList {
   next: string | null;
 }
 
-function pageQuery(after: string | undefined): string {
-  return after === undefined ? "" : `?${new URLSearchParams({ after }).toString()}`;
-}
-
 export function nodesUrl(after: string | undefined): string {
   return `api/nodes${pageQuery(after)}`;
 }
@@ -615,7 +616,7 @@ export interface ApiKeyList {
 }
 
 export function apiKeysUrl(after: string | undefined): string {
-  return after === undefined ? "api/keys" : `api/keys?${new URLSearchParams({ after }).toString()}`;
+  return `api/keys${pageQuery(after)}`;
 }
 
 export function apiKeyRecord(key: ApiKey): ApiKey {
@@ -719,7 +720,7 @@ export interface TagList {
 }
 
 export function tagsUrl(after: string | undefined): string {
-  return after === undefined ? "api/tags" : `api/tags?${new URLSearchParams({ after }).toString()}`;
+  return `api/tags${pageQuery(after)}`;
 }
 
 export function fetchTags(url: string, signal: AbortSignal): Promise<TagList> {
@@ -755,7 +756,7 @@ export interface ThrottleList {
 }
 
 export function throttlesUrl(after: string | undefined): string {
-  return after === undefined ? "api/throttles" : `api/throttles?${new URLSearchParams({ after }).toString()}`;
+  return `api/throttles${pageQuery(after)}`;
 }
 
 export function fetchThrottles(url: string, signal: AbortSignal): Promise<ThrottleList> {
