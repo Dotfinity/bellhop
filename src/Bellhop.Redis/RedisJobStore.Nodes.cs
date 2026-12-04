@@ -142,22 +142,40 @@ internal sealed partial class RedisJobStore
 
     /// <summary>
     /// The members of a set of nodes scored by time from <paramref name="since"/>, kept as whole microseconds, read in
-    /// <c>ZRANGEBYSCORE ... LIMIT</c> steps of <see cref="SeenNodeStep"/>. A member a write moves on between two steps may
-    /// be read twice; the caller reads each node once.
+    /// <c>ZRANGEBYSCORE ... LIMIT</c> steps of <see cref="SeenNodeStep"/>, each from above the last score the step before
+    /// read, after every member of that score. Skipping by count, a member a write moved on or removed between two steps
+    /// shifted the next one past the following step; now only a member of the very score a step ended on can, while
+    /// that score's members are read. A moved member may be read twice; the caller reads each node once.
     /// </summary>
     private static async Task<List<string>> NodesSinceAsync(IDatabaseAsync database, RedisKey set, DateTimeOffset since, CancellationToken ct)
     {
         var nodes = new List<string>();
+        double from = RedisText.Microseconds(since);
+        var exclude = Exclude.None;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var step = await database.SortedSetRangeByScoreAsync(
-                set, RedisText.Microseconds(since), double.PositiveInfinity, skip: nodes.Count, take: SeenNodeStep).ConfigureAwait(false);
-            nodes.AddRange(step.Select(static node => (string)node!));
+            var step = await database.SortedSetRangeByScoreWithScoresAsync(
+                set, from, double.PositiveInfinity, exclude, take: SeenNodeStep).ConfigureAwait(false);
+            nodes.AddRange(step.Select(static entry => (string)entry.Element!));
             if (step.Length < SeenNodeStep)
             {
                 return nodes;
             }
+
+            // The step may end among members of one score, which the next, from above it, would not read.
+            from = step[^1].Score;
+            for (var tiedRead = 0; ; tiedRead += SeenNodeStep)
+            {
+                var tied = await database.SortedSetRangeByScoreAsync(set, from, from, skip: tiedRead, take: SeenNodeStep).ConfigureAwait(false);
+                nodes.AddRange(tied.Select(static node => (string)node!));
+                if (tied.Length < SeenNodeStep)
+                {
+                    break;
+                }
+            }
+
+            exclude = Exclude.Start;
         }
     }
 
