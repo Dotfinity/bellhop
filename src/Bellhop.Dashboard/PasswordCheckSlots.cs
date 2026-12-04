@@ -1,11 +1,15 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Bellhop.Dashboard;
 
 /// <summary>
-/// The password checks the process runs at once, across every dashboard. Each costs hundreds of milliseconds of CPU, and
-/// the limits per name and per address do not stop guesses spread over many of both from taking every core, and with
-/// them the node's jobs; past this cap a check waits a little, then is refused.
+/// The password checks a dashboard runs at once. Each costs hundreds of milliseconds of CPU, and the limits per name and
+/// per address do not stop guesses spread over many of both from taking every core, and with them the node's jobs; past
+/// this cap a check waits a little, then is refused. One per dashboard rather than one per process: a static would be
+/// state every Bellhop instance in the process shares.
 /// </summary>
-internal sealed class PasswordCheckSlots(int count, TimeSpan wait) : IDisposable
+[SuppressMessage("Design", "CA1001", Justification = "A SemaphoreSlim holds nothing to release unless its AvailableWaitHandle is read, which this never does.")]
+internal sealed class PasswordCheckSlots(int count, TimeSpan wait)
 {
     /// <summary>How long a check waits for a slot before it is refused.</summary>
     public static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(2);
@@ -13,9 +17,6 @@ internal sealed class PasswordCheckSlots(int count, TimeSpan wait) : IDisposable
     private readonly SemaphoreSlim _slots = new(count, count);
     private int _inUse;
     private int _peak;
-
-    /// <summary>One slot per processor, shared by every dashboard of the process.</summary>
-    public static PasswordCheckSlots Shared { get; } = new(Environment.ProcessorCount, DefaultWait);
 
     /// <summary>The most slots ever taken at once, so tests can see the cap hold.</summary>
     internal int Peak => Volatile.Read(ref _peak);
@@ -47,6 +48,4 @@ internal sealed class PasswordCheckSlots(int count, TimeSpan wait) : IDisposable
         Interlocked.Decrement(ref _inUse);
         _slots.Release();
     }
-
-    public void Dispose() => _slots.Dispose();
 }

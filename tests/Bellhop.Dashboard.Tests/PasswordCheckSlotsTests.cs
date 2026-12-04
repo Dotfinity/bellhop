@@ -7,7 +7,7 @@ using Microsoft.Extensions.Time.Testing;
 namespace Bellhop.Dashboard.Tests;
 
 /// <summary>
-/// Password checks are slow on purpose, so the process runs only so many at once, whatever names and addresses they
+/// Password checks are slow on purpose, so a dashboard runs only so many at once, whatever names and addresses they
 /// come from: a flood waits for a slot, and one that finds none within the wait is refused with the same 401 and not
 /// counted, so others' guesses never lock a user out.
 /// </summary>
@@ -23,7 +23,7 @@ public sealed class PasswordCheckSlotsTests
     [Trait("Req", "REQ-303")]
     public async Task AFloodOfChecks_FromManyNamesAndAddresses_NeverRunsMoreThanTheCapAtOnce()
     {
-        using var slots = new PasswordCheckSlots(2, TimeSpan.FromMinutes(10));
+        var slots = new PasswordCheckSlots(2, TimeSpan.FromMinutes(10));
         var basicAuth = Create(new FakeTimeProvider(), slots);
 
         var signIns = new Task<BasicAuthSignIn>[Flood];
@@ -49,7 +49,7 @@ public sealed class PasswordCheckSlotsTests
     {
         var clock = new FakeTimeProvider();
         var wait = TimeSpan.FromSeconds(2);
-        using var slots = new PasswordCheckSlots(1, wait);
+        var slots = new PasswordCheckSlots(1, wait);
         var basicAuth = Create(clock, slots);
         (await slots.TryEnterAsync(clock)).Should().BeTrue("the test holds the only slot");
 

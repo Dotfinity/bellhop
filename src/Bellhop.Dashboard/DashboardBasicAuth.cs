@@ -169,7 +169,8 @@ internal sealed class DashboardBasicAuth
             users.Add(new ConfiguredBasicAuthUser(name, user.Permission, hash));
         }
 
-        return new DashboardBasicAuth(users, options, path, time, logger, slots ?? PasswordCheckSlots.Shared);
+        slots ??= new PasswordCheckSlots(Environment.ProcessorCount, PasswordCheckSlots.DefaultWait);
+        return new DashboardBasicAuth(users, options, path, time, logger, slots);
     }
 
     /// <summary>How the startup summary describes the users; it names none of them.</summary>
@@ -272,7 +273,7 @@ internal sealed class DashboardBasicAuth
     }
 
     /// <summary>
-    /// Runs the check this request leads, once a slot of the process's password checks is free, and gives its answer to
+    /// Runs the check this request leads, once a slot of the dashboard's password checks is free, and gives its answer to
     /// every identical sign-in waiting on it. One refused for want of a slot is not counted: a flood of others' guesses
     /// must not lock a user out.
     /// </summary>
