@@ -7,7 +7,8 @@ namespace Bellhop.Redis.Tests;
 
 /// <summary>
 /// The advance of the generation marker, in real time with RecurringReconcileInterval lowered to one second and the
-/// node's and the server's clocks in step: a worker whose store is Ready moves an unflagged marker it saw to the server's
+/// node's and the server's clocks in step, except where a claim must run inside the interval, which waits a minute on
+/// the stores' clock offset instead: a worker whose store is Ready moves an unflagged marker it saw to the server's
 /// time once the interval has passed since that value, by compare-and-set, leaving the last reset as it is and
 /// remembering the new value; two workers advance a value once; a flag, a reconciling store and a node without the worker
 /// stop it; a flush just before it is reported by its script; and a rollback to before it is reported at the next read.
@@ -26,14 +27,17 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
     [Trait("Req", "REQ-527")]
     public async Task AReadyWorker_AdvancesTheMarker_OnceTheIntervalHasPassedSinceTheValueItSaw_AndLeavesTheLastResetAsItIs()
     {
-        // Three seconds, so the store's first claim, its connection and server check included, surely reads before it.
-        var interval = TimeSpan.FromSeconds(3);
+        // A minute, passed on the stores' clock offset, so the claims before the advance and the one after it run inside
+        // the interval: an interval of a few seconds of real time can end during the calls before them on a busy machine.
+        var interval = TimeSpan.FromMinutes(1);
         using var factory = Factory();
         var store = Worker(factory, interval);
         var seeded = await Scope.GenerationAsync();
         var seen = seeded.Marker!.Value;
 
-        var calls = await ClaimUntilAsync(store, c => c.Mode == "advance");
+        List<(long Time, string Mode)> calls = [await ClaimAsync(store)];
+        Scope.PassTime(interval);
+        calls.AddRange(await ClaimUntilAsync(store, c => c.Mode == "advance"));
 
         var advance = calls[^1];
         advance.Time.Should().BeGreaterThanOrEqualTo(seen + RedisText.Microseconds(interval));
