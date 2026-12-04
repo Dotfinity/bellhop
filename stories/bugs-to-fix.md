@@ -178,3 +178,14 @@ Reads of the Redis store that ST-075's inventory at 1M jobs found to grow with t
 - **Cost:** the page counts each listed tag's Succeeded and DeadLettered jobs by reading the state of every job of the tag, one HGET per job of each listed tag (`RedisJobStore.GetTagSummariesAsync`, `CountOutcomesAsync`): 74k commands for one page of tags at 100k jobs.
 - **Known:** the SQL stores also probe each tagged job of the page, through an index entry and a lookup of the job, but in one statement; Redis sends a command per job. The page reads its counts only when it opens, after its actions and on Refresh. Counters per tag and outcome, kept by the scripts that change a job's state, would make it a read per tag. That is the decision ST-070's Notes leave open (tag counts as counters, a write on every state change on every store), and the same one as counters for the overview's counts by state.
 - **Decision needed:** counters, or a cap on the jobs counted per tag, or accept the cost.
+
+### Test support: `Bellhop.Packaging.Tests` packs `src/` twice at once without BELLHOP_PACKAGES_DIR
+
+- **Seen:** once, in ST-101's run of Bellhop.Packaging.Tests on 2026-12-04 (`story/st-101`, tip 501b9420). The log is `.claude/worktrees/st-101/artifacts/st101-packaging.log`.
+- **Failure:** 15 of 185 tests failed: "Class fixture type 'Bellhop.Packaging.Tests.PackedPackages' threw in its constructor". `dotnet pack` of `src/Bellhop.EntityFrameworkCore` failed: "The process cannot access the file '…\artifacts\obj\Bellhop.EntityFrameworkCore\Release\Bellhop.EntityFrameworkCore.0.1.0-preview.1.nuspec' because it is being used by another process".
+- **Known:**
+  - From reading the code, not proven by a forced run: `AnalyzerPackageTests` and `ShippedPackagesTests` each take `IClassFixture<PackedPackages>`, so xUnit builds one fixture per class, and the two classes run in parallel.
+  - Without BELLHOP_PACKAGES_DIR, each fixture packs every project into the same `artifacts/obj`, so two packs of one project can collide.
+  - The gate sets BELLHOP_PACKAGES_DIR and is not exposed. CLAUDE.md's `dotnet test` of the project without it is.
+  - With the packages packed first, as eng/gate.sh does, the same build passed 185 of 185.
+- **If it comes back:** share one fixture between the two classes (an `ICollectionFixture` in one collection), or serialise the packs.
