@@ -1,64 +1,186 @@
-using System.Reflection;
+using Bellhop.Packaging.Tests;
 
 namespace Bellhop.Dashboard.Tests;
 
 /// <summary>
 /// The dashboard's auth behaviour has no document to compare with the last release's: its contract is the test classes
 /// below, which pin who may sign in, with which permission, what each refusal answers, the lockout, API keys and the start
-/// rules of an unprotected dashboard. Within a major version they may grow but not shrink, so each must keep at least
-/// the tests it has now, none of them skipped outright; a test that changes what it expects is a breaking change the
-/// review catches.
+/// rules of an unprotected dashboard. Every test those classes had at the release baseline must still be a test of the
+/// build's, with no fewer InlineData rows (<see cref="AuthContract"/>).
 /// </summary>
 public sealed class AuthContractTests
 {
-    // The floor of each contract class: its test methods ([Fact] or [Theory]) when the contract was recorded. Raise a floor
-    // when tests are added; lowering one, or removing a class, needs a new major version.
-    private static readonly IReadOnlyDictionary<Type, int> Contract = new Dictionary<Type, int>
-    {
-        [typeof(DashboardAccessTests)] = 12,
-        [typeof(DashboardGrantTests)] = 4,
-        [typeof(DashboardRoleAndClaimTests)] = 18,
-        [typeof(DashboardStartupTests)] = 33,
-        [typeof(DashboardBasicAuthTests)] = 17,
-        [typeof(DashboardBasicAuthSignInTests)] = 14,
-        [typeof(DashboardBasicAuthLockoutTests)] = 10,
-        [typeof(DashboardBasicAuthOptionsTests)] = 5,
-        [typeof(DashboardBasicAuthStartupTests)] = 13,
-        [typeof(BasicAuthLockoutTests)] = 20,
-        [typeof(BasicAuthCredentialsTests)] = 6,
-        [typeof(BasicAuthConcurrentSignInTests)] = 4,
-        [typeof(BasicAuthPropertyTests)] = 1,
-        [typeof(ConfiguredBasicAuthUserTests)] = 2,
-        [typeof(DashboardPasswordHashTests)] = 12,
-        [typeof(PasswordCheckSlotsTests)] = 3,
-        [typeof(DashboardApiKeyAuthenticationTests)] = 19,
-        [typeof(DashboardApiKeyBindingTests)] = 5,
-        [typeof(DashboardApiKeyCreateTests)] = 13,
-        [typeof(DashboardApiKeyExpiryTests)] = 4,
-        [typeof(DashboardApiKeyMintingTests)] = 3,
-        [typeof(DashboardApiKeyRevokeTests)] = 8,
-        [typeof(DashboardApiKeyStartupTests)] = 7,
-        [typeof(DashboardApiKeyNodesTests)] = 1,
-        [typeof(ApiKeyPropertyTests)] = 2,
-        [typeof(ApiKeyTextTests)] = 7,
-    };
+    private const string Folder = "tests/Bellhop.Dashboard.Tests";
+
+    private static readonly Type[] Contract =
+    [
+        typeof(DashboardAccessTests),
+        typeof(DashboardGrantTests),
+        typeof(DashboardRoleAndClaimTests),
+        typeof(DashboardStartupTests),
+        typeof(DashboardBasicAuthTests),
+        typeof(DashboardBasicAuthSignInTests),
+        typeof(DashboardBasicAuthLockoutTests),
+        typeof(DashboardBasicAuthOptionsTests),
+        typeof(DashboardBasicAuthStartupTests),
+        typeof(BasicAuthLockoutTests),
+        typeof(BasicAuthCredentialsTests),
+        typeof(BasicAuthConcurrentSignInTests),
+        typeof(BasicAuthPropertyTests),
+        typeof(ConfiguredBasicAuthUserTests),
+        typeof(DashboardPasswordHashTests),
+        typeof(PasswordCheckSlotsTests),
+        typeof(DashboardApiKeyAuthenticationTests),
+        typeof(DashboardApiKeyBindingTests),
+        typeof(DashboardApiKeyCreateTests),
+        typeof(DashboardApiKeyExpiryTests),
+        typeof(DashboardApiKeyMintingTests),
+        typeof(DashboardApiKeyRevokeTests),
+        typeof(DashboardApiKeyStartupTests),
+        typeof(DashboardApiKeyNodesTests),
+        typeof(ApiKeyPropertyTests),
+        typeof(ApiKeyTextTests),
+    ];
 
     [Fact]
     [Trait("Req", "NFR-20")]
-    public void EveryAuthContractClass_KeepsAtLeastItsTests()
+    public void EveryAuthContractTestOfTheBaseline_IsStillATest_WithNoFewerRows()
     {
-        var shrunk = Contract
-            .Select(entry => (Class: entry.Key.Name, Floor: entry.Value, Now: Tests(entry.Key)))
-            .Where(c => c.Now < c.Floor)
-            .Select(c => $"{c.Class} has {c.Now} tests, fewer than the {c.Floor} of the dashboard's auth contract");
+        var baseline = SameMajorBaseline();
+        var atBaseline = baseline.ListFiles(Folder);
+        var violations = new List<string>();
+        var read = 0;
 
-        string.Join(Environment.NewLine, shrunk).Should().BeEmpty("the dashboard's auth behaviour may not lose a test within a major version");
+        foreach (var type in Contract)
+        {
+            var path = $"{Folder}/{type.Name}.cs";
+            if (!atBaseline.Contains(path))
+            {
+                // A class the contract gained after the baseline holds nothing a release kept.
+                continue;
+            }
+
+            var before = AuthContract.TestsInSource(baseline.ReadFile(path));
+            read += before.Count;
+            violations.AddRange(AuthContract.Violations(type.Name, before, AuthContract.TestsOf(type)));
+        }
+
+        read.Should().BeGreaterThan(Contract.Length, "the baseline's contract classes hold tests");
+        string.Join(Environment.NewLine, violations).Should().BeEmpty(
+            "the dashboard's auth behaviour may not lose a test or a row within a major version of {0} ({1})", baseline.Reference, baseline.Version);
     }
 
-    // The tests of a class and of the classes nested in it, but none skipped with no condition that could run it.
-    private static int Tests(Type type) =>
-        type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
-            .Select(m => m.GetCustomAttribute<FactAttribute>(inherit: true))
-            .Count(fact => fact is not null && (fact.Skip is null || fact.SkipUnless is not null || fact.SkipWhen is not null))
-        + type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic).Sum(Tests);
+    [Fact]
+    [Trait("Req", "NFR-20")]
+    public void ReadingTheSource_FindsTheTestsAndRowsTheCompiledClassesHave()
+    {
+        foreach (var type in Contract)
+        {
+            var source = File.ReadAllText(Path.Combine(ReleaseBaseline.RepositoryRoot, Folder, type.Name + ".cs"));
+
+            AuthContract.TestsInSource(source).Should().BeEquivalentTo(
+                AuthContract.TestsOf(type), "the source of {0} is read as the compiler reads its tests", type.Name);
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-20")]
+    public void ARemovedTest_AndARemovedRow_OfABaselineContractClass_AreReported()
+    {
+        var baseline = SameMajorBaseline();
+        var before = AuthContract.TestsInSource(baseline.ReadFile($"{Folder}/{nameof(DashboardRoleAndClaimTests)}.cs"));
+        var theory = before.Where(t => t.Value > 0).OrderBy(t => t.Key, StringComparer.Ordinal).First().Key;
+        var fact = before.Where(t => t.Value == 0).OrderBy(t => t.Key, StringComparer.Ordinal).First().Key;
+        var build = AuthContract.TestsOf(typeof(DashboardRoleAndClaimTests)).ToDictionary(StringComparer.Ordinal);
+
+        build.Remove(fact);
+        build[theory] = before[theory] - 1;
+
+        AuthContract.Violations(nameof(DashboardRoleAndClaimTests), before, build).Should().BeEquivalentTo(
+            $"{nameof(DashboardRoleAndClaimTests)}.{fact} is no longer a test",
+            $"{nameof(DashboardRoleAndClaimTests)}.{theory} has {before[theory] - 1} InlineData rows, fewer than the baseline's {before[theory]}");
+    }
+
+    [Theory]
+    [Trait("Req", "NFR-20")]
+    [InlineData("Kept", 2, null)]
+    [InlineData("Kept", 3, null)]
+    [InlineData("Kept", 1, "Sample.Kept has 1 InlineData rows, fewer than the baseline's 2")]
+    [InlineData("Renamed", 2, "Sample.Kept is no longer a test")]
+    public void TheRule_OnLiteralTests(string name, int rows, string? expected)
+    {
+        var baseline = new Dictionary<string, int>(StringComparer.Ordinal) { ["Kept"] = 2, ["Plain"] = 0 };
+        var build = new Dictionary<string, int>(StringComparer.Ordinal) { [name] = rows, ["Plain"] = 0, ["Added"] = 0 };
+
+        var violations = AuthContract.Violations("Sample", baseline, build);
+
+        violations.Should().Equal(expected is null ? [] : [expected]);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-20")]
+    public void TheSource_IsReadForFactsTheoriesAndTheirRows_LeavingOutTestsSkippedOutright()
+    {
+        const string Source = """
+            public sealed class Sample
+            {
+                private static readonly int[] Values = [1, 2];
+
+                [Fact]
+                [Trait("Req", "X")]
+                public void AFact()
+                {
+                }
+
+                [Theory]
+                [Trait("Req", "X")]
+                // A comment between the attributes.
+                [InlineData(1)]
+                [InlineData(
+                    2)]
+                [InlineData(3), InlineData(4)]
+                public async Task ATheory(int value)
+                {
+                    await Task.Yield();
+                }
+
+                [Fact(Skip = "not yet")]
+                public void ASkippedFact()
+                {
+                }
+
+                [Fact(Skip = "not here", SkipUnless = nameof(Ready))]
+                public void AConditionalFact()
+                {
+                }
+
+                /// <summary>Not a test.</summary>
+                public static bool Ready => true;
+
+                public void NotATest()
+                {
+                }
+
+                [Theory]
+                [MemberData(nameof(Values))]
+                public static void ATheoryOfMembers(int value) => _ = value;
+            }
+            """;
+
+        AuthContract.TestsInSource(Source).Should().BeEquivalentTo(
+            new Dictionary<string, int> { ["AFact"] = 0, ["ATheory"] = 4, ["AConditionalFact"] = 0, ["ATheoryOfMembers"] = 0 });
+    }
+
+    private static ReleaseBaseline SameMajorBaseline()
+    {
+        var baseline = ReleaseBaseline.Current;
+        if (!baseline.SameMajor)
+        {
+            Assert.Skip(
+                $"This build ({baseline.BuildVersion}) is a new major version after the baseline {baseline.Version}: auth behaviour may change, " +
+                "and the major's breaking-change list in docs/upgrading/ is required instead.");
+        }
+
+        return baseline;
+    }
 }
