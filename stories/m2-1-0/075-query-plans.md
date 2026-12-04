@@ -74,7 +74,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in review
 
 ### Covered by ST-099 (2026-12-03)
 
@@ -88,3 +88,138 @@ Status: not started
 - **The promotion pass is done on every store.** Each store's `PromotionCostTests` compares a pass in a namespace with no jobs, next to another with 2,000 and with 60,000 future jobs: PostgreSQL buffers, SQLite pages and VM steps, SQL Server logical reads per statement.
 - **SQL Server's promotion pick was fixed there.** `@now` is a local variable, so the optimizer guessed about 30% of the rows due and scanned the jobs table on every pass: 126 reads per pass at 2,000 future jobs, 3,658 at 60,000. The pick and the new next-due reads now name `jobs_scheduled` and `jobs_failed`. Other SQL Server statements that compare a column with a local variable such as `@now` may share the guess; a plan check of the sweeps (lease recovery, Unroutable, retention) would settle it.
 - **Promotion's next-due read is bounded by a look-ahead of one PollInterval.** The due and next-due seeks still read past other namespaces' jobs due within that window, as production.md says.
+
+### Outcome
+
+Every retention cleanup and every read behind the dashboard was inventoried and measured at 1M stored jobs on PostgreSQL, SQL Server, SQLite and Redis, and the defects the measurements found were fixed in the stores. Each SQL store's `QueryPlanInspectionTests` runs every command of the inventory, as the store sends it, at 500k and at 1M jobs: no plan scans a table, each case reads no more than its bound, and no case reads more than half as much again with twice the jobs unless the case says why its reads follow its data. Redis's `InventoryCommandTests` does the same from MONITOR and INFO commandstats. Two Redis reads are left to the owner (below, and `stories/bugs-to-fix.md`).
+
+### Open questions, decided in delivery
+
+1. **Which removals count as cleanup (NFR-15).** All that run on the cleanup timer: expired jobs with their history, logs, parameters and index entries; the batch removal by retention (REQ-192) with its members and the cancellation of their awaiting continuations; missed recurring instants; node samples (REQ-343). Each is in every store's inventory and `CleanupBatchTests`.
+2. **The in-memory store.** It has no plan or command log to inspect, so NFR-15 and NFR-16 are judged on the SQL stores and Redis only. It implements every new paged read and passes the same conformance areas (`PagedReadConformance`, the QueryJobs checks), so it never returns more than a page either.
+3. **Page sizes.** The dashboard's lists answer 100 a page, the nodes list and its stream 25 (each node brings up to a day of samples), the jobs list and dead letters `limit` 1 to 100, 50 by default. Every paged store read takes 1 to 1000 records, so no client can ask for a table. production.md's "The dashboard's lists" has the table.
+
+### The inventory (AC-2)
+
+Every read behind a page, a JSON API read or a live update, as each store's `InventoryCases` lists it:
+
+| Page or API | Store reads |
+|---|---|
+| Overview (REQ-307) | `GetJobCountsAsync`, `GetLatestHeartbeatAsync`, the first page of `GetSeenNodePageAsync` |
+| Jobs list and dead letters (REQ-308, REQ-311) | `QueryJobsAsync` for every combination of state, one name or several, queue, parent, created from and before, cursor, tag and correlation id; `QueryDeadLetteredJobsAsync` for every combination of its filters |
+| Job detail (REQ-309) | `GetJobAsync`, its history, log, batch and first 50 children (`QueryJobsAsync` by parent) |
+| Recurring jobs (REQ-310, REQ-329) | `GetRecurringJobPageAsync`, `GetLastOutcomesAsync` of the page, `GetRecurringJobAsync`, the latest 50 occurrences |
+| Queues (REQ-312) | `GetQueuesAsync`, `GetProcessingControlsAsync` |
+| Nodes (REQ-313) | `GetSeenNodePageAsync`, `GetSamplesOfNodesAsync` of the page |
+| Tags (REQ-325), throttles (REQ-327) | `GetTagSummariesAsync`, `GetThrottleKeysAsync` |
+| Recent launches (REQ-323) | the newest 100 launches |
+| Notifications (REQ-410) | the lease, the rules, the newest 50 deliveries and the newest 50 failed |
+| API keys (REQ-337) | `GetApiKeyPageAsync`, `ExpireApiKeysAsync`, `FindApiKeyByNameAsync`, the key by hash on each request |
+
+Checked by hand against the dashboard's pages and the OpenAPI document; every JSON API list is also read through a dashboard on each inventory store and answers one page with `next`.
+
+### What changed
+
+- **New store members (breaking, before 1.0):** `GetSeenNodePageAsync`, `GetLatestHeartbeatAsync`, `GetRecurringJobPageAsync`, `GetRecurringJobAsync`, `GetApiKeyPageAsync(dashboard, ...)`, `FindApiKeyByNameAsync`, `GetQueuesAsync(after, maxCount)`, `GetSamplesOfNodesAsync`, `GetLastOutcomesAsync`. `GetNodePageAsync`, added earlier on this branch, was removed again. The conformance suite gains `PagedReadConformance`.
+- **Indexes,** in unreleased migrations (PostgreSQL 20, SQL Server 5, SQLite 5): `job_transitions_finished` and `job_transitions_failed_at`; `jobs_by_state`, `jobs_by_name`, `jobs_by_queue`, `jobs_by_parent`, `jobs_by_created` (and SQLite's `jobs_by_namespace`); `nodes_by_heartbeat`; `api_keys_by_dashboard` and `api_keys_expiring`. Every store also runs on its floor schema (PostgreSQL 19, SQL Server 4, SQLite 4), which `FloorSchemaTests` proves, so no statement names a 0005/0020 index.
+- **Statements** rewritten where a plan read past its rows: retention's walk of expired jobs, its lock and removal; the batch cleanup; missed instants; the jobs list and dead letters (one statement per combination of filters given); the overview's counts; the nodes, keys, throttles, recurring history and deliveries reads. Each fix's commit gives its numbers.
+- **Redis:** new per-key sets (children of a parent, occurrences by id, samples per node, holders and waiting jobs per throttle key, the nodes seen by sample, names per dashboard), each kept in the script that changes what it mirrors.
+- **Dashboard:** every list is paged; GET `/recurring/job` reads one recurring job; the keys page filters the store's page by its dashboard again.
+
+### Decisions
+
+- **The Redis children index.** Each job created with a parent enters `job:<parent>:children`, scored by its sequence number, and each child removes itself from that set on every removal path; Redis drops the set when its last child goes. A removed parent's set is deliberately **not** deleted with the parent: the conformance check `QueryJobsChecks.EachCriterion_ReadsTheJobsTheStoresDataMatchesAsync` lists the remaining children of a deleted parent, which a DEL would lose. Do not "fix" this back to a DEL.
+- **No backfill** of any new Redis set or SQL index content, because 1.0 has not shipped.
+- **Page sizes:** 100 a page, 25 for nodes, a store cap of 1000 a read (open question 3).
+- **IdCursor** is an internal class in the core, beside StorePages, reached by the SQL stores through InternalsVisibleTo, so the three stores share one cursor-to-id bound.
+- **The batch-removal flake** on PostgreSQL was fixed in the statement, not the test (e595ac38): each delete takes its ids as `= ANY(ARRAY(...))`, so the plan no longer follows the CTE's row estimate. It passed 10 of 10 runs, each a fresh seed and ANALYZE, at both sizes; buffers fell from about 6,600 and 6,850 to 5,000 and 4,990. A production store has the same plan variance, so this was a product defect.
+- **The `OFFSET 0` fence on PostgreSQL's LockExpiredJobs** (8da3eef6): the ordered walk feeding the row lock stays a subquery on any planner version, so the lock stops at the batch. A MATERIALIZED CTE was rejected: before PostgreSQL 17 a CTE scan loses the order and puts every lock above the limit.
+- **SQL Server GetJobCounts: RECOMPILE was replaced with `sp_executesql`** (1e1bfdf1), so the counts are planned once for the first call's window and cached, as the overview polls them every second. A test now runs each of a 90-day window and the overview's one-minute window under the plan the other compiled: both pass with the same seeks and within half as much again as their own plan's reads, so no OPTIMIZE FOR UNKNOWN or other hint was needed. The one-minute window read 3,774 pages under the 90-day plan against 3,620 under its own.
+- **SQL Server's seen-nodes page uses IGNORE_DUP_KEY** on its table variable's key (d17b24a1): without read committed snapshot a heartbeat during the range read can show a node twice, which failed the whole page.
+- **SQL Server indexes:** `api_keys_by_dashboard` INCLUDEs every column the keys page reads, so the page is a seek alone; `recurring_jobs_by_namespace` was dropped, as no plan read it and recurring jobs are few.
+- **Members and keys added and removed on this branch:** `IJobStore.GetNodePageAsync` and Redis's `api-keys:by-name` were added earlier on this branch and removed again when nothing read them, so no released contract or key changes.
+- **SQLite:** `jobs_by_namespace`, partial on `namespace <> ''` like the other dashboard indexes, drives the unfiltered list; above 500 names (SQLite's compound SELECT limit) the names become a `json_each` filter on the walk; a parent with names walks the parent's children once and filters them by name. `QueryIndexIsolationTests` pins that only retention and the dashboard's reads plan with migration 5's indexes.
+- **The SQL Server hint rule:** RECOMPILE only on the user-driven `QueryJobs` and `QueryDeadLetteredJobs`, whose best plan depends on the filters' values; LOOP JOIN (with FORCE ORDER or NO_PERFORMANCE_SPOOL where needed) on the timer-driven retention and `GetJobCounts`, whose plans are cached; FORCESEEK only on indexes of migration 0001, which every accepted schema has. No statement names a 0005 index, as the store also runs on schema 4.
+- **Defensive keys filter:** the dashboard filters the store's keys page by its own dashboard again (46f40b38), as a third party's store is a trust boundary; a store that ignored the dashboard ends the list early but never shows another dashboard's key.
+
+### Verified
+
+**1M seed and class times**, on this machine's Docker Desktop: PostgreSQL about 87 s, SQLite about 26 s, SQL Server 84 to 93 s, Redis 68 s (3.0M keys, 1.48 GB).
+
+**Cleanup at 1M jobs, before and after the fixes** (from the fix commits):
+
+| Store | Command | Before | After |
+|---|---|---|---|
+| PostgreSQL | expired jobs, batch of 500 from a backlog | 2.3M rows, 3.6M buffers, 1.5 to 2 s | 1,650 rows, 4,961 buffers, 2.4 ms |
+| PostgreSQL | expired jobs, nothing expired | 72,374 buffers at 20,000 jobs | 9 buffers |
+| PostgreSQL | batch removal | about 6,600 / 6,850 buffers, a seq scan at times | 5,000 / 4,990 buffers, 10 of 10 runs |
+| SQL Server | expired jobs, batch of 500 | 1,620,944 rows, 3,091,239 reads | 9,422 rows, 52,716 reads |
+| SQL Server | expired jobs, nothing expired | 12 reads | 12 reads |
+| SQL Server | removal of 50 batches with members | 51,008,422 rows, 1,855,734 reads | 11,027 rows, 54,282 reads |
+| SQL Server | missed instants, nothing expired | the whole table, 122 reads | 0 rows, 3 reads |
+| SQLite | expired jobs, nothing expired | 542,023 VM steps | 112 steps |
+| Redis | every cleanup | – | at most 500 entries a pass through ZRANGEBYSCORE ... LIMIT, no KEYS or SCAN |
+
+Each store's `CleanupBatchTests` proves a call removes at most the count asked, at the default 500 and at 120, until the backlog is gone; the pause between calls is the duty's, proved by the core's retention tests on a fake clock.
+
+**Dashboard reads at 1M jobs, defects found and fixed:**
+
+| Store | Read | Before | After |
+|---|---|---|---|
+| PostgreSQL | jobs page, a day's range a month back | 933,000 rows, 294 ms | 26,900 entries, 745 buffers, 3 ms |
+| PostgreSQL | overview worker nodes | about 3,400 rows | 76 rows, 132 buffers |
+| SQL Server | jobs page, parent, names, range, cursor | 6,300,000 rows, 223,072 reads | 1,760 rows, 2,442 reads |
+| SQL Server | jobs page, a day's range a month back | 933,443 rows, 33,206 reads | 26,804 rows, 266 reads |
+| SQL Server | throttles page | 192,329 rows, 278,369 reads at half | 1,931 rows, 2,843 reads |
+| SQL Server | recurring history of a small job under a busy job's cached plan | 795 reads, a scan | 46 reads |
+| SQLite | unfiltered list of an empty namespace | 3,000,009 steps, 25,722 pages | 16 steps, 4 pages |
+| SQLite | a parent of 1,000 with two names | 12,620 steps, 3,789 pages | 10,114 steps, 1,895 pages |
+| Redis | jobs page by parent | 201k entries, 102k commands | 102 entries, 52 commands |
+
+**SQL Server's inventory at the tip,** rows read and logical reads at 500k / 1M jobs (`artifacts/st075-sqlserver-plans-3.log` in the worktree), a selection:
+
+| Case | Rows read | Logical reads |
+|---|---|---|
+| overview counts (grows: one index entry per job) | 401,890 / 803,986 | 1,858 / 3,619 |
+| nodes page | 94 / 123 | 361 / 424 |
+| queues page (grows with the listed queues' backlogs) | 33,055 / 66,427 | 1,713 / 1,947 |
+| recurring page | 101 / 134 | 5 / 6 |
+| keys page | 101 / 101 | 4 / 4 |
+| key expiry | 16 / 16 | 48 / 49 |
+| latest failed deliveries | 100 / 100 | 90 / 130 |
+| tags page of the common tags (grows: a probe per tagged job) | 361,586 / 723,697 | 485,999 / 972,936 |
+
+The jobs list is checked for all 192 combinations of its filters on each SQL store, and again with a tag or a correlation id (576 cases on PostgreSQL, 1,152 with cached and own plans on SQL Server), and the dead letters for every combination of theirs; Redis's jobs list reads at most a page and one more from one index for every combination it runs.
+
+**This session's runs:** SQL Server `QueryPlanInspectionTests` 60 of 60 twice (and once filtered to the new cached-plan theory), `QueryJobsConformanceTests` 16 of 16, one container at a time, none crashed. Bellhop.Dashboard.Tests in full: 1,548 of 1,548 after the fix below (4 failed before it, all for that cause); the new keys test fails with the filter removed.
+
+**Tests this branch broke, found while checking the keys filter:** five dashboard tests read every GET of the dashboard and expect 200 (`DashboardApiKeyCreateTests.OnceCreated_TheKeyAppearsInNoLaterResponse_NorInAnyLogLine`, `DashboardSensitivePayloadTests.AJobWithSensitiveMembers_RunAndDeadLettered_...`, `DashboardHttpJobTests.AJobRunRetriedAndDeadLettered_...`, `DashboardHttpJobUserInfoTests.AStoredUrlsUserInformation_...` and `SensitivePayloadPropertyTests.OverRandomPayloadsAndValues_...`). edd07eb7's new GET `/recurring/job?name=sample-recurring` answered 404 in them, as they stored no recurring job; the first passed on main and failed from edd07eb7 on (bisected). `DashboardAccessTests.StoreSampleRecurringJobAsync` now stores the job the sample query names, and every such test calls it; the fix was folded into edd07eb7.
+
+**Security review** (`/security-review`, `main...HEAD`): no findings. The note that the keys page trusted the store's dashboard filter led to the defensive filter above.
+
+### For the owner
+
+- **Redis, a jobs page filtered by `before`:** no created-time index, so such a page reads 201k entries and sends 102k commands at 1M jobs. A time index would not help, because pages are ordered by sequence number and node clocks do not follow that order. In `stories/bugs-to-fix.md`.
+- **Redis, the tags page:** one HGET per job of each listed tag, 74k commands at 100k jobs. In `stories/bugs-to-fix.md`.
+- **Retention reads past other namespaces (review M5):** `job_transitions_finished` has no namespace column on the SQL stores, so a namespace with a longer retention is walked again by every other namespace's cleanup. A fix needs a schema change.
+- **A jobs page filtered only by a created range (review M4)** reads every job in its range on the SQL stores, the trade accepted in ed99da6f. production.md now says so.
+- **Real counters for the overview's counts by state and for the tags page**, next to ST-070's open item on tag counters: both read one index entry per job on every refresh.
+- **Removable batches** walk up to 500 candidate batches oldest first on every pass; bounding that needs a new column.
+- **Occurrences and node records are never pruned.**
+- **Redis has no backfill** for the new sets: API keys by dashboard, throttle holders and waiting jobs, occurrences by id, samples per node, children.
+- **Redis `GetSchedulingLag` is unbounded while a queue is paused.**
+- **RECOMPILE stays on SQL Server's `QueryJobs` and `QueryDeadLetteredJobs`**, and the jobs page polls every 2 s while it shows a processing job.
+- **Not checked:** unfiltered lists of a small namespace on PostgreSQL and SQL Server (SQLite's was fixed); NFR-7's write cost of the new indexes; a deterministic test of the seen-nodes race IGNORE_DUP_KEY handles (M3).
+- **No production caller:** `GetApiKeysAsync` and `GetNodeSamplesAsync(since)`.
+- **ST-076's release notes:** the new `IJobStore` members, the removal of `GetNodePageAsync`, and the API-key, occurrence and children backfill gaps.
+
+### Rule breach
+
+A test agent's Git Bash loop outlived TaskStop: extra PostgreSQL containers ran beside one class run. The processes were killed and the containers removed.
+
+### Where to look hardest
+
+- **The SQL Server hint rule** (Decisions): every hint in `src/Bellhop.SqlServer/StoreSql.cs`, and that none names an index of migration 0005.
+- **The M1 fence:** `OFFSET 0` in PostgreSQL's `LockExpiredJobs`, the only thing keeping the lock under the limit.
+- **The M2 cached plan:** SQL Server's `GetJobCounts` through `sp_executesql`, now covered in both orders by `TheOverviewsCounts_WithThePlanAnotherWindowCompiled_ReadAsLittleAsWithTheirOwn`.
+- **The one bound raised:** the PostgreSQL case "cancellation of removed batches' awaiting continuations" went from MaxRows 50 to 200, because it had measured nothing before (59b40c9f): its seed held no awaiting continuations.
