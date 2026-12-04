@@ -792,6 +792,9 @@ internal sealed class StoreSql
         // moves to the namespace that records the latest one; but not while another namespace holds the name, whose
         // outcome a late job of an occurrence the writing namespace created before it removed the name must not replace.
         // The rows are locked as they are read, so two writes of one name take turns between the update and the insert.
+        // Every table is sought by its key: a plan made while the tables were small scans them, and under HOLDLOCK a scan
+        // locks every name's range for the rest of the transaction, so a node stalled in this write would hold up the
+        // outcome of every other recurring job.
         string RecordOutcomes(string source) => $"""
             DECLARE @outcomes TABLE (
                         name nvarchar(200) COLLATE {Binary} NOT NULL PRIMARY KEY, kind int NOT NULL, occurrence_id bigint NOT NULL,
@@ -808,7 +811,7 @@ internal sealed class StoreSql
                                 o.id AS occurrence_id, o.scheduled_for, m.id AS job_id,
                                 ROW_NUMBER() OVER (PARTITION BY o.name ORDER BY o.id DESC) AS position
                             FROM {source} AS m
-                            JOIN {s}.recurring_occurrences AS o ON o.id = m.occurrence_id AND o.namespace = @namespace
+                            JOIN {s}.recurring_occurrences AS o WITH (FORCESEEK) ON o.id = m.occurrence_id AND o.namespace = @namespace
                             WHERE m.state IN ({finished})
                         ) AS x
                         WHERE x.position = 1;
@@ -816,15 +819,15 @@ internal sealed class StoreSql
                         UPDATE r
                         SET kind = n.kind, occurrence_id = n.occurrence_id, scheduled_for = n.scheduled_for, job_id = n.job_id,
                             skip_reason = NULL, at = @now, namespace = @namespace
-                        FROM {s}.recurring_outcomes AS r WITH (UPDLOCK, HOLDLOCK)
+                        FROM {s}.recurring_outcomes AS r WITH (UPDLOCK, HOLDLOCK, FORCESEEK)
                         JOIN @outcomes AS n ON n.name = r.name
                         WHERE NOT EXISTS (
-                            SELECT 1 FROM {s}.recurring_jobs AS holder WHERE holder.name = n.name AND holder.namespace <> @namespace);
+                            SELECT 1 FROM {s}.recurring_jobs AS holder WITH (FORCESEEK) WHERE holder.name = n.name AND holder.namespace <> @namespace);
 
                         INSERT INTO {s}.recurring_outcomes (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at, namespace)
                         SELECT n.name, n.kind, n.occurrence_id, n.scheduled_for, n.job_id, NULL, @now, @namespace
                         FROM @outcomes AS n
-                        WHERE NOT EXISTS (SELECT 1 FROM {s}.recurring_outcomes AS r WITH (UPDLOCK, HOLDLOCK) WHERE r.name = n.name);
+                        WHERE NOT EXISTS (SELECT 1 FROM {s}.recurring_outcomes AS r WITH (UPDLOCK, HOLDLOCK, FORCESEEK) WHERE r.name = n.name);
                     END
             """;
 
@@ -852,14 +855,17 @@ internal sealed class StoreSql
         // the read waits for any add still open. The continuations are then locked, which reads their latest committed
         // state, and only those still awaiting move; SQL Server takes the locks of one statement in no set order, so two
         // cascades through one chain can deadlock, and the store runs the write again. Its one result: the jobs moved, in
-        // the order of their depth below the finished jobs, then id.
+        // the order of their depth below the finished jobs, then id. Here, in MoveBatches and in CancelOrphans, each
+        // table joined to a table variable is sought (FORCESEEK): a plan made while the jobs table was small, as a node's
+        // first plans are, scans it, and with READ_COMMITTED_SNAPSHOT off a scan waits for every row another transaction
+        // holds, so one node stalled inside a write would hold up every other node's write that reaches this point.
         string Resolve() => $"""
             DECLARE @resolved TABLE (id bigint NOT NULL PRIMARY KEY, to_state int NOT NULL, reason int NOT NULL, depth int NOT NULL);
                     DECLARE @resolve_locked TABLE (id bigint NOT NULL PRIMARY KEY, position bigint NULL);
                     DECLARE @resolve_count int, @resolve_range sql_variant, @resolve_first bigint;
                     WITH parents AS (
                         SELECT p.id, p.state
-                        FROM {s}.jobs AS p
+                        FROM {s}.jobs AS p WITH (FORCESEEK)
                         JOIN @ids AS i ON i.id = p.id
                         WHERE p.namespace = @namespace AND p.state IN ({finished})
                     ), resolved AS (
@@ -872,13 +878,13 @@ internal sealed class StoreSql
                                 ELSE {Number(JobTransitionReason.ParentSucceeded)} END AS reason,
                             1 AS depth
                         FROM parents AS p
-                        JOIN {s}.jobs AS c ON c.parent_id = {IdText("p.id")}
+                        JOIN {s}.jobs AS c WITH (FORCESEEK) ON c.parent_id = {IdText("p.id")}
                         WHERE c.state = {awaiting} AND c.continuation_condition IS NOT NULL AND c.namespace = @namespace
                             AND NOT (p.state = {deadLettered} AND c.continuation_condition = {onSuccess})
                         UNION ALL
                         SELECT c.id, {cancelled}, {Number(JobTransitionReason.ParentCancelled)}, r.depth + 1
                         FROM resolved AS r
-                        JOIN {s}.jobs AS c ON c.parent_id = {IdText("r.id")}
+                        JOIN {s}.jobs AS c WITH (FORCESEEK) ON c.parent_id = {IdText("r.id")}
                         WHERE r.to_state = {cancelled} AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL
                             AND c.namespace = @namespace
                     )
@@ -889,7 +895,7 @@ internal sealed class StoreSql
                     INSERT INTO @resolve_locked (id, position)
                     SELECT j.id, CASE WHEN r.to_state = {enqueued} THEN ROW_NUMBER() OVER (
                         PARTITION BY CASE WHEN r.to_state = {enqueued} THEN 0 ELSE 1 END ORDER BY r.depth, j.id) END
-                    FROM {s}.jobs AS j WITH (UPDLOCK, ROWLOCK)
+                    FROM {s}.jobs AS j WITH (UPDLOCK, ROWLOCK, FORCESEEK)
                     JOIN @resolved AS r ON r.id = j.id
                     WHERE j.state = {awaiting};
 
@@ -900,7 +906,7 @@ internal sealed class StoreSql
                     SET state = r.to_state,
                         enqueued_at = CASE WHEN r.to_state = {enqueued} THEN @now ELSE j.enqueued_at END,
                         enqueue_order = CASE WHEN r.to_state = {enqueued} THEN @resolve_first + l.position - 1 ELSE j.enqueue_order END
-                    FROM {s}.jobs AS j
+                    FROM {s}.jobs AS j WITH (FORCESEEK)
                     JOIN @resolve_locked AS l ON l.id = j.id
                     JOIN @resolved AS r ON r.id = l.id;
 
@@ -912,7 +918,7 @@ internal sealed class StoreSql
                     SELECT {JobColumns("j")}
                     FROM @resolve_locked AS l
                     JOIN @resolved AS r ON r.id = l.id
-                    JOIN {s}.jobs AS j ON j.id = l.id
+                    JOIN {s}.jobs AS j WITH (FORCESEEK) ON j.id = l.id
                     ORDER BY r.depth, j.id;
             """;
 
@@ -952,7 +958,7 @@ internal sealed class StoreSql
 
                     INSERT INTO @batch_locked (id)
                     SELECT b.id
-                    FROM {s}.batches AS b WITH (UPDLOCK, ROWLOCK)
+                    FROM {s}.batches AS b WITH (UPDLOCK, ROWLOCK, FORCESEEK)
                     JOIN @batch_targets AS t ON t.id = b.id
                     WHERE b.namespace = @namespace AND b.state <> {batchSucceeded};
 
@@ -960,28 +966,28 @@ internal sealed class StoreSql
                     SELECT b.id, b.state,
                         CASE
                             WHEN EXISTS (
-                                SELECT 1 FROM {s}.jobs AS m
+                                SELECT 1 FROM {s}.jobs AS m WITH (FORCESEEK)
                                 WHERE m.batch_id = b.id AND m.batch_id IS NOT NULL AND m.continuation_condition IS NULL AND m.state IN ({active}))
                                 THEN NULL
                             WHEN EXISTS (
-                                SELECT 1 FROM {s}.jobs AS m
+                                SELECT 1 FROM {s}.jobs AS m WITH (FORCESEEK)
                                 WHERE m.batch_id = b.id AND m.batch_id IS NOT NULL AND m.continuation_condition IS NULL
                                     AND m.state IN ({deadLettered}, {cancelled}))
                                 THEN CASE WHEN b.state = {batchOpen} THEN {batchCompleted} END
                             WHEN (
-                                SELECT COUNT(*) FROM {s}.jobs AS m
+                                SELECT COUNT(*) FROM {s}.jobs AS m WITH (FORCESEEK)
                                 WHERE m.batch_id = b.id AND m.batch_id IS NOT NULL AND m.continuation_condition IS NULL AND m.state = {succeeded}
                             ) = b.member_count
                                 THEN {batchSucceeded}
                             WHEN b.state = {batchOpen} THEN {batchCompleted}
                         END
-                    FROM {s}.batches AS b
+                    FROM {s}.batches AS b WITH (FORCESEEK)
                     JOIN @batch_locked AS l ON l.id = b.id;
 
                     UPDATE b
                     SET state = d.to_state
                     OUTPUT inserted.id, inserted.state INTO @batch_moved (id, state)
-                    FROM {s}.batches AS b
+                    FROM {s}.batches AS b WITH (FORCESEEK)
                     JOIN @batch_decided AS d ON d.id = b.id
                     WHERE d.to_state IS NOT NULL AND b.state = d.from_state;
 
@@ -990,7 +996,7 @@ internal sealed class StoreSql
                         CASE WHEN m.state = {batchSucceeded} THEN {Number(JobTransitionReason.BatchSucceeded)}
                             ELSE {Number(JobTransitionReason.BatchCompleted)} END,
                         ROW_NUMBER() OVER (ORDER BY m.id, c.id)
-                    FROM {s}.jobs AS c WITH (UPDLOCK, ROWLOCK)
+                    FROM {s}.jobs AS c WITH (UPDLOCK, ROWLOCK, FORCESEEK)
                     JOIN @batch_moved AS m ON c.batch_id = m.id
                     WHERE c.batch_id IS NOT NULL AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions})
                         AND (m.state = {batchSucceeded} OR c.continuation_condition = {Number(ContinuationCondition.OnBatchCompleted)});
@@ -999,7 +1005,7 @@ internal sealed class StoreSql
 
                     UPDATE c
                     SET state = {enqueued}, enqueued_at = @now, enqueue_order = @batch_first + r.position - 1
-                    FROM {s}.jobs AS c
+                    FROM {s}.jobs AS c WITH (FORCESEEK)
                     JOIN @batch_released AS r ON r.id = c.id;
 
                     INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
@@ -1007,9 +1013,9 @@ internal sealed class StoreSql
 
                     SELECT {BatchColumns("b")}, {JobColumns("c")}
                     FROM @batch_moved AS m
-                    JOIN {s}.batches AS b ON b.id = m.id
+                    JOIN {s}.batches AS b WITH (FORCESEEK) ON b.id = m.id
                     LEFT JOIN @batch_released AS r ON r.batch_id = m.id
-                    LEFT JOIN {s}.jobs AS c ON c.id = r.id
+                    LEFT JOIN {s}.jobs AS c WITH (FORCESEEK) ON c.id = r.id
                     ORDER BY m.id, r.id;
             """;
 
@@ -1021,7 +1027,7 @@ internal sealed class StoreSql
                     DECLARE @batch_targets TABLE (id bigint NOT NULL PRIMARY KEY);
                     INSERT INTO @batch_targets (id)
                     SELECT DISTINCT j.batch_id
-                    FROM {s}.jobs AS j
+                    FROM {s}.jobs AS j WITH (FORCESEEK)
                     JOIN @ids AS i ON i.id = j.id
                     WHERE j.namespace = @namespace AND j.batch_id IS NOT NULL AND j.continuation_condition IS NULL
                         AND j.state IN ({finished});
@@ -1044,13 +1050,13 @@ internal sealed class StoreSql
                     WITH roots AS (
                         SELECT c.id, {Number(JobTransitionReason.ParentRemoved)} AS reason, r.id AS root_job, CAST(NULL AS bigint) AS root_batch
                         FROM @parent_ids AS r
-                        JOIN {s}.jobs AS c ON c.parent_id = {IdText("r.id")}
-                        WHERE NOT EXISTS (SELECT 1 FROM {s}.jobs AS p WHERE p.id = r.id AND p.namespace = @namespace)
+                        JOIN {s}.jobs AS c WITH (FORCESEEK) ON c.parent_id = {IdText("r.id")}
+                        WHERE NOT EXISTS (SELECT 1 FROM {s}.jobs AS p WITH (FORCESEEK) WHERE p.id = r.id AND p.namespace = @namespace)
                             AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL AND c.namespace = @namespace
                         UNION ALL
                         SELECT c.id, {Number(JobTransitionReason.BatchRemoved)}, CAST(NULL AS bigint), c.batch_id
                         FROM @orphan_batches AS r
-                        JOIN {s}.jobs AS c ON c.batch_id = r.id
+                        JOIN {s}.jobs AS c WITH (FORCESEEK) ON c.batch_id = r.id
                         WHERE NOT EXISTS (SELECT 1 FROM {s}.batches AS b WITH (FORCESEEK) WHERE b.id = r.id AND b.namespace = @namespace)
                             AND c.batch_id IS NOT NULL AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions})
                             AND c.namespace = @namespace
@@ -1059,7 +1065,7 @@ internal sealed class StoreSql
                         UNION ALL
                         SELECT c.id, {Number(JobTransitionReason.ParentCancelled)}, o.root_job, o.root_batch, o.depth + 1
                         FROM orphans AS o
-                        JOIN {s}.jobs AS c ON c.parent_id = {IdText("o.id")}
+                        JOIN {s}.jobs AS c WITH (FORCESEEK) ON c.parent_id = {IdText("o.id")}
                         WHERE c.state = {awaiting} AND c.continuation_condition IS NOT NULL AND c.namespace = @namespace
                     )
                     INSERT INTO @orphans (id, reason, root_job, root_batch, depth)
@@ -1069,7 +1075,7 @@ internal sealed class StoreSql
                     UPDATE j
                     SET state = {cancelled}
                     OUTPUT inserted.id INTO @orphans_cancelled (id)
-                    FROM {s}.jobs AS j WITH (ROWLOCK)
+                    FROM {s}.jobs AS j WITH (ROWLOCK, FORCESEEK)
                     JOIN @orphans AS o ON o.id = j.id
                     WHERE j.state = {awaiting};
 
@@ -1081,7 +1087,7 @@ internal sealed class StoreSql
                     SELECT {JobColumns("j")}, o.reason, o.depth, o.root_job, o.root_batch
                     FROM @orphans_cancelled AS c
                     JOIN @orphans AS o ON o.id = c.id
-                    JOIN {s}.jobs AS j ON j.id = c.id
+                    JOIN {s}.jobs AS j WITH (FORCESEEK) ON j.id = c.id
                     ORDER BY o.depth, j.id;
             """;
 
@@ -1161,8 +1167,9 @@ internal sealed class StoreSql
 
         // The expired leases are locked as they are read, skipping any row another session holds, such as a job getting a
         // continuation, which is left for a later call. The jobs enqueued again draw their enqueue orders as one range, in
-        // the order the leases expired. Three results: the jobs moved, in that order; then the resolution of those
-        // dead-lettered or cancelled.
+        // the order the leases expired. The jobs found are then sought by id: a plan made while the table was small scans
+        // it, and would wait on a job another node holds, such as one stalled inside its success. Three results: the jobs
+        // moved, in that order; then the resolution of those dead-lettered or cancelled.
         RecoverExpiredLeases = $"""
             DECLARE @now datetime2(7) = SYSUTCDATETIME();
             DECLARE @expired TABLE (
@@ -1192,7 +1199,7 @@ internal sealed class StoreSql
                 SET state = e.state, lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
                     enqueued_at = CASE WHEN e.state = {enqueued} THEN @now ELSE j.enqueued_at END,
                     enqueue_order = CASE WHEN e.state = {enqueued} THEN @recover_first + e.position - 1 ELSE j.enqueue_order END
-                FROM {s}.jobs AS j
+                FROM {s}.jobs AS j WITH (FORCESEEK)
                 JOIN @expired AS e ON e.id = j.id;
 
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
@@ -1202,7 +1209,7 @@ internal sealed class StoreSql
 
                 SELECT {JobColumns("j")}
                 FROM @expired AS e
-                JOIN {s}.jobs AS j ON j.id = e.id
+                JOIN {s}.jobs AS j WITH (FORCESEEK) ON j.id = e.id
                 ORDER BY e.lease_expires_at, e.id;
 
                 INSERT INTO @ids (id) SELECT e.id FROM @expired AS e WHERE e.state <> {enqueued};
@@ -1454,7 +1461,7 @@ internal sealed class StoreSql
         string Expired(string alias) => $"""
             {alias}.state IN ({finished})
                             AND COALESCE(
-                                (SELECT TOP (1) t.at FROM {s}.job_transitions AS t WHERE t.job_id = {alias}.id ORDER BY t.id DESC),
+                                (SELECT TOP (1) t.at FROM {s}.job_transitions AS t WITH (FORCESEEK) WHERE t.job_id = {alias}.id ORDER BY t.id DESC),
                                 {alias}.created_at)
                             < CASE {alias}.state
                                 WHEN {succeeded} THEN @succeeded_before
@@ -1467,7 +1474,7 @@ internal sealed class StoreSql
         // nothing.
         var releasedByBatch = $"""
             (j.batch_id IS NULL OR j.continuation_condition IS NOT NULL
-                OR COALESCE((SELECT CASE WHEN b.state = {batchSucceeded} THEN 1 ELSE 0 END FROM {s}.batches AS b WHERE b.id = j.batch_id), 1) = 1)
+                OR COALESCE((SELECT CASE WHEN b.state = {batchSucceeded} THEN 1 ELSE 0 END FROM {s}.batches AS b WITH (FORCESEEK) WHERE b.id = j.batch_id), 1) = 1)
             """;
         var expired = $"""
             {Expired("j")}
@@ -1488,7 +1495,7 @@ internal sealed class StoreSql
             JOIN {s}.jobs AS j WITH (READPAST) ON j.id = t.job_id
             WHERE t.to_state IN ({finished}) AND t.to_state = {state} AND t.at < {before}
                 AND j.state = {state} AND j.namespace = @namespace
-                AND NOT EXISTS (SELECT 1 FROM {s}.job_transitions AS l WHERE l.job_id = j.id AND l.id > t.id)
+                AND NOT EXISTS (SELECT 1 FROM {s}.job_transitions AS l WITH (FORCESEEK) WHERE l.job_id = j.id AND l.id > t.id)
                 AND {releasedByBatch}
             ORDER BY t.at, t.id
             """;
@@ -1499,8 +1506,10 @@ internal sealed class StoreSql
         // probe per row where the optimizer, from its estimates, joined whole tables: the walk to the jobs (a hash join
         // once many have expired), the candidates to their locks and the removal to each job's log lines (merge joins
         // reading from the lowest id, as the candidates' ids lie across the table). No index is named, so it runs on a
-        // schema from before job_transitions_finished, and the plan suits any cutoff, so it is cached. Two results: the
-        // jobs removed, in ascending id order, then the continuations their removal cancelled.
+        // schema from before job_transitions_finished, and the plan suits any cutoff, so it is cached. A job's
+        // transitions, its batch and the rows the removal writes are sought by key, as a plan made while the tables were
+        // small scans them and would wait on rows another node holds, such as a transition a stalled success wrote. Two
+        // results: the jobs removed, in ascending id order, then the continuations their removal cancelled.
         RemoveExpiredJobs = $"""
             {retentionCutoffs}
             DECLARE @candidates TABLE (id bigint NOT NULL PRIMARY KEY);
@@ -1528,16 +1537,16 @@ internal sealed class StoreSql
 
                 SELECT {JobColumns("j")}
                 FROM @parent_ids AS r
-                JOIN {s}.jobs AS j ON j.id = r.id
+                JOIN {s}.jobs AS j WITH (FORCESEEK) ON j.id = r.id
                 ORDER BY j.id;
 
                 DELETE x
-                FROM {s}.job_index AS x
+                FROM {s}.job_index AS x WITH (FORCESEEK)
                 JOIN @parent_ids AS r ON x.job_id = {IdText("r.id")}
                 WHERE x.namespace = @namespace;
 
                 DELETE j
-                FROM {s}.jobs AS j
+                FROM {s}.jobs AS j WITH (FORCESEEK)
                 JOIN @parent_ids AS r ON r.id = j.id
                 OPTION (LOOP JOIN);
 
@@ -2647,13 +2656,13 @@ internal sealed class StoreSql
             UPDATE r
                     SET kind = {Number(RecurringJobOutcomeKind.Skipped)}, occurrence_id = {id}, scheduled_for = {scheduledFor},
                         job_id = NULL, skip_reason = @skip_reason, at = @now, namespace = @namespace
-                    FROM {s}.recurring_outcomes AS r WITH (UPDLOCK, HOLDLOCK)
+                    FROM {s}.recurring_outcomes AS r WITH (UPDLOCK, HOLDLOCK, FORCESEEK)
                     WHERE r.name = @name AND NOT EXISTS (
-                        SELECT 1 FROM {s}.recurring_jobs AS holder WHERE holder.name = @name AND holder.namespace <> @namespace);
+                        SELECT 1 FROM {s}.recurring_jobs AS holder WITH (FORCESEEK) WHERE holder.name = @name AND holder.namespace <> @namespace);
 
                     INSERT INTO {s}.recurring_outcomes (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at, namespace)
                     SELECT @name, {Number(RecurringJobOutcomeKind.Skipped)}, {id}, {scheduledFor}, NULL, @skip_reason, @now, @namespace
-                    WHERE NOT EXISTS (SELECT 1 FROM {s}.recurring_outcomes AS r WITH (UPDLOCK, HOLDLOCK) WHERE r.name = @name);
+                    WHERE NOT EXISTS (SELECT 1 FROM {s}.recurring_outcomes AS r WITH (UPDLOCK, HOLDLOCK, FORCESEEK) WHERE r.name = @name);
             """;
 
         // A waiting occurrence keeps its job; a skipped one records the name's outcome in the same batch. Times are the
