@@ -16,7 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Bellhop\Bellhop.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop\Bellhop.csproj" />
   </ItemGroup>
 
   <!-- The tools' own entry points, copied beside the application so the tests can run them as the tools do. -->

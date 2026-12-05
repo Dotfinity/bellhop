@@ -26,7 +26,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bellhop\Bellhop.csproj" />
     <ProjectReference Include="..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
-    <ProjectReference Include="..\Bellhop.ScanFixtures.Beta\Bellhop.ScanFixtures.Beta.csproj" />
+    <ProjectReference Include="..\support\Bellhop.ScanFixtures.Beta\Bellhop.ScanFixtures.Beta.csproj" />
   </ItemGroup>
 
 </Project>

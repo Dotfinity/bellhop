@@ -29,7 +29,7 @@
 
   <!-- Built first, not referenced: the CPU and memory measurements run it as a process of its own. -->
   <ItemGroup>
-    <ProjectReference Include="..\Bellhop.MeasuredNode\Bellhop.MeasuredNode.csproj"
+    <ProjectReference Include="..\support\Bellhop.MeasuredNode\Bellhop.MeasuredNode.csproj"
                       ReferenceOutputAssembly="false" OutputItemType="BellhopMeasuredNode" />
   </ItemGroup>
 

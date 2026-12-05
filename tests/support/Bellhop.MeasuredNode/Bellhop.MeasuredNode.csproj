@@ -11,7 +11,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
   </ItemGroup>
 
 </Project>

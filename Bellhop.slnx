@@ -25,27 +25,29 @@
     <Project Path="samples/Bellhop.Samples.WebApp/Bellhop.Samples.WebApp.csproj" />
     <Project Path="samples/Bellhop.Samples.Worker/Bellhop.Samples.Worker.csproj" />
   </Folder>
+  <Folder Name="/tests/support/">
+    <Project Path="tests/support/Bellhop.BuildTooling.Sample/Bellhop.BuildTooling.Sample.csproj" />
+    <Project Path="tests/support/Bellhop.MeasuredNode/Bellhop.MeasuredNode.csproj" />
+    <Project Path="tests/support/Bellhop.ScanFixtures.Alpha/Bellhop.ScanFixtures.Alpha.csproj" />
+    <Project Path="tests/support/Bellhop.ScanFixtures.Beta/Bellhop.ScanFixtures.Beta.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Bellhop.Acceptance.Tests/Bellhop.Acceptance.Tests.csproj" />
     <Project Path="tests/Bellhop.Analyzers.Tests/Bellhop.Analyzers.Tests.csproj" />
     <Project Path="tests/Bellhop.Benchmarks.Tests/Bellhop.Benchmarks.Tests.csproj" />
-    <Project Path="tests/Bellhop.BuildTooling.Sample/Bellhop.BuildTooling.Sample.csproj" />
     <Project Path="tests/Bellhop.BuildTooling.Tests/Bellhop.BuildTooling.Tests.csproj" />
     <Project Path="tests/Bellhop.Dashboard.Tests/Bellhop.Dashboard.Tests.csproj" />
     <Project Path="tests/Bellhop.Docs.Tests/Bellhop.Docs.Tests.csproj" />
     <Project Path="tests/Bellhop.EntityFrameworkCore.Tests/Bellhop.EntityFrameworkCore.Tests.csproj" />
-    <Project Path="tests/Bellhop.MeasuredNode/Bellhop.MeasuredNode.csproj" />
     <Project Path="tests/Bellhop.Packaging.Tests/Bellhop.Packaging.Tests.csproj" />
     <Project Path="tests/Bellhop.PostgreSql.Tests/Bellhop.PostgreSql.Tests.csproj" />
+    <Project Path="tests/Bellhop.Prometheus.Tests/Bellhop.Prometheus.Tests.csproj" />
     <Project Path="tests/Bellhop.Redis.Tests/Bellhop.Redis.Tests.csproj" />
     <Project Path="tests/Bellhop.RedisNotifications.Tests/Bellhop.RedisNotifications.Tests.csproj" />
-    <Project Path="tests/Bellhop.ScanFixtures.Alpha/Bellhop.ScanFixtures.Alpha.csproj" />
-    <Project Path="tests/Bellhop.ScanFixtures.Beta/Bellhop.ScanFixtures.Beta.csproj" />
     <Project Path="tests/Bellhop.Sqlite.Tests/Bellhop.Sqlite.Tests.csproj" />
     <Project Path="tests/Bellhop.SqlServer.Tests/Bellhop.SqlServer.Tests.csproj" />
     <Project Path="tests/Bellhop.StaticState.Tests/Bellhop.StaticState.Tests.csproj" />
-    <Project Path="tests/Bellhop.Tests/Bellhop.Tests.csproj" />
     <Project Path="tests/Bellhop.Testing.Tests/Bellhop.Testing.Tests.csproj" />
-    <Project Path="tests/Bellhop.Prometheus.Tests/Bellhop.Prometheus.Tests.csproj" />
+    <Project Path="tests/Bellhop.Tests/Bellhop.Tests.csproj" />
   </Folder>
 </Solution>

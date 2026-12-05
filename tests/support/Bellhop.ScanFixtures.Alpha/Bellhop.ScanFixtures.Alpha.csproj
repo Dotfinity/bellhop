@@ -6,7 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Bellhop\Bellhop.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop\Bellhop.csproj" />
   </ItemGroup>
 
 </Project>
