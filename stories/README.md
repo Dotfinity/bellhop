@@ -144,6 +144,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 110 | [ST-110 Give the PostgreSQL store and its tests feature folders](completed/m2-1-0/110-postgresql-folders.md) | m2-1-0 | M2 | ST-106, ST-107, ST-108 | 46 | done (2026-12-05) |
 | 111 | [ST-111 Give the SQL Server and SQLite stores and their tests feature folders](completed/m2-1-0/111-sqlserver-sqlite-folders.md) | m2-1-0 | M2 | ST-106, ST-107, ST-108 | 46 | done (2026-12-05) |
 | 112 | [ST-112 Record the namespace changes and move the release baseline](completed/m2-1-0/112-folders-close-out.md) | m2-1-0 | M2 | ST-106, ST-107, ST-108, ST-109, ST-110, ST-111 | 47 | done (2026-12-05) |
+| 113 | [ST-113 Add third-party code analyzers](completed/m2-1-0/113-third-party-analyzers.md) | m2-1-0 | M2 | — | 47 | done (2026-12-05) |
 <!-- refiner-stories:end order -->
 
 ## Deferred

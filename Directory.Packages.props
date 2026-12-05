@@ -10,7 +10,8 @@
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.15" />
     <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="4.14.0" />
-    <!-- Build-time analyzers for every project; none travels with a package. -->
+    <!-- Build-time analyzers for every project; none travels with a package. Microsoft.VisualStudio.Threading.Analyzers
+         and Meziantou.Analyzer are MIT, Roslynator.Analyzers Apache-2.0. -->
     <PackageVersion Include="Microsoft.VisualStudio.Threading.Analyzers" Version="18.12.1" />
     <PackageVersion Include="Meziantou.Analyzer" Version="3.0.344" />
     <PackageVersion Include="Roslynator.Analyzers" Version="5.0.1" />

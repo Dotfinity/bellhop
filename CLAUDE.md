@@ -129,6 +129,9 @@ because everything downstream inherits it.
   ids: node events 1000s, job events 2000s). A new event takes a free id in its
   range; `LogCatalogueTests` fails on a clash.
 - The cancellation parameter is named `ct`.
+- Analyzers: the SDK's, plus Microsoft.VisualStudio.Threading.Analyzers, Meziantou.Analyzer
+  and Roslynator.Analyzers for every project. A rule that doesn't fit is turned off in
+  `.editorconfig` with a one-line reason; a `#pragma` covers one deliberate case and says why.
 - Tests use xUnit v3 with AwesomeAssertions only: no mocking or data-generation
   libraries. Test doubles are hand-written (`Recording*`, `Fake*`, `ManualClock`);
   the host helper `JobNode` lives in `tests/Bellhop.Tests/TestSupport/JobNode.cs`.
