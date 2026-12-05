@@ -1,4 +1,5 @@
 using Bellhop.Hosting;
+using Bellhop.PostgreSql.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.PostgreSql.Tests.TestSupport;

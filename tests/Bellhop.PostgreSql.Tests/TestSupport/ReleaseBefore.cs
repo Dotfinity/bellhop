@@ -1,4 +1,6 @@
 using Bellhop.Jobs;
+using Bellhop.PostgreSql.Schema;
+using Bellhop.PostgreSql.Storage;
 using Npgsql;
 using NpgsqlTypes;
 

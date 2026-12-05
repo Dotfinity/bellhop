@@ -1,3 +1,4 @@
+using Bellhop.PostgreSql.Schema;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.PostgreSql.Tests.TestSupport;

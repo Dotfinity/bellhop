@@ -42,7 +42,7 @@ internal sealed class InventoryScope(NpgsqlConnection connection, NpgsqlTransact
         statement.Parameters(command.Parameters);
         if (!command.Parameters.Contains("namespace"))
         {
-            command.Parameters.AddWithValue("namespace", NpgsqlTypes.NpgsqlDbType.Text, Storage.StoreNamespace.Default);
+            command.Parameters.AddWithValue("namespace", NpgsqlTypes.NpgsqlDbType.Text, Bellhop.Storage.StoreNamespace.Default);
         }
 
         return command;

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Bellhop.Jobs;
+using Bellhop.PostgreSql.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -33,7 +34,7 @@ public sealed class TestDatabase : IAsyncDisposable
 
     /// <summary>A store on this database, as <c>UsePostgres</c> creates it, in the default namespace unless one is given.</summary>
     internal PostgreSqlJobStore CreateStore(
-        string schema = "bellhop", ILoggerFactory? loggerFactory = null, string namespaceName = Storage.StoreNamespace.Default) =>
+        string schema = "bellhop", ILoggerFactory? loggerFactory = null, string namespaceName = Bellhop.Storage.StoreNamespace.Default) =>
         new(ConnectionString, new PostgreSqlStoreOptions { Schema = schema }, loggerFactory ?? NullLoggerFactory.Instance, namespaceName);
 
     /// <summary>A store on this database with the schema migrated, for tests of the store's operations.</summary>

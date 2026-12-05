@@ -1,5 +1,6 @@
 using System.Globalization;
 using Bellhop.Jobs;
+using Bellhop.PostgreSql.Storage;
 using Bellhop.Storage;
 
 namespace Bellhop.PostgreSql.Tests.TestSupport;

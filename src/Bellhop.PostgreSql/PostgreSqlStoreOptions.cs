@@ -1,3 +1,5 @@
+using Bellhop.PostgreSql.Schema;
+
 namespace Bellhop.PostgreSql;
 
 /// <summary>Configures the PostgreSQL store, in <c>UsePostgres</c>.</summary>

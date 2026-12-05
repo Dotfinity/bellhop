@@ -1,5 +1,5 @@
 using Bellhop.Jobs;
-using Bellhop.PostgreSql;
+using Bellhop.PostgreSql.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;

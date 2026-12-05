@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using Bellhop.Jobs;
+using Bellhop.PostgreSql.Storage;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;

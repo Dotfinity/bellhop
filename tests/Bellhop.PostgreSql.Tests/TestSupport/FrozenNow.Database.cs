@@ -1,3 +1,4 @@
+using Bellhop.PostgreSql.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Bellhop.PostgreSql.Tests.TestSupport;

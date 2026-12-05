@@ -78,7 +78,7 @@ internal sealed class QueryPlan
         parameters?.Invoke(command.Parameters);
         if (!command.Parameters.Contains("namespace"))
         {
-            command.Parameters.AddWithValue("namespace", NpgsqlTypes.NpgsqlDbType.Text, Storage.StoreNamespace.Default);
+            command.Parameters.AddWithValue("namespace", NpgsqlTypes.NpgsqlDbType.Text, Bellhop.Storage.StoreNamespace.Default);
         }
 
         var json = (string)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
