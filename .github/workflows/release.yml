@@ -57,7 +57,8 @@ jobs:
             echo "::error::The tag $GITHUB_REF_NAME is not on main; tag a commit of main."
             exit 1
           fi
-          # Only the package and release checks run below, so the commit must have passed the whole of CI first.
+          # Only the package and release checks run below, so the commit must have passed CI first. A push runs only the
+          # unit tests: run CI by hand on the commit, with the integration and e2e tests ticked, before tagging it.
           passed="$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)"
           if [ "$passed" = "0" ]; then
             echo "::error::CI has not passed on $GITHUB_SHA. Wait for its run on main to succeed, then rerun this workflow."

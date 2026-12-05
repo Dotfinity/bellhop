@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The same sequence as .github/workflows/ci.yml; change both together. CI runs the unit and integration tests in its
-# build job and the e2e tests in its e2e job; the gate runs all of them unless --kind picks one.
+# The same sequence as .github/workflows/ci.yml; change both together. CI runs only the unit tests on a push or pull
+# request, and the integration and e2e tests on a manual run that picks them; the gate runs all of them unless --kind
+# picks one.
 # Usage: eng/gate.sh [--kind unit|integration|e2e|all] [extra dotnet test arguments]
 set -euo pipefail
 

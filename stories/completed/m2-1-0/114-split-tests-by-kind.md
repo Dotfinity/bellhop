@@ -43,6 +43,8 @@ Status: done (2026-12-06)
 - **Acceptance store suites renamed.** The suites take the new integration assembly names (`Bellhop.Redis.Integration.Tests`, …), because the packages show the stores' internals to those names. They are only built against this build's packages, so no older package is affected.
 - **Choosing a kind.** `eng/test-kind.sh` builds a solution filter from the kind's folder, so a new project can't be left out. It fails when a test project sits outside the kind folders. The CI e2e job downloads the build job's packages with `gh`, as release.yml does, because `actions/download-artifact` is not among the pinned actions.
 
+- **CI runs only the unit tests automatically** (owner, 2026-12-06, after the split). A push, pull request, merge group or the weekly schedule runs the build and the unit tests. The integration step and the store, samples, e2e, acceptance and compatibility jobs run only on a manual run of the CI workflow, whose `integration`, `e2e`, `acceptance` and `compatibility` checkboxes pick them. The release workflow still asks only for a successful CI run on the tagged commit, which a unit-only push run satisfies, so its comment asks for a manual run with the slow kinds before tagging.
+
 ### Verification
 
 - The test list (`-list tests` on every test assembly) matched the 7,226 baseline names after each move commit.

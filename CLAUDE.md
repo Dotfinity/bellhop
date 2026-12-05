@@ -129,7 +129,7 @@ because everything downstream inherits it.
   others link them: a linked `TestSupport` file needs every project that links it built. The
   packaging e2e tests pack `src/` themselves (the slowest project): run them when package
   metadata, dependencies or public types change. Run the gate once the change is complete.
-- Gate: `bash eng/gate.sh` runs exactly what CI runs (audit, build, pack, every test with the package checks); `--kind unit|integration|e2e` runs one kind. Run it before every commit, not on every iteration.
+- Gate: `bash eng/gate.sh` runs CI's sequence (audit, build, pack) and every test with the package checks; `--kind unit|integration|e2e` runs one kind. Run it before every commit, not on every iteration. CI runs only the unit tests on a push or pull request; the integration, e2e, acceptance and compatibility tests run on a manual run of the CI workflow (Actions → CI → Run workflow) that ticks them.
 - Packages: every project under `src/` is a first-party package and must pass the package checks in `tests/unit/Bellhop.Packaging.Unit.Tests` and `tests/e2e/Bellhop.Packaging.E2E.Tests`. Package versions live in `Directory.Packages.props`.
 
 ## Conventions
