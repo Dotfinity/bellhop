@@ -80,8 +80,9 @@ jobs:
         env:
           BELLHOP_PACKAGES_DIR: ${{ github.workspace }}/artifacts/release/packages
         run: |
-          dotnet test --project tests/Bellhop.Packaging.Tests --no-build -c "$CONFIGURATION"
-          dotnet test --project tests/Bellhop.Docs.Tests --no-build -c "$CONFIGURATION" -- --filter-namespace "Bellhop.Docs.Tests.ReleaseChecks"
+          dotnet test --project tests/unit/Bellhop.Packaging.Unit.Tests --no-build -c "$CONFIGURATION"
+          dotnet test --project tests/e2e/Bellhop.Packaging.E2E.Tests --no-build -c "$CONFIGURATION"
+          dotnet test --project tests/unit/Bellhop.Docs.Unit.Tests --no-build -c "$CONFIGURATION" -- --filter-namespace "Bellhop.Docs.Tests.ReleaseChecks"
 
       # The entry of the version's VersionPrefix: 1.0.0-rc.1 takes the notes of ## [1.0.0], up to the next entry or the
       # link definitions at the end. A relative link would resolve under the release page, so it points at the tag.

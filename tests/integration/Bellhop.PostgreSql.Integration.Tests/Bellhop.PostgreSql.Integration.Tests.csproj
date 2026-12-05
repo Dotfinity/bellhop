@@ -82,13 +82,13 @@
     <Compile Include="..\Bellhop.Dashboard.Integration.Tests\TestSupport\ApiKeyNodeChecks.cs" Link="Shared\ApiKeyNodeChecks.cs" />
     <Compile Include="..\Bellhop.Dashboard.Integration.Tests\TestSupport\LaunchNodeChecks.cs" Link="Shared\LaunchNodeChecks.cs" />
     <Compile Include="..\Bellhop.Dashboard.Integration.Tests\TestSupport\ThrottleNodeChecks.cs" Link="Shared\ThrottleNodeChecks.cs" />
-    <Compile Include="..\..\Bellhop.Docs.Tests\TestSupport\RoleAuth.cs" Link="Shared\RoleAuth.cs" />
+    <Compile Include="..\Bellhop.Docs.Integration.Tests\TestSupport\RoleAuth.cs" Link="Shared\RoleAuth.cs" />
   </ItemGroup>
 
   <!-- The release baseline and the schema diff's rule, shared with the packaging checks and the other stores' tests. -->
   <ItemGroup>
-    <Compile Include="..\..\Bellhop.Packaging.Tests\PublicApi\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
-    <Compile Include="..\..\Bellhop.Packaging.Tests\Schema\SchemaCompatibility.cs" Link="Shared\SchemaCompatibility.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\PublicApi\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Schema\SchemaCompatibility.cs" Link="Shared\SchemaCompatibility.cs" />
   </ItemGroup>
 
 </Project>

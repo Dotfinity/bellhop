@@ -22,7 +22,7 @@
   <!-- The fakes, layout and recording rules these tests share with the integration tests, which hold them; never the
        server fixtures, whose assembly fixture would start a container. -->
   <ItemGroup>
-    <Compile Include="..\..\Bellhop.Packaging.Tests\PublicApi\ReleaseBaseline.cs" Link="PublicApi\ReleaseBaseline.cs" />
+    <Compile Include="..\Bellhop.Packaging.Unit.Tests\PublicApi\ReleaseBaseline.cs" Link="PublicApi\ReleaseBaseline.cs" />
     <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\CapturingLoggerProvider.cs" Link="TestSupport\CapturingLoggerProvider.cs" />
     <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\LogEntry.cs" Link="TestSupport\LogEntry.cs" />
     <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SecretScan.cs" Link="TestSupport\SecretScan.cs" />

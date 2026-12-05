@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Bellhop.StaticState.Tests</RootNamespace>
+    <!-- For the pointer fixtures the scan's rule is proved on. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!-- Every package under src/, so the scan reads each one's statics; the scan fails for a package missing here. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Bellhop\Bellhop.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.EntityFrameworkCore\Bellhop.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Redis\Bellhop.Redis.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Sqlite\Bellhop.Sqlite.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.SqlServer\Bellhop.SqlServer.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Testing\Bellhop.Testing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Bellhop.Packaging.Unit.Tests\TestSupport\Repository.cs" Link="Shared\Repository.cs" />
+  </ItemGroup>
+
+</Project>

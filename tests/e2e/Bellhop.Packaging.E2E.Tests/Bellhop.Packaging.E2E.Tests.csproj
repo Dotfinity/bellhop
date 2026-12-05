@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The checks of the packed packages themselves: packed from src/ (or taken from BELLHOP_PACKAGES_DIR), installed into
+       consumer applications that are built and run. -->
+  <PropertyGroup>
+    <RootNamespace>Bellhop.Packaging.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <!-- The package, dependency and deprecation readers these tests share with the rule checks, which hold them. -->
+  <ItemGroup>
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Dependencies\DependencyAudit.cs" Link="Dependencies\DependencyAudit.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Dependencies\ResolvedPackage.cs" Link="Dependencies\ResolvedPackage.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Dependencies\RuntimeDependencies.cs" Link="Dependencies\RuntimeDependencies.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Deprecation\Deprecation.cs" Link="Deprecation\Deprecation.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Deprecation\DeprecationReader.cs" Link="Deprecation\DeprecationReader.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Deprecation\DeprecationRules.cs" Link="Deprecation\DeprecationRules.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Packages\PackageDependency.cs" Link="Packages\PackageDependency.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Packages\PackageInfo.cs" Link="Packages\PackageInfo.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Packages\PackageRules.cs" Link="Packages\PackageRules.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\PublicApi\PublicType.cs" Link="PublicApi\PublicType.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\PublicApi\PublicTypeReader.cs" Link="PublicApi\PublicTypeReader.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\PublicApi\ReleaseBaseline.cs" Link="PublicApi\ReleaseBaseline.cs" />
+    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\TestSupport\Repository.cs" Link="TestSupport\Repository.cs" />
+  </ItemGroup>
+
+</Project>

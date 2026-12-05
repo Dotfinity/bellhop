@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the benchmark harness (tests/Bellhop.Benchmarks.Tests) the same way on a developer machine and on a GitHub runner:
+# Runs the benchmark harness (tests/e2e/Bellhop.Benchmarks.E2E.Tests) the same way on a developer machine and on a GitHub runner:
 # PostgreSQL, Redis and the harness each in a Docker container on a network of their own, all three confined to the
 # same CPUs (two by default) and the harness to 8 GB, the size of the owner's reference machine. Nothing is
 # published to the host, and every container is removed on exit.
@@ -75,7 +75,7 @@ trap cleanup EXIT
 echo "== publish the harness"
 # A test project is not publishable by default; published, it runs where only the runtime is installed.
 rm -rf "$app"
-dotnet publish tests/Bellhop.Benchmarks.Tests -c Release -f net10.0 -p:IsPublishable=true -o "$(host_path "$app")" --nologo -v quiet
+dotnet publish tests/e2e/Bellhop.Benchmarks.E2E.Tests -c Release -f net10.0 -p:IsPublishable=true -o "$(host_path "$app")" --nologo -v quiet
 
 echo "== start $postgres_image and $redis_image on cpuset $cpus"
 # A throwaway password: the server is reachable only from the run's own network.
@@ -117,7 +117,7 @@ docker run --rm --name "$harness" --network "$network" --cpuset-cpus "$cpus" --m
   --env BELLHOP_BENCH_COMMIT="$(git rev-parse HEAD 2> /dev/null || echo unknown)" \
   --env GITHUB_ACTIONS --env RUNNER_ENVIRONMENT --env RUNNER_OS --env ImageOS --env ImageVersion \
   --env GITHUB_SHA --env GITHUB_RUN_ID \
-  "$runtime_image" dotnet /app/Bellhop.Benchmarks.Tests.dll -showLiveOutput "${filters[@]}" || status=$?
+  "$runtime_image" dotnet /app/Bellhop.Benchmarks.E2E.Tests.dll -showLiveOutput "${filters[@]}" || status=$?
 
 # A measure that left no record must still show in the summary, so a missing one cannot pass for a result.
 selected=("$@")

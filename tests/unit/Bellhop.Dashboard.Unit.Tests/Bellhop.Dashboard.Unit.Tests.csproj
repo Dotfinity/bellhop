@@ -24,7 +24,7 @@
 
   <!-- The fakes and helpers these tests share with the integration tests, which hold them. -->
   <ItemGroup>
-    <Compile Include="..\..\Bellhop.Packaging.Tests\PublicApi\ReleaseBaseline.cs" Link="PublicApi\ReleaseBaseline.cs" />
+    <Compile Include="..\Bellhop.Packaging.Unit.Tests\PublicApi\ReleaseBaseline.cs" Link="PublicApi\ReleaseBaseline.cs" />
     <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\LockedPackage.cs" Link="LockedPackage.cs" />
     <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\DashboardSources.cs" Link="TestSupport\DashboardSources.cs" />
     <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\LaunchPayloads.cs" Link="TestSupport\LaunchPayloads.cs" />

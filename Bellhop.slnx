@@ -26,13 +26,20 @@
     <Project Path="samples/Bellhop.Samples.Worker/Bellhop.Samples.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/unit/">
+    <Project Path="tests/unit/Bellhop.Analyzers.Unit.Tests/Bellhop.Analyzers.Unit.Tests.csproj" />
+    <Project Path="tests/unit/Bellhop.Benchmarks.Unit.Tests/Bellhop.Benchmarks.Unit.Tests.csproj" />
     <Project Path="tests/unit/Bellhop.Dashboard.Unit.Tests/Bellhop.Dashboard.Unit.Tests.csproj" />
+    <Project Path="tests/unit/Bellhop.Docs.Unit.Tests/Bellhop.Docs.Unit.Tests.csproj" />
+    <Project Path="tests/unit/Bellhop.Packaging.Unit.Tests/Bellhop.Packaging.Unit.Tests.csproj" />
     <Project Path="tests/unit/Bellhop.PostgreSql.Unit.Tests/Bellhop.PostgreSql.Unit.Tests.csproj" />
     <Project Path="tests/unit/Bellhop.Redis.Unit.Tests/Bellhop.Redis.Unit.Tests.csproj" />
+    <Project Path="tests/unit/Bellhop.StaticState.Unit.Tests/Bellhop.StaticState.Unit.Tests.csproj" />
+    <Project Path="tests/unit/Bellhop.Testing.Unit.Tests/Bellhop.Testing.Unit.Tests.csproj" />
     <Project Path="tests/unit/Bellhop.Unit.Tests/Bellhop.Unit.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/integration/">
     <Project Path="tests/integration/Bellhop.Dashboard.Integration.Tests/Bellhop.Dashboard.Integration.Tests.csproj" />
+    <Project Path="tests/integration/Bellhop.Docs.Integration.Tests/Bellhop.Docs.Integration.Tests.csproj" />
     <Project Path="tests/integration/Bellhop.EntityFrameworkCore.Integration.Tests/Bellhop.EntityFrameworkCore.Integration.Tests.csproj" />
     <Project Path="tests/integration/Bellhop.Integration.Tests/Bellhop.Integration.Tests.csproj" />
     <Project Path="tests/integration/Bellhop.PostgreSql.Integration.Tests/Bellhop.PostgreSql.Integration.Tests.csproj" />
@@ -43,7 +50,11 @@
     <Project Path="tests/integration/Bellhop.SqlServer.Integration.Tests/Bellhop.SqlServer.Integration.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/e2e/">
+    <Project Path="tests/e2e/Bellhop.Acceptance.E2E.Tests/Bellhop.Acceptance.E2E.Tests.csproj" />
+    <Project Path="tests/e2e/Bellhop.Benchmarks.E2E.Tests/Bellhop.Benchmarks.E2E.Tests.csproj" />
+    <Project Path="tests/e2e/Bellhop.BuildTooling.E2E.Tests/Bellhop.BuildTooling.E2E.Tests.csproj" />
     <Project Path="tests/e2e/Bellhop.Dashboard.E2E.Tests/Bellhop.Dashboard.E2E.Tests.csproj" />
+    <Project Path="tests/e2e/Bellhop.Packaging.E2E.Tests/Bellhop.Packaging.E2E.Tests.csproj" />
     <Project Path="tests/e2e/Bellhop.PostgreSql.E2E.Tests/Bellhop.PostgreSql.E2E.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/support/">
@@ -51,15 +62,5 @@
     <Project Path="tests/support/Bellhop.MeasuredNode/Bellhop.MeasuredNode.csproj" />
     <Project Path="tests/support/Bellhop.ScanFixtures.Alpha/Bellhop.ScanFixtures.Alpha.csproj" />
     <Project Path="tests/support/Bellhop.ScanFixtures.Beta/Bellhop.ScanFixtures.Beta.csproj" />
-  </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/Bellhop.Acceptance.Tests/Bellhop.Acceptance.Tests.csproj" />
-    <Project Path="tests/Bellhop.Analyzers.Tests/Bellhop.Analyzers.Tests.csproj" />
-    <Project Path="tests/Bellhop.Benchmarks.Tests/Bellhop.Benchmarks.Tests.csproj" />
-    <Project Path="tests/Bellhop.BuildTooling.Tests/Bellhop.BuildTooling.Tests.csproj" />
-    <Project Path="tests/Bellhop.Docs.Tests/Bellhop.Docs.Tests.csproj" />
-    <Project Path="tests/Bellhop.Packaging.Tests/Bellhop.Packaging.Tests.csproj" />
-    <Project Path="tests/Bellhop.StaticState.Tests/Bellhop.StaticState.Tests.csproj" />
-    <Project Path="tests/Bellhop.Testing.Tests/Bellhop.Testing.Tests.csproj" />
   </Folder>
 </Solution>

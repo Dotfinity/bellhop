@@ -107,7 +107,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 ### PostgreSQL: `DashboardJobsTests.AShutdownRelease_IsReleasedAtShutdown_AndTheNextAttemptReusesItsNumber_AndARequeueStartsAgain`
 
 - **Seen:** ST-060's gate 1, on 2026-12-02. The log is `.claude/worktrees/st-060/artifacts/gate-final.log`.
-- **Failure:** "Expected (store.PromoteDueJobsAsync(10, "promoter", Ct)) {empty} to contain Bellhop.Jobs.JobId { Value = "0000000000000000001" }" (`tests/Bellhop.Dashboard.Tests/JobsApiChecks.cs:476`, through `PostgresJobsApi.RunAsync`).
+- **Failure:** "Expected (store.PromoteDueJobsAsync(10, "promoter", Ct)) {empty} to contain Bellhop.Jobs.JobId { Value = "0000000000000000001" }" (`tests/integration/Bellhop.Dashboard.Integration.Tests/TestSupport/JobsApiChecks.cs:476`, through `PostgresJobsApi.RunAsync`).
 - **Known:** seen once, and not investigated. ST-060 changes nothing under PostgreSQL or the dashboard. An empty promotion suggests the check ran before the released job's due time by the database's clock.
 - **If it comes back:** check whether the test waits for the job's due time by the store's clock before it promotes.
 
@@ -186,10 +186,10 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 - **Seen:** on 2026-12-04, while ST-070 added the tags and throttles pages; not as a failing run.
 - **Known:**
-  - `tests/Bellhop.Acceptance.Tests/TestSupport/DashboardBrowser.cs` expects 6 navigation links. Main already had 8 before ST-070 (Overview, Jobs, Recurring, Dead letters, Queues, Nodes, Notifications, Launch, and API keys where keys are accepted); ST-070 makes it 10.
+  - `tests/e2e/Bellhop.Acceptance.E2E.Tests/TestSupport/DashboardBrowser.cs` expects 6 navigation links. Main already had 8 before ST-070 (Overview, Jobs, Recurring, Dead letters, Queues, Nodes, Notifications, Launch, and API keys where keys are accepted); ST-070 makes it 10.
   - Its `Ready` selector also lacks the markers of the nodes, launch, tags and throttles pages, so changing the count alone would not fix it.
   - It runs only with `BELLHOP_ACCEPTANCE=1`, and CI sets that only for the traits NFR-57, TECH-105 and NFR-18, which DashboardRunTests does not carry; so neither the gate nor CI runs it. It was not run here.
-- **Next step:** take the links and the Ready markers from `tests/Bellhop.Dashboard.Tests/Browser/DashboardPages.cs`, which the dashboard's own browser tests keep up to date, and run the acceptance dashboard tests once with Docker.
+- **Next step:** take the links and the Ready markers from `tests/e2e/Bellhop.Dashboard.E2E.Tests/Browser/DashboardPages.cs`, which the dashboard's own browser tests keep up to date, and run the acceptance dashboard tests once with Docker.
 
 ### Acceptance: `DashboardRunTests.EveryPageAndAction_IsReachedAndOperatedWithTheKeyboardAlone_WithAVisibleFocus`
 

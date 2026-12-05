@@ -206,7 +206,7 @@ jobs:
           # A push of several commits has one of its own at HEAD~1; the previous build is the commit before the push.
           # Empty, so HEAD~1, for every other event.
           BELLHOP_PREVIOUS_REF: ${{ github.event_name == 'push' && github.event.before || '' }}
-        run: dotnet test --project tests/Bellhop.Acceptance.Tests -c "$CONFIGURATION" -- --filter-trait "Req=NFR-57" --filter-trait "Req=TECH-105" --filter-trait "Req=NFR-18"
+        run: dotnet test --project tests/e2e/Bellhop.Acceptance.E2E.Tests -c "$CONFIGURATION" -- --filter-trait "Req=NFR-57" --filter-trait "Req=TECH-105" --filter-trait "Req=NFR-18"
 
   # The compatibility checks against the release src/Directory.Build.props names as BellhopReleaseBaseline, packed by
   # the test, which need the packed packages and so run apart from the build job: this build packed with package
@@ -233,4 +233,4 @@ jobs:
       - name: NFR-19 NFR-20 upgrade and API compatibility tests against the packed packages
         env:
           BELLHOP_ACCEPTANCE: "1"
-        run: dotnet test --project tests/Bellhop.Acceptance.Tests -c "$CONFIGURATION" -- --filter-trait "Req=NFR-19" --filter-trait "Req=NFR-20"
+        run: dotnet test --project tests/e2e/Bellhop.Acceptance.E2E.Tests -c "$CONFIGURATION" -- --filter-trait "Req=NFR-19" --filter-trait "Req=NFR-20"

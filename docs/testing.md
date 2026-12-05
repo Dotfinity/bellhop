@@ -8,7 +8,7 @@ dotnet add package Bellhop.Testing --prerelease
 
 `BellhopTestHarness` is a Bellhop node with an in-memory store of its own and a fake clock, where nothing runs in the background: jobs run only when the test calls `RunPendingAsync` or `AdvanceTimeAsync`, one at a time and in a fixed order, and a retry waits exactly its configured delay. The same test runs the same jobs with the same outcomes every time, and two harnesses share no job, time or service, so tests run in parallel. One exception: a metrics listener on the `Bellhop` meter hears every harness in the process, so run tests that read metrics on their own.
 
-<!-- snippet: tests/Bellhop.Docs.Tests/TestingPageTests.cs#harness-test -->
+<!-- snippet: tests/integration/Bellhop.Docs.Integration.Tests/TestingPageTests.cs#harness-test -->
 ```csharp
 [Fact]
 public async Task RegisteringAUser_SendsTheWelcomeEmail_AndTheFollowUpThreeDaysLater()

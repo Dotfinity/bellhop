@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The benchmark harness's own tests: its statistics, verdicts, result files and recorders, without a server. -->
+  <PropertyGroup>
+    <RootNamespace>Bellhop.Benchmarks.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Redis\Bellhop.Redis.csproj" />
+  </ItemGroup>
+
+  <!-- The harness under test, which the measures' project holds. -->
+  <ItemGroup>
+    <Compile Include="..\..\e2e\Bellhop.Benchmarks.E2E.Tests\Harness\**\*.cs" Link="Harness\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

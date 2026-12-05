@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Bellhop.Analyzers.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <!--
+    The analyzers run on source compiled here against Bellhop, with the compiler the analyzers are built on. Bellhop is
+    also the oracle: its schedule parser and its default payload serializer judge what the analyzers report.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Bellhop.Analyzers\Bellhop.Analyzers.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop\Bellhop.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+  </ItemGroup>
+
+</Project>
