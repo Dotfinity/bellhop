@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Bellhop.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Bellhop.Storage.Conformance.Checks" />
+    <Using Include="Bellhop.Tests.TestSupport" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Bellhop\Bellhop.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
+  </ItemGroup>
+
+  <!-- The fakes and fixture jobs these tests share with the integration tests, which hold them. -->
+  <ItemGroup>
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\Jobs\Renamed\RenamedJobs.cs" Link="Jobs\Renamed\RenamedJobs.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\Scheduling\RecurringTesting.cs" Link="Scheduling\RecurringTesting.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\Scheduling\RecurringWriters.cs" Link="Scheduling\RecurringWriters.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\Scheduling\Release.cs" Link="Scheduling\Release.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\Scheduling\ScheduleTesting.cs" Link="Scheduling\ScheduleTesting.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\Scheduling\ZoneTransition.cs" Link="Scheduling\ZoneTransition.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\ClockBehindStore.cs" Link="TestSupport\ClockBehindStore.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\CoreAssembly.cs" Link="TestSupport\CoreAssembly.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\DeadLetters.cs" Link="TestSupport\DeadLetters.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\Eventually.cs" Link="TestSupport\Eventually.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\FakeOptionsMonitor.cs" Link="TestSupport\FakeOptionsMonitor.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\FollowingClock.cs" Link="TestSupport\FollowingClock.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\ForwardingJobStore.cs" Link="TestSupport\ForwardingJobStore.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\KeyHolders.cs" Link="TestSupport\KeyHolders.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\ManualClock.cs" Link="TestSupport\ManualClock.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\MemoryJobs.cs" Link="TestSupport\MemoryJobs.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\ObservedStore.cs" Link="TestSupport\ObservedStore.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\OccurrenceStore.cs" Link="TestSupport\OccurrenceStore.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\Payloads.cs" Link="TestSupport\Payloads.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SecretScan.cs" Link="TestSupport\SecretScan.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SecretScanFixture.cs" Link="TestSupport\SecretScanFixture.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SensitiveJobs.cs" Link="TestSupport\SensitiveJobs.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SharedSchema.cs" Link="TestSupport\SharedSchema.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\StoreReads.cs" Link="TestSupport\StoreReads.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\TestJobs.cs" Link="TestSupport\TestJobs.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\WaitRecordingClock.cs" Link="TestSupport\WaitRecordingClock.cs" />
+  </ItemGroup>
+
+</Project>

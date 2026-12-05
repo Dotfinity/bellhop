@@ -34,29 +34,29 @@
 
   <!-- The core's test host, log capture, fixture jobs and secret scan, so hosts on Redis are driven as the core's tests drive them. -->
   <ItemGroup>
-    <Compile Include="..\Bellhop.Tests\TestSupport\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\CapturingLoggerProvider.cs" Link="Shared\CapturingLoggerProvider.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\LogEntry.cs" Link="Shared\LogEntry.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\Payloads.cs" Link="Shared\Payloads.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\CapturingLoggerProvider.cs" Link="Shared\CapturingLoggerProvider.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\LogEntry.cs" Link="Shared\LogEntry.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\Payloads.cs" Link="Shared\Payloads.cs" />
   </ItemGroup>
 
   <!-- The core's node helper and store doubles, so Redis notifications are driven over the store they wrap as the core's
        tests drive a store. -->
   <ItemGroup>
-    <Compile Include="..\Bellhop.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\NodeSampling.cs" Link="Shared\NodeSampling.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\NodeSampleNodeChecks.cs" Link="Shared\NodeSampleNodeChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\TaggedJobsRaceChecks.cs" Link="Shared\TaggedJobsRaceChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ObservedStore.cs" Link="Shared\ObservedStore.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SharedSchema.cs" Link="Shared\SharedSchema.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ForwardingJobStore.cs" Link="Shared\ForwardingJobStore.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ClosedPort.cs" Link="Shared\ClosedPort.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\NodeSampling.cs" Link="Shared\NodeSampling.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\NodeSampleNodeChecks.cs" Link="Shared\NodeSampleNodeChecks.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\TaggedJobsRaceChecks.cs" Link="Shared\TaggedJobsRaceChecks.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\ObservedStore.cs" Link="Shared\ObservedStore.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SharedSchema.cs" Link="Shared\SharedSchema.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\ForwardingJobStore.cs" Link="Shared\ForwardingJobStore.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\ClosedPort.cs" Link="Shared\ClosedPort.cs" />
   </ItemGroup>
 
   <!-- The release baseline, shared with the packaging checks, for the key layout's comparison with the last release's. -->

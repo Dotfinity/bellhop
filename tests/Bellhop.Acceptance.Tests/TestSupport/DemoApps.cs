@@ -442,7 +442,7 @@ public sealed partial class DemoApps : IAsyncDisposable
 
         foreach (var file in suite.CoreSupport)
         {
-            CopyFile(Path.Combine(tests, "Bellhop.Tests", "TestSupport", file), Path.Combine(sources, "Shared", file));
+            CopyFile(Path.Combine(tests, "integration", "Bellhop.Integration.Tests", "TestSupport", file), Path.Combine(sources, "Shared", file));
         }
 
         var directory = Path.Combine(_root!, suite.App);

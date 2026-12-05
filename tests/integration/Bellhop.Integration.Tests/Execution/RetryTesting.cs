@@ -120,8 +120,4 @@ internal static class RetryTesting
         var clock = new FollowingClock();
         return (new ObservedStore(new InMemoryJobStore(clock)), clock);
     }
-
-    /// <summary>The failed attempts the job's history keeps, oldest first.</summary>
-    public static IReadOnlyList<JobTransition> Failures(this IJobStore store, JobId id) =>
-        [.. store.History(id).Where(t => t.Failure is not null)];
 }

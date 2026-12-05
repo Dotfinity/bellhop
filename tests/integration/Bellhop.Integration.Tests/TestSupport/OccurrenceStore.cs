@@ -28,7 +28,7 @@ internal sealed class OccurrenceStore
 
     public OccurrenceStore()
     {
-        Clock = new ManualClock(JobNode.Start);
+        Clock = new ManualClock(ConformanceTime.Start);
         Memory = new InMemoryJobStore(Clock);
     }
 

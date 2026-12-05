@@ -30,32 +30,33 @@
 
   <!-- The suite-wide secret scan, the recording and observing stores, the jobs-list stores and the test helpers, shared with the core's tests. -->
   <ItemGroup>
-    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\RecordingJobStore.cs" Link="Shared\RecordingJobStore.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\EventOrderLoggerProvider.cs" Link="Shared\EventOrderLoggerProvider.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\LogEntry.cs" Link="Shared\LogEntry.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\CapturingLoggerProvider.cs" Link="Shared\CapturingLoggerProvider.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ObservedStore.cs" Link="Shared\ObservedStore.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ForwardingJobStore.cs" Link="Shared\ForwardingJobStore.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SharedSchema.cs" Link="Shared\SharedSchema.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\MemoryJobs.cs" Link="Shared\MemoryJobs.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\WaitRecordingClock.cs" Link="Shared\WaitRecordingClock.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\WaitGate.cs" Link="Shared\WaitGate.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\WorkerTesting.cs" Link="Shared\WorkerTesting.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ManualClock.cs" Link="Shared\ManualClock.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\RecordingHttpHandler.cs" Link="Shared\RecordingHttpHandler.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\RecordedRequest.cs" Link="Shared\RecordedRequest.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\FlowTesting.cs" Link="Shared\FlowTesting.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\FakeCorrelationIdAccessor.cs" Link="Shared\FakeCorrelationIdAccessor.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SensitiveJobs.cs" Link="Shared\SensitiveJobs.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\RecordingActivityListener.cs" Link="Shared\RecordingActivityListener.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\RecordingJobStore.cs" Link="Shared\RecordingJobStore.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\EventOrderLoggerProvider.cs" Link="Shared\EventOrderLoggerProvider.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\LogEntry.cs" Link="Shared\LogEntry.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\CapturingLoggerProvider.cs" Link="Shared\CapturingLoggerProvider.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\ObservedStore.cs" Link="Shared\ObservedStore.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\ForwardingJobStore.cs" Link="Shared\ForwardingJobStore.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SharedSchema.cs" Link="Shared\SharedSchema.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\MemoryJobs.cs" Link="Shared\MemoryJobs.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\WaitRecordingClock.cs" Link="Shared\WaitRecordingClock.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\WaitGate.cs" Link="Shared\WaitGate.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\WorkerTesting.cs" Link="Shared\WorkerTesting.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\StoreReads.cs" Link="Shared\StoreReads.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\ManualClock.cs" Link="Shared\ManualClock.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\RecordingHttpHandler.cs" Link="Shared\RecordingHttpHandler.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\RecordedRequest.cs" Link="Shared\RecordedRequest.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\FlowTesting.cs" Link="Shared\FlowTesting.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\FakeCorrelationIdAccessor.cs" Link="Shared\FakeCorrelationIdAccessor.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SensitiveJobs.cs" Link="Shared\SensitiveJobs.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\RecordingActivityListener.cs" Link="Shared\RecordingActivityListener.cs" />
   </ItemGroup>
 
   <!-- The release baseline, shared with the packaging checks, for the JSON API's comparison with the last release's. -->

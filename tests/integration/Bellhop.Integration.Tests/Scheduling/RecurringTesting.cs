@@ -3,7 +3,7 @@ using Bellhop.Storage;
 
 namespace Bellhop.Tests.Scheduling;
 
-internal static class RecurringTesting
+internal static partial class RecurringTesting
 {
     /// <summary>NodeLostAfter by default, and a minute more: a node stopped this long ago no longer counts as running.</summary>
     public static readonly TimeSpan NodeLost = TimeSpan.FromMinutes(6);
@@ -48,19 +48,6 @@ internal static class RecurringTesting
         var read = await store.RecurringAsync(name) ?? throw new InvalidOperationException($"The store has no recurring job {name}.");
         (await store.ReplaceRecurringAsync(read, edit(read), Ct)).Should().BeTrue($"nothing else writes {name} meanwhile");
         return await store.RecurringAsync(name);
-    }
-
-    /// <summary>
-    /// Moves the store's clock on a minute at a time, with a whole heartbeat pass, and so a reconciliation pass, of every
-    /// node after each minute, so the nodes stay live while a node stopped before stops counting.
-    /// </summary>
-    public static async Task PassAsync(ManualClock storeClock, TimeSpan duration, params JobNode[] nodes)
-    {
-        for (var passed = TimeSpan.Zero; passed < duration; passed += TimeSpan.FromMinutes(1))
-        {
-            storeClock.Now += TimeSpan.FromMinutes(1);
-            await JobNode.RunHeartbeatsAsync(nodes);
-        }
     }
 
     private static Release PayloadRelease(PlainJob? job) => new(("payload", Cron.Hourly(), job, null));

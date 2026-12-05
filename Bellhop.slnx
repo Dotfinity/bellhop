@@ -25,6 +25,12 @@
     <Project Path="samples/Bellhop.Samples.WebApp/Bellhop.Samples.WebApp.csproj" />
     <Project Path="samples/Bellhop.Samples.Worker/Bellhop.Samples.Worker.csproj" />
   </Folder>
+  <Folder Name="/tests/unit/">
+    <Project Path="tests/unit/Bellhop.Unit.Tests/Bellhop.Unit.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/integration/">
+    <Project Path="tests/integration/Bellhop.Integration.Tests/Bellhop.Integration.Tests.csproj" />
+  </Folder>
   <Folder Name="/tests/support/">
     <Project Path="tests/support/Bellhop.BuildTooling.Sample/Bellhop.BuildTooling.Sample.csproj" />
     <Project Path="tests/support/Bellhop.MeasuredNode/Bellhop.MeasuredNode.csproj" />
@@ -48,6 +54,5 @@
     <Project Path="tests/Bellhop.SqlServer.Tests/Bellhop.SqlServer.Tests.csproj" />
     <Project Path="tests/Bellhop.StaticState.Tests/Bellhop.StaticState.Tests.csproj" />
     <Project Path="tests/Bellhop.Testing.Tests/Bellhop.Testing.Tests.csproj" />
-    <Project Path="tests/Bellhop.Tests/Bellhop.Tests.csproj" />
   </Folder>
 </Solution>

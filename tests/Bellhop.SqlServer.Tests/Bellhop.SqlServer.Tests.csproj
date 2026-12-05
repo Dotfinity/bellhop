@@ -42,23 +42,23 @@
        as the core's tests drive them. The container's password is the scan's canary, so a log or failure that leaks the
        connection string fails the run. -->
   <ItemGroup>
-    <Compile Include="..\Bellhop.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\NodeSampling.cs" Link="Shared\NodeSampling.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\NodeSampleNodeChecks.cs" Link="Shared\NodeSampleNodeChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\TaggedJobsRaceChecks.cs" Link="Shared\TaggedJobsRaceChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\FloorSchemaChecks.cs" Link="Shared\FloorSchemaChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ForwardingJobStore.cs" Link="Shared\ForwardingJobStore.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ObservedStore.cs" Link="Shared\ObservedStore.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SharedSchema.cs" Link="Shared\SharedSchema.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\CapturingLoggerProvider.cs" Link="Shared\CapturingLoggerProvider.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\LogEntry.cs" Link="Shared\LogEntry.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\NodeSampling.cs" Link="Shared\NodeSampling.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\NodeSampleNodeChecks.cs" Link="Shared\NodeSampleNodeChecks.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\TaggedJobsRaceChecks.cs" Link="Shared\TaggedJobsRaceChecks.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\FloorSchemaChecks.cs" Link="Shared\FloorSchemaChecks.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\ForwardingJobStore.cs" Link="Shared\ForwardingJobStore.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\ObservedStore.cs" Link="Shared\ObservedStore.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SharedSchema.cs" Link="Shared\SharedSchema.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\CapturingLoggerProvider.cs" Link="Shared\CapturingLoggerProvider.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\LogEntry.cs" Link="Shared\LogEntry.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
+    <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />
   </ItemGroup>
 
   <!-- The release baseline and the schema diff's rule, shared with the packaging checks and the other stores' tests. -->

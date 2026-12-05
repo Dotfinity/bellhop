@@ -70,15 +70,6 @@ internal static class WorkerTesting
             .AddJob<ReportJob, ReportJobHandler>();
     }
 
-    /// <summary>Reads a job from the in-memory store behind the node, synchronously, for conditions that poll it.</summary>
-    public static JobInfo Job(this IJobStore store, JobId id) =>
-        store.GetJobAsync(id, CancellationToken.None).GetAwaiter().GetResult()
-            ?? throw new InvalidOperationException($"The store has no job {id}.");
-
-    public static IReadOnlyList<JobTransition> History(this IJobStore store, JobId id) =>
-        store.GetJobHistoryAsync(id, CancellationToken.None).GetAwaiter().GetResult()
-            ?? throw new InvalidOperationException($"The store has no job {id}.");
-
     /// <summary>
     /// Moves the node's clock on by <paramref name="step"/> (its PollInterval by default) until the condition holds,
     /// so the worker's polls and heartbeats keep coming.
@@ -89,12 +80,4 @@ internal static class WorkerTesting
             node.Clock.Advance(step ?? node.PollInterval);
             meanwhile?.Invoke();
         });
-
-    /// <summary>The jobs the store shows as processing under the node's lease.</summary>
-    public static int ClaimsHeldBy(this IJobStore store, string node, IEnumerable<JobId> ids) =>
-        ids.Count(id => store.Job(id) is { State: JobState.Processing } job && job.LeaseOwner == node);
-
-    /// <summary>The jobs the store shows as processing under the node's lease, with that lease not yet ended at <paramref name="now"/>.</summary>
-    public static int UnexpiredClaimsHeldBy(this IJobStore store, string node, IEnumerable<JobId> ids, DateTimeOffset now) =>
-        ids.Count(id => store.Job(id) is { State: JobState.Processing, LeaseExpiresAt: { } end } job && job.LeaseOwner == node && end > now);
 }

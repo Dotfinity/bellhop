@@ -39,7 +39,8 @@
   </Target>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Bellhop.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Unit.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Integration.Tests" />
     <InternalsVisibleTo Include="Bellhop.PostgreSql.Tests" />
     <InternalsVisibleTo Include="Bellhop.Sqlite.Tests" />
     <InternalsVisibleTo Include="Bellhop.SqlServer.Tests" />
