@@ -15,4 +15,10 @@ ST-106 to ST-111 move public types into new namespaces before rc.1. Users need t
 
 ## Notes
 
-Status: not started
+Status: done (2026-12-05)
+
+- The baseline did not move. ST-106 and ST-107 found that the API comparison skips across a major version: the baseline is 0.1.0 and this build is 1.0.0. ST-103 keeps it at 0a74904c until 1.0.0 is tagged, so the criterion to move it no longer applies.
+- The changelog's 1.0.0 entry has one bullet on the namespace layout rather than an old → new table. 1.0.0 is the first release, so no published API changed.
+- Edited: `docs/production.md` (SQL Server's `BellhopSchema` call, `DashboardPermission`'s namespace), `docs/store-conformance.md` (the suites' namespaces), and CLAUDE.md's folder convention.
+- Left as is: the stores' schema-version messages say "in the Bellhop.<Store> package", which is still true.
+- Verification: a build only. Nothing else changed beyond prose, and no test pins the edited text (owner, 2026-12-05: move-only work needs only a build).
