@@ -13,7 +13,7 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class AlertEventScenarioTests
 {
-    private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _second = TimeSpan.FromSeconds(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -46,7 +46,7 @@ public sealed class AlertEventScenarioTests
 
         var delivery = lifecycle.Deliveries().Should().ContainSingle().Subject;
         (delivery.Rule, delivery.Subject, delivery.State, delivery.Node).Should().Be(("nodes", w1Id, NotificationDeliveryState.Sent, c1.Id));
-        (delivery.CreatedAt - crashedAt).Should().BeGreaterThanOrEqualTo(lostAfter - Second, "w1 is lost once NodeLostAfter passed since its last heartbeat");
+        (delivery.CreatedAt - crashedAt).Should().BeGreaterThanOrEqualTo(lostAfter - _second, "w1 is lost once NodeLostAfter passed since its last heartbeat");
         webhook.Calls.Should().ContainSingle("the channel accepted the one delivery");
         c1.Node.Host.Services.GetService<BellhopWorker>().Should().BeNull("c1 runs no worker");
     }
@@ -96,7 +96,7 @@ public sealed class AlertEventScenarioTests
         while (lifecycle.Store.Job(id).State != JobState.DeadLettered)
         {
             var waits = worker.Store.WorkWaits;
-            await lifecycle.StepAsync(Second);
+            await lifecycle.StepAsync(_second);
             await Eventually.Async(
                 () => worker.Store.WorkWaits > waits || lifecycle.Store.Job(id).State == JobState.DeadLettered, "the worker's claim loop waits again");
         }

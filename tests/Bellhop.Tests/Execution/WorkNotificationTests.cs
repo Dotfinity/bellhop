@@ -12,7 +12,7 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class WorkNotificationTests
 {
-    private const string Payload = "{\"To\":\"ada@example.com\",\"Count\":1}";
+    private const string _payload = "{\"To\":\"ada@example.com\",\"Count\":1}";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -35,7 +35,7 @@ public sealed class WorkNotificationTests
         await using var worker = await JobNode.StartAsync(observed, worker: true);
         await Eventually.Async(() => !waits.IsEmpty, "the idle worker waits for news of work");
         var start = worker.Clock.GetUtcNow();
-        var id = (await memory.CreateJobAsync(new NewJob("PlainJob", Payload, "default"), "client", Ct)).JobId;
+        var id = (await memory.CreateJobAsync(new NewJob("PlainJob", _payload, "default"), "client", Ct)).JobId;
         await Task.Delay(100, Ct);
         memory.Job(id).State.Should().Be(JobState.Enqueued, "nothing woke the worker yet, and its clock stands still");
         var claims = observed.ClaimCalls;
@@ -61,7 +61,7 @@ public sealed class WorkNotificationTests
         var observed = new ObservedStore(memory);
         await using var worker = await JobNode.StartAsync(observed, worker: true);
         await Eventually.Async(() => observed.WorkWaits >= 1, "the idle worker waits");
-        var id = (await memory.CreateJobAsync(new NewJob("PlainJob", Payload, "default"), "client", Ct)).JobId;
+        var id = (await memory.CreateJobAsync(new NewJob("PlainJob", _payload, "default"), "client", Ct)).JobId;
 
         await worker.RunUntilAsync(() => memory.Job(id).State == JobState.Succeeded, "the worker claimed the job at a poll");
 
@@ -87,7 +87,7 @@ public sealed class WorkNotificationTests
         (observed.ClaimCalls, observed.WorkWaits).Should().Be((claims, waits), "a failed wait is followed by the poll, not by another claim at once");
         var logged = worker.Logged("WorkWaitFailed")[0];
         (logged.EventId.Id, logged.Level, logged.Value("Interval"), logged.Exception).Should().Be((2170, LogLevel.Warning, (object?)worker.PollInterval, (Exception?)failure));
-        var id = (await memory.CreateJobAsync(new NewJob("PlainJob", Payload, "default"), "client", Ct)).JobId;
+        var id = (await memory.CreateJobAsync(new NewJob("PlainJob", _payload, "default"), "client", Ct)).JobId;
 
         worker.Clock.Advance(worker.PollInterval);
 
@@ -113,7 +113,7 @@ public sealed class WorkNotificationTests
         var logged = worker.Logged("WorkWaitFailed").Should().ContainSingle().Subject;
         (logged.EventId.Id, logged.Level).Should().Be((2170, LogLevel.Warning));
         logged.Exception.Should().BeAssignableTo<OperationCanceledException>();
-        var id = (await memory.CreateJobAsync(new NewJob("PlainJob", Payload, "default"), "client", Ct)).JobId;
+        var id = (await memory.CreateJobAsync(new NewJob("PlainJob", _payload, "default"), "client", Ct)).JobId;
 
         worker.Clock.Advance(worker.PollInterval);
 
@@ -171,7 +171,7 @@ public sealed class WorkNotificationTests
         using var cancel = new CancellationTokenSource();
 
         var wait = store.WaitForWorkAsync(cancel.Token);
-        await store.CreateJobAsync(new NewJob("PlainJob", Payload, "default"), "client", Ct);
+        await store.CreateJobAsync(new NewJob("PlainJob", _payload, "default"), "client", Ct);
         await Task.Delay(50, Ct);
 
         wait.IsCompleted.Should().BeFalse("the in-memory store pushes no notifications");

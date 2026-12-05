@@ -7,7 +7,7 @@ namespace Bellhop.Tests.Throttling;
 public sealed class LongRunningTests
 {
     // Long enough that no handler waiting for the test is abandoned however long the fake clocks run.
-    private static readonly TimeSpan NoTimeout = TimeSpan.FromDays(30);
+    private static readonly TimeSpan _noTimeout = TimeSpan.FromDays(30);
 
     [Fact]
     [Trait("Req", "INV-112")]
@@ -18,13 +18,13 @@ public sealed class LongRunningTests
         var longJobs = new List<JobId>();
         for (var i = 0; i < 4; i++)
         {
-            longJobs.Add(await cluster.EnqueueAsync(new LongJob(i), new EnqueueOptions { Priority = 5, Timeout = NoTimeout }));
+            longJobs.Add(await cluster.EnqueueAsync(new LongJob(i), new EnqueueOptions { Priority = 5, Timeout = _noTimeout }));
         }
 
         var plain = new[]
         {
-            await cluster.EnqueueAsync(new WaitJob(10), new EnqueueOptions { Timeout = NoTimeout }),
-            await cluster.EnqueueAsync(new WaitJob(11), new EnqueueOptions { Timeout = NoTimeout }),
+            await cluster.EnqueueAsync(new WaitJob(10), new EnqueueOptions { Timeout = _noTimeout }),
+            await cluster.EnqueueAsync(new WaitJob(11), new EnqueueOptions { Timeout = _noTimeout }),
         };
 
         await cluster.RunUntilAsync(() => cluster.Started.Count >= 4, "the node filled its slots");
@@ -47,7 +47,7 @@ public sealed class LongRunningTests
         await using var cluster = await Cluster.StartAsync([3, 3], ["default"], released: false, b => b.AddGateJobs(), longRunningLimit: 1);
         for (var i = 0; i < 4; i++)
         {
-            await cluster.EnqueueAsync(new LongJob(i), new EnqueueOptions { Timeout = NoTimeout });
+            await cluster.EnqueueAsync(new LongJob(i), new EnqueueOptions { Timeout = _noTimeout });
         }
 
         await cluster.RunUntilAsync(() => cluster.Started.Count >= 2, "each node started one");
@@ -66,7 +66,7 @@ public sealed class LongRunningTests
         await using var cluster = await Cluster.StartAsync([3], ["default"], released: false, b => b.AddGateJobs());
         for (var i = 0; i < 5; i++)
         {
-            await cluster.EnqueueAsync(new LongJob(i), new EnqueueOptions { Timeout = NoTimeout });
+            await cluster.EnqueueAsync(new LongJob(i), new EnqueueOptions { Timeout = _noTimeout });
         }
 
         await cluster.RunUntilAsync(() => cluster.Started.Count >= 3, "the node filled its slots with LongRunning jobs");
@@ -87,8 +87,8 @@ public sealed class LongRunningTests
             for (var i = 0; i < 24; i++)
             {
                 jobs.Add(random.Chance()
-                    ? await cluster.EnqueueAsync(new LongJob(i), new EnqueueOptions { Priority = random.Next(-1, 2), Timeout = NoTimeout })
-                    : await cluster.EnqueueAsync(new WaitJob(i), new EnqueueOptions { Priority = random.Next(-1, 2), Timeout = NoTimeout }));
+                    ? await cluster.EnqueueAsync(new LongJob(i), new EnqueueOptions { Priority = random.Next(-1, 2), Timeout = _noTimeout })
+                    : await cluster.EnqueueAsync(new WaitJob(i), new EnqueueOptions { Priority = random.Next(-1, 2), Timeout = _noTimeout }));
             }
 
             var peak = 0;

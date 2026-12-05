@@ -10,7 +10,7 @@ namespace Bellhop.Tests.Conformance;
 /// </summary>
 public sealed class ConformanceMutationTests
 {
-    private static readonly TimeSpan StepBack = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan _stepBack = TimeSpan.FromMilliseconds(50);
 
     [Fact]
     [Trait("Req", "TECH-105")]
@@ -96,7 +96,7 @@ public sealed class ConformanceMutationTests
     public Task ANextDueTimeMeasuredFromAClockBehindTheStores_FailsThePromotionSuite_OfAStoreWhoseClockStepsBack() =>
         BrokenStoreFailsAsync(
             inner => new LaggingNextDueStore(inner),
-            StepBack,
+            _stepBack,
             typeof(PromotionConformance),
             typeof(NotificationConformance),
             typeof(NotificationCooldownConformance));
@@ -106,7 +106,7 @@ public sealed class ConformanceMutationTests
     [Trait("Req", "REQ-122")]
     [Trait("Req", "INV-125")]
     public Task ANextDueTimeThatCountsOtherNamespacesJobs_FailsTheNamespaceSuite_OfAStoreWhoseClockStepsBack() =>
-        BrokenStoreFailsAsync(inner => new OtherNamespacesNextDueStore(inner), StepBack, typeof(NamespaceConformance));
+        BrokenStoreFailsAsync(inner => new OtherNamespacesNextDueStore(inner), _stepBack, typeof(NamespaceConformance));
 
     [Fact]
     [Trait("Req", "TECH-105")]

@@ -6,7 +6,7 @@ namespace Bellhop.Tests.TestSupport;
 /// <summary>Steps a node's clock through its metrics sample intervals, one exact interval at a time.</summary>
 internal static class NodeSampling
 {
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
 
     public static TimeSpan Interval(JobNode node) => node.Host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.NodeSampleInterval;
 
@@ -22,10 +22,10 @@ internal static class NodeSampling
         {
             var writes = node.Store.SampleWrites;
             await WaitingAsync(node);
-            node.Clock.Advance(interval - Tick);
+            node.Clock.Advance(interval - _tick);
             await Task.Delay(20, TestContext.Current.CancellationToken);
             node.Store.SampleWrites.Should().Be(writes, "no sample is taken before a whole interval has passed");
-            node.Clock.Advance(Tick);
+            node.Clock.Advance(_tick);
             await Eventually.Async(() => node.Store.SampleWrites >= writes + 1, "the node wrote its next sample");
             await WaitingAsync(node);
             node.Store.SampleWrites.Should().Be(writes + 1, "one write per interval");

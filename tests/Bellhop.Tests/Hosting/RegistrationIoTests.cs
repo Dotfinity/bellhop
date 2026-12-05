@@ -11,7 +11,7 @@ namespace Bellhop.Tests.Hosting;
 public sealed class RegistrationIoTests
 {
     /// <summary>A registration call that a random sequence can contain.</summary>
-    private static readonly IReadOnlyList<Action<BellhopBuilder, Random>> RegistrationCalls =
+    private static readonly IReadOnlyList<Action<BellhopBuilder, Random>> _registrationCalls =
     [
         (bellhop, _) => bellhop.AddClient(),
         (bellhop, random) => bellhop.AddWorker(w => w.Concurrency = random.Next(1, 9)),
@@ -123,7 +123,7 @@ public sealed class RegistrationIoTests
                     bellhop.UseStore(_ => new RecordingJobStore(events));
                 }
 
-                random.Pick(RegistrationCalls)(bellhop, random);
+                random.Pick(_registrationCalls)(bellhop, random);
             }
 
             if (storeAt >= calls)

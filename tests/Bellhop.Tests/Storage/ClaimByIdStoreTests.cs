@@ -14,7 +14,7 @@ public sealed class ClaimByIdStoreTests : ClaimByIdConformance
 {
     protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore());
 
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static NewJob Plain(string queue = "default", int priority = 0) => new("PlainJob", "{}", queue, priority);
 
@@ -29,7 +29,7 @@ public sealed class ClaimByIdStoreTests : ClaimByIdConformance
         var given = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         clock.Now += TimeSpan.FromSeconds(3);
 
-        var claimed = (await store.ClaimJobByIdAsync(given, "inline-node", Lease, Ct)).Claimed!;
+        var claimed = (await store.ClaimJobByIdAsync(given, "inline-node", _lease, Ct)).Claimed!;
 
         claimed.Job.Id.Should().Be(given);
         (claimed.Job.State, claimed.Job.Attempt, claimed.Job.LeaseOwner, claimed.Job.LeaseExpiresAt)
@@ -39,7 +39,7 @@ public sealed class ClaimByIdStoreTests : ClaimByIdConformance
             new { From = (JobState?)JobState.Enqueued, To = JobState.Processing, Node = "inline-node", Reason = JobTransitionReason.Claimed });
         (await store.MarkJobSucceededAsync(given, claimed.LeaseToken, "inline-node", null, Ct)).Should().NotBeNull("the token is the claim's");
 
-        var next = new JobClaim("worker", ["default"], ["PlainJob"], Lease);
+        var next = new JobClaim("worker", ["default"], ["PlainJob"], _lease);
         (await store.ClaimJobAsync(next, Ct))!.Job.Id.Should().Be(urgent, "the jobs it passed are left waiting in their order");
         var last = (await store.ClaimJobAsync(next, Ct))!;
         last.Job.Id.Should().Be(older);
@@ -53,15 +53,15 @@ public sealed class ClaimByIdStoreTests : ClaimByIdConformance
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var scheduled = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromMinutes(1)), "client", Ct)).JobId;
         var processing = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
-        var claimed = (await store.ClaimJobByIdAsync(processing, "node", Lease, Ct)).Claimed!;
+        var claimed = (await store.ClaimJobByIdAsync(processing, "node", _lease, Ct)).Claimed!;
         var succeeded = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
-        var done = (await store.ClaimJobByIdAsync(succeeded, "node", Lease, Ct)).Claimed!;
+        var done = (await store.ClaimJobByIdAsync(succeeded, "node", _lease, Ct)).Claimed!;
         await store.MarkJobSucceededAsync(succeeded, done.LeaseToken, "node", null, Ct);
 
-        (await store.ClaimJobByIdAsync(scheduled, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a scheduled job is not due");
-        (await store.ClaimJobByIdAsync(processing, "other", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a job has one lease owner at a time");
-        (await store.ClaimJobByIdAsync(succeeded, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued);
-        (await store.ClaimJobByIdAsync(new JobId("9999999999999999999"), "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued);
+        (await store.ClaimJobByIdAsync(scheduled, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a scheduled job is not due");
+        (await store.ClaimJobByIdAsync(processing, "other", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a job has one lease owner at a time");
+        (await store.ClaimJobByIdAsync(succeeded, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued);
+        (await store.ClaimJobByIdAsync(new JobId("9999999999999999999"), "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued);
         (store.Job(scheduled).State, store.Job(processing).LeaseOwner, store.Job(succeeded).State)
             .Should().Be((JobState.Scheduled, "node", JobState.Succeeded), "nothing changed");
         store.Job(processing).Attempt.Should().Be(claimed.Job.Attempt);
@@ -78,16 +78,16 @@ public sealed class ClaimByIdStoreTests : ClaimByIdConformance
         var second = (await store.CreateJobAsync(Plain("limited"), "client", Ct)).JobId;
 
         await store.SetMaintenanceAsync(true, Ct);
-        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "nothing is claimed during maintenance");
+        (await store.ClaimJobByIdAsync(first, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "nothing is claimed during maintenance");
         await store.SetMaintenanceAsync(false, Ct);
 
         await store.SetQueuePausedAsync("limited", true, Ct);
-        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "its queue is paused");
+        (await store.ClaimJobByIdAsync(first, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "its queue is paused");
         await store.SetQueuePausedAsync("limited", false, Ct);
 
         await store.SetQueueConcurrencyLimitAsync("limited", 1, Ct);
-        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
-        (await store.ClaimJobByIdAsync(second, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "its queue already runs as many jobs as its limit");
+        (await store.ClaimJobByIdAsync(first, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
+        (await store.ClaimJobByIdAsync(second, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "its queue already runs as many jobs as its limit");
         store.Job(second).State.Should().Be(JobState.Enqueued);
     }
 
@@ -100,7 +100,7 @@ public sealed class ClaimByIdStoreTests : ClaimByIdConformance
         {
             var given = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
 
-            var claims = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() => store.ClaimJobByIdAsync(given, $"node-{i}", Lease, Ct), Ct)));
+            var claims = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() => store.ClaimJobByIdAsync(given, $"node-{i}", _lease, Ct), Ct)));
 
             claims.Should().ContainSingle(c => c.Outcome == JobClaimByIdOutcome.Claimed, $"round {round}: a job has one lease owner at a time");
         }
@@ -115,12 +115,12 @@ public sealed class ClaimByIdStoreTests : ClaimByIdConformance
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(null!, "node", Lease, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(id, null!, Lease, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(id, "bad\nnode", Lease, Ct)).Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(null!, "node", _lease, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(id, null!, _lease, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(id, "bad\nnode", _lease, Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(id, "node", TimeSpan.Zero, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(id, "node", TimeSpan.MaxValue, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(id, "node", Lease, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(id, "node", _lease, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         store.Job(id).State.Should().Be(JobState.Enqueued, "no failed call changed the job");
     }
 }

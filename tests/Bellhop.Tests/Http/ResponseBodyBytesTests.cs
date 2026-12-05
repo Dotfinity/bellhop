@@ -14,7 +14,7 @@ namespace Bellhop.Tests.Http;
 /// </summary>
 public sealed class ResponseBodyBytesTests
 {
-    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly UTF8Encoding _strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private static HttpRequestJob Job(int captureLimit) => new() { Url = new Uri("https://api.example.com/"), ResponseCaptureLimit = captureLimit };
 
@@ -45,7 +45,7 @@ public sealed class ResponseBodyBytesTests
 
         var response = await harness.RunAsync(Job(limit));
 
-        StrictUtf8.GetByteCount(response.Body).Should().BeLessThanOrEqualTo(limit);
+        _strictUtf8.GetByteCount(response.Body).Should().BeLessThanOrEqualTo(limit);
         response.Body.Should().Be(new string('\uFFFD', Math.Min(length, limit / 3)), "the longest start that fits is kept");
         response.BodyTruncated.Should().Be(truncated);
     }
@@ -80,7 +80,7 @@ public sealed class ResponseBodyBytesTests
         var response = await harness.RunAsync(Job(limit));
 
         (response.Body, response.BodyTruncated).Should().Be((body, truncated));
-        StrictUtf8.GetByteCount(response.Body).Should().BeLessThanOrEqualTo(limit, "no lone surrogate is stored");
+        _strictUtf8.GetByteCount(response.Body).Should().BeLessThanOrEqualTo(limit, "no lone surrogate is stored");
     }
 
     [Theory]

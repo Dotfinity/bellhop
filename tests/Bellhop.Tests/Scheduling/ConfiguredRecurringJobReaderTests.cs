@@ -10,7 +10,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class ConfiguredRecurringJobReaderTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 20, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 20, 12, 30);
 
     [Fact]
     [Trait("Req", "REQ-232")]
@@ -20,7 +20,7 @@ public sealed class ConfiguredRecurringJobReaderTests
     {
         var job = Valid(Plain("nightly-export", "0 3 * * *"), "nightly-export");
 
-        var created = job.Create(StoreNow);
+        var created = job.Create(_storeNow);
 
         created.Should().BeEquivalentTo(new
         {

@@ -31,8 +31,8 @@ public sealed class BulkCreateStoreTests : BulkCreateConformance
     public async Task ClaimersRacingBulkCalls_NeverSeePartOfACall()
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        const int Calls = 60;
-        const int Size = 12;
+        const int calls = 60;
+        const int size = 12;
         var claim = new JobClaim("node-a", ["default"], ["PlainJob"], TimeSpan.FromMinutes(1));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var seen = new List<int>();
@@ -57,21 +57,21 @@ public sealed class BulkCreateStoreTests : BulkCreateConformance
             },
             CancellationToken.None)).ToList();
 
-        for (var call = 0; call < Calls; call++)
+        for (var call = 0; call < calls; call++)
         {
-            var jobs = Enumerable.Range(0, Size).Select(i => new NewJob("PlainJob", PayloadOf(call, i), "default")).ToList();
+            var jobs = Enumerable.Range(0, size).Select(i => new NewJob("PlainJob", PayloadOf(call, i), "default")).ToList();
             await Task.Run(() => store.CreateJobsAsync(jobs, "client", Ct), Ct);
         }
 
-        await Eventually.Async(() => store.Job(Payloads.NthId(Calls * Size)).State == JobState.Processing, "every job was claimed");
+        await Eventually.Async(() => store.Job(Payloads.NthId(calls * size)).State == JobState.Processing, "every job was claimed");
         await stop.CancelAsync();
         foreach (var claimer in claimers)
         {
             seen.AddRange(await claimer);
         }
 
-        seen.Should().HaveCount(Calls * Size);
-        seen.Should().OnlyContain(visible => visible == Size, "a claimer that took one job of a call finds every job of it stored");
+        seen.Should().HaveCount(calls * size);
+        seen.Should().OnlyContain(visible => visible == size, "a claimer that took one job of a call finds every job of it stored");
     }
 
     private static string PayloadOf(int call, int index) => FormattableString.Invariant($"{{\"To\":\"call-{call}\",\"Count\":{index}}}");

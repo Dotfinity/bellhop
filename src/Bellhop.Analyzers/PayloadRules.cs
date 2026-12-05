@@ -15,7 +15,7 @@ namespace Bellhop.Analyzers;
 internal sealed class PayloadRules(Compilation compilation)
 {
     // Deeper than any payload is written; a generic type that nests itself, such as W<T> with a W<W<T>> member, has no end.
-    private const int MaxDepth = 32;
+    private const int _maxDepth = 32;
 
     private readonly INamedTypeSymbol? _memberInfo = compilation.GetTypeByMetadataName("System.Reflection.MemberInfo");
     private readonly INamedTypeSymbol? _serializationInfo = compilation.GetTypeByMetadataName("System.Runtime.Serialization.SerializationInfo");
@@ -35,7 +35,7 @@ internal sealed class PayloadRules(Compilation compilation)
 
     private string? CheckValue(ITypeSymbol type, string path, HashSet<ITypeSymbol> visited, int depth)
     {
-        if (depth > MaxDepth)
+        if (depth > _maxDepth)
         {
             return null;
         }

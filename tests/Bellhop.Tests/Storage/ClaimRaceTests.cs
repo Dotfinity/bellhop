@@ -7,7 +7,7 @@ namespace Bellhop.Tests.Storage;
 /// <summary>Several workers racing for the same jobs: each job is claimed by one of them, once.</summary>
 public sealed class ClaimRaceTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -19,8 +19,8 @@ public sealed class ClaimRaceTests
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var j = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
 
-        var a = await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct);
-        var b = await store.ClaimJobAsync(new JobClaim("node-b", ["default"], ["PlainJob"], Lease), Ct);
+        var a = await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct);
+        var b = await store.ClaimJobAsync(new JobClaim("node-b", ["default"], ["PlainJob"], _lease), Ct);
 
         a!.Job.Id.Should().Be(j);
         b.Should().BeNull("the job's only claim belongs to node A");
@@ -44,7 +44,7 @@ public sealed class ClaimRaceTests
         await Task.WhenAll(Enumerable.Range(0, 16).Select(worker => Task.Run(
             async () =>
             {
-                var claim = new JobClaim($"node-{worker}", worker % 2 == 0 ? ["a", "b"] : ["b", "a"], ["PlainJob", "other"], Lease);
+                var claim = new JobClaim($"node-{worker}", worker % 2 == 0 ? ["a", "b"] : ["b", "a"], ["PlainJob", "other"], _lease);
                 start.SignalAndWait(Ct);
                 while (await store.ClaimJobAsync(claim, Ct) is { } job)
                 {

@@ -8,7 +8,7 @@ namespace Bellhop.Tests.Hosting;
 
 public sealed class StartupSequenceTests
 {
-    private static readonly string[] Writes = ["store MigrateAsync", "step Reconcile"];
+    private static readonly string[] _writes = ["store MigrateAsync", "step Reconcile"];
 
     [Fact]
     [Trait("Req", "REQ-12")]
@@ -120,7 +120,7 @@ public sealed class StartupSequenceTests
 
         await node.StartFailsAsync();
 
-        node.Order.Should().NotContain(Writes, description);
+        node.Order.Should().NotContain(_writes, description);
         node.Store!.StoredVersion.Should().Be(storedVersion, "the store's schema is unchanged");
         node.Store.Applied.Should().BeEmpty();
         node.IsRunning.Should().BeFalse();
@@ -211,7 +211,7 @@ public sealed class StartupSequenceTests
             node.WorkerIsRunning.Should().Be(shouldRun && worker, context);
             if (!shouldRun)
             {
-                node.Order.Should().NotContain(Writes, context);
+                node.Order.Should().NotContain(_writes, context);
                 (node.Store?.StoredVersion ?? stored).Should().Be(stored, context);
                 node.Logged("NodeRunning").Should().BeEmpty(context);
                 return;

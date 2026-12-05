@@ -26,7 +26,7 @@ internal sealed class DashboardTags(DashboardStoreReads reads, DashboardActions 
     /// <summary>The 400 detail of a cursor the store does not give.</summary>
     public const string UnknownCursor = "The query parameter after is not the next of an earlier page of the tags list.";
 
-    private static readonly ImmutableArray<string> Properties = ["tag", "after"];
+    private static readonly ImmutableArray<string> _properties = ["tag", "after"];
 
     /// <summary><c>GET {path}/api/tags</c>: a page of the tags in use, in the store's order.</summary>
     public async Task WriteListAsync(HttpContext context)
@@ -102,7 +102,7 @@ internal sealed class DashboardTags(DashboardStoreReads reads, DashboardActions 
 
     private Task RunAsync(
         HttpContext context, string action, string done, Func<JobClient, string, JobId?, CancellationToken, Task<TaggedJobsBatch>> act) =>
-        actions.RunAsync(context, action, Properties, values =>
+        actions.RunAsync(context, action, _properties, values =>
             FindBodyProblem(values, out var tag, out var after) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(tag, after), async (_, ct) =>

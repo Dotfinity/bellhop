@@ -14,10 +14,10 @@ namespace Bellhop.Tests.Serialization;
 /// </summary>
 public sealed class ExtensionDataMaskTests
 {
-    private const string SourceGenerated = "a JsonSerializerContext";
-    private const string Reflection = "reflection-based metadata";
+    private const string _sourceGenerated = "a JsonSerializerContext";
+    private const string _reflection = "reflection-based metadata";
 
-    public static TheoryData<string> Serializers => new() { SourceGenerated, Reflection };
+    public static TheoryData<string> Serializers => new() { _sourceGenerated, _reflection };
 
     [Theory]
     [Trait("Req", "INV-124")]
@@ -75,7 +75,7 @@ public sealed class ExtensionDataMaskTests
         new(StringComparer.Ordinal) { [name] = JsonSerializer.SerializeToElement(value, ExtensionDataMaskContext.Default.String) };
 
     private static SystemTextJsonJobSerializer Serializer(string how) =>
-        how == SourceGenerated ? new SystemTextJsonJobSerializer(ExtensionDataMaskContext.Default) : new SystemTextJsonJobSerializer();
+        how == _sourceGenerated ? new SystemTextJsonJobSerializer(ExtensionDataMaskContext.Default) : new SystemTextJsonJobSerializer();
 
     public sealed class MarkedExtras
     {

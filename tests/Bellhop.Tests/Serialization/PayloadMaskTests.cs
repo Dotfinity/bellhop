@@ -14,15 +14,15 @@ namespace Bellhop.Tests.Serialization;
 /// </summary>
 public sealed class PayloadMaskTests
 {
-    private const string SourceGenerated = "a JsonSerializerContext";
-    private const string Reflection = "reflection-based metadata";
-    private const string Another = "another serializer, with reflection enabled";
+    private const string _sourceGenerated = "a JsonSerializerContext";
+    private const string _reflection = "reflection-based metadata";
+    private const string _another = "another serializer, with reflection enabled";
 
-    private static readonly string Backslash = ((char)92).ToString();
+    private static readonly string _backslash = ((char)92).ToString();
 
-    public static TheoryData<string> Serializers => new() { SourceGenerated, Reflection, Another };
+    public static TheoryData<string> Serializers => new() { _sourceGenerated, _reflection, _another };
 
-    public static TheoryData<string> SystemTextJsonSerializers => new() { SourceGenerated, Reflection };
+    public static TheoryData<string> SystemTextJsonSerializers => new() { _sourceGenerated, _reflection };
 
     [Theory]
     [Trait("Req", "INV-124")]
@@ -179,7 +179,7 @@ public sealed class PayloadMaskTests
     [MemberData(nameof(SystemTextJsonSerializers))]
     public void ANamingPolicy_IsHonoured_SoAMemberWrittenInSnakeCase_IsMasked(string how)
     {
-        IJobSerializer serializer = how == SourceGenerated
+        IJobSerializer serializer = how == _sourceGenerated
             ? new SystemTextJsonJobSerializer(SnakePayloadMaskContext.Default)
             : new SystemTextJsonJobSerializer(new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower });
         var payload = serializer.Serialize(new SnakeCased { ApiKey = "snake-secret", ApiKeyHint = "hint" }, typeof(SnakeCased));
@@ -206,9 +206,9 @@ public sealed class PayloadMaskTests
     public void AMemberNameRepeatedInAnyLetterCase_IsMaskedEveryTimeItOccurs_AtTheTopAndNested(string how)
     {
         var mask = MaskOf<Nested>(how);
-        const string Stored = """{"Name":"n","login":{"user":"a","SECRET":"x1","secret":"x2"},"LOGIN":{"Secret":"x3","sEcReT":"x4"},"Login":null}""";
+        const string stored = """{"Name":"n","login":{"user":"a","SECRET":"x1","secret":"x2"},"LOGIN":{"Secret":"x3","sEcReT":"x4"},"Login":null}""";
 
-        var masked = mask.MaskJson(Stored);
+        var masked = mask.MaskJson(stored);
 
         masked.Should().Be(
             """{"Name":"n","login":{"user":"a","SECRET":"***","secret":"***"},"LOGIN":{"Secret":"***","sEcReT":"***"},"Login":null}""",
@@ -222,7 +222,7 @@ public sealed class PayloadMaskTests
     public void ATypeWithNoSensitiveMember_HasNoMask_AndItsPayloadIsReturnedExactlyAsStored(string how)
     {
         var mask = MaskOf<Unmarked>(how);
-        var odd = "{ \"Name\" : \"a" + Backslash + "u0041\" , \"Name\":1,\"Tags\" :[ 1 ,2 ] }";
+        var odd = "{ \"Name\" : \"a" + _backslash + "u0041\" , \"Name\":1,\"Tags\" :[ 1 ,2 ] }";
 
         mask.Should().BeSameAs(PayloadMask.None, how);
         mask.IsEmpty.Should().BeTrue();
@@ -255,12 +255,12 @@ public sealed class PayloadMaskTests
     public void AValueStoredInAShapeItsTypeCannotHave_ByAWriterOtherThanTheSerializer_IsMaskedWhole(string how)
     {
         var mask = MaskOf<Nested>(how);
-        const string Stored = """{"Name":"shown","Login":[{"Secret":"array-secret"}],"Backups":{"Secret":"object-secret"},"Spares":"scalar-secret"}""";
+        const string stored = """{"Name":"shown","Login":[{"Secret":"array-secret"}],"Backups":{"Secret":"object-secret"},"Spares":"scalar-secret"}""";
 
-        var masked = mask.MaskJson(Stored);
+        var masked = mask.MaskJson(stored);
 
         ShouldBeJson(masked, """{"Name":"shown","Login":"***","Backups":"***","Spares":"***"}""", how);
-        mask.SensitiveValues(Stored).Should().Contain(["array-secret", "object-secret", "scalar-secret"]);
+        mask.SensitiveValues(stored).Should().Contain(["array-secret", "object-secret", "scalar-secret"]);
     }
 
     [Fact]
@@ -268,15 +268,15 @@ public sealed class PayloadMaskTests
     public void AJobTypeTheContextDoesNotInclude_IsUnreadable_SoItsPayloadIsNotShown_AndNoValueIsMaskedElsewhere()
     {
         var masks = new PayloadMasks(new SystemTextJsonJobSerializer(PayloadMaskContext.Default));
-        const string Stored = """{"Secret":"not-in-context-secret"}""";
+        const string stored = """{"Secret":"not-in-context-secret"}""";
 
         var mask = masks.For(typeof(NotInContext));
 
         mask.Should().BeSameAs(PayloadMask.Unreadable);
         mask.IsEmpty.Should().BeFalse("the type may have marked members");
-        mask.MaskJson(Stored).Should().Be(PayloadMask.UnreadablePayload);
-        mask.SensitiveValues(Stored).Should().BeEmpty("no value can be told apart");
-        mask.MaskerFor(Stored).Should().BeNull();
+        mask.MaskJson(stored).Should().Be(PayloadMask.UnreadablePayload);
+        mask.SensitiveValues(stored).Should().BeEmpty("no value can be told apart");
+        mask.MaskerFor(stored).Should().BeNull();
         masks.For(typeof(Credentials)).IsEmpty.Should().BeFalse("a type the context includes is read");
     }
 
@@ -286,9 +286,9 @@ public sealed class PayloadMaskTests
     public void TheSensitiveValues_AreTheStringsAndNumbersUnderSensitiveMembers_AsReadAndAsEscaped_DistinctAndLongestFirst(string how)
     {
         var e = (char)0xE9;
-        var escapedE = Backslash + "u00e9";
+        var escapedE = _backslash + "u00e9";
         var stored =
-            "{\"Text\":\"long-secret-text\",\"Quoted\":\"say " + Backslash + "\"hi" + Backslash + "\" <b>\",\"Number\":40213,\"Amount\":12.50," +
+            "{\"Text\":\"long-secret-text\",\"Quoted\":\"say " + _backslash + "\"hi" + _backslash + "\" <b>\",\"Number\":40213,\"Amount\":12.50," +
             "\"Flag\":true,\"Missing\":null,\"Empty\":\"\",\"Codes\":[\"c-1\",\"long-secret-text\",\"c-22\",\"" + escapedE + "t" + escapedE + "-code\"]," +
             "\"Whole\":{\"User\":\"whole-user\",\"Secret\":\"ws\"},\"Plain\":\"plain-text\",\"Login\":{\"User\":\"login-user\",\"Secret\":\"login-secret\"}}";
 
@@ -298,7 +298,7 @@ public sealed class PayloadMaskTests
             [
                 escapedE + "t" + escapedE + "-code",
                 "long-secret-text",
-                "say " + Backslash + "\"hi" + Backslash + "\" <b>",
+                "say " + _backslash + "\"hi" + _backslash + "\" <b>",
                 "login-secret",
                 "say \"hi\" <b>",
                 "whole-user",
@@ -315,8 +315,8 @@ public sealed class PayloadMaskTests
 
     private static IJobSerializer Serializer(string how) => how switch
     {
-        SourceGenerated => new SystemTextJsonJobSerializer(PayloadMaskContext.Default),
-        Reflection => new SystemTextJsonJobSerializer(),
+        _sourceGenerated => new SystemTextJsonJobSerializer(PayloadMaskContext.Default),
+        _reflection => new SystemTextJsonJobSerializer(),
         _ => new ReflectionSerializer(),
     };
 

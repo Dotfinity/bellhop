@@ -11,7 +11,7 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class DeleteTests
 {
-    private const string Key = KeyTest.Key;
+    private const string _key = KeyTest.Key;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -40,7 +40,7 @@ public sealed class DeleteTests
         (logged.EventId.Id, logged.Level, logged.Category, logged.Value("JobId"), logged.Value("JobName"), logged.Value("State"), logged.Value("Node"))
             .Should().Be((2016, LogLevel.Information, "Bellhop.Jobs.JobClient", (object?)id, (object?)"PlainJob", (object?)state, (object?)test.Node.Id));
         logged.Message.Should().Contain(id.Value).And.Contain("PlainJob");
-        logged.Message.Should().NotContain(Key);
+        logged.Message.Should().NotContain(_key);
         test.Events.All.Should().BeEmpty();
     }
 
@@ -54,11 +54,11 @@ public sealed class DeleteTests
         var id = await test.HolderAsync(state);
 
         await test.Node.Client.DeleteAsync(id, Ct);
-        var result = await test.Node.Client.EnqueueAsync(new PlainJob("p2", 2), new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.Error }, Ct);
+        var result = await test.Node.Client.EnqueueAsync(new PlainJob("p2", 2), new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = DuplicatePolicy.Error }, Ct);
 
         result.WasDuplicate.Should().BeFalse("the deleted job no longer holds the key");
         result.JobId.Should().NotBe(id, "a deleted job's id is never given to another job");
-        (test.Store.Job(result.JobId).State, test.Store.Job(result.JobId).UniqueKey).Should().Be((JobState.Enqueued, Key));
+        (test.Store.Job(result.JobId).State, test.Store.Job(result.JobId).UniqueKey).Should().Be((JobState.Enqueued, _key));
         (await test.Node.Client.GetAsync(id, Ct)).Should().BeNull();
     }
 
@@ -276,7 +276,7 @@ public sealed class DeleteTests
     }
 
     /// <summary>
-    /// A holder of <see cref="Key"/> in <paramref name="state"/>, with a captured line from a run when a run can lead to that
+    /// A holder of <see cref="_key"/> in <paramref name="state"/>, with a captured line from a run when a run can lead to that
     /// state: it is claimed, logs, and its run ends in the state, or, for an enqueued or unroutable holder, is released
     /// back to the queue first. A scheduled or awaiting holder never ran, so it has no line. Whether it has one.
     /// </summary>

@@ -9,7 +9,7 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class SlackChannelTests
 {
-    private const char Zwsp = '\u200B';
+    private const char _zwsp = '\u200B';
 
     [Fact]
     [Trait("Req", "TECH-116")]
@@ -56,6 +56,6 @@ public sealed class SlackChannelTests
         delivery.State.Should().Be(NotificationDeliveryState.Sent);
         using var body = JsonDocument.Parse(server.Requests.Should().ContainSingle().Subject.Body);
         body.RootElement.GetProperty("text").GetString().Should().Be(
-            $"&lt;!channel&gt; fired for &lt;@{Zwsp}U123&gt; @{Zwsp}here &lt;https:{Zwsp}//evil.{Zwsp}example|click&gt;; runbook https://ops.example/runbook");
+            $"&lt;!channel&gt; fired for &lt;@{_zwsp}U123&gt; @{_zwsp}here &lt;https:{_zwsp}//evil.{_zwsp}example|click&gt;; runbook https://ops.example/runbook");
     }
 }

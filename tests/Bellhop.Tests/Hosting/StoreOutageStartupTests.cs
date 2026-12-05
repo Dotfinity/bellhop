@@ -15,9 +15,9 @@ namespace Bellhop.Tests.Hosting;
 /// </summary>
 public sealed class StoreOutageStartupTests
 {
-    private const string Payload = """{"To":"a","Count":1}""";
+    private const string _payload = """{"To":"a","Count":1}""";
 
-    private static readonly TimeSpan[] Schedule =
+    private static readonly TimeSpan[] _schedule =
     [
         TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8),
         TimeSpan.FromSeconds(16), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30),
@@ -68,10 +68,10 @@ public sealed class StoreOutageStartupTests
         var store = Unreachable(new InMemoryJobStore(new ManualClock(JobNode.Start)));
         await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: clock);
 
-        await WaitThroughAsync(node, clock, Schedule.Length);
+        await WaitThroughAsync(node, clock, _schedule.Length);
 
-        clock.Waits.Take(Schedule.Length).Should().Equal(Schedule, "each failure doubles the wait, up to 30 seconds");
-        store.SchemaReads.Should().Be(Schedule.Length + 1, "the first attempt and one after each wait");
+        clock.Waits.Take(_schedule.Length).Should().Equal(_schedule, "each failure doubles the wait, up to 30 seconds");
+        store.SchemaReads.Should().Be(_schedule.Length + 1, "the first attempt and one after each wait");
         // Attempts at 0 s, 1, 3, 7, 15, 31, 61, 91 and 121 s: a warning at the first and once a minute after it.
         var warnings = node.Logged("StoreUnreachableAtStartup");
         var debug = node.Logged("StoreStillUnreachableAtStartup");
@@ -79,7 +79,7 @@ public sealed class StoreOutageStartupTests
         debug.Should().HaveCount(6).And.OnlyContain(e => e.Level == LogLevel.Debug && e.EventId.Id == 1016 && e.Exception != null);
         node.Logs.Entries.Where(e => e.EventId.Id is 1015 or 1016).Select(e => (e.Value("FailedAttempts"), e.Value("RetryIn")))
             .Should().Equal(
-                Enumerable.Range(1, Schedule.Length + 1).Select(n => ((object?)n, (object?)BellhopHostedService.RetryDelay(n))),
+                Enumerable.Range(1, _schedule.Length + 1).Select(n => ((object?)n, (object?)BellhopHostedService.RetryDelay(n))),
                 "each attempt names its count and the wait before the next one");
         node.Host.Node().State.Should().Be(NodeState.Starting, "the node never gives up on the store");
         store.ClaimCalls.Should().Be(0);
@@ -94,7 +94,7 @@ public sealed class StoreOutageStartupTests
     {
         var clock = new WaitRecordingClock(JobNode.Start);
         var inner = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var waiting = inner.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Enqueued);
+        var waiting = inner.InsertForTest(new NewJob("PlainJob", _payload, "default"), JobState.Enqueued);
         var store = Unreachable(inner);
         await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: clock);
         await WaitThroughAsync(node, clock, 3);
@@ -330,7 +330,7 @@ public sealed class StoreOutageStartupTests
     {
         var clock = new WaitRecordingClock(JobNode.Start);
         var inner = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var waiting = inner.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Enqueued);
+        var waiting = inner.InsertForTest(new NewJob("PlainJob", _payload, "default"), JobState.Enqueued);
         var store = Unreachable(inner);
         await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: clock, configure: b => b.AddHealthCheck());
 

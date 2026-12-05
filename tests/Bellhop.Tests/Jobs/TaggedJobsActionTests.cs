@@ -16,11 +16,11 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class TaggedJobsActionTests
 {
-    private const string Tag = "campaign:spring";
+    private const string _tag = "campaign:spring";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -49,7 +49,7 @@ public sealed class TaggedJobsActionTests
         var untagged = await test.CreateAsync(JobState.DeadLettered, tag: null);
         var before = test.Snapshot();
 
-        var result = await test.Client.RequeueTaggedAsync(Tag, null, Ct);
+        var result = await test.Client.RequeueTaggedAsync(_tag, null, Ct);
 
         result.Should().Be(new TaggedJobsBatch(3, 6, 0, null));
         result.More.Should().BeFalse();
@@ -86,7 +86,7 @@ public sealed class TaggedJobsActionTests
         (await test.Store.CancelJobAsync(requested, "operator", Ct))!.Changed.Should().BeTrue();
         var before = test.Snapshot();
 
-        var result = await test.Client.CancelTaggedAsync(Tag, null, Ct);
+        var result = await test.Client.CancelTaggedAsync(_tag, null, Ct);
 
         result.Should().Be(new TaggedJobsBatch(6, 4, 0, null), "a processing job whose request was recorded already is not changed again");
         JobState[] notStarted = [JobState.Scheduled, JobState.Enqueued, JobState.Awaiting, JobState.Failed, JobState.Unroutable];
@@ -122,13 +122,13 @@ public sealed class TaggedJobsActionTests
         await using var worker = ShutdownTesting.CreateWorker(store, log, storeClock);
         await using var client = await JobNode.StartAsync(store.Inner, clock: JobNode.Start);
         var id = store.Insert(1, TimeoutBehaviour.IgnoresToken);
-        (await store.Inner.AddAsync(id, IJobIndex.TagIndex, Tag, Ct)).Should().BeTrue();
+        (await store.Inner.AddAsync(id, IJobIndex.TagIndex, _tag, Ct)).Should().BeTrue();
         try
         {
             await worker.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "the worker started the handler");
 
-            var result = await ((JobClient)client.Client).CancelTaggedAsync(Tag, null, Ct);
+            var result = await ((JobClient)client.Client).CancelTaggedAsync(_tag, null, Ct);
 
             result.Should().Be(new TaggedJobsBatch(1, 0, 0, null), "recording a running job's request changes it");
             store.Inner.Job(id).CancellationRequested.Should().BeTrue();
@@ -155,7 +155,7 @@ public sealed class TaggedJobsActionTests
             (await CapturedLog.MessagesAsync(test.Store, jobs[finished])).Should().Equal(["a captured line"], "the jobs that ran captured a line");
         }
 
-        var result = await test.Client.DeleteTaggedAsync(Tag, null, Ct);
+        var result = await test.Client.DeleteTaggedAsync(_tag, null, Ct);
 
         result.Should().Be(new TaggedJobsBatch(8, 1, 0, null));
         foreach (var (state, id) in jobs.Where(j => j.Key != JobState.Processing))
@@ -166,7 +166,7 @@ public sealed class TaggedJobsActionTests
         }
 
         test.Snapshot(jobs[JobState.Processing]).Should().BeEquivalentTo(before[jobs[JobState.Processing]], "a processing job is skipped, unchanged");
-        (await test.Store.QueryAsync(IJobIndex.TagIndex, Tag, new JobIndexPage(100), Ct)).Should().Equal([jobs[JobState.Processing]]);
+        (await test.Store.QueryAsync(IJobIndex.TagIndex, _tag, new JobIndexPage(100), Ct)).Should().Equal([jobs[JobState.Processing]]);
         var deleted = test.Node.Logged("JobDeleted");
         deleted.Select(e => (e.Value("JobId"), e.Value("State"))).Should().BeEquivalentTo(
             jobs.Where(j => j.Key != JobState.Processing).Select(j => ((object?)j.Value, (object?)j.Key)), "each removal is logged with the state it removed");
@@ -189,7 +189,7 @@ public sealed class TaggedJobsActionTests
                 var created = await test.CreateAsync(ChangeableState(action));
                 later[created] = test.Snapshot(created);
                 var (handled, token) = await test.ClaimedAsync(tag: null);
-                (await test.Store.AddJobTagAsync(handled, token, Tag, Ct)).Should().BeTrue("a running handler tags its job");
+                (await test.Store.AddJobTagAsync(handled, token, _tag, Ct)).Should().BeTrue("a running handler tags its job");
                 later[handled] = test.Snapshot(handled);
             }
         };
@@ -203,7 +203,7 @@ public sealed class TaggedJobsActionTests
             test.Snapshot(id).Should().BeEquivalentTo(before, "a job tagged after the action started is not touched");
         }
 
-        (await test.Store.CountAsync(IJobIndex.TagIndex, Tag, Ct)).Should().Be(action == "delete" ? 2 : 5);
+        (await test.Store.CountAsync(IJobIndex.TagIndex, _tag, Ct)).Should().Be(action == "delete" ? 2 : 5);
     }
 
     [Theory]
@@ -258,7 +258,7 @@ public sealed class TaggedJobsActionTests
         var pair = new[] { await test.CreateAsync(JobState.DeadLettered, key: "order-43"), await test.CreateAsync(JobState.DeadLettered, key: "order-43") };
         var before = test.Snapshot();
 
-        var result = await test.Client.RequeueTaggedAsync(Tag, null, Ct);
+        var result = await test.Client.RequeueTaggedAsync(_tag, null, Ct);
 
         result.Should().Be(new TaggedJobsBatch(2, 2, 2, null), "of two dead letters with one free key the first requeued takes it, and the other finds it held");
         test.Snapshot(held).Should().BeEquivalentTo(before[held], "its key is held, so it stays dead-lettered, unchanged");
@@ -277,7 +277,7 @@ public sealed class TaggedJobsActionTests
     {
         await using var test = await TagTest.StartAsync();
         var ids = await test.ManyAsync(JobState.Enqueued, count);
-        var snapshot = await test.Store.QueryAsync(IJobIndex.TagIndex, Tag, new JobIndexPage(JobIndexPage.MaxSize), Ct);
+        var snapshot = await test.Store.QueryAsync(IJobIndex.TagIndex, _tag, new JobIndexPage(JobIndexPage.MaxSize), Ct);
 
         var first = await test.ActAsync(action, null);
 
@@ -317,7 +317,7 @@ public sealed class TaggedJobsActionTests
         (await test.ChangedAsync(action, ids)).Should().Equal(true, true, false, false, false);
         var logged = test.Node.Logged("TaggedJobsActionFailed").Should().ContainSingle().Subject;
         (logged.EventId.Id, logged.Level, logged.Value("Action"), logged.Value("Tag"), logged.Value("Node"), logged.Exception)
-            .Should().Be((2487, LogLevel.Error, (object?)action, (object?)ConfigurationText.Quote(Tag), (object?)test.Node.Id, (Exception?)failure));
+            .Should().Be((2487, LogLevel.Error, (object?)action, (object?)ConfigurationText.Quote(_tag), (object?)test.Node.Id, (Exception?)failure));
         (logged.Value("Changed"), logged.Value("Skipped"), logged.Value("SkippedKeyHeld"), logged.Value("JobId"))
             .Should().Be(((object?)2, (object?)0, (object?)0, (object?)ids[2].Value), "the failure names the counts so far and the job it came at");
         test.Node.Logged("TaggedJobsActed").Should().BeEmpty();
@@ -406,7 +406,7 @@ public sealed class TaggedJobsActionTests
         await cancelled.CancelAsync();
 
         await FluentActions.Awaiting(() => test.ActAsync("requeue", null, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => ((JobClient)stopped.Client).RequeueTaggedAsync(Tag, null, Ct)).Should().ThrowAsync<InvalidOperationException>();
+        await FluentActions.Awaiting(() => ((JobClient)stopped.Client).RequeueTaggedAsync(_tag, null, Ct)).Should().ThrowAsync<InvalidOperationException>();
 
         test.Store.Job(id).State.Should().Be(JobState.DeadLettered);
         test.Node.Logged("TaggedJobsActionStopped").Should().ContainSingle().Which.Value("JobId").Should().Be("none", "it stopped while reading the tagged jobs");
@@ -435,23 +435,23 @@ public sealed class TaggedJobsActionTests
                     start.SignalAndWait(Ct);
                     for (var i = 0; i < ids.Count; i++)
                     {
-                        var claim = (await test.Store.ClaimJobByIdAsync(ids[i], "worker", Lease, Ct)).Claimed;
+                        var claim = (await test.Store.ClaimJobByIdAsync(ids[i], "worker", _lease, Ct)).Claimed;
                         if (claim is not null && i % 2 == 0)
                         {
                             await test.Store.MarkJobSucceededAsync(ids[i], claim.LeaseToken, "worker", null, Ct);
                         }
                         else if (claim is not null)
                         {
-                            await test.Store.MarkJobFailedAsync(ids[i], claim.LeaseToken, "worker", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                            await test.Store.MarkJobFailedAsync(ids[i], claim.LeaseToken, "worker", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
                         }
 
                         // Filed under the tag only once it is in its state: the action may take it into its snapshot as
                         // soon as it is tagged, and change it under the helper that is still moving it there.
                         var made = await test.CreateAsync(ChangeableState(action), tag: null);
-                        await test.Store.AddAsync(made, IJobIndex.TagIndex, Tag, Ct);
+                        await test.Store.AddAsync(made, IJobIndex.TagIndex, _tag, Ct);
                         created.Add(made);
                         var (handled, token) = await test.ClaimedAsync(tag: null);
-                        await test.Store.AddJobTagAsync(handled, token, Tag, Ct);
+                        await test.Store.AddJobTagAsync(handled, token, _tag, Ct);
                         created.Add(handled);
                     }
                 },
@@ -522,7 +522,7 @@ public sealed class TaggedJobsActionTests
             return new TagTest(clock, store, steps, node, events);
         }
 
-        public Task<TaggedJobsBatch> ActAsync(string action, JobId? after, CancellationToken? ct = null, string tag = Tag) => action switch
+        public Task<TaggedJobsBatch> ActAsync(string action, JobId? after, CancellationToken? ct = null, string tag = _tag) => action switch
         {
             "requeue" => Client.RequeueTaggedAsync(tag, after, ct ?? Ct),
             "cancel" => Client.CancelTaggedAsync(tag, after, ct ?? Ct),
@@ -555,10 +555,10 @@ public sealed class TaggedJobsActionTests
         public IReadOnlyDictionary<JobId, (JobInfo Job, int Transitions)> Snapshot() => _created.ToDictionary(id => id, Snapshot);
 
         /// <summary>Creates an untagged job unless a tag is given, and claims it, so a run holds it under the returned token.</summary>
-        public async Task<(JobId Id, string Token)> ClaimedAsync(string? tag = Tag)
+        public async Task<(JobId Id, string Token)> ClaimedAsync(string? tag = _tag)
         {
             var id = await CreateAsync(JobState.Enqueued, tag: tag);
-            return (id, (await Store.ClaimJobByIdAsync(id, "node-a", Lease, Ct)).Claimed!.LeaseToken);
+            return (id, (await Store.ClaimJobByIdAsync(id, "node-a", _lease, Ct)).Claimed!.LeaseToken);
         }
 
         /// <summary>The jobs the action logged a change of, once per change.</summary>
@@ -573,7 +573,7 @@ public sealed class TaggedJobsActionTests
             return [.. Node.Logs.Entries.Where(e => events.Contains(e.EventId.Name)).Select(e => (JobId)e.Value("JobId")!)];
         }
 
-        /// <summary>One job with <see cref="Tag"/> in each state.</summary>
+        /// <summary>One job with <see cref="TaggedJobsActionTests._tag"/> in each state.</summary>
         public async Task<IReadOnlyDictionary<JobState, JobId>> OneInEveryStateAsync()
         {
             var jobs = new Dictionary<JobState, JobId>();
@@ -601,7 +601,7 @@ public sealed class TaggedJobsActionTests
         /// Creates a PlainJob with the tag and moves it into <paramref name="state"/>. One that ran is at its third attempt
         /// with a cancellation request recorded during the run and a captured line; a failed one retries an hour later.
         /// </summary>
-        public async Task<JobId> CreateAsync(JobState state, string? key = null, string? tag = Tag)
+        public async Task<JobId> CreateAsync(JobState state, string? key = null, string? tag = _tag)
         {
             var id = await CreateInAsync(state, key, tag);
             _created.Enqueue(id);
@@ -624,7 +624,7 @@ public sealed class TaggedJobsActionTests
             }
 
             var id = Store.InsertForTest(job, JobState.Enqueued, attempt: 2);
-            var token = (await Store.ClaimJobByIdAsync(id, "node-a", Lease, Ct)).Claimed!.LeaseToken;
+            var token = (await Store.ClaimJobByIdAsync(id, "node-a", _lease, Ct)).Claimed!.LeaseToken;
             if (state == JobState.Processing)
             {
                 return id;
@@ -635,7 +635,7 @@ public sealed class TaggedJobsActionTests
             var ended = state switch
             {
                 JobState.Succeeded => await Store.MarkJobSucceededAsync(id, token, "node-a", null, Ct) is not null,
-                JobState.DeadLettered => await Store.MarkJobFailedAsync(id, token, "node-a", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
+                JobState.DeadLettered => await Store.MarkJobFailedAsync(id, token, "node-a", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
                 JobState.Cancelled => await Store.MarkJobCancelledAsync(id, token, "node-a", null, null, Ct) is not null,
                 _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
             };
@@ -659,7 +659,7 @@ public sealed class TaggedJobsActionTests
                     (await Store.CancelJobAsync(id, "operator", Ct))!.Changed.Should().BeTrue();
                     break;
                 default:
-                    var claim = (await Store.ClaimJobByIdAsync(id, "worker", Lease, Ct)).Claimed!;
+                    var claim = (await Store.ClaimJobByIdAsync(id, "worker", _lease, Ct)).Claimed!;
                     if (change == "succeeded")
                     {
                         (await Store.MarkJobSucceededAsync(id, claim.LeaseToken, "worker", null, Ct)).Should().NotBeNull();
@@ -674,7 +674,7 @@ public sealed class TaggedJobsActionTests
         {
             var logged = Node.Logged("TaggedJobsActed").Should().ContainSingle().Subject;
             (logged.EventId.Id, logged.Level, logged.Value("Node"), logged.Value("Action"), logged.Value("Tag"))
-                .Should().Be((2486, LogLevel.Information, (object?)Node.Id, (object?)action, (object?)ConfigurationText.Quote(Tag)));
+                .Should().Be((2486, LogLevel.Information, (object?)Node.Id, (object?)action, (object?)ConfigurationText.Quote(_tag)));
             (logged.Value("Count"), logged.Value("Changed"), logged.Value("Skipped"), logged.Value("SkippedKeyHeld"), logged.Value("Next"))
                 .Should().Be(((object?)count, (object?)changed, (object?)skipped, (object?)keyHeld, (object?)(next?.Value ?? "none")));
         }

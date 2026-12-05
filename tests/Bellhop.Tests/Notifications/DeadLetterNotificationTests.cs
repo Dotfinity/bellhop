@@ -14,7 +14,7 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class DeadLetterNotificationTests
 {
-    private const string Rule = DeadLetterAlerts.Rule;
+    private const string _rule = DeadLetterAlerts.Rule;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -39,11 +39,11 @@ public sealed class DeadLetterNotificationTests
         lifecycle.Store.History(id)[^1].Should().Match<JobTransition>(t => t.To == JobState.DeadLettered && t.Reason == reason);
         lifecycle.Deliveries().Should().ContainSingle("one rule watches dead-lettering, and one job was dead-lettered");
         var delivery = node.Created().Should().ContainSingle().Subject;
-        (delivery.Rule, delivery.Subject, delivery.State, delivery.Node).Should().Be((Rule, id.Value, NotificationDeliveryState.Pending, node.Id));
+        (delivery.Rule, delivery.Subject, delivery.State, delivery.Node).Should().Be((_rule, id.Value, NotificationDeliveryState.Pending, node.Id));
         (delivery.IsTest, delivery.IsDigest, delivery.IsCapped).Should().Be((false, false, false));
         node.Store.Firings.Should().ContainSingle().Which.Firing.Should().Be(new NotificationFiring
         {
-            Rule = Rule,
+            Rule = _rule,
             Subject = id.Value,
             Cooldown = NotificationRule.DefaultCooldown,
             MaxDeliveriesPerCooldown = 10,
@@ -100,9 +100,9 @@ public sealed class DeadLetterNotificationTests
 
         lifecycle.Deliveries().Should().HaveCount(2);
         node.Created().Select(d => (d.Rule, d.Subject, d.State)).Should().BeEquivalentTo(
-            [(Rule, id.Value, NotificationDeliveryState.Pending), ("crm-dead-letters", id.Value, NotificationDeliveryState.Pending)],
+            [(Rule: _rule, id.Value, NotificationDeliveryState.Pending), ("crm-dead-letters", id.Value, NotificationDeliveryState.Pending)],
             "each rule has its own cooldowns, so neither suppresses the other's delivery");
-        node.Store.Firings.Select(f => f.Firing.Rule).Should().BeEquivalentTo(Rule, "crm-dead-letters");
+        node.Store.Firings.Select(f => f.Firing.Rule).Should().BeEquivalentTo(_rule, "crm-dead-letters");
     }
 
     [Theory]
@@ -225,7 +225,7 @@ public sealed class DeadLetterNotificationTests
         await lifecycle.RunUntilAsync(() => lifecycle.Store.GetNotificationLeaseAsync(Ct).Result?.Node == a1.Id, "a1 took the lease", TimeSpan.FromMinutes(2));
         var held = await lifecycle.LeaseAsync();
         var before = lifecycle.Deliveries();
-        var firing = new NotificationFiring { Rule = Rule, Subject = "job-7", Cooldown = TimeSpan.FromMinutes(10), MaxDeliveriesPerCooldown = 1 };
+        var firing = new NotificationFiring { Rule = _rule, Subject = "job-7", Cooldown = TimeSpan.FromMinutes(10), MaxDeliveriesPerCooldown = 1 };
 
         foreach (var token in new[] { lost.Token, "a-token-no-node-was-given" })
         {

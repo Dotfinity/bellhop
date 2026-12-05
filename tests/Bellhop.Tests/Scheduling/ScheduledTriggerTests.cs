@@ -14,9 +14,9 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class ScheduledTriggerTests
 {
-    private const string Job = "nightly-cleanup";
+    private const string _job = "nightly-cleanup";
 
-    private static readonly DateTimeOffset Three = At(2026, 11, 10, 3);
+    private static readonly DateTimeOffset _three = At(2026, 11, 10, 3);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,18 +25,18 @@ public sealed class ScheduledTriggerTests
     [Trait("Req", "REQ-221")]
     public async Task ATriggerAtItsInstant_MovesTheNextRunToTheNextOccurrenceAfterNow_AndCreatesTheOccurrence_InOneWrite()
     {
-        await using var scheduler = await Schedulers.StartAsync(Three.AddMinutes(-1));
-        var read = await scheduler.AddAsync(Job, "0 3 * * *", Three);
+        await using var scheduler = await Schedulers.StartAsync(_three.AddMinutes(-1));
+        var read = await scheduler.AddAsync(_job, "0 3 * * *", _three);
 
-        await scheduler.PollAtAsync(Three.AddSeconds(1));
+        await scheduler.PollAtAsync(_three.AddSeconds(1));
 
-        var stored = (await scheduler.RecurringAsync(Job))!;
-        stored.NextRunAt.Should().Be(Three.AddDays(1));
-        var occurrence = (await scheduler.OccurrencesAsync(Job)).Should().ContainSingle().Subject;
-        (occurrence.ScheduledFor, occurrence.State).Should().Be((Three, RecurringOccurrenceState.Started));
-        var landed = scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == Job && w.Landed).Should().ContainSingle().Subject;
+        var stored = (await scheduler.RecurringAsync(_job))!;
+        stored.NextRunAt.Should().Be(_three.AddDays(1));
+        var occurrence = (await scheduler.OccurrencesAsync(_job)).Should().ContainSingle().Subject;
+        (occurrence.ScheduledFor, occurrence.State).Should().Be((_three, RecurringOccurrenceState.Started));
+        var landed = scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == _job && w.Landed).Should().ContainSingle().Subject;
         (landed.Write.IsTrigger, landed.Write.Read.Version, landed.Write.Occurrences.Count).Should().Be((true, read.Version, 1));
-        scheduler.Logged("RecurringOccurrenceStarted", Job).Should().ContainSingle();
+        scheduler.Logged("RecurringOccurrenceStarted", _job).Should().ContainSingle();
     }
 
     [Fact]
@@ -44,15 +44,15 @@ public sealed class ScheduledTriggerTests
     [Trait("Req", "INV-105")]
     public async Task NothingIsWritten_UntilTheStoresClockReachesTheNextRun_WhateverTheNodesClockSays()
     {
-        await using var scheduler = await Schedulers.StartAsync(Three.AddMinutes(-1));
-        await scheduler.AddAsync(Job, "0 3 * * *", Three);
+        await using var scheduler = await Schedulers.StartAsync(_three.AddMinutes(-1));
+        await scheduler.AddAsync(_job, "0 3 * * *", _three);
         scheduler.Node.Clock.Advance(TimeSpan.FromDays(3));
 
-        await scheduler.PollAtAsync(Three.AddTicks(-1));
+        await scheduler.PollAtAsync(_three.AddTicks(-1));
 
-        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == Job).Should().BeEmpty();
-        (await scheduler.OccurrencesAsync(Job)).Should().BeEmpty();
-        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Three);
+        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == _job).Should().BeEmpty();
+        (await scheduler.OccurrencesAsync(_job)).Should().BeEmpty();
+        (await scheduler.RecurringAsync(_job))!.NextRunAt.Should().Be(_three);
     }
 
     [Theory]
@@ -64,17 +64,17 @@ public sealed class ScheduledTriggerTests
     public async Task APausedOrOrphanedJob_GetsNoOccurrenceOnSchedule_HoweverManyInstantsPass(RecurringJobState state)
     {
         await using var scheduler = await Schedulers.StartAsync(At(2026, 11, 10, 2));
-        await scheduler.AddAsync(Job, "0 3 * * *", Three);
-        await scheduler.Store.EditDirectlyAsync(Job, j => j with { State = state, StateBeforeOrphan = state == RecurringJobState.Orphaned ? j.State : null });
+        await scheduler.AddAsync(_job, "0 3 * * *", _three);
+        await scheduler.Store.EditDirectlyAsync(_job, j => j with { State = state, StateBeforeOrphan = state == RecurringJobState.Orphaned ? j.State : null });
 
-        foreach (var poll in new[] { Three, Three.AddSeconds(30), Three.AddDays(1), Three.AddDays(7) })
+        foreach (var poll in new[] { _three, _three.AddSeconds(30), _three.AddDays(1), _three.AddDays(7) })
         {
             await scheduler.PollAtAsync(poll);
         }
 
-        (await scheduler.OccurrencesAsync(Job)).Should().BeEmpty();
-        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == Job).Should().BeEmpty("the trigger never even writes");
-        (await scheduler.MissesAsync(Job)).Should().BeEmpty("instants that fall due while it is stopped are not missed");
+        (await scheduler.OccurrencesAsync(_job)).Should().BeEmpty();
+        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == _job).Should().BeEmpty("the trigger never even writes");
+        (await scheduler.MissesAsync(_job)).Should().BeEmpty("instants that fall due while it is stopped are not missed");
     }
 
     [Fact]
@@ -85,29 +85,29 @@ public sealed class ScheduledTriggerTests
     public async Task WhileMaintenanceIsOn_NothingIsTriggered_AndWhenItEnds_TheInstantsMissedMeanwhileGoThroughTheMisfirePolicy()
     {
         await using var scheduler = await Schedulers.StartAsync(At(2026, 11, 10, 2, 30));
-        await scheduler.AddAsync(Job, "0 * * * *", Three, MisfirePolicy.RunOnce);
+        await scheduler.AddAsync(_job, "0 * * * *", _three, MisfirePolicy.RunOnce);
         scheduler.StoreClock.Now = At(2026, 11, 10, 2, 59);
         await scheduler.Store.SetMaintenanceAsync(true, Ct);
 
-        foreach (var poll in new[] { Three.AddSeconds(1), At(2026, 11, 10, 4, 0, 30), At(2026, 11, 10, 5, 5) })
+        foreach (var poll in new[] { _three.AddSeconds(1), At(2026, 11, 10, 4, 0, 30), At(2026, 11, 10, 5, 5) })
         {
             await scheduler.PollAtAsync(poll);
         }
 
-        (await scheduler.OccurrencesAsync(Job)).Should().BeEmpty();
-        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Three, "no trigger advances nextRunAt while maintenance is on");
-        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == Job).Should().BeEmpty();
+        (await scheduler.OccurrencesAsync(_job)).Should().BeEmpty();
+        (await scheduler.RecurringAsync(_job))!.NextRunAt.Should().Be(_three, "no trigger advances nextRunAt while maintenance is on");
+        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == _job).Should().BeEmpty();
 
         scheduler.StoreClock.Now = At(2026, 11, 10, 5, 10);
         await scheduler.Store.SetMaintenanceAsync(false, Ct);
         await scheduler.RunTriggersAsync();
 
-        (await scheduler.OccurrencesAsync(Job)).Select(o => o.ScheduledFor).Should().Equal(At(2026, 11, 10, 5));
-        var miss = (await scheduler.MissesAsync(Job)).Should().ContainSingle().Subject;
-        (miss.FirstMissed, miss.LastMissed, miss.MissedCount).Should().Be((Three, At(2026, 11, 10, 5), 3L), "unlike a pause, nothing is dropped");
-        scheduler.Logged("RecurringMissCaughtUp", Job).Should().ContainSingle();
-        scheduler.MissedOf(Job).Should().ContainSingle();
-        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(At(2026, 11, 10, 6));
+        (await scheduler.OccurrencesAsync(_job)).Select(o => o.ScheduledFor).Should().Equal(At(2026, 11, 10, 5));
+        var miss = (await scheduler.MissesAsync(_job)).Should().ContainSingle().Subject;
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount).Should().Be((_three, At(2026, 11, 10, 5), 3L), "unlike a pause, nothing is dropped");
+        scheduler.Logged("RecurringMissCaughtUp", _job).Should().ContainSingle();
+        scheduler.MissedOf(_job).Should().ContainSingle();
+        (await scheduler.RecurringAsync(_job))!.NextRunAt.Should().Be(At(2026, 11, 10, 6));
     }
 
     [Fact]
@@ -116,7 +116,7 @@ public sealed class ScheduledTriggerTests
     public async Task WhenMaintenanceEndsWithinMisfireThresholdOfTheNewestInstant_ThatInstantIsOnTime()
     {
         await using var scheduler = await Schedulers.StartAsync(At(2026, 11, 10, 2, 30));
-        await scheduler.AddAsync(Job, "0 * * * *", Three, MisfirePolicy.Skip);
+        await scheduler.AddAsync(_job, "0 * * * *", _three, MisfirePolicy.Skip);
         await scheduler.Store.SetMaintenanceAsync(true, Ct);
         await scheduler.PollAtAsync(At(2026, 11, 10, 4, 30));
 
@@ -124,8 +124,8 @@ public sealed class ScheduledTriggerTests
         await scheduler.Store.SetMaintenanceAsync(false, Ct);
         await scheduler.RunTriggersAsync();
 
-        (await scheduler.OccurrencesAsync(Job)).Select(o => o.ScheduledFor).Should().Equal([At(2026, 11, 10, 5)], "05:00 is 40 s late, which is on time");
-        (await scheduler.MissesAsync(Job)).Should().ContainSingle().Which.LastMissed.Should().Be(At(2026, 11, 10, 4));
+        (await scheduler.OccurrencesAsync(_job)).Select(o => o.ScheduledFor).Should().Equal([At(2026, 11, 10, 5)], "05:00 is 40 s late, which is on time");
+        (await scheduler.MissesAsync(_job)).Should().ContainSingle().Which.LastMissed.Should().Be(At(2026, 11, 10, 4));
     }
 
     [Fact]
@@ -134,27 +134,27 @@ public sealed class ScheduledTriggerTests
     [Trait("Req", "REQ-234")]
     public async Task AStoreThatFailsTheWrite_LeavesTheNextRunAndTheOccurrencesUnchanged_IsLogged_AndTheFirstPollAfterItIsBackTriggers()
     {
-        await using var scheduler = await Schedulers.StartAsync(Three.AddMinutes(-1));
-        await scheduler.AddAsync(Job, "0 * * * *", Three, MisfirePolicy.RunOnce);
+        await using var scheduler = await Schedulers.StartAsync(_three.AddMinutes(-1));
+        await scheduler.AddAsync(_job, "0 * * * *", _three, MisfirePolicy.RunOnce);
         var store = scheduler.Node.Store;
         store.RecurringWriteFailure = new TimeoutException("the store did not answer");
 
-        await scheduler.PollAtAsync(Three.AddSeconds(1));
-        await scheduler.PollAtAsync(Three.AddSeconds(30));
+        await scheduler.PollAtAsync(_three.AddSeconds(1));
+        await scheduler.PollAtAsync(_three.AddSeconds(30));
 
-        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Three);
-        (await scheduler.OccurrencesAsync(Job)).Should().BeEmpty();
+        (await scheduler.RecurringAsync(_job))!.NextRunAt.Should().Be(_three);
+        (await scheduler.OccurrencesAsync(_job)).Should().BeEmpty();
         var failed = scheduler.Node.Logged("RecurringTriggerFailed").Should().ContainSingle("then one a minute while it lasts").Subject;
         (failed.Level, failed.EventId.Id).Should().Be((LogLevel.Warning, 2132));
-        failed.Exception!.ToString().Should().Contain($"could not trigger the recurring job \"{Job}\": the store did not answer");
+        failed.Exception!.ToString().Should().Contain($"could not trigger the recurring job \"{_job}\": the store did not answer");
         scheduler.Node.Logged("RecurringTriggerStillFailing").Should().NotBeEmpty().And.AllSatisfy(e => e.EventId.Id.Should().Be(2133));
 
         store.RecurringWriteFailure = null;
-        await scheduler.PollAtAsync(Three.AddMinutes(5));
+        await scheduler.PollAtAsync(_three.AddMinutes(5));
 
-        var occurrence = (await scheduler.OccurrencesAsync(Job)).Should().ContainSingle().Subject;
-        occurrence.ScheduledFor.Should().Be(Three);
-        (await scheduler.MissesAsync(Job)).Should().ContainSingle("judged when the store was back, 03:00 was five minutes late");
+        var occurrence = (await scheduler.OccurrencesAsync(_job)).Should().ContainSingle().Subject;
+        occurrence.ScheduledFor.Should().Be(_three);
+        (await scheduler.MissesAsync(_job)).Should().ContainSingle("judged when the store was back, 03:00 was five minutes late");
         scheduler.Node.Logged("RecurringTriggerRecovered").Should().ContainSingle().Which.EventId.Id.Should().Be(2134);
     }
 
@@ -163,16 +163,16 @@ public sealed class ScheduledTriggerTests
     [Trait("Req", "REQ-216")]
     public async Task AWriteWhoseAnswerWasLost_StillLanded_SoNoLaterPollCreatesASecondOccurrence()
     {
-        await using var scheduler = await Schedulers.StartAsync(Three.AddMinutes(-1));
-        await scheduler.AddAsync(Job, "0 * * * *", Three);
+        await using var scheduler = await Schedulers.StartAsync(_three.AddMinutes(-1));
+        await scheduler.AddAsync(_job, "0 * * * *", _three);
         scheduler.Node.Store.RecurringWriteAnswerLost = new TimeoutException("the answer was lost");
 
-        await scheduler.PollAtAsync(Three.AddSeconds(1));
+        await scheduler.PollAtAsync(_three.AddSeconds(1));
         scheduler.Node.Store.RecurringWriteAnswerLost = null;
-        await scheduler.PollAtAsync(Three.AddSeconds(30));
+        await scheduler.PollAtAsync(_three.AddSeconds(30));
 
-        (await scheduler.OccurrencesAsync(Job)).Should().ContainSingle("the write that landed moved nextRunAt and created the occurrence together");
-        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Three.AddHours(1));
+        (await scheduler.OccurrencesAsync(_job)).Should().ContainSingle("the write that landed moved nextRunAt and created the occurrence together");
+        (await scheduler.RecurringAsync(_job))!.NextRunAt.Should().Be(_three.AddHours(1));
     }
 
     [Fact]
@@ -218,30 +218,30 @@ public sealed class ScheduledTriggerTests
     [Trait("Req", "REQ-216")]
     public async Task ANodeThatStopsAfterItsTriggerLanded_LeavesBothWritten_AndTheNodeThatTakesOverCreatesNoSecondOccurrence()
     {
-        var storeClock = new ManualClock(Three.AddMinutes(-1));
+        var storeClock = new ManualClock(_three.AddMinutes(-1));
         var memory = new InMemoryJobStore(storeClock);
         IJobStore store = memory;
         await store.AddDirectlyAsync(new RecurringJobRecord
         {
-            Name = Job, Origin = RecurringJobOrigin.Runtime, State = RecurringJobState.Active, JobName = "PlainJob", Schedule = "0 * * * *", NextRunAt = Three,
+            Name = _job, Origin = RecurringJobOrigin.Runtime, State = RecurringJobState.Active, JobName = "PlainJob", Schedule = "0 * * * *", NextRunAt = _three,
         });
         await using (var first = await JobNode.StartAsync(memory, worker: true, claims: false))
         {
-            storeClock.Now = Three.AddSeconds(1);
+            storeClock.Now = _three.AddSeconds(1);
             await first.RunTriggersAsync();
         }
 
-        (await store.GetOccurrencesAsync(Job, Ct)).Should().ContainSingle();
-        (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Three.AddHours(1));
+        (await store.GetOccurrencesAsync(_job, Ct)).Should().ContainSingle();
+        (await store.RecurringAsync(_job))!.NextRunAt.Should().Be(_three.AddHours(1));
 
         await using var second = await JobNode.StartAsync(memory, worker: true, claims: false);
-        storeClock.Now = Three.AddSeconds(30);
+        storeClock.Now = _three.AddSeconds(30);
         await second.RunTriggersAsync();
-        (await store.GetOccurrencesAsync(Job, Ct)).Should().ContainSingle("the 03:00 instant was triggered before the restart");
+        (await store.GetOccurrencesAsync(_job, Ct)).Should().ContainSingle("the 03:00 instant was triggered before the restart");
 
-        storeClock.Now = Three.AddHours(1).AddSeconds(2);
+        storeClock.Now = _three.AddHours(1).AddSeconds(2);
         await second.RunTriggersAsync();
-        (await store.GetOccurrencesAsync(Job, Ct)).Select(o => o.ScheduledFor).Should().Equal(Three, Three.AddHours(1));
+        (await store.GetOccurrencesAsync(_job, Ct)).Select(o => o.ScheduledFor).Should().Equal(_three, _three.AddHours(1));
     }
 
     [Fact]
@@ -249,15 +249,15 @@ public sealed class ScheduledTriggerTests
     [Trait("Req", "REQ-216")]
     public async Task ANodeWithoutTheWorker_NeverTriggers()
     {
-        var storeClock = new ManualClock(Three.AddMinutes(-1));
+        var storeClock = new ManualClock(_three.AddMinutes(-1));
         var memory = new InMemoryJobStore(storeClock);
         await using var client = await JobNode.StartAsync(memory);
         await ((IJobStore)memory).AddDirectlyAsync(new RecurringJobRecord
         {
-            Name = Job, Origin = RecurringJobOrigin.Runtime, State = RecurringJobState.Active, JobName = "PlainJob", Schedule = "0 * * * *", NextRunAt = Three,
+            Name = _job, Origin = RecurringJobOrigin.Runtime, State = RecurringJobState.Active, JobName = "PlainJob", Schedule = "0 * * * *", NextRunAt = _three,
         });
 
-        storeClock.Now = Three.AddHours(5);
+        storeClock.Now = _three.AddHours(5);
         for (var i = 0; i < 20; i++)
         {
             client.Clock.Advance(client.PollInterval);
@@ -266,7 +266,7 @@ public sealed class ScheduledTriggerTests
 
         client.Store.DueReads.Should().Be(0);
         client.Host.Services.GetService<RecurringTriggerDuty>().Should().BeNull("only the worker registers the trigger");
-        (await ((IJobStore)memory).GetOccurrencesAsync(Job, Ct)).Should().BeEmpty();
+        (await ((IJobStore)memory).GetOccurrencesAsync(_job, Ct)).Should().BeEmpty();
     }
 
     [Fact]
@@ -274,22 +274,22 @@ public sealed class ScheduledTriggerTests
     [Trait("Req", "REQ-234")]
     public async Task AStoreClockThatJumpsBack_TriggersNothingTwice_AndOneThatJumpsForward_IsJudgedAsLate()
     {
-        await using var scheduler = await Schedulers.StartAsync(Three.AddMinutes(-1));
-        await scheduler.AddAsync(Job, "0 * * * *", Three, MisfirePolicy.RunOnce);
-        await scheduler.PollAtAsync(Three.AddSeconds(1));
+        await using var scheduler = await Schedulers.StartAsync(_three.AddMinutes(-1));
+        await scheduler.AddAsync(_job, "0 * * * *", _three, MisfirePolicy.RunOnce);
+        await scheduler.PollAtAsync(_three.AddSeconds(1));
 
-        await scheduler.PollAtAsync(Three.AddHours(-2));
-        await scheduler.PollAtAsync(Three.AddSeconds(5));
+        await scheduler.PollAtAsync(_three.AddHours(-2));
+        await scheduler.PollAtAsync(_three.AddSeconds(5));
 
-        (await scheduler.OccurrencesAsync(Job)).Should().ContainSingle("the clock went back and came again, but 03:00 was triggered");
-        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Three.AddHours(1));
+        (await scheduler.OccurrencesAsync(_job)).Should().ContainSingle("the clock went back and came again, but 03:00 was triggered");
+        (await scheduler.RecurringAsync(_job))!.NextRunAt.Should().Be(_three.AddHours(1));
 
-        await scheduler.PollAtAsync(Three.AddDays(2).AddMinutes(10));
+        await scheduler.PollAtAsync(_three.AddDays(2).AddMinutes(10));
 
-        (await scheduler.OccurrencesAsync(Job)).Select(o => o.ScheduledFor).Should().Equal(Three, Three.AddDays(2));
-        var miss = (await scheduler.MissesAsync(Job)).Should().ContainSingle().Subject;
-        (miss.FirstMissed, miss.LastMissed, miss.MissedCount).Should().Be((Three.AddHours(1), Three.AddDays(2), 48L));
-        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Three.AddDays(2).AddHours(1));
+        (await scheduler.OccurrencesAsync(_job)).Select(o => o.ScheduledFor).Should().Equal(_three, _three.AddDays(2));
+        var miss = (await scheduler.MissesAsync(_job)).Should().ContainSingle().Subject;
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount).Should().Be((_three.AddHours(1), _three.AddDays(2), 48L));
+        (await scheduler.RecurringAsync(_job))!.NextRunAt.Should().Be(_three.AddDays(2).AddHours(1));
     }
 
     [Fact]
@@ -300,9 +300,9 @@ public sealed class ScheduledTriggerTests
     {
         // MisfireThreshold 40 s; at 03:00:35 the instants 03:00:00 to 03:00:30 are all on time, and the next is a minute
         // off, so the judgement holds until 03:00:00 turns late, a tick after 03:00:40.
-        var storeClock = new ManualClock(Three.AddSeconds(35));
+        var storeClock = new ManualClock(_three.AddSeconds(35));
         var memory = new InMemoryJobStore(storeClock);
-        await memory.AddDirectlyAsync(Runtime(Job, "0-30 * * * * *", Three));
+        await memory.AddDirectlyAsync(Runtime(_job, "0-30 * * * * *", _three));
         var store = new ObservedStore(memory);
         var slow = true;
         store.BeforeRecurringWrite = _ =>
@@ -310,28 +310,28 @@ public sealed class ScheduledTriggerTests
             if (slow)
             {
                 slow = false;
-                storeClock.Now = Three.AddSeconds(41);
+                storeClock.Now = _three.AddSeconds(41);
             }
 
             return Task.CompletedTask;
         };
         var trigger = new Release().Writers(
-            store, bellhop: new BellhopOptions { MisfireThreshold = TimeSpan.FromSeconds(40) }, time: new FakeTimeProvider(Three.AddSeconds(35))).Trigger;
+            store, bellhop: new BellhopOptions { MisfireThreshold = TimeSpan.FromSeconds(40) }, time: new FakeTimeProvider(_three.AddSeconds(35))).Trigger;
 
         (await trigger.TriggerDueAsync(store, Ct)).RunAgain.Should().BeTrue("the write lost, so the job is read again");
         var refused = store.RecurringWrites.Should().ContainSingle().Subject;
-        (refused.Landed, refused.Write.LandsBefore).Should().Be((false, (DateTimeOffset?)Three.AddSeconds(40).AddTicks(1)));
-        (await store.GetOccurrencesAsync(Job, Ct)).Should().BeEmpty();
+        (refused.Landed, refused.Write.LandsBefore).Should().Be((false, (DateTimeOffset?)_three.AddSeconds(40).AddTicks(1)));
+        (await store.GetOccurrencesAsync(_job, Ct)).Should().BeEmpty();
 
         await trigger.TriggerDueAsync(store, Ct);
 
-        var occurrences = await store.GetOccurrencesAsync(Job, Ct);
+        var occurrences = await store.GetOccurrencesAsync(_job, Ct);
         occurrences.Select(o => o.ScheduledFor).Should().Equal(
-            Enumerable.Range(1, 30).Select(s => Three.AddSeconds(s)), "03:00:00 is 41 s late at the retry, and 03:00:01 still on time");
+            Enumerable.Range(1, 30).Select(s => _three.AddSeconds(s)), "03:00:00 is 41 s late at the retry, and 03:00:01 still on time");
         var miss = (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Subject;
-        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount).Should().Be((Three, Three, 1L, 0L));
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount).Should().Be((_three, _three, 1L, 0L));
         miss.Occurrences.Should().Equal(occurrences[0]);
-        (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Three.AddMinutes(1));
+        (await store.RecurringAsync(_job))!.NextRunAt.Should().Be(_three.AddMinutes(1));
     }
 
     [Theory]
@@ -342,16 +342,16 @@ public sealed class ScheduledTriggerTests
     [InlineData(86400)]
     public async Task APassWhoseWriteLanded_NamesTheJobsNextRun_AsTheNodesClockWillShowIt(int nodeAheadSeconds)
     {
-        var storeNow = Three.AddSeconds(10);
+        var storeNow = _three.AddSeconds(10);
         var store = new InMemoryJobStore(new ManualClock(storeNow));
-        await store.AddDirectlyAsync(Runtime(Job, "0 * * * *", Three));
+        await store.AddDirectlyAsync(Runtime(_job, "0 * * * *", _three));
         var node = new FakeTimeProvider(storeNow.AddSeconds(nodeAheadSeconds));
 
         var pass = await new Release().Writers(store, time: node).Trigger.TriggerDueAsync(store, Ct);
 
-        (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Three.AddHours(1));
+        (await store.RecurringAsync(_job))!.NextRunAt.Should().Be(_three.AddHours(1));
         pass.Should().Be(
-            new TriggerPass(RunAgain: false, NextDueAt: node.GetUtcNow() + (Three.AddHours(1) - storeNow)),
+            new TriggerPass(RunAgain: false, NextDueAt: node.GetUtcNow() + (_three.AddHours(1) - storeNow)),
             "04:00 is 59 min 50 s after the store's time, whatever the node's clock reads");
     }
 
@@ -359,16 +359,16 @@ public sealed class ScheduledTriggerTests
     [Trait("Req", "REQ-216")]
     public async Task APassThatWroteSeveralJobs_NamesTheEarliestNextRun()
     {
-        var storeNow = Three.AddSeconds(10);
+        var storeNow = _three.AddSeconds(10);
         var store = new InMemoryJobStore(new ManualClock(storeNow));
-        await store.AddDirectlyAsync(Runtime("hourly", "0 * * * *", Three));
-        await store.AddDirectlyAsync(Runtime("every-five-minutes", "*/5 * * * *", Three));
-        await store.AddDirectlyAsync(Runtime("daily", "0 3 * * *", Three));
+        await store.AddDirectlyAsync(Runtime("hourly", "0 * * * *", _three));
+        await store.AddDirectlyAsync(Runtime("every-five-minutes", "*/5 * * * *", _three));
+        await store.AddDirectlyAsync(Runtime("daily", "0 3 * * *", _three));
         var node = new FakeTimeProvider(storeNow);
 
         var pass = await new Release().Writers(store, time: node).Trigger.TriggerDueAsync(store, Ct);
 
-        pass.Should().Be(new TriggerPass(RunAgain: false, NextDueAt: Three.AddMinutes(5)));
+        pass.Should().Be(new TriggerPass(RunAgain: false, NextDueAt: _three.AddMinutes(5)));
     }
 
     [Fact]
@@ -376,16 +376,16 @@ public sealed class ScheduledTriggerTests
     [Trait("Req", "INV-203")]
     public async Task APassThatReadsAJobDueByAStoreClockThatThenWentBack_WritesNothing_AndNamesItsNextRun()
     {
-        var store = new InMemoryJobStore(new ManualClock(Three.AddSeconds(1)));
-        await store.AddDirectlyAsync(Runtime(Job, "0 * * * *", Three));
+        var store = new InMemoryJobStore(new ManualClock(_three.AddSeconds(1)));
+        await store.AddDirectlyAsync(Runtime(_job, "0 * * * *", _three));
         var behind = new ClockBehindStore(store, TimeSpan.FromSeconds(3));
-        var node = new FakeTimeProvider(Three.AddSeconds(1));
+        var node = new FakeTimeProvider(_three.AddSeconds(1));
 
         var pass = await new Release().Writers(behind, time: node).Trigger.TriggerDueAsync(behind, Ct);
 
-        pass.Should().Be(new TriggerPass(RunAgain: false, NextDueAt: Three.AddSeconds(3)), "the store's clock read 02:59:58, 2 s before 03:00");
-        (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Three);
-        (await store.GetOccurrencesAsync(Job, Ct)).Should().BeEmpty();
+        pass.Should().Be(new TriggerPass(RunAgain: false, NextDueAt: _three.AddSeconds(3)), "the store's clock read 02:59:58, 2 s before 03:00");
+        (await store.RecurringAsync(_job))!.NextRunAt.Should().Be(_three);
+        (await store.GetOccurrencesAsync(_job, Ct)).Should().BeEmpty();
     }
 
     public static TheoryData<string, bool> PassesThatNameNoNextRun() => new()
@@ -404,14 +404,14 @@ public sealed class ScheduledTriggerTests
     public async Task APassThatTriggeredNoJobToTheEnd_NamesNoNextRun(string pass, bool runAgain)
     {
         // A partial write needs more on-time instants due than one write takes: 1201 of a 1-second schedule.
-        var storeNow = pass == "a write that left instants due" ? Three.AddSeconds(1200) : Three.AddSeconds(10);
+        var storeNow = pass == "a write that left instants due" ? _three.AddSeconds(1200) : _three.AddSeconds(10);
         var memory = new InMemoryJobStore(new ManualClock(storeNow));
         var store = new ObservedStore(memory);
         await memory.AddDirectlyAsync(pass switch
         {
-            "no job due" => Runtime(Job, "0 * * * *", Three.AddHours(1)),
-            "a write that left instants due" => Runtime(Job, "* * * * * *", Three),
-            _ => Runtime(Job, "0 * * * *", Three),
+            "no job due" => Runtime(_job, "0 * * * *", _three.AddHours(1)),
+            "a write that left instants due" => Runtime(_job, "* * * * * *", _three),
+            _ => Runtime(_job, "0 * * * *", _three),
         });
         if (pass == "maintenance on")
         {
@@ -437,18 +437,18 @@ public sealed class ScheduledTriggerTests
     public async Task APassThatWritesNoJob_StillNamesTheNextRunOfAFastJobAnEarlierPassWrote(bool maintenance)
     {
         var (storeClock, node, store, trigger) = await FastJobAsync("*/2 * * * * *");
-        (await trigger.TriggerDueAsync(store, Ct)).Should().Be(new TriggerPass(RunAgain: false, NextDueAt: Three.AddSeconds(2)));
+        (await trigger.TriggerDueAsync(store, Ct)).Should().Be(new TriggerPass(RunAgain: false, NextDueAt: _three.AddSeconds(2)));
         if (maintenance)
         {
-            await store.AddDirectlyAsync(Runtime("hourly", "0 * * * *", Three.AddSeconds(1)));
+            await store.AddDirectlyAsync(Runtime("hourly", "0 * * * *", _three.AddSeconds(1)));
             await store.SetMaintenanceAsync(true, Ct);
         }
 
-        storeClock.Now = Three.AddSeconds(1);
+        storeClock.Now = _three.AddSeconds(1);
         node.Advance(TimeSpan.FromSeconds(1));
 
         (await trigger.TriggerDueAsync(store, Ct)).Should().Be(
-            new TriggerPass(RunAgain: false, NextDueAt: Three.AddSeconds(2)),
+            new TriggerPass(RunAgain: false, NextDueAt: _three.AddSeconds(2)),
             maintenance ? "maintenance holds back every write, not the next instant" : "no job is due at 03:00:01, but the fast one is at 03:00:02");
     }
 
@@ -460,7 +460,7 @@ public sealed class ScheduledTriggerTests
         await trigger.TriggerDueAsync(store, Ct);
 
         // The store's clock lags the node's, so at 03:00:02 by the node the job is not due yet.
-        storeClock.Now = Three.AddSeconds(1);
+        storeClock.Now = _three.AddSeconds(1);
         node.Advance(TimeSpan.FromSeconds(2));
 
         (await trigger.TriggerDueAsync(store, Ct)).Should().Be(
@@ -475,12 +475,12 @@ public sealed class ScheduledTriggerTests
     {
         var (storeClock, node, store, trigger) = await FastJobAsync(schedule);
         var next = (await trigger.TriggerDueAsync(store, Ct)).NextDueAt;
-        storeClock.Now = Three.AddSeconds(1);
+        storeClock.Now = _three.AddSeconds(1);
         node.Advance(TimeSpan.FromSeconds(1));
 
         var later = await trigger.TriggerDueAsync(store, Ct);
 
-        next.Should().Be(Three.AddSeconds(remembered ? 5 : 6));
+        next.Should().Be(_three.AddSeconds(remembered ? 5 : 6));
         later.NextDueAt.Should().Be(
             remembered ? next : null, "PollInterval is 5 s: a pass at most that late finds one instant of a slower job anyway");
     }
@@ -492,7 +492,7 @@ public sealed class ScheduledTriggerTests
     {
         var (storeClock, node, store, trigger) = await FastJobAsync("*/2 * * * * *");
         await trigger.TriggerDueAsync(store, Ct);
-        storeClock.Now = Three.AddSeconds(2);
+        storeClock.Now = _three.AddSeconds(2);
         node.Advance(TimeSpan.FromSeconds(1));
         var edited = false;
         store.BeforeRecurringWrite = async name =>
@@ -506,7 +506,7 @@ public sealed class ScheduledTriggerTests
 
         (await trigger.TriggerDueAsync(store, Ct)).Should().Be(
             new TriggerPass(RunAgain: true, NextDueAt: null), "the job is read again, and the next run this node wrote for it no longer holds");
-        (await store.GetOccurrencesAsync(Job, Ct)).Select(o => o.ScheduledFor).Should().Equal(Three);
+        (await store.GetOccurrencesAsync(_job, Ct)).Select(o => o.ScheduledFor).Should().Equal(_three);
     }
 
     /// <summary>
@@ -515,11 +515,11 @@ public sealed class ScheduledTriggerTests
     /// </summary>
     private static async Task<(ManualClock StoreClock, FakeTimeProvider Node, ObservedStore Store, RecurringTrigger Trigger)> FastJobAsync(string schedule)
     {
-        var storeClock = new ManualClock(Three);
+        var storeClock = new ManualClock(_three);
         var memory = new InMemoryJobStore(storeClock);
-        await memory.AddDirectlyAsync(Runtime(Job, schedule, Three));
+        await memory.AddDirectlyAsync(Runtime(_job, schedule, _three));
         var store = new ObservedStore(memory);
-        var node = new FakeTimeProvider(Three);
+        var node = new FakeTimeProvider(_three);
         var trigger = new Release().Writers(store, bellhop: new BellhopOptions { PollInterval = TimeSpan.FromSeconds(5) }, time: node).Trigger;
         return (storeClock, node, store, trigger);
     }

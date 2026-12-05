@@ -8,8 +8,8 @@ namespace Bellhop.Tests.TestSupport;
 // started from a minimised terminal, unless the process opts out of that throttling first.
 internal static class TimerResolution
 {
-    private const int ProcessPowerThrottling = 4;
-    private const uint IgnoreTimerResolution = 0x4;
+    private const int _processPowerThrottling = 4;
+    private const uint _ignoreTimerResolution = 0x4;
 
     [ModuleInitializer]
     internal static void Raise()
@@ -19,8 +19,8 @@ internal static class TimerResolution
             return;
         }
 
-        var state = new PowerThrottlingState { Version = 1, ControlMask = IgnoreTimerResolution, StateMask = 0 };
-        _ = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, ref state, (uint)Marshal.SizeOf<PowerThrottlingState>());
+        var state = new PowerThrottlingState { Version = 1, ControlMask = _ignoreTimerResolution, StateMask = 0 };
+        _ = SetProcessInformation(GetCurrentProcess(), _processPowerThrottling, ref state, (uint)Marshal.SizeOf<PowerThrottlingState>());
         _ = TimeBeginPeriod(1);
     }
 

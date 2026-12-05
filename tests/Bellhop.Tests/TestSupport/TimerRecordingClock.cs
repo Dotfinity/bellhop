@@ -38,7 +38,7 @@ internal sealed class TimerRecordingClock(FakeTimeProvider inner, bool nameStart
         }
     }
 
-    private static readonly Assembly BellhopAssembly = typeof(BellhopOptions).Assembly;
+    private static readonly Assembly _bellhopAssembly = typeof(BellhopOptions).Assembly;
 
     /// <summary>Every timer started, oldest first; <c>StartedBy</c> is null unless the clock names starters.</summary>
     public ConcurrentQueue<(DateTimeOffset StartedAt, TimeSpan DueTime, bool LimitsACall, Type? StartedBy)> Timers { get; } = new();
@@ -77,7 +77,7 @@ internal sealed class TimerRecordingClock(FakeTimeProvider inner, bool nameStart
         foreach (var frame in new StackTrace(1, fNeedFileInfo: false).GetFrames())
         {
             var type = frame.GetMethod()?.DeclaringType;
-            if (type is null || type.Assembly != BellhopAssembly)
+            if (type is null || type.Assembly != _bellhopAssembly)
             {
                 continue;
             }

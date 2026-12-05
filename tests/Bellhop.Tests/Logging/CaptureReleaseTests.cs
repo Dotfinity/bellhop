@@ -17,18 +17,18 @@ namespace Bellhop.Tests.Logging;
 /// </summary>
 public sealed class CaptureReleaseTests
 {
-    private const string Secret = "release-secret-41";
-    private const string OnAWorker = "on a worker";
-    private const string Inline = "inline";
+    private const string _secret = "release-secret-41";
+    private const string _onAWorker = "on a worker";
+    private const string _inline = "inline";
 
-    private static readonly string[] ScopeKeys = ["JobId", "JobName", "Attempt", "Queue", "CorrelationId"];
+    private static readonly string[] _scopeKeys = ["JobId", "JobName", "Attempt", "Queue", "CorrelationId"];
 
     // Only bounds a wait on an event that is due at once, so a broken build fails instead of hanging.
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public static TheoryData<string> Runs => new() { OnAWorker, Inline };
+    public static TheoryData<string> Runs => new() { _onAWorker, _inline };
 
     [Fact]
     [Trait("Req", "INV-124")]
@@ -40,7 +40,7 @@ public sealed class CaptureReleaseTests
         var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["LogJob"], TimeSpan.FromMinutes(1)), Ct))!;
         var (capture, masker) = CaptureWithAMaskerOnlyItHolds(store, claimed);
 
-        capture.Write(LogLevel.Information, "Billing.Export", "value " + Secret, null, static (text, _) => text);
+        capture.Write(LogLevel.Information, "Billing.Export", "value " + _secret, null, static (text, _) => text);
         await capture.CloseAsync();
         Collect();
 
@@ -71,10 +71,10 @@ public sealed class CaptureReleaseTests
             }, CancellationToken.None);
             return Task.CompletedTask;
         });
-        await using var node = await JobNode.StartAsync(store, worker: how == OnAWorker, configure: b =>
+        await using var node = await JobNode.StartAsync(store, worker: how == _onAWorker, configure: b =>
         {
             b.Services.AddLogging(logging => logging.AddProvider(scoped));
-            if (how == Inline)
+            if (how == _inline)
             {
                 b.EnableInlineExecution();
             }
@@ -84,14 +84,14 @@ public sealed class CaptureReleaseTests
         try
         {
             var id = (await node.Client.EnqueueAsync(new LogJob("lingering"), new EnqueueOptions { Timeout = TimeSpan.FromDays(30) }, Ct)).JobId;
-            if (how == OnAWorker)
+            if (how == _onAWorker)
             {
                 await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
             }
 
             store.Job(id).State.Should().Be(JobState.Succeeded);
             release.SetResult();
-            await written.Task.WaitAsync(Within, Ct);
+            await written.Task.WaitAsync(_within, Ct);
 
             var job = store.Job(id);
             var expected = new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -103,7 +103,7 @@ public sealed class CaptureReleaseTests
                 ["CorrelationId"] = job.CorrelationId,
             };
             var line = scoped.Entries.Should().ContainSingle(e => e.Message == "after the run", "the application's other providers receive it").Subject;
-            foreach (var key in ScopeKeys)
+            foreach (var key in _scopeKeys)
             {
                 line.Scope.Where(p => p.Key == key).Select(p => p.Value)
                     .Should().ContainSingle("the line carries {0} once", key).Which.Should().Be(expected[key], "the line carries its job's {0}", key);
@@ -125,7 +125,7 @@ public sealed class CaptureReleaseTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static (JobLogCapture Capture, WeakReference Masker) CaptureWithAMaskerOnlyItHolds(IJobStore store, ClaimedJob claimed)
     {
-        var masker = new SensitiveValueMasker([Secret]);
+        var masker = new SensitiveValueMasker([_secret]);
         var capture = new JobLogCapture(
             store,
             claimed.Job.Id,

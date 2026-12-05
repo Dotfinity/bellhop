@@ -11,12 +11,12 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class ProgressTests
 {
-    private const string Marker = "zq";
+    private const string _marker = "zq";
 
-    private static readonly EnqueueOptions NoTimeout = new() { Timeout = TimeSpan.FromDays(30) };
+    private static readonly EnqueueOptions _noTimeout = new() { Timeout = TimeSpan.FromDays(30) };
 
     // Only bounds a wait on an event that is due at once, so a broken build fails instead of hanging.
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -43,7 +43,7 @@ public sealed class ProgressTests
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddFlowJobs(script));
         try
         {
-            var id = (await node.Client.EnqueueAsync(new FlowJob("work"), NoTimeout, Ct)).JobId;
+            var id = (await node.Client.EnqueueAsync(new FlowJob("work"), _noTimeout, Ct)).JobId;
             await node.RunUntilAsync(() => halfway.Task.IsCompleted, "the handler reported half way");
 
             var reported = store.Job(id);
@@ -54,7 +54,7 @@ public sealed class ProgressTests
 
             storeClock.Now += TimeSpan.FromMinutes(1);
             resume.SetResult();
-            await mostly.Task.WaitAsync(Within, Ct);
+            await mostly.Task.WaitAsync(_within, Ct);
 
             var replaced = store.Job(id);
             replaced.State.Should().Be(JobState.Processing);
@@ -129,15 +129,15 @@ public sealed class ProgressTests
             new[] { a, b, c, d }.Should().AllSatisfy(t => t.IsCompleted.Should().BeFalse("no write has ended"));
 
             writes.Release(0);
-            await writes.Entered(1).WaitAsync(Within, Ct);
-            await a.WaitAsync(Within, Ct);
+            await writes.Entered(1).WaitAsync(_within, Ct);
+            await a.WaitAsync(_within, Ct);
 
             node.Store.ProgressWrites.Should().Equal([(0.1, "a"), (0.4, "d")], "B and C were replaced by D while A was written");
             store.Job(id).Progress!.Message.Should().Be("a");
             new[] { b, c, d }.Should().AllSatisfy(t => t.IsCompleted.Should().BeFalse("they end with D's write, which is in flight"));
 
             writes.Release(1);
-            await Task.WhenAll(b, c, d).WaitAsync(Within, Ct);
+            await Task.WhenAll(b, c, d).WaitAsync(_within, Ct);
 
             new[] { a, b, c, d }.Should().AllSatisfy(t => t.IsCompletedSuccessfully.Should().BeTrue());
             node.Store.ProgressWrites.Should().HaveCount(2, "the replaced reports were never written");
@@ -193,7 +193,7 @@ public sealed class ProgressTests
 
             // A run whose handler returned has closed its reports: the store never hears of them, so nothing is refused.
             var reachesTheStore = how != "it succeeded";
-            await context.ReportProgressAsync(0.6, "stale").WaitAsync(Within, Ct);
+            await context.ReportProgressAsync(0.6, "stale").WaitAsync(_within, Ct);
 
             shared.Job(id).Should().BeEquivalentTo(before, "the store refused the report of a run that no longer holds the job");
             node.Store.ProgressWrites.Should().HaveCount(calls + (reachesTheStore ? 1 : 0));
@@ -207,8 +207,8 @@ public sealed class ProgressTests
                 node.Logged("StaleProgressRefused").Should().BeEmpty("a report made after the handler returned reaches no store");
             }
 
-            await context.ReportProgressAsync(0.7).WaitAsync(Within, Ct);
-            await context.ReportProgressAsync(0.9, "and again").WaitAsync(Within, Ct);
+            await context.ReportProgressAsync(0.7).WaitAsync(_within, Ct);
+            await context.ReportProgressAsync(0.9, "and again").WaitAsync(_within, Ct);
 
             node.Store.ProgressWrites.Should().HaveCount(calls + (reachesTheStore ? 1 : 0), "a refused run's later reports make no store call");
             node.Logged("StaleProgressRefused").Should().HaveCount(reachesTheStore ? 1 : 0, "only the first refusal is warned about");
@@ -242,7 +242,7 @@ public sealed class ProgressTests
         node.Store.BeforeProgress = (_, _, _) => Volatile.Read(ref outage) is { } down ? Task.FromException(down) : Task.CompletedTask;
         try
         {
-            var id = (await node.Client.EnqueueAsync(new FlowJob("work"), NoTimeout, Ct)).JobId;
+            var id = (await node.Client.EnqueueAsync(new FlowJob("work"), _noTimeout, Ct)).JobId;
             await node.RunUntilAsync(() => reported.Task.IsCompleted, "the handler made both reports");
 
             var job = store.Job(id);
@@ -284,7 +284,7 @@ public sealed class ProgressTests
         try
         {
             // A day, which the poll-interval steps that start the job cannot reach however slowly the handler starts.
-            var id = await StartHeldAsync(node, handler, byTimeout ? new EnqueueOptions { Timeout = TimeSpan.FromDays(1) } : NoTimeout);
+            var id = await StartHeldAsync(node, handler, byTimeout ? new EnqueueOptions { Timeout = TimeSpan.FromDays(1) } : _noTimeout);
             var context = handler.Context;
             var inFlight = context.ReportProgressAsync(0.2, "in flight");
             var waiting = context.ReportProgressAsync(0.3, "waiting");
@@ -298,8 +298,8 @@ public sealed class ProgressTests
             await node.RunUntilAsync(
                 () => handler.Token.IsCancellationRequested, "the run's token was cancelled", byTimeout ? TimeSpan.FromHours(1) : null);
 
-            await FluentActions.Awaiting(() => inFlight.WaitAsync(Within, Ct)).Should().ThrowAsync<OperationCanceledException>();
-            await FluentActions.Awaiting(() => waiting.WaitAsync(Within, Ct)).Should().ThrowAsync<OperationCanceledException>();
+            await FluentActions.Awaiting(() => inFlight.WaitAsync(_within, Ct)).Should().ThrowAsync<OperationCanceledException>();
+            await FluentActions.Awaiting(() => waiting.WaitAsync(_within, Ct)).Should().ThrowAsync<OperationCanceledException>();
             (inFlight.IsCanceled, waiting.IsCanceled).Should().Be((true, true));
 
             var late = context.ReportProgressAsync(0.9, "late");
@@ -362,11 +362,11 @@ public sealed class ProgressTests
     {
         var message = holding switch
         {
-            "one character too long" => Marker + new string('m', JobProgress.MaxMessageLength - Marker.Length + 1),
-            "a NUL character" => Marker + (char)0 + "m",
-            "a high surrogate at its end" => Marker + (char)0xD800,
-            "a high surrogate before a letter" => Marker + (char)0xD800 + "m",
-            "a low surrogate on its own" => Marker + (char)0xDC00 + "m",
+            "one character too long" => _marker + new string('m', JobProgress.MaxMessageLength - _marker.Length + 1),
+            "a NUL character" => _marker + (char)0 + "m",
+            "a high surrogate at its end" => _marker + (char)0xD800,
+            "a high surrogate before a letter" => _marker + (char)0xD800 + "m",
+            "a low surrogate on its own" => _marker + (char)0xDC00 + "m",
             _ => throw new ArgumentOutOfRangeException(nameof(holding), holding, "no such case"),
         };
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
@@ -385,10 +385,10 @@ public sealed class ProgressTests
             var thrown = (await FluentActions.Awaiting(() => handler.Context.ReportProgressAsync(0.5, message))
                 .Should().ThrowExactlyAsync<ArgumentException>()).Which;
             thrown.ParamName.Should().Be("message");
-            thrown.Message.Should().NotContain(Marker, "the message may hold a client's text, so it is never quoted");
+            thrown.Message.Should().NotContain(_marker, "the message may hold a client's text, so it is never quoted");
             var fromTestContext = (await FluentActions.Awaiting(() => testContext.ReportProgressAsync(0.5, message))
                 .Should().ThrowExactlyAsync<ArgumentException>()).Which;
-            fromTestContext.Message.Should().NotContain(Marker);
+            fromTestContext.Message.Should().NotContain(_marker);
 
             node.Store.ProgressWrites.Should().BeEmpty();
             store.Job(id).Progress.Should().BeNull();
@@ -408,7 +408,7 @@ public sealed class ProgressTests
 
     private static async Task<JobId> StartHeldAsync(JobNode node, HeldHandler handler, EnqueueOptions? options = null)
     {
-        var id = (await node.Client.EnqueueAsync(new FlowJob(HeldHandler.Label), options ?? NoTimeout, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(new FlowJob(HeldHandler.Label), options ?? _noTimeout, Ct)).JobId;
         await node.RunUntilAsync(() => handler.Started, "the handler started");
         return id;
     }

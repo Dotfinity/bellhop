@@ -13,7 +13,7 @@ namespace Bellhop.Tests.Nodes;
 /// </summary>
 public sealed class CancelledLeaseTests
 {
-    private static readonly TimeSpan DefaultLease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _defaultLease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -111,7 +111,7 @@ public sealed class CancelledLeaseTests
             cancelled.LeaseOwner.Should().BeNull("the job was cancelled with no new lease token");
 
             n1.Store.CutOff(null);
-            await n1.RunUntilAsync(() => n1.Logged("HandlerLostLease").Count == 1, "n1's heartbeat for the job was refused", DefaultLease / 3);
+            await n1.RunUntilAsync(() => n1.Logged("HandlerLostLease").Count == 1, "n1's heartbeat for the job was refused", _defaultLease / 3);
 
             shared.Job(id).Should().BeEquivalentTo(cancelled, "the job is still Cancelled and unchanged");
             shared.History(id).Should().HaveCount(transitions, "the record is not a transition");

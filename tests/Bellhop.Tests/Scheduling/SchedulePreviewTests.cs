@@ -14,9 +14,9 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class SchedulePreviewTests
 {
-    private const int Five = 5;
+    private const int _five = 5;
 
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30, 17);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30, 17);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -40,15 +40,15 @@ public sealed class SchedulePreviewTests
     [Trait("Req", "REQ-230")]
     public async Task ThePreview_IsTheFirstFiveNextOccurrences_OfAJobAddedWithTheScheduleAtTheSameNow(string schedule, TimeMode mode, string? zone)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         var preview = await PreviewAsync(op, schedule, mode, zone);
         var listed = await AddAndListAsync(op, "report", schedule, new RecurringJobOptions { TimeMode = mode, TimeZone = zone });
 
-        preview.Should().HaveCount(Five).And.Equal(listed, "the preview is what saving the schedule gives");
+        preview.Should().HaveCount(_five).And.Equal(listed, "the preview is what saving the schedule gives");
         preview[0].Should().Be((await op.Memory.RecurringAsync("report"))!.NextRunAt!.Value, "the first is the next run the add stored");
         preview.Should().OnlyContain(o => o.Offset == TimeSpan.Zero, "they are instants").And.BeInAscendingOrder().And.OnlyHaveUniqueItems();
-        preview[0].Should().BeAfter(StoreNow, "the preview starts after the store's now");
+        preview[0].Should().BeAfter(_storeNow, "the preview starts after the store's now");
     }
 
     [Fact]
@@ -56,7 +56,7 @@ public sealed class SchedulePreviewTests
     [Trait("Req", "REQ-230")]
     public async Task ADailyCronInEuropeBerlin_PreviewsThreeOClockBerlinTime_OnTheNextFiveDays()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         var preview = await PreviewAsync(op, "0 3 * * *", TimeMode.Local, "Europe/Berlin");
 
@@ -69,7 +69,7 @@ public sealed class SchedulePreviewTests
     [Trait("Req", "REQ-200")]
     public async Task InUtcMode_ThePreviewIsInUtc_AndEqualsTheStoredJobsNextOccurrences()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         var preview = await PreviewAsync(op, "0 3 * * *", TimeMode.Utc, null);
 
@@ -161,16 +161,16 @@ public sealed class SchedulePreviewTests
     public async Task AValidityWindow_TrimsThePreview_AsItTrimsTheStoredJobsNextOccurrences(
         string window, DateTimeOffset? from, DateTimeOffset? until, int expected)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var schedule = Schedule.Parse("0 3 * * *");
 
-        var preview = SchedulePreview.NextOccurrences(schedule, TimeZoneInfo.Utc, from, until, await StoreNowAsync(op), Five);
+        var preview = SchedulePreview.NextOccurrences(schedule, TimeZoneInfo.Utc, from, until, await StoreNowAsync(op), _five);
 
         preview.Should().HaveCount(expected, "the preview has {0}", window);
         preview.Should().OnlyContain(o => (from == null || o >= from) && (until == null || o <= until), "every previewed instant lies in {0}", window);
         if (expected > 0)
         {
-            preview[0].Should().Be(Occurrences(schedule, from is { } start && start > StoreNow ? start.AddTicks(-1) : StoreNow, 1)[0], "the preview starts at the first instant in the window after now");
+            preview[0].Should().Be(Occurrences(schedule, from is { } start && start > _storeNow ? start.AddTicks(-1) : _storeNow, 1)[0], "the preview starts at the first instant in the window after now");
         }
 
         preview.Should().Equal(await AddAndListAsync(op, "report", "0 3 * * *", new RecurringJobOptions { ActiveFrom = from, ActiveUntil = until }));
@@ -182,20 +182,20 @@ public sealed class SchedulePreviewTests
     [Trait("Req", "INV-202")]
     public async Task AfterAnEditOfTheSchedule_TheStoredNextRunAndNextOccurrences_AreThePreviewAtTheEditsNow()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var until = At(2026, 11, 15, 12);
         await op.Manager.AddAsync<PlainJob>("report", "0 * * * *", options: new RecurringJobOptions { ActiveUntil = until }, ct: Ct);
         op.StoreClock.Now = At(2026, 11, 11, 13, 40, 5);
 
         var preview = SchedulePreview.NextOccurrences(
-            Schedule.Parse("30 9 * * *"), ScheduleTimeZone.Resolve(TimeMode.Local, "Asia/Kolkata"), null, until, await StoreNowAsync(op), Five);
+            Schedule.Parse("30 9 * * *"), ScheduleTimeZone.Resolve(TimeMode.Local, "Asia/Kolkata"), null, until, await StoreNowAsync(op), _five);
         (await Manager(op).EditScheduleAsync("report", "30 9 * * *", TimeMode.Local, "Asia/Kolkata", Ct)).Should().BeTrue("the edit was stored");
 
         preview.Should().Equal(
             [At(2026, 11, 12, 4), At(2026, 11, 13, 4), At(2026, 11, 14, 4), At(2026, 11, 15, 4)],
             "09:30 in Kolkata is 04:00 UTC, and the window the job keeps ends on 15 November at noon");
         (await op.Memory.RecurringAsync("report"))!.NextRunAt.Should().Be(preview[0], "the edit stores the preview's first instant as the next run");
-        (await op.Manager.GetNextOccurrencesAsync("report", Five, Ct)).Should().Equal(preview);
+        (await op.Manager.GetNextOccurrencesAsync("report", _five, Ct)).Should().Equal(preview);
     }
 
     [Fact]
@@ -203,12 +203,12 @@ public sealed class SchedulePreviewTests
     [Trait("Req", "REQ-230")]
     public async Task ThePreview_NeverHoldsMoreThanTheCountAskedFor()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var now = await StoreNowAsync(op);
 
-        var preview = SchedulePreview.NextOccurrences(Schedule.Parse("* * * * * *"), TimeZoneInfo.Utc, null, null, now, Five);
+        var preview = SchedulePreview.NextOccurrences(Schedule.Parse("* * * * * *"), TimeZoneInfo.Utc, null, null, now, _five);
 
-        preview.Should().Equal(Enumerable.Range(1, Five).Select(s => At(2026, 11, 10, 12, 30, 17 + s)));
+        preview.Should().Equal(Enumerable.Range(1, _five).Select(s => At(2026, 11, 10, 12, 30, 17 + s)));
     }
 
     [Fact]
@@ -217,13 +217,13 @@ public sealed class SchedulePreviewTests
     {
         var schedule = Schedule.Parse("0 3 * * *");
 
-        FluentActions.Invoking(() => SchedulePreview.NextOccurrences(null!, TimeZoneInfo.Utc, null, null, StoreNow, Five))
+        FluentActions.Invoking(() => SchedulePreview.NextOccurrences(null!, TimeZoneInfo.Utc, null, null, _storeNow, _five))
             .Should().Throw<ArgumentNullException>().Which.ParamName.Should().Be("schedule");
-        FluentActions.Invoking(() => SchedulePreview.NextOccurrences(schedule, null!, null, null, StoreNow, Five))
+        FluentActions.Invoking(() => SchedulePreview.NextOccurrences(schedule, null!, null, null, _storeNow, _five))
             .Should().Throw<ArgumentNullException>().Which.ParamName.Should().Be("timeZone");
         foreach (var count in new[] { 0, -1, int.MinValue })
         {
-            FluentActions.Invoking(() => SchedulePreview.NextOccurrences(schedule, TimeZoneInfo.Utc, null, null, StoreNow, count))
+            FluentActions.Invoking(() => SchedulePreview.NextOccurrences(schedule, TimeZoneInfo.Utc, null, null, _storeNow, count))
                 .Should().Throw<ArgumentOutOfRangeException>("a count of {0} is refused", count).Which.ParamName.Should().Be("count");
         }
     }
@@ -236,7 +236,7 @@ public sealed class SchedulePreviewTests
     [Trait("Req", "INV-202")]
     public async Task ForRandomSchedulesZonesWindowsAndNows_ThePreviewIsWhatAddingTheJobStoresAndLists()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var zones = DaylightSavingZones.Append("Asia/Kolkata").ToList();
         var cases = 0;
 
@@ -250,7 +250,7 @@ public sealed class SchedulePreviewTests
             var name = string.Create(CultureInfo.InvariantCulture, $"case-{cases++}");
             var because = string.Create(CultureInfo.InvariantCulture, $"\"{schedule}\" in {zone ?? "UTC"} from {now:O}, window {from:O} to {until:O}");
 
-            var preview = SchedulePreview.NextOccurrences(Schedule.Parse(schedule), ScheduleTimeZone.Resolve(mode, zone), from, until, await StoreNowAsync(op), Five);
+            var preview = SchedulePreview.NextOccurrences(Schedule.Parse(schedule), ScheduleTimeZone.Resolve(mode, zone), from, until, await StoreNowAsync(op), _five);
             var listed = await AddAndListAsync(op, name, schedule, new RecurringJobOptions { TimeMode = mode, TimeZone = zone, ActiveFrom = from, ActiveUntil = until });
 
             preview.Should().Equal(listed, because);
@@ -268,13 +268,13 @@ public sealed class SchedulePreviewTests
     private static Task<DateTimeOffset> StoreNowAsync(RecurringOperator op) => ((IJobStore)op.Memory).GetUtcNowAsync(Ct);
 
     private static async Task<IReadOnlyList<DateTimeOffset>> PreviewAsync(RecurringOperator op, string schedule, TimeMode mode, string? zone) =>
-        SchedulePreview.NextOccurrences(Schedule.Parse(schedule), ScheduleTimeZone.Resolve(mode, zone), null, null, await StoreNowAsync(op), Five);
+        SchedulePreview.NextOccurrences(Schedule.Parse(schedule), ScheduleTimeZone.Resolve(mode, zone), null, null, await StoreNowAsync(op), _five);
 
     /// <summary>Adds the job at the store's now as an operator does, and lists its next five occurrences.</summary>
     private static async Task<IReadOnlyList<DateTimeOffset>> AddAndListAsync(RecurringOperator op, string name, string schedule, RecurringJobOptions options)
     {
         await op.Manager.AddAsync<PlainJob>(name, schedule, options: options, ct: Ct);
-        return await op.Manager.GetNextOccurrencesAsync(name, Five, Ct);
+        return await op.Manager.GetNextOccurrencesAsync(name, _five, Ct);
     }
 
     private static string RandomCron(Random random)

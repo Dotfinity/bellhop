@@ -6,7 +6,7 @@ namespace Bellhop.Tests.Storage;
 /// <summary>Which job a claim takes: the worker's queues in order, then priority, then the order jobs entered Enqueued.</summary>
 public sealed class ClaimOrderTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -18,7 +18,7 @@ public sealed class ClaimOrderTests
         var a = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 0), "client", Ct)).JobId;
         var b = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct)).JobId;
         var c = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct)).JobId;
-        var claim = new JobClaim("node", ["default"], ["PlainJob"], Lease);
+        var claim = new JobClaim("node", ["default"], ["PlainJob"], _lease);
 
         var order = new List<JobId>();
         while (await store.ClaimJobAsync(claim, Ct) is { } claimed)
@@ -36,7 +36,7 @@ public sealed class ClaimOrderTests
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var low = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: -3), "client", Ct)).JobId;
         var normal = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        var claim = new JobClaim("node", ["default"], ["PlainJob"], Lease);
+        var claim = new JobClaim("node", ["default"], ["PlainJob"], _lease);
 
         (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(normal);
         (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(low);
@@ -59,7 +59,7 @@ public sealed class ClaimOrderTests
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node", Ct)).Promoted.Should().HaveCount(2);
         var d = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
 
-        var claim = new JobClaim("node", ["default"], ["PlainJob"], Lease);
+        var claim = new JobClaim("node", ["default"], ["PlainJob"], _lease);
         var order = new List<JobId>();
         while (await store.ClaimJobAsync(claim, Ct) is { } claimed)
         {
@@ -79,7 +79,7 @@ public sealed class ClaimOrderTests
         var c1 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "critical"), "client", Ct)).JobId;
         var d2 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var c2 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "critical", priority: -1), "client", Ct)).JobId;
-        var claim = new JobClaim("node", ["critical", "default"], ["PlainJob"], Lease);
+        var claim = new JobClaim("node", ["critical", "default"], ["PlainJob"], _lease);
 
         var order = new List<JobId>();
         while (await store.ClaimJobAsync(claim, Ct) is { } claimed)
@@ -105,7 +105,7 @@ public sealed class ClaimOrderTests
 
         var d1 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var d2 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        var claim = new JobClaim("node", ["critical", "default"], ["PlainJob"], Lease);
+        var claim = new JobClaim("node", ["critical", "default"], ["PlainJob"], _lease);
 
         (await store.SetQueuePausedAsync("critical", true, Ct)).Should().BeTrue();
         (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(d1, "critical is paused");
@@ -131,7 +131,7 @@ public sealed class ClaimOrderTests
         var foreignCritical = (await store.CreateJobAsync(new NewJob("other", "{}", "critical", priority: 5), "client", Ct)).JobId;
         var foreignDefault = (await store.CreateJobAsync(new NewJob("other", "{}", "default", priority: 5), "client", Ct)).JobId;
         var low = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: -5), "client", Ct)).JobId;
-        var claim = new JobClaim("node", ["critical", "default"], ["PlainJob"], Lease);
+        var claim = new JobClaim("node", ["critical", "default"], ["PlainJob"], _lease);
 
         (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(low);
         (store.Job(foreignCritical).State, store.Job(foreignDefault).State).Should().Be((JobState.Enqueued, JobState.Enqueued));
@@ -186,7 +186,7 @@ public sealed class ClaimOrderTests
                                 .FirstOrDefault(id => id is not null);
 
                         var now = clock.Now;
-                        var claimed = Sync(store.ClaimJobAsync(new JobClaim("node", list, names, Lease), Ct));
+                        var claimed = Sync(store.ClaimJobAsync(new JobClaim("node", list, names, _lease), Ct));
                         if (expected is null)
                         {
                             claimed.Should().BeNull();
@@ -198,7 +198,7 @@ public sealed class ClaimOrderTests
                         var before = waiting.Single(w => w.Id == expected);
                         waiting.Remove(before);
                         (claimed.Job.State, claimed.Job.LeaseOwner, claimed.Job.LeaseExpiresAt, claimed.Job.Attempt)
-                            .Should().Be((JobState.Processing, "node", now + Lease, 1), "the claim takes the job for the node with a new lease");
+                            .Should().Be((JobState.Processing, "node", now + _lease, 1), "the claim takes the job for the node with a new lease");
                         processing.Add((expected, before.Queue, claimed.LeaseToken, 1));
                         if (limits.TryGetValue(before.Queue, out var queueLimit))
                         {

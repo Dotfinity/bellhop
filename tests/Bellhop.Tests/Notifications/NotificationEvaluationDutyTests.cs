@@ -17,7 +17,7 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class NotificationEvaluationDutyTests
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan _interval = TimeSpan.FromSeconds(20);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -419,7 +419,7 @@ public sealed class NotificationEvaluationDutyTests
         for (var i = 0; i < checks; i++)
         {
             var done = Checks(node);
-            node.Clock.Advance(Interval);
+            node.Clock.Advance(_interval);
             await Eventually.Async(() => Checks(node) > done, "the node's notification check was done");
         }
     }
@@ -428,5 +428,5 @@ public sealed class NotificationEvaluationDutyTests
     private static IReadOnlyList<string> Evaluated(JobNode node, int skip) => [.. node.Store.Evaluations.Skip(skip).Select(e => e.Evaluation.Rule.Name)];
 
     // A check ends by starting the wait for the next one; an alerts-only node starts no other timer of that length.
-    private static int Checks(JobNode node) => node.Timers!.StartsOf(Interval).Count;
+    private static int Checks(JobNode node) => node.Timers!.StartsOf(_interval).Count;
 }

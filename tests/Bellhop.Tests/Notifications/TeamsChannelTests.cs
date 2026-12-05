@@ -9,7 +9,7 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class TeamsChannelTests
 {
-    private const char Zwsp = '\u200B';
+    private const char _zwsp = '\u200B';
 
     [Fact]
     [Trait("Req", "TECH-117")]
@@ -65,6 +65,6 @@ public sealed class TeamsChannelTests
         var runs = body.RootElement.GetProperty("attachments")[0].GetProperty("content").GetProperty("body")[0].GetProperty("inlines");
         runs.GetArrayLength().Should().Be(1);
         runs[0].GetProperty("text").GetString().Should()
-            .Be($"**deploys** fired for [x](https:{Zwsp}//evil.{Zwsp}example) @{Zwsp}here a@{Zwsp}b.{Zwsp}example");
+            .Be($"**deploys** fired for [x](https:{_zwsp}//evil.{_zwsp}example) @{_zwsp}here a@{_zwsp}b.{_zwsp}example");
     }
 }

@@ -7,11 +7,11 @@ namespace Bellhop.Tests.TestSupport;
 internal sealed record ConformanceOutcome(string Test, ConformanceVerdict Verdict, Exception? Error)
 {
     // Assert.Skip marks its message with this token for the runner, which strips it before reporting.
-    private const string DynamicSkipToken = "$XunitDynamicSkip$";
+    private const string _dynamicSkipToken = "$XunitDynamicSkip$";
 
     /// <summary>The test and, for a failure or a skip, the first line of what ended it.</summary>
     public override string ToString() =>
         Error is null
             ? $"{Test}: {Verdict}"
-            : $"{Test}: {Verdict}: {Error.GetType().Name}: {Error.Message.Replace(DynamicSkipToken, "", StringComparison.Ordinal).Split('\n')[0].Trim()}";
+            : $"{Test}: {Verdict}: {Error.GetType().Name}: {Error.Message.Replace(_dynamicSkipToken, "", StringComparison.Ordinal).Split('\n')[0].Trim()}";
 }

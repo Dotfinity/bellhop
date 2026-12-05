@@ -43,14 +43,14 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
     /// <summary>ApiKeyDefaultExpiry: how long a key created without an expiry authenticates.</summary>
     public static readonly TimeSpan DefaultExpiry = TimeSpan.FromDays(90);
 
-    private const string CreateAction = "create API key";
-    private const string RevokeAction = "revoke API key";
+    private const string _createAction = "create API key";
+    private const string _revokeAction = "revoke API key";
 
     // The target of a refusal made before the body, and so the key's name, is read.
-    private const string AnyKey = "API keys";
+    private const string _anyKey = "API keys";
 
-    private static readonly ImmutableArray<string> CreateProperties = ["name", "scope", "expiresAt"];
-    private static readonly ImmutableArray<string> NameOnly = ["name"];
+    private static readonly ImmutableArray<string> _createProperties = ["name", "scope", "expiresAt"];
+    private static readonly ImmutableArray<string> _nameOnly = ["name"];
 
     /// <summary>
     /// <c>GET {path}/api/keys</c>: a page of the keys created on this dashboard, in every state, ascending by name,
@@ -118,17 +118,17 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
         // Before the body is read: only interactive users mint keys, so a leaked key cannot create more.
         if (access.ByApiKey)
         {
-            return actions.RefuseAsync(context, CreateAction, AnyKey, "ApiKey", StatusCodes.Status403Forbidden, ByApiKey);
+            return actions.RefuseAsync(context, _createAction, _anyKey, "ApiKey", StatusCodes.Status403Forbidden, ByApiKey);
         }
 
         if (!dashboard.AcceptsApiKeys)
         {
-            return actions.RefuseAsync(context, CreateAction, AnyKey, "NotEnabled", StatusCodes.Status409Conflict, NotAccepted);
+            return actions.RefuseAsync(context, _createAction, _anyKey, "NotEnabled", StatusCodes.Status409Conflict, NotAccepted);
         }
 
         // Operate always names its principal; the fallback only keeps the store's rule that a creator is never empty.
         var createdBy = access.Principal ?? DashboardActions.Unnamed;
-        return actions.RunAsync(context, CreateAction, CreateProperties, values => PrepareCreate(values, createdBy));
+        return actions.RunAsync(context, _createAction, _createProperties, values => PrepareCreate(values, createdBy));
     }
 
     /// <summary>
@@ -141,10 +141,10 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
         // Before the body is read, so for every key, its own included: only interactive users manage keys.
         if (DashboardActions.Access(context).ByApiKey)
         {
-            return actions.RefuseAsync(context, RevokeAction, AnyKey, "ApiKey", StatusCodes.Status403Forbidden, ByApiKey);
+            return actions.RefuseAsync(context, _revokeAction, _anyKey, "ApiKey", StatusCodes.Status403Forbidden, ByApiKey);
         }
 
-        return actions.RunAsync(context, RevokeAction, NameOnly, values =>
+        return actions.RunAsync(context, _revokeAction, _nameOnly, values =>
             FindNameProblem(values, out var name) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(

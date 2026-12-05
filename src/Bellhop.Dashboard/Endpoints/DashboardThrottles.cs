@@ -24,16 +24,16 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
     /// <summary>The 400 detail when the node refuses the change.</summary>
     public const string NotValid = "The node refused this limit, so nothing was changed.";
 
-    private const string Fixed = "fixed";
-    private const string Sliding = "sliding";
+    private const string _fixed = "fixed";
+    private const string _sliding = "sliding";
 
-    private static readonly ImmutableArray<string> MaxProperties = ["key", "max"];
-    private static readonly ImmutableArray<string> MaxNumbers = ["max"];
-    private static readonly ImmutableArray<string> RateProperties = ["key", "limit", "window", "kind"];
-    private static readonly ImmutableArray<string> RateNumbers = ["limit"];
+    private static readonly ImmutableArray<string> _maxProperties = ["key", "max"];
+    private static readonly ImmutableArray<string> _maxNumbers = ["max"];
+    private static readonly ImmutableArray<string> _rateProperties = ["key", "limit", "window", "kind"];
+    private static readonly ImmutableArray<string> _rateNumbers = ["limit"];
 
     // [d.]hh:mm:ss[.fffffff], as configuration and the notifications' durations write a TimeSpan.
-    private static readonly ImmutableArray<string> WindowFormats =
+    private static readonly ImmutableArray<string> _windowFormats =
     [
         @"hh\:mm\:ss",
         @"hh\:mm\:ss\.FFFFFFF",
@@ -92,7 +92,7 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
     public Task SetMaxAsync(HttpContext context) =>
         actions.RunAsync(context, "set concurrency key Max", DashboardRequestBody.MaxBytes, DashboardRequestBody.TooLarge, body =>
         {
-            if (DashboardRequestBody.FindProblem(body, MaxProperties, MaxNumbers, out var values, out var given) is { } bodyProblem)
+            if (DashboardRequestBody.FindProblem(body, _maxProperties, _maxNumbers, out var values, out var given) is { } bodyProblem)
             {
                 return DashboardAction.Refused(bodyProblem);
             }
@@ -119,7 +119,7 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
     /// gives none of limit, window and kind.
     /// </summary>
     public Task SetRateAsync(HttpContext context) =>
-        actions.RunAsync(context, "set rate limit", RateProperties, RateNumbers, values =>
+        actions.RunAsync(context, "set rate limit", _rateProperties, _rateNumbers, values =>
         {
             if (FindKeyProblem(values, out var key) is { } keyProblem)
             {
@@ -192,8 +192,8 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
     // A kind from a newer version has no name here, so the list answers 500 rather than guess one.
     private static string KindText(RateLimitWindow kind) => kind switch
     {
-        RateLimitWindow.Fixed => Fixed,
-        RateLimitWindow.Sliding => Sliding,
+        RateLimitWindow.Fixed => _fixed,
+        RateLimitWindow.Sliding => _sliding,
         _ => throw new InvalidOperationException($"The rate-limit window kind {kind} has no name in this dashboard."),
     };
 
@@ -264,7 +264,7 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
     private static string? FindRateProblem(IReadOnlyDictionary<string, string> values, out RateLimit? limit)
     {
         limit = null;
-        var given = RateProperties.Count(p => p != "key" && values.ContainsKey(p));
+        var given = _rateProperties.Count(p => p != "key" && values.ContainsKey(p));
         if (given == 0)
         {
             return null;
@@ -289,10 +289,10 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
         RateLimitWindow kind;
         switch (values["kind"])
         {
-            case Fixed:
+            case _fixed:
                 kind = RateLimitWindow.Fixed;
                 break;
-            case Sliding:
+            case _sliding:
                 kind = RateLimitWindow.Sliding;
                 break;
             default:
@@ -318,7 +318,7 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
             return false;
         }
 
-        foreach (var format in WindowFormats)
+        foreach (var format in _windowFormats)
         {
             if (TimeSpan.TryParseExact(text, format, CultureInfo.InvariantCulture, out window))
             {

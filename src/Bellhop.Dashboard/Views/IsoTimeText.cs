@@ -7,14 +7,14 @@ namespace Bellhop.Dashboard.Views;
 internal static class IsoTimeText
 {
     // A time must say its offset: one without would be read in the server's time zone, which the caller cannot see.
-    private static readonly ImmutableArray<string> OffsetTimeFormats =
+    private static readonly ImmutableArray<string> _offsetTimeFormats =
     [
         "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
         "yyyy-MM-dd'T'HH:mm:sszzz",
         "yyyy-MM-dd'T'HH:mmzzz",
     ];
 
-    private static readonly ImmutableArray<string> UtcTimeFormats =
+    private static readonly ImmutableArray<string> _utcTimeFormats =
     [
         "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'",
         "yyyy-MM-dd'T'HH:mm:ss'Z'",
@@ -22,8 +22,8 @@ internal static class IsoTimeText
     ];
 
     public static bool TryParse(string text, out DateTimeOffset at) =>
-        TryParse(text, OffsetTimeFormats, DateTimeStyles.None, out at)
-        || TryParse(text, UtcTimeFormats, DateTimeStyles.AssumeUniversal, out at);
+        TryParse(text, _offsetTimeFormats, DateTimeStyles.None, out at)
+        || TryParse(text, _utcTimeFormats, DateTimeStyles.AssumeUniversal, out at);
 
     private static bool TryParse(string text, ImmutableArray<string> formats, DateTimeStyles styles, out DateTimeOffset parsed)
     {

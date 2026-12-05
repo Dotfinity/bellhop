@@ -13,9 +13,9 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class DetachmentTests
 {
-    private static readonly TimeSpan OneMinute = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan FiveSeconds = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan RenewalInterval = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan _oneMinute = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _fiveSeconds = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _renewalInterval = TimeSpan.FromSeconds(20);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -37,14 +37,14 @@ public sealed class DetachmentTests
         var log = new TimeoutLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = ShutdownTesting.CreateWorker(store, log, storeClock, configuration: Grace(5));
-        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, OneMinute, maxAttempts: 5, attempt: 2);
+        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, _oneMinute, maxAttempts: 5, attempt: 2);
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1, 2), "the handler started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute);
-            await Eventually.Async(() => node.Timers!.StartsOf(FiveSeconds).Count > 0, "the grace period started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute + FiveSeconds);
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute);
+            await Eventually.Async(() => node.Timers!.StartsOf(_fiveSeconds).Count > 0, "the grace period started");
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute + _fiveSeconds);
             await Eventually.Async(() => store.Inner.Job(id).State == JobState.Failed, "the attempt failed for its timeout");
 
             var abandoned = node.Logged("HandlerAbandoned").Should().ContainSingle().Subject;
@@ -77,7 +77,7 @@ public sealed class DetachmentTests
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
             var (stop, stoppedAt) = await node.BeginStopAsync();
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await stop.StoppedAsync();
 
             store.Inner.Job(id).State.Should().Be(JobState.Enqueued);
@@ -107,21 +107,21 @@ public sealed class DetachmentTests
         var configuration = ShutdownTesting.ShutdownTimeout(5);
         configuration["Bellhop:TimeoutGracePeriod"] = "00:00:05";
         await using var node = ShutdownTesting.CreateWorker(store, log, storeClock, configuration: configuration);
-        var id = store.Insert(1, behaviour, timesOut ? OneMinute : null);
+        var id = store.Insert(1, behaviour, timesOut ? _oneMinute : null);
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1) && (timesOut || log.Run(1).IsHoldingTheSignal), "the handler started");
             if (timesOut)
             {
-                await node.AdvanceToAsync(JobNode.Start + OneMinute);
+                await node.AdvanceToAsync(JobNode.Start + _oneMinute);
                 await Eventually.Async(() => store.Inner.Job(id).State != JobState.Processing, "the run ended within its grace period");
-                await node.AdvanceToAsync(JobNode.Start + OneMinute + FiveSeconds);
+                await node.AdvanceToAsync(JobNode.Start + _oneMinute + _fiveSeconds);
             }
             else
             {
                 var (stop, stoppedAt) = await node.BeginStopAsync();
-                await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+                await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
                 await Eventually.Async(() => log.Run(1).HasEnded, "the handler threw for the shutdown");
                 await TimeoutTesting.SettleAsync();
                 log.Run(1).Release();
@@ -160,9 +160,9 @@ public sealed class DetachmentTests
             // The node's lease ends by the store's clock, another node takes the job back and claims it again.
             storeClock.Now = JobNode.Start.AddSeconds(61);
             await store.Inner.RecoverExpiredLeasesAsync(10, "node-b", Ct);
-            var stolen = await store.Inner.ClaimJobAsync(new JobClaim("node-b", ["default"], ["TimeoutJob"], OneMinute), Ct);
+            var stolen = await store.Inner.ClaimJobAsync(new JobClaim("node-b", ["default"], ["TimeoutJob"], _oneMinute), Ct);
             stolen.Should().NotBeNull();
-            await node.RunUntilAsync(() => node.Logged("HandlerLostLease").Count == 1, "the node's renewal was refused", RenewalInterval);
+            await node.RunUntilAsync(() => node.Logged("HandlerLostLease").Count == 1, "the node's renewal was refused", _renewalInterval);
 
             var lost = node.Logged("HandlerLostLease").Single();
             (lost.EventId.Id, lost.Level, lost.Value("JobId"), lost.Value("Attempt"), lost.Value("Node"))
@@ -180,7 +180,7 @@ public sealed class DetachmentTests
             node.Logged("HandlerAbandoned").Should().BeEmpty("the handler was not given up for its timeout");
             for (var i = 0; i < 3; i++)
             {
-                node.Clock.Advance(RenewalInterval);
+                node.Clock.Advance(_renewalInterval);
                 await TimeoutTesting.SettleAsync();
             }
 
@@ -210,12 +210,12 @@ public sealed class DetachmentTests
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
             storeClock.Now = JobNode.Start.AddSeconds(61);
             await store.Inner.RecoverExpiredLeasesAsync(10, "node-b", Ct);
-            (await store.Inner.ClaimJobAsync(new JobClaim("node-b", ["default"], ["TimeoutJob"], OneMinute), Ct)).Should().NotBeNull();
-            await node.RunUntilAsync(() => node.Logged("HandlerLostLease").Count == 1, "the node's renewal was refused", RenewalInterval);
+            (await store.Inner.ClaimJobAsync(new JobClaim("node-b", ["default"], ["TimeoutJob"], _oneMinute), Ct)).Should().NotBeNull();
+            await node.RunUntilAsync(() => node.Logged("HandlerLostLease").Count == 1, "the node's renewal was refused", _renewalInterval);
 
             await node.AdvanceToAsync(JobNode.Start + timeout);
-            await Eventually.Async(() => node.Timers!.StartsOf(FiveSeconds).Count > 0, "the grace period started");
-            await node.AdvanceToAsync(JobNode.Start + timeout + FiveSeconds);
+            await Eventually.Async(() => node.Timers!.StartsOf(_fiveSeconds).Count > 0, "the grace period started");
+            await node.AdvanceToAsync(JobNode.Start + timeout + _fiveSeconds);
             await Eventually.Async(() => node.Logged("JobCompletionRefused").Count == 1, "the stale run's timeout write was refused");
 
             WarningsFor(node, id).Should().Equal([2089], "the node gave the handler up once, when its renewal was refused");
@@ -244,7 +244,7 @@ public sealed class DetachmentTests
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
 
             ((InMemoryJobStore)store.Inner).RemoveForTest(id).Should().BeTrue();
-            await node.RunUntilAsync(() => node.Logged("HandlerLostLease").Count == 1, "the node's renewal was refused", RenewalInterval);
+            await node.RunUntilAsync(() => node.Logged("HandlerLostLease").Count == 1, "the node's renewal was refused", _renewalInterval);
             var lostAt = node.Clock.GetUtcNow();
             ((InMemoryJobStore)store.Inner).InsertTimeoutJob(2, TimeoutBehaviour.Returns, ShutdownTesting.NoTimeout);
             await node.RunUntilAsync(() => log.HasStarted(2), "the node's one slot ran the next job");
@@ -269,16 +269,16 @@ public sealed class DetachmentTests
         var log = new TimeoutLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = ShutdownTesting.CreateWorker(store, log, storeClock, configuration: Grace(5));
-        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, OneMinute);
+        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, _oneMinute);
         var failure = new IOException("the store is down");
         store.DetachmentRecordFailure = failure;
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute);
-            await Eventually.Async(() => node.Timers!.StartsOf(FiveSeconds).Count > 0, "the grace period started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute + FiveSeconds);
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute);
+            await Eventually.Async(() => node.Timers!.StartsOf(_fiveSeconds).Count > 0, "the grace period started");
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute + _fiveSeconds);
             await Eventually.Async(() => store.Inner.Job(id).State == JobState.Failed, "the attempt failed for its timeout");
 
             var entry = node.Logged("DetachmentNotRecorded").Should().ContainSingle().Subject;
@@ -323,8 +323,8 @@ public sealed class DetachmentTests
                 var (behaviour, timeout) = cause switch
                 {
                     Cause.Returns => (TimeoutBehaviour.Returns, ShutdownTesting.NoTimeout),
-                    Cause.ReturnsWithinItsGracePeriod => (TimeoutBehaviour.ReturnsWhenSignalled, OneMinute),
-                    Cause.AbandonedAfterItsTimeout => (TimeoutBehaviour.IgnoresToken, OneMinute),
+                    Cause.ReturnsWithinItsGracePeriod => (TimeoutBehaviour.ReturnsWhenSignalled, OneMinute: _oneMinute),
+                    Cause.AbandonedAfterItsTimeout => (TimeoutBehaviour.IgnoresToken, OneMinute: _oneMinute),
                     _ => (TimeoutBehaviour.IgnoresToken, ShutdownTesting.NoTimeout),
                 };
                 var id = inner.InsertTimeoutJob(n, behaviour, timeout, maxAttempts: random.Next(1, 4));
@@ -353,7 +353,7 @@ public sealed class DetachmentTests
                     }
                 }
 
-                await node.AdvanceToAsync(JobNode.Start + OneMinute + FiveSeconds);
+                await node.AdvanceToAsync(JobNode.Start + _oneMinute + _fiveSeconds);
                 await node.RunUntilAsync(
                     () => cases.All(c => c.Value.Cause switch
                     {
@@ -363,7 +363,7 @@ public sealed class DetachmentTests
                     }),
                     "every run not left to the shutdown was settled");
                 var (stop, stoppedAt) = await node.BeginStopAsync();
-                await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+                await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
                 await stop.StoppedAsync();
 
                 foreach (var (id, c) in cases)

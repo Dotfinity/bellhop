@@ -14,7 +14,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringStopTests
 {
-    private const string Name = "drain-queue";
+    private const string _name = "drain-queue";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,36 +33,36 @@ public sealed class RecurringStopTests
         var memory = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var worker = await JobNode.StartAsync(memory, worker: true, configure: b => b.AddWaitJobs(gate));
         var manager = Manager(worker);
-        await manager.AddAsync(Name, "0 * * * *", new WaitJob(0), Queue2, Ct);
+        await manager.AddAsync(_name, "0 * * * *", new WaitJob(0), Queue2, Ct);
         try
         {
-            var first = await manager.TriggerAsync(Name, new WaitJob(1), Ct);
-            var second = await manager.TriggerAsync(Name, new WaitJob(2), Ct);
-            var third = await manager.TriggerAsync(Name, new WaitJob(3), Ct);
+            var first = await manager.TriggerAsync(_name, new WaitJob(1), Ct);
+            var second = await manager.TriggerAsync(_name, new WaitJob(2), Ct);
+            var third = await manager.TriggerAsync(_name, new WaitJob(3), Ct);
             await worker.RunUntilAsync(() => gate.Started.Contains(1), "the first occurrence's job runs");
 
-            (await manager.PauseAsync(Name, Ct)).Should().BeTrue();
+            (await manager.PauseAsync(_name, Ct)).Should().BeTrue();
 
-            var occurrences = await worker.Store.GetOccurrencesAsync(Name, Ct);
+            var occurrences = await worker.Store.GetOccurrencesAsync(_name, Ct);
             occurrences.Select(o => (o.Id, o.State, o.SkipReason)).Should().Equal(
                 (first.Id, RecurringOccurrenceState.Started, null),
                 (second.Id, RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Paused),
                 (third.Id, RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Paused));
             memory.Job(first.JobId!).State.Should().Be(JobState.Processing, "the pause leaves the running job alone");
-            var skipped = await manager.GetLastOutcomeAsync(Name, Ct);
+            var skipped = await manager.GetLastOutcomeAsync(_name, Ct);
             (skipped!.Kind, skipped.OccurrenceId, skipped.SkipReason).Should().Be(
                 (RecurringJobOutcomeKind.Skipped, third.Id, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Paused));
             var paused = worker.Logged("RecurringJobPaused").Should().ContainSingle().Subject;
             (paused.Level, paused.EventId.Id).Should().Be((LogLevel.Information, 2113));
             paused.Message.Should().Contain("waiting was skipped");
 
-            (await manager.ResumeAsync(Name, Ct)).Should().BeTrue();
+            (await manager.ResumeAsync(_name, Ct)).Should().BeTrue();
             gate.Release(1);
             await worker.RunUntilAsync(() => memory.Job(first.JobId!).State == JobState.Succeeded, "the running job succeeds");
             await worker.RunPromotionAsync();
 
             gate.Started.Should().Equal([1], "a skipped occurrence never starts, not even after a resume");
-            (await manager.GetLastOutcomeAsync(Name, Ct)).Should().Be(new RecurringJobOutcome
+            (await manager.GetLastOutcomeAsync(_name, Ct)).Should().Be(new RecurringJobOutcome
             {
                 Kind = RecurringJobOutcomeKind.Succeeded,
                 OccurrenceId = first.Id,
@@ -85,20 +85,20 @@ public sealed class RecurringStopTests
         var memory = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(memory, worker: true, claims: false);
         var manager = Manager(node);
-        await manager.AddAsync(Name, "0 * * * *", new PlainJob("ops", 1), Queue2, Ct);
-        var first = await manager.TriggerAsync(Name, ct: Ct);
-        await manager.TriggerAsync(Name, ct: Ct);
-        await manager.TriggerAsync(Name, ct: Ct);
+        await manager.AddAsync(_name, "0 * * * *", new PlainJob("ops", 1), Queue2, Ct);
+        var first = await manager.TriggerAsync(_name, ct: Ct);
+        await manager.TriggerAsync(_name, ct: Ct);
+        await manager.TriggerAsync(_name, ct: Ct);
 
-        (await manager.RemoveAsync(Name, Ct)).Should().BeTrue();
+        (await manager.RemoveAsync(_name, Ct)).Should().BeTrue();
 
-        (await node.Store.GetOccurrencesAsync(Name, Ct)).Skip(1).Select(o => o.SkipReason).Should().Equal(
+        (await node.Store.GetOccurrencesAsync(_name, Ct)).Skip(1).Select(o => o.SkipReason).Should().Equal(
             RecurringOccurrenceSkipReason.Removed, RecurringOccurrenceSkipReason.Removed);
         memory.Job(first.JobId!).State.Should().Be(JobState.Enqueued);
         node.Logged("RecurringJobRemovedByOperator").Should().ContainSingle().Which.Message.Should().Contain("waiting was skipped");
-        (await FluentActions.Awaiting(() => manager.GetLastOutcomeAsync(Name, Ct)).Should().ThrowAsync<RecurringJobRejectedException>())
+        (await FluentActions.Awaiting(() => manager.GetLastOutcomeAsync(_name, Ct)).Should().ThrowAsync<RecurringJobRejectedException>())
             .Which.Reason.Should().Be(RecurringJobRejection.NotFound, "a removed job's last outcome is not read through the manager");
-        (await node.Store.GetLastOutcomeAsync(Name, Ct))!.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
+        (await node.Store.GetLastOutcomeAsync(_name, Ct))!.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
     }
 
     [Theory]
@@ -110,26 +110,26 @@ public sealed class RecurringStopTests
     public async Task TheSchedulersOrphaningOrDelete_SkipsTheWaitingOccurrences_WithTheMatchingReason(
         OrphanPolicy orphanPolicy, RecurringOccurrenceSkipReason reason, string logged)
     {
-        var release = new Release((Name, Cron.Hourly(), new PlainJob("ops", 1), Queue2 with { OrphanPolicy = orphanPolicy }));
+        var release = new Release((_name, Cron.Hourly(), new PlainJob("ops", 1), Queue2 with { OrphanPolicy = orphanPolicy }));
         var storeClock = new ManualClock(JobNode.Start);
         var memory = new InMemoryJobStore(storeClock);
         var old = await JobNode.StartAsync(memory, worker: true, claims: false, configure: release.Configure);
         await old.RunHeartbeatsAsync();
         var manager = Manager(old);
-        var first = await manager.TriggerAsync(Name, ct: Ct);
-        await manager.TriggerAsync(Name, ct: Ct);
-        await manager.TriggerAsync(Name, ct: Ct);
+        var first = await manager.TriggerAsync(_name, ct: Ct);
+        await manager.TriggerAsync(_name, ct: Ct);
+        await manager.TriggerAsync(_name, ct: Ct);
         await using var next = await JobNode.StartAsync(memory, worker: true, claims: false, configure: new Release().Configure);
         await next.RunHeartbeatsAsync();
         await old.DisposeAsync();
 
         await PassAsync(storeClock, NodeLost, next);
 
-        (await next.Store.GetOccurrencesAsync(Name, Ct)).Select(o => (o.State, o.SkipReason)).Should().Equal(
+        (await next.Store.GetOccurrencesAsync(_name, Ct)).Select(o => (o.State, o.SkipReason)).Should().Equal(
             (RecurringOccurrenceState.Started, null), (RecurringOccurrenceState.Skipped, reason), (RecurringOccurrenceState.Skipped, reason));
         memory.Job(first.JobId!).State.Should().Be(JobState.Enqueued, "the orphaning leaves the started occurrence's job alone");
         next.Logged(logged).Should().ContainSingle().Which.Message.Should().Contain("waiting was skipped");
-        (await next.Store.GetLastOutcomeAsync(Name, Ct))!.SkipReason.Should().Be(reason);
+        (await next.Store.GetLastOutcomeAsync(_name, Ct))!.SkipReason.Should().Be(reason);
     }
 
     [Fact]
@@ -140,19 +140,19 @@ public sealed class RecurringStopTests
         var memory = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(memory, worker: true, claims: false);
         var manager = Manager(node);
-        await manager.AddAsync(Name, "0 * * * *", new PlainJob("ops", 1), Queue2, Ct);
-        var first = await manager.TriggerAsync(Name, ct: Ct);
-        await manager.RemoveAsync(Name, Ct);
+        await manager.AddAsync(_name, "0 * * * *", new PlainJob("ops", 1), Queue2, Ct);
+        var first = await manager.TriggerAsync(_name, ct: Ct);
+        await manager.RemoveAsync(_name, Ct);
 
         // A trigger now that read the job just before the removal, and whose write landed just after it.
         var late = await node.Store.CreateOccurrenceAsync(
-            new NewOccurrence(Name, new NewJob(PlainJobName, "{}", "default"), OverlapPolicy.Queue, 2), "trigger", Ct);
+            new NewOccurrence(_name, new NewJob(PlainJobName, "{}", "default"), OverlapPolicy.Queue, 2), "trigger", Ct);
         late.Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting);
         memory.Job(first.JobId!).State.Should().Be(JobState.Enqueued);
 
         await node.RunPromotionAsync();
 
-        (await node.Store.GetOccurrencesAsync(Name, Ct))[1].SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
+        (await node.Store.GetOccurrencesAsync(_name, Ct))[1].SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
         (await KeyHolders.AllJobsAsync(memory)).Should().ContainSingle("nothing starts for a removed job");
         var dropped = node.Logged("WaitingOccurrenceDropped").Should().ContainSingle().Subject;
         (dropped.Level, dropped.EventId.Id, dropped.Value("OccurrenceId")).Should().Be((LogLevel.Information, 2126, (object?)late.Occurrence.Id));
@@ -168,17 +168,17 @@ public sealed class RecurringStopTests
         var memory = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var worker = await JobNode.StartAsync(memory, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Queues = ["held"]));
         var manager = Manager(worker);
-        await manager.AddAsync(Name, "0 * * * *", new WaitJob(0), new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Skip }, Ct);
+        await manager.AddAsync(_name, "0 * * * *", new WaitJob(0), new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Skip }, Ct);
         try
         {
-            (await manager.GetLastOutcomeAsync(Name, Ct)).Should().BeNull("no occurrence has ended");
-            var cancelled = await manager.TriggerAsync(Name, new WaitJob(1), Ct);
-            var skipped = await manager.TriggerAsync(Name, new WaitJob(2), Ct);
-            (await manager.GetLastOutcomeAsync(Name, Ct))!.Should().Match<RecurringJobOutcome>(
+            (await manager.GetLastOutcomeAsync(_name, Ct)).Should().BeNull("no occurrence has ended");
+            var cancelled = await manager.TriggerAsync(_name, new WaitJob(1), Ct);
+            var skipped = await manager.TriggerAsync(_name, new WaitJob(2), Ct);
+            (await manager.GetLastOutcomeAsync(_name, Ct))!.Should().Match<RecurringJobOutcome>(
                 o => o.Kind == RecurringJobOutcomeKind.Skipped && o.OccurrenceId == skipped.Id && o.SkipReason == RecurringOccurrenceSkipReason.Overlap);
 
             await worker.Client.CancelAsync(cancelled.JobId!, Ct);
-            (await manager.GetLastOutcomeAsync(Name, Ct))!.Should().Match<RecurringJobOutcome>(
+            (await manager.GetLastOutcomeAsync(_name, Ct))!.Should().Match<RecurringJobOutcome>(
                 o => o.Kind == RecurringJobOutcomeKind.Cancelled && o.JobId == cancelled.JobId);
         }
         finally
@@ -192,13 +192,13 @@ public sealed class RecurringStopTests
     public async Task WhenTheStoreFailsToReadTheLastOutcome_TheFailureIsLoggedAndThrown()
     {
         await using var op = await RecurringOperator.StartAsync(JobNode.Start);
-        await op.Memory.AddDirectlyAsync(Declared(Name, JobNode.Start));
+        await op.Memory.AddDirectlyAsync(Declared(_name, JobNode.Start));
         op.Store.LastOutcomeFailure = new TimeoutException("the store did not answer");
 
-        await FluentActions.Awaiting(() => op.Manager.GetLastOutcomeAsync(Name, Ct)).Should().ThrowAsync<TimeoutException>();
+        await FluentActions.Awaiting(() => op.Manager.GetLastOutcomeAsync(_name, Ct)).Should().ThrowAsync<TimeoutException>();
 
         var failed = op.Node.Logged("RecurringManagementFailed").Should().ContainSingle().Subject;
         (failed.Level, failed.EventId.Id).Should().Be((LogLevel.Error, 2116));
-        failed.Message.Should().Contain($"read the last outcome of the recurring job \"{Name}\"");
+        failed.Message.Should().Contain($"read the last outcome of the recurring job \"{_name}\"");
     }
 }

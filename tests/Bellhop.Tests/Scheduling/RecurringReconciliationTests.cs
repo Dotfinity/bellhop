@@ -14,11 +14,11 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringReconciliationTests
 {
-    private static readonly Release WithWeekly = new(("weekly-report", Cron.Hourly(), new PlainJob("ops", 1), null));
+    private static readonly Release _withWeekly = new(("weekly-report", Cron.Hourly(), new PlainJob("ops", 1), null));
 
-    private static readonly Release WithWeeklyChanged = new(("weekly-report", Cron.Hourly(), new PlainJob("ops", 2), null));
+    private static readonly Release _withWeeklyChanged = new(("weekly-report", Cron.Hourly(), new PlainJob("ops", 2), null));
 
-    private static readonly Release WithoutWeekly = new();
+    private static readonly Release _withoutWeekly = new();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -34,12 +34,12 @@ public sealed class RecurringReconciliationTests
     {
         var release = orphanPolicySet
             ? new Release(("weekly-report", Cron.Hourly(), null, new RecurringJobOptions { OrphanPolicy = OrphanPolicy.Orphan }))
-            : WithWeekly;
+            : _withWeekly;
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
         var old = await StartWorkerAsync(store, release);
         await store.EditDirectlyAsync("weekly-report", j => j with { State = state });
-        await using var next = await StartWorkerAsync(store, WithoutWeekly);
+        await using var next = await StartWorkerAsync(store, _withoutWeekly);
         await old.DisposeAsync();
         var before = (await store.RecurringAsync("weekly-report"))!;
 
@@ -68,7 +68,7 @@ public sealed class RecurringReconciliationTests
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
         await using var b = await StartWorkerAsync(store, oldRelease);
-        await using var a = await StartWorkerAsync(store, WithoutWeekly);
+        await using var a = await StartWorkerAsync(store, _withoutWeekly);
         var before = (await store.RecurringAsync("weekly-report"))!;
 
         await PassAsync(storeClock, TimeSpan.FromMinutes(15), a, b);
@@ -90,7 +90,7 @@ public sealed class RecurringReconciliationTests
         var store = new InMemoryJobStore(storeClock);
         await (await StartWorkerAsync(store, release)).DisposeAsync();
         await using var web = await JobNode.StartAsync(store, configure: release.Configure);
-        await using var worker = await StartWorkerAsync(store, WithoutWeekly);
+        await using var worker = await StartWorkerAsync(store, _withoutWeekly);
 
         await PassAsync(storeClock, NodeLost, worker);
 
@@ -116,17 +116,17 @@ public sealed class RecurringReconciliationTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        var undeclared = await store.AddDirectlyAsync(WithWeekly["weekly-report"].Create(storeClock.Now) with
+        var undeclared = await store.AddDirectlyAsync(_withWeekly["weekly-report"].Create(storeClock.Now) with
         {
             Name = "ad-hoc-export",
             Origin = RecurringJobOrigin.Runtime,
             OrphanPolicy = policy,
             DefinitionHash = null,
         });
-        await using var worker = await StartWorkerAsync(store, WithWeekly);
+        await using var worker = await StartWorkerAsync(store, _withWeekly);
 
         // A start fails on a runtime job with a declared name, but a client can add one once the node has started.
-        var declared = await store.EditDirectlyAsync("weekly-report", _ => WithWeeklyChanged["weekly-report"].Create(storeClock.Now) with
+        var declared = await store.EditDirectlyAsync("weekly-report", _ => _withWeeklyChanged["weekly-report"].Create(storeClock.Now) with
         {
             Origin = RecurringJobOrigin.Runtime,
             OrphanPolicy = policy,
@@ -156,7 +156,7 @@ public sealed class RecurringReconciliationTests
         var now = storeClock.Now;
         var stored = new[]
         {
-            await store.AddDirectlyAsync(WithWeekly["weekly-report"].Create(now)),
+            await store.AddDirectlyAsync(_withWeekly["weekly-report"].Create(now)),
             await store.AddDirectlyAsync(release["monthly-report"].Create(now) with { State = RecurringJobState.Orphaned, StateBeforeOrphan = RecurringJobState.Active }),
             await store.AddDirectlyAsync(release["daily-report"].Create(now) with { DefinitionHash = "an-older-release" }),
         };
@@ -186,7 +186,7 @@ public sealed class RecurringReconciliationTests
         var store = new InMemoryJobStore(storeClock);
         var old = await StartWorkerAsync(store, release);
         await store.EditDirectlyAsync("weekly-report", j => j with { State = state });
-        await using var next = await StartWorkerAsync(store, WithoutWeekly);
+        await using var next = await StartWorkerAsync(store, _withoutWeekly);
         await old.DisposeAsync();
 
         await PassAsync(storeClock, NodeLost, next);
@@ -204,7 +204,7 @@ public sealed class RecurringReconciliationTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        await using var node = await StartWorkerAsync(store, WithWeekly);
+        await using var node = await StartWorkerAsync(store, _withWeekly);
         var before = await store.EditDirectlyAsync("weekly-report", j => j with { State = RecurringJobState.Paused });
 
         // The removal lands late, or an operator removes it, after this node, which declares it, has started.
@@ -213,7 +213,7 @@ public sealed class RecurringReconciliationTests
         await node.RunHeartbeatsAsync();
 
         var job = (await store.RecurringAsync("weekly-report"))!;
-        job.Should().BeEquivalentTo(WithWeekly["weekly-report"].Definition, o => o.Excluding(j => j.NextRunAt).Excluding(j => j.Version));
+        job.Should().BeEquivalentTo(_withWeekly["weekly-report"].Definition, o => o.Excluding(j => j.NextRunAt).Excluding(j => j.Version));
         (job.State, job.NextRunAt).Should().Be((RecurringJobState.Active, (DateTimeOffset?)At(2026, 11, 10, 15)), "it is created anew from now, not caught up");
         job.Version.Should().BeGreaterThan(before!.Version);
         node.Logged("RecurringJobCreated").Should().Contain(e => e.Message.Contains("\"weekly-report\"", StringComparison.Ordinal));
@@ -225,14 +225,14 @@ public sealed class RecurringReconciliationTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        await using var a = await StartWorkerAsync(store, WithWeekly);
-        await using var b = await StartWorkerAsync(store, WithWeeklyChanged);
+        await using var a = await StartWorkerAsync(store, _withWeekly);
+        await using var b = await StartWorkerAsync(store, _withWeeklyChanged);
         await store.EditDirectlyAsync("weekly-report", _ => null);
 
         await PassAsync(storeClock, TimeSpan.FromMinutes(2), a, b);
 
         var job = (await store.RecurringAsync("weekly-report"))!;
-        var creator = new[] { WithWeekly, WithWeeklyChanged }.Should().ContainSingle(r => r.HashOf("weekly-report") == job.DefinitionHash).Subject;
+        var creator = new[] { _withWeekly, _withWeeklyChanged }.Should().ContainSingle(r => r.HashOf("weekly-report") == job.DefinitionHash).Subject;
         job.Should().BeEquivalentTo(creator["weekly-report"].Definition, o => o.Excluding(j => j.NextRunAt).Excluding(j => j.Version));
     }
 
@@ -242,8 +242,8 @@ public sealed class RecurringReconciliationTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        await using var web = await JobNode.StartAsync(store, configure: WithWeekly.Configure);
-        await using var worker = await StartWorkerAsync(store, WithoutWeekly);
+        await using var web = await JobNode.StartAsync(store, configure: _withWeekly.Configure);
+        await using var worker = await StartWorkerAsync(store, _withoutWeekly);
 
         await PassAsync(storeClock, NodeLost, worker);
 
@@ -260,9 +260,9 @@ public sealed class RecurringReconciliationTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        var old = await StartWorkerAsync(store, WithWeekly);
+        var old = await StartWorkerAsync(store, _withWeekly);
         await store.EditDirectlyAsync("weekly-report", j => j with { State = state });
-        await using var dropping = await StartWorkerAsync(store, WithoutWeekly);
+        await using var dropping = await StartWorkerAsync(store, _withoutWeekly);
         await old.DisposeAsync();
         await PassAsync(storeClock, NodeLost, dropping);
         var orphaned = (await store.RecurringAsync("weekly-report"))!;
@@ -271,7 +271,7 @@ public sealed class RecurringReconciliationTests
         // Hourly instants fall due while it is orphaned; then the release that declares it is rolled back.
         storeClock.Now = At(2026, 11, 10, 14, 20);
         await dropping.RunHeartbeatsAsync();
-        await using var rolledBack = await StartWorkerAsync(store, WithWeekly);
+        await using var rolledBack = await StartWorkerAsync(store, _withWeekly);
         await JobNode.RunHeartbeatsAsync([dropping, rolledBack]);
 
         var job = (await store.RecurringAsync("weekly-report"))!;
@@ -317,7 +317,7 @@ public sealed class RecurringReconciliationTests
     {
         var storeClock = new ManualClock(At(2026, 11, 10, 14, 20));
         var store = new InMemoryJobStore(storeClock);
-        await store.AddDirectlyAsync(WithWeekly["weekly-report"].Create(JobNode.Start) with
+        await store.AddDirectlyAsync(_withWeekly["weekly-report"].Create(JobNode.Start) with
         {
             State = RecurringJobState.Orphaned,
             StateBeforeOrphan = earlier,
@@ -340,13 +340,13 @@ public sealed class RecurringReconciliationTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        var orphaned = await store.AddDirectlyAsync(WithWeekly["weekly-report"].Create(JobNode.Start) with
+        var orphaned = await store.AddDirectlyAsync(_withWeekly["weekly-report"].Create(JobNode.Start) with
         {
             State = RecurringJobState.Orphaned,
             StateBeforeOrphan = RecurringJobState.Paused,
         });
-        await using var web = await JobNode.StartAsync(store, configure: WithWeekly.Configure);
-        await using var worker = await StartWorkerAsync(store, WithoutWeekly);
+        await using var web = await JobNode.StartAsync(store, configure: _withWeekly.Configure);
+        await using var worker = await StartWorkerAsync(store, _withoutWeekly);
 
         await PassAsync(storeClock, TimeSpan.FromMinutes(10), worker);
 
@@ -362,15 +362,15 @@ public sealed class RecurringReconciliationTests
     [InlineData(RecurringJobState.Paused, true)]
     public async Task DefinitionOfAReleaseNoRunningNodeRuns_IsMovedToARunningRelease_OnceTheOldNodeIsGone(RecurringJobState state, bool scheduleChanged)
     {
-        var newRelease = scheduleChanged ? new Release(("weekly-report", Cron.Daily(8), new PlainJob("ops", 1), null)) : WithWeeklyChanged;
+        var newRelease = scheduleChanged ? new Release(("weekly-report", Cron.Daily(8), new PlainJob("ops", 1), null)) : _withWeeklyChanged;
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
         await using var current = await StartWorkerAsync(store, newRelease);
 
         // An old node restarts late in the deploy, and its start writes its own code back.
-        var late = await StartWorkerAsync(store, WithWeekly);
+        var late = await StartWorkerAsync(store, _withWeekly);
         var written = (await store.EditDirectlyAsync("weekly-report", j => j with { State = state }))!;
-        written.DefinitionHash.Should().Be(WithWeekly.HashOf("weekly-report"), "the last node to start wrote its code");
+        written.DefinitionHash.Should().Be(_withWeekly.HashOf("weekly-report"), "the last node to start wrote its code");
         await PassAsync(storeClock, TimeSpan.FromMinutes(3), current, late);
         (await store.RecurringAsync("weekly-report")).Should().Be(written, "while the old node runs, its code is a running release's");
 
@@ -393,15 +393,15 @@ public sealed class RecurringReconciliationTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        await using var a = await StartWorkerAsync(store, WithWeekly);
-        await using var b = await StartWorkerAsync(store, WithWeeklyChanged);
+        await using var a = await StartWorkerAsync(store, _withWeekly);
+        await using var b = await StartWorkerAsync(store, _withWeeklyChanged);
         await store.EditDirectlyAsync("weekly-report", j => j with { DefinitionHash = "a-release-no-node-runs", Payload = "{}" });
 
         await PassAsync(storeClock, TimeSpan.FromMinutes(2), a, b);
         var settled = (await store.RecurringAsync("weekly-report"))!;
         await PassAsync(storeClock, TimeSpan.FromMinutes(5), a, b);
 
-        var release = new[] { WithWeekly, WithWeeklyChanged }.Should().ContainSingle(r => r.HashOf("weekly-report") == settled.DefinitionHash).Subject;
+        var release = new[] { _withWeekly, _withWeeklyChanged }.Should().ContainSingle(r => r.HashOf("weekly-report") == settled.DefinitionHash).Subject;
         settled.Payload.Should().Be(release["weekly-report"].Definition.Payload);
         (await store.RecurringAsync("weekly-report")).Should().Be(settled, "it no longer goes back and forth once a running release's code is stored");
     }
@@ -413,7 +413,7 @@ public sealed class RecurringReconciliationTests
         var release = new Release(("weekly-report", Cron.Hourly(), null, new RecurringJobOptions { AllowRuntimeOverride = true }));
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        await using var b = await StartWorkerAsync(store, WithWeeklyChanged);
+        await using var b = await StartWorkerAsync(store, _withWeeklyChanged);
         await using var a = await StartWorkerAsync(store, release);
         var stored = await store.EditDirectlyAsync("weekly-report", j => j with { Schedule = "45 * * * *", NextRunAt = At(2026, 11, 10, 9, 45) });
 
@@ -431,16 +431,16 @@ public sealed class RecurringReconciliationTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        await using var node = await StartWorkerAsync(store, WithWeeklyChanged);
+        await using var node = await StartWorkerAsync(store, _withWeeklyChanged);
         await ((IJobStore)store).SetMaintenanceAsync(true, Ct);
         await store.EditDirectlyAsync("weekly-report", j => orphaned
-            ? WithWeekly["weekly-report"].Create(JobNode.Start) with { State = RecurringJobState.Orphaned, StateBeforeOrphan = RecurringJobState.Active }
-            : WithWeekly["weekly-report"].Create(JobNode.Start));
+            ? _withWeekly["weekly-report"].Create(JobNode.Start) with { State = RecurringJobState.Orphaned, StateBeforeOrphan = RecurringJobState.Active }
+            : _withWeekly["weekly-report"].Create(JobNode.Start));
 
         await node.RunHeartbeatsAsync();
 
         var job = (await store.RecurringAsync("weekly-report"))!;
-        (job.State, job.DefinitionHash).Should().Be((RecurringJobState.Active, WithWeeklyChanged.HashOf("weekly-report")));
+        (job.State, job.DefinitionHash).Should().Be((RecurringJobState.Active, _withWeeklyChanged.HashOf("weekly-report")));
     }
 
     [Fact]
@@ -450,20 +450,20 @@ public sealed class RecurringReconciliationTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        await using var node = await StartWorkerAsync(store, WithWeekly);
-        await store.EditDirectlyAsync("weekly-report", j => j with { DefinitionHash = WithWeeklyChanged.HashOf("weekly-report") });
+        await using var node = await StartWorkerAsync(store, _withWeekly);
+        await store.EditDirectlyAsync("weekly-report", j => j with { DefinitionHash = _withWeeklyChanged.HashOf("weekly-report") });
         var stored = await store.RecurringAsync("weekly-report");
 
-        await ((IJobStore)store).RecordHeartbeatAsync(WithWeeklyChanged.Heartbeat("node-elsewhere"), Ct);
+        await ((IJobStore)store).RecordHeartbeatAsync(_withWeeklyChanged.Heartbeat("node-elsewhere"), Ct);
         await node.RunHeartbeatsAsync();
         (await store.RecurringAsync("weekly-report")).Should().Be(stored, "a live node elsewhere runs the stored release");
 
         storeClock.Now += NodeLost;
         await node.RunHeartbeatsAsync();
-        (await store.RecurringAsync("weekly-report"))!.DefinitionHash.Should().Be(WithWeekly.HashOf("weekly-report"), "once that node is lost, no running node runs it");
+        (await store.RecurringAsync("weekly-report"))!.DefinitionHash.Should().Be(_withWeekly.HashOf("weekly-report"), "once that node is lost, no running node runs it");
 
         var published = (await ((IJobStore)store).GetNodesAsync(Ct)).Single(n => n.Node == node.Id).RecurringJobs;
-        published.Should().ContainKey("weekly-report").WhoseValue.Should().Be(WithWeekly.HashOf("weekly-report"));
+        published.Should().ContainKey("weekly-report").WhoseValue.Should().Be(_withWeekly.HashOf("weekly-report"));
         published.Keys.Should().BeEquivalentTo("weekly-report", "nightly", "hourly");
     }
 
@@ -473,7 +473,7 @@ public sealed class RecurringReconciliationTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        await using var node = await StartWorkerAsync(store, WithWeekly);
+        await using var node = await StartWorkerAsync(store, _withWeekly);
         var heartbeats = node.Store.HeartbeatCalls;
 
         node.Store.RecurringReadFailure = new IOException("connection reset");
@@ -501,7 +501,7 @@ public sealed class RecurringReconciliationTests
         var storeClock = new ManualClock(JobNode.Start);
         var memory = new InMemoryJobStore(storeClock);
         var store = new ObservedStore(memory);
-        await memory.AddDirectlyAsync(WithWeekly["weekly-report"].Create(JobNode.Start));
+        await memory.AddDirectlyAsync(_withWeekly["weekly-report"].Create(JobNode.Start));
         store.BeforeRecurringWrite = async name =>
         {
             store.BeforeRecurringWrite = null;
@@ -509,7 +509,7 @@ public sealed class RecurringReconciliationTests
         };
         var logs = new CapturingLoggerProvider();
         using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
-        var reconciler = WithoutWeekly.Reconciler(factory);
+        var reconciler = _withoutWeekly.Reconciler(factory);
 
         await reconciler.ReconcilePassAsync(store, Ct);
 
@@ -527,11 +527,11 @@ public sealed class RecurringReconciliationTests
     public async Task Pass_WithACancelledToken_ThrowsAndWritesNothing()
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var stored = await store.AddDirectlyAsync(WithWeekly["weekly-report"].Create(JobNode.Start));
+        var stored = await store.AddDirectlyAsync(_withWeekly["weekly-report"].Create(JobNode.Start));
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        await FluentActions.Awaiting(() => WithoutWeekly.Reconciler().ReconcilePassAsync(store, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => _withoutWeekly.Reconciler().ReconcilePassAsync(store, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         (await store.RecurringAsync("weekly-report")).Should().Be(stored);
     }
@@ -547,8 +547,8 @@ public sealed class RecurringReconciliationTests
             ("m-report", new Throwing(), null, null),
             ("z-report", Cron.Hourly(), null, null));
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var stale = await store.AddDirectlyAsync(WithWeekly["weekly-report"].Create(JobNode.Start) with { Name = "a-report" });
-        await store.AddDirectlyAsync(WithWeekly["weekly-report"].Create(JobNode.Start));
+        var stale = await store.AddDirectlyAsync(_withWeekly["weekly-report"].Create(JobNode.Start) with { Name = "a-report" });
+        await store.AddDirectlyAsync(_withWeekly["weekly-report"].Create(JobNode.Start));
 
         var failure = await FluentActions.Awaiting(() => release.Reconciler().ReconcilePassAsync(store, Ct)).Should().ThrowAsync<AggregateException>();
 

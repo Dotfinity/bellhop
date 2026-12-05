@@ -12,7 +12,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringConvergenceTests
 {
-    private static readonly Release[] Releases =
+    private static readonly Release[] _releases =
     [
         new(("weekly-report", Cron.Hourly(), new PlainJob("ops", 1), null), ("digest", Cron.Daily(6), null, null)),
         new(("weekly-report", Cron.Hourly(), new PlainJob("ops", 2), null), ("digest", Cron.Daily(7), null, null)),
@@ -31,7 +31,7 @@ public sealed class RecurringConvergenceTests
         await RandomCases.ForAllAsync(5, async random =>
         {
             var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-            var releases = Enumerable.Range(0, random.Next(2, 7)).Select(i => i < 2 ? Releases[i] : random.Pick(Releases)).ToList();
+            var releases = Enumerable.Range(0, random.Next(2, 7)).Select(i => i < 2 ? _releases[i] : random.Pick(_releases)).ToList();
             var nodes = releases.Select(r => JobNode.Create(store, worker: true, claims: false, configure: r.Configure)).ToList();
             try
             {
@@ -64,7 +64,7 @@ public sealed class RecurringConvergenceTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        await using var running = await JobNode.StartAsync(store, worker: true, claims: false, configure: Releases[0].Configure);
+        await using var running = await JobNode.StartAsync(store, worker: true, claims: false, configure: _releases[0].Configure);
         var starting = new List<JobNode>();
         try
         {
@@ -73,7 +73,7 @@ public sealed class RecurringConvergenceTests
                 // The scheduler is about to create these again, or move them to a running release, as a node starts.
                 await store.EditDirectlyAsync("weekly-report", _ => null);
                 await store.EditDirectlyAsync("digest", j => j with { DefinitionHash = "a-release-no-node-runs" });
-                var node = JobNode.Create(store, worker: true, claims: false, configure: Releases[1 + (round % 2)].Configure);
+                var node = JobNode.Create(store, worker: true, claims: false, configure: _releases[1 + (round % 2)].Configure);
                 starting.Add(node);
 
                 await Task.WhenAll(running.RunHeartbeatsAsync(), Task.Run(() => node.Host.StartAsync(Ct), Ct));
@@ -96,7 +96,7 @@ public sealed class RecurringConvergenceTests
         }
 
         var settled = (await store.RecurringAsync("weekly-report"))!;
-        (settled.State, settled.DefinitionHash).Should().Be((RecurringJobState.Active, Releases[0].HashOf("weekly-report")), "only the first release runs now");
+        (settled.State, settled.DefinitionHash).Should().Be((RecurringJobState.Active, _releases[0].HashOf("weekly-report")), "only the first release runs now");
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public sealed class RecurringConvergenceTests
                     {
                         case 0 or 1:
                             var starting = Enumerable.Range(0, random.Next(1, 3))
-                                .Select(_ => random.Pick(Releases))
+                                .Select(_ => random.Pick(_releases))
                                 .Select(r => (Node: JobNode.Create(store, worker: true, claims: false, configure: r.Configure), Release: r))
                                 .ToList();
                             running.AddRange(starting);
@@ -149,7 +149,7 @@ public sealed class RecurringConvergenceTests
 
                 if (running.Count == 0)
                 {
-                    var last = random.Pick(Releases);
+                    var last = random.Pick(_releases);
                     running.Add((await JobNode.StartAsync(store, worker: true, claims: false, configure: last.Configure), last));
                 }
 

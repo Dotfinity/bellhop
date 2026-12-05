@@ -13,7 +13,7 @@ namespace Bellhop.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RecurringScheduleAnalyzer : DiagnosticAnalyzer
 {
-    private const string ScheduleParameter = "schedule";
+    private const string _scheduleParameter = "schedule";
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [BellhopDiagnostics.InvalidSchedule];
@@ -47,7 +47,7 @@ public sealed class RecurringScheduleAnalyzer : DiagnosticAnalyzer
 
     private static void Check(SymbolAnalysisContext context, AttributeData attribute)
     {
-        var index = ArgumentIndex(attribute, ScheduleParameter);
+        var index = ArgumentIndex(attribute, _scheduleParameter);
         if (index < 0 || FindProblem(attribute.ConstructorArguments[index].Value as string) is not { } problem)
         {
             return;
@@ -104,7 +104,7 @@ public sealed class RecurringScheduleAnalyzer : DiagnosticAnalyzer
             return null;
         }
 
-        var named = list.Arguments.FirstOrDefault(a => a.NameColon?.Name.Identifier.ValueText == ScheduleParameter);
+        var named = list.Arguments.FirstOrDefault(a => a.NameColon?.Name.Identifier.ValueText == _scheduleParameter);
         if (named is not null)
         {
             return named.Expression.GetLocation();

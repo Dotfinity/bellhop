@@ -8,7 +8,7 @@ namespace Bellhop.Tests.Storage;
 /// <summary>The store's failure write on the in-memory store, and the exception details it keeps.</summary>
 public sealed class FailureStoreTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -19,7 +19,7 @@ public sealed class FailureStoreTests
         var clock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(clock);
         await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct);
-        var claimed = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], Lease), Ct))!;
+        var claimed = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], _lease), Ct))!;
         return (store, clock, claimed);
     }
 
@@ -43,7 +43,7 @@ public sealed class FailureStoreTests
         (transition.From, transition.To, transition.At, transition.Node, transition.Reason).Should().Be(
             (JobState.Processing, JobState.Failed, clock.Now, "runner", JobTransitionReason.Failed));
         transition.Failure.Should().BeSameAs(failure);
-        (await store.ClaimJobAsync(new JobClaim("other", ["default"], ["PlainJob"], Lease), Ct)).Should().BeNull("a failed job waits for its retryAt");
+        (await store.ClaimJobAsync(new JobClaim("other", ["default"], ["PlainJob"], _lease), Ct)).Should().BeNull("a failed job waits for its retryAt");
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public sealed class FailureStoreTests
         clock.Now = JobNode.Start.AddYears(1);
 
         (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().BeEmpty();
-        (await store.ClaimJobAsync(new JobClaim("other", ["default"], ["PlainJob"], Lease), Ct)).Should().BeNull();
+        (await store.ClaimJobAsync(new JobClaim("other", ["default"], ["PlainJob"], _lease), Ct)).Should().BeNull();
         var job = store.Job(claimed.Job.Id);
         (job.State, job.RetryAt, job.Attempt).Should().Be((JobState.DeadLettered, (DateTimeOffset?)null, 1));
         store.History(claimed.Job.Id)[^1].Reason.Should().Be(JobTransitionReason.PermanentFailure);
@@ -83,7 +83,7 @@ public sealed class FailureStoreTests
         {
             From = JobState.Failed, To = JobState.Enqueued, At = clock.Now, Node = "promoter", Reason = JobTransitionReason.Promoted,
         });
-        (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], Lease), Ct))!.Job.Attempt.Should().Be(2);
+        (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], _lease), Ct))!.Job.Attempt.Should().Be(2);
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public sealed class FailureStoreTests
         await store.MarkJobFailedAsync(
             claimed.Job.Id, claimed.LeaseToken, "runner", Failure(), TimeSpan.Zero, JobTransitionReason.Failed, new Dictionary<string, string> { ["cursor"] = "41" }, Ct);
         await store.PromoteDueJobsAsync(1, TimeSpan.FromSeconds(1), "promoter", Ct);
-        var again = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], Lease), Ct))!;
+        var again = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], _lease), Ct))!;
         again.Job.Parameters.Should().Equal(new Dictionary<string, string> { ["cursor"] = "41" });
 
         await store.MarkJobFailedAsync(again.Job.Id, again.LeaseToken, "runner", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct);

@@ -13,11 +13,11 @@ namespace Bellhop.Tests.Http;
 /// </summary>
 public sealed class HttpJobTimeoutTests
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(10);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static HttpRequestJob Slow(TimeSpan? timeout = null) => new() { Url = new Uri("https://api.example.com/slow"), Timeout = timeout ?? Timeout };
+    private static HttpRequestJob Slow(TimeSpan? timeout = null) => new() { Url = new Uri("https://api.example.com/slow"), Timeout = timeout ?? _timeout };
 
     [Fact]
     [Trait("Req", "REQ-420")]
@@ -35,7 +35,7 @@ public sealed class HttpJobTimeoutTests
 
         var run = harness.RunAsync(Slow());
         await Eventually.Async(() => harness.Transport.Count == 1, "the request was sent");
-        harness.Clock.Advance(Timeout - TimeSpan.FromMilliseconds(1));
+        harness.Clock.Advance(_timeout - TimeSpan.FromMilliseconds(1));
         await Task.Delay(100, Ct);
 
         run.IsCompleted.Should().BeFalse("the timeout has not passed yet");
@@ -57,7 +57,7 @@ public sealed class HttpJobTimeoutTests
         await Eventually.Async(() => harness.Transport.Count == 1, "the request was sent");
         await Task.Delay(50, Ct);
         run.IsCompleted.Should().BeFalse("the body is still arriving");
-        harness.Clock.Advance(Timeout);
+        harness.Clock.Advance(_timeout);
 
         await FluentActions.Awaiting(() => run).Should().ThrowAsync<TimeoutException>();
     }
@@ -110,7 +110,7 @@ public sealed class HttpJobTimeoutTests
         await using var node = await HttpJobNode.StartAsync(["127.0.0.1"], recordDefaultClient: false);
 
         var id = await node.EnqueueAsync(
-            new HttpRequestJob { Url = server.Url("/never"), Timeout = Timeout },
+            new HttpRequestJob { Url = server.Url("/never"), Timeout = _timeout },
             new EnqueueOptions { Timeout = TimeSpan.FromDays(30), MaxAttempts = 3, RetryDelays = [TimeSpan.FromHours(1)] });
         await node.RunUntilAsync(id, JobState.Processing);
 

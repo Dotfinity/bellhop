@@ -14,12 +14,12 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class NotificationBodiesTests
 {
-    private const char Zwsp = (char)0x200B;
-    private const string Template = "A {subject} B {rule} C";
+    private const char _zwsp = (char)0x200B;
+    private const string _template = "A {subject} B {rule} C";
 
     // Pieces a hostile value is built from: Slack control sequences, mentions, links, Markdown, JSON breakers, control,
     // bidirectional and zero-width characters, separators, a placeholder and a surrogate pair.
-    private static readonly string[] Pieces =
+    private static readonly string[] _pieces =
     [
         "<", ">", "&", "&amp;", "&lt;", "|", "<!channel>", "<!here>", "<@U123>", "<#C123>", "<https://evil.example|click>", "@here", "@channel",
         "@", ".", ":", "//", "https://evil.example", "evil.example", "a@b.example", "mailto:x@y.example", "*bold*", "_it_", "~s~", "`code`",
@@ -33,7 +33,7 @@ public sealed class NotificationBodiesTests
     [
         "<!channel>", "<!here|here>", "<@U123>", "<https://evil.example|click>", "@here", "@channel", "*bold*", "https://evil.example",
         "evil.example", "a@b.example", "\"}, \"text\": \"injected", "\\", "}", "[x](https://e)", "line\nbreak", "bell" + (char)7,
-        "rlo" + (char)0x202E + "gnp.exe", "zero" + Zwsp + "width" + (char)0xFEFF, "sep" + (char)0x2028, "&lt;!channel&gt;",
+        "rlo" + (char)0x202E + "gnp.exe", "zero" + _zwsp + "width" + (char)0xFEFF, "sep" + (char)0x2028, "&lt;!channel&gt;",
     ];
 
     private static NotificationDelivery Delivery(string rule, string subject, bool isTest = false) => new()
@@ -48,7 +48,7 @@ public sealed class NotificationBodiesTests
         Node = "node-1",
     };
 
-    private static NotificationRule Rule(string? template = Template) => ChannelHarness.Rule("rule", "ops", template);
+    private static NotificationRule Rule(string? template = _template) => ChannelHarness.Rule("rule", "ops", template);
 
     [Theory]
     [Trait("Req", "TECH-116")]
@@ -71,7 +71,7 @@ public sealed class NotificationBodiesTests
         var text = TeamsText(Rule(), Delivery(value, value));
 
         ExpectDefanged(text);
-        text.Replace(Zwsp.ToString(), "", StringComparison.Ordinal).Should().Be($"A {Neutralized(value)} B {Neutralized(value)} C");
+        text.Replace(_zwsp.ToString(), "", StringComparison.Ordinal).Should().Be($"A {Neutralized(value)} B {Neutralized(value)} C");
         text.Should().NotContain("](https://").And.NotContain("@here").And.NotContain("://").And.NotContain("evil.example");
     }
 
@@ -94,8 +94,8 @@ public sealed class NotificationBodiesTests
         var rule = Rule("<b>Deploy</b> & co: see https://ops.example/runbook @oncall for {subject}");
         var delivery = Delivery("rule", "job.1");
 
-        SlackText(rule, delivery).Should().Be($"&lt;b&gt;Deploy&lt;/b&gt; &amp; co: see https://ops.example/runbook @oncall for job.{Zwsp}1");
-        TeamsText(rule, delivery).Should().Be($"<b>Deploy</b> & co: see https://ops.example/runbook @oncall for job.{Zwsp}1");
+        SlackText(rule, delivery).Should().Be($"&lt;b&gt;Deploy&lt;/b&gt; &amp; co: see https://ops.example/runbook @oncall for job.{_zwsp}1");
+        TeamsText(rule, delivery).Should().Be($"<b>Deploy</b> & co: see https://ops.example/runbook @oncall for job.{_zwsp}1");
         Json(NotificationBodies.Webhook(rule, delivery, 1)).GetProperty("message").GetString()
             .Should().Be("<b>Deploy</b> & co: see https://ops.example/runbook @oncall for job.1", "the generic webhook's receiver decides what its message means");
     }
@@ -122,19 +122,19 @@ public sealed class NotificationBodiesTests
     [Trait("Req", "TECH-117")]
     public void ADigest_PlacesItsSubjectsAsValues_InSlackEscapedAndDefanged_InTeamsDefanged_AndTheEnvelopeSaysItIsADigest()
     {
-        const string Opening = "Bellhop alert digest: notification rule rule (deadLettered) suppressed 3 deliveries over its cap during its cooldown, for 2 subjects: ";
+        const string opening = "Bellhop alert digest: notification rule rule (deadLettered) suppressed 3 deliveries over its cap during its cooldown, for 2 subjects: ";
         var digest = Delivery("rule", NotificationDelivery.DigestSubject) with
         {
             IsDigest = true,
             Digest = new() { SuppressedDeliveries = 3, SuppressedSubjects = 2, Subjects = ["<!channel>", "a@evil.example"] },
         };
 
-        SlackText(Rule(), digest).Should().Be(Opening + $"&lt;!channel&gt;, a@{Zwsp}evil.{Zwsp}example.", "the digest's literal text is kept, its subjects are values");
-        TeamsText(Rule(), digest).Should().Be(Opening + $"<!channel>, a@{Zwsp}evil.{Zwsp}example.");
+        SlackText(Rule(), digest).Should().Be(opening + $"&lt;!channel&gt;, a@{_zwsp}evil.{_zwsp}example.", "the digest's literal text is kept, its subjects are values");
+        TeamsText(Rule(), digest).Should().Be(opening + $"<!channel>, a@{_zwsp}evil.{_zwsp}example.");
         var envelope = Json(NotificationBodies.Webhook(Rule(), digest, attempt: 2));
         (envelope.GetProperty("isDigest").GetBoolean(), envelope.GetProperty("isTest").GetBoolean(), envelope.GetProperty("subject").GetString())
             .Should().Be((true, false, NotificationDelivery.DigestSubject));
-        envelope.GetProperty("message").GetString().Should().Be(Opening + "<!channel>, a@evil.example.", "the generic webhook's receiver decides what its message means");
+        envelope.GetProperty("message").GetString().Should().Be(opening + "<!channel>, a@evil.example.", "the generic webhook's receiver decides what its message means");
         envelope.EnumerateObject().Should().HaveCount(9);
     }
 
@@ -168,7 +168,7 @@ public sealed class NotificationBodiesTests
 
             var teams = TeamsText(Rule(), delivery);
             ExpectDefanged(teams);
-            teams.Replace(Zwsp.ToString(), "", StringComparison.Ordinal).Should().Be(expected);
+            teams.Replace(_zwsp.ToString(), "", StringComparison.Ordinal).Should().Be(expected);
 
             ExpectWebhookEnvelope(NotificationBodies.Webhook(Rule(), delivery, 1), rule, subject, expected);
         });
@@ -179,7 +179,7 @@ public sealed class NotificationBodiesTests
         var builder = new StringBuilder();
         for (var i = random.Next(1, 12); i > 0; i--)
         {
-            builder.Append(random.Next(4) == 0 ? (char)random.Next(0x20, 0x7F) : random.Pick(Pieces));
+            builder.Append(random.Next(4) == 0 ? (char)random.Next(0x20, 0x7F) : random.Pick(_pieces));
         }
 
         return builder.ToString();
@@ -261,9 +261,9 @@ public sealed class NotificationBodiesTests
             var c = text[i];
             if (c is '.' or ':' or '@')
             {
-                (i + 1 < text.Length && text[i + 1] == Zwsp).Should().BeTrue("'{0}' at {1} of \"{2}\" is defanged", c, i, text);
+                (i + 1 < text.Length && text[i + 1] == _zwsp).Should().BeTrue("'{0}' at {1} of \"{2}\" is defanged", c, i, text);
             }
-            else if (c == Zwsp)
+            else if (c == _zwsp)
             {
                 (i > 0 && text[i - 1] is '.' or ':' or '@').Should().BeTrue("a zero-width space is only ever the defanging one");
             }
@@ -276,7 +276,7 @@ public sealed class NotificationBodiesTests
     }
 
     private static string Unslack(string text) =>
-        text.Replace(Zwsp.ToString(), "", StringComparison.Ordinal)
+        text.Replace(_zwsp.ToString(), "", StringComparison.Ordinal)
             .Replace("&lt;", "<", StringComparison.Ordinal)
             .Replace("&gt;", ">", StringComparison.Ordinal)
             .Replace("&amp;", "&", StringComparison.Ordinal);

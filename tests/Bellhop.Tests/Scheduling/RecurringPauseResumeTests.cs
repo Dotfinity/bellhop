@@ -13,7 +13,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringPauseResumeTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,8 +25,8 @@ public sealed class RecurringPauseResumeTests
     [InlineData(RecurringJobOrigin.Configuration)]
     public async Task PausingAnActiveJobOfAnyOrigin_MarksItPaused_AndKeepsNextRunAt(RecurringJobOrigin origin)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", StoreNow) with
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", _storeNow) with
         {
             Origin = origin,
             DefinitionHash = origin == RecurringJobOrigin.Runtime ? null : "some-release",
@@ -39,7 +39,7 @@ public sealed class RecurringPauseResumeTests
             stored with { State = RecurringJobState.Paused },
             o => o.Excluding(j => j.Version),
             "a pause changes the state only");
-        op.Memory.FindDueRecurringJobs(StoreNow.AddYears(1)).Should().NotContain("nightly-cleanup", "a paused job is never due");
+        op.Memory.FindDueRecurringJobs(_storeNow.AddYears(1)).Should().NotContain("nightly-cleanup", "a paused job is never due");
         var paused = op.Node.Logged("RecurringJobPaused").Should().ContainSingle().Subject;
         (paused.Level, paused.EventId.Id).Should().Be((LogLevel.Information, 2113));
     }
@@ -53,8 +53,8 @@ public sealed class RecurringPauseResumeTests
     {
         var release = new Release(("nightly-cleanup", Cron.Daily(3), new PlainJob("ops", 1), null));
         var next = codeChanged ? new Release(("nightly-cleanup", Cron.Daily(3), new PlainJob("ops", 2), null)) : release;
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Memory.AddDirectlyAsync(release["nightly-cleanup"].Create(StoreNow));
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Memory.AddDirectlyAsync(release["nightly-cleanup"].Create(_storeNow));
         await op.Manager.PauseAsync("nightly-cleanup", Ct);
 
         await using var worker = await JobNode.StartAsync(op.Memory, worker: true, claims: false, configure: next.Configure);
@@ -67,7 +67,7 @@ public sealed class RecurringPauseResumeTests
     [Trait("Req", "REQ-214")]
     public async Task PausingAPausedJob_ReturnsFalse_AndWritesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
         await op.Manager.PauseAsync("tenant-7-export", Ct);
         var stored = (await op.Memory.RecurringAsync("tenant-7-export"))!;
@@ -102,7 +102,7 @@ public sealed class RecurringPauseResumeTests
     [Trait("Req", "REQ-215")]
     public async Task ResumingUnderTheMaintenancePause_StillMarksTheJobActive_WithNextRunAtFromNow()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
         await op.Manager.PauseAsync("tenant-7-export", Ct);
         await op.Node.Host.Services.GetRequiredService<IQueueManager>().StartMaintenanceAsync(Ct);
@@ -121,8 +121,8 @@ public sealed class RecurringPauseResumeTests
     [InlineData(RecurringJobOrigin.Configuration)]
     public async Task ResumingAPausedCodeOrConfigurationDefinedJob_IsAllowed(RecurringJobOrigin origin)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", StoreNow, "0 3 * * *") with { Origin = origin, State = RecurringJobState.Paused });
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", _storeNow, "0 3 * * *") with { Origin = origin, State = RecurringJobState.Paused });
         op.StoreClock.Now = At(2026, 11, 11, 4);
 
         (await op.Manager.ResumeAsync("nightly-cleanup", Ct)).Should().BeTrue();
@@ -135,7 +135,7 @@ public sealed class RecurringPauseResumeTests
     [Trait("Req", "REQ-215")]
     public async Task ResumingAnActiveJob_ReturnsFalse_AndWritesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
         var stored = (await op.Memory.RecurringAsync("tenant-7-export"))!;
         op.StoreClock.Now = At(2026, 11, 10, 15, 20);
@@ -152,8 +152,8 @@ public sealed class RecurringPauseResumeTests
     [InlineData(false)]
     public async Task PausingOrResumingAnOrphanedJob_IsRejectedAsOrphaned_AndChangesNothing(bool pause)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", StoreNow) with
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", _storeNow) with
         {
             State = RecurringJobState.Orphaned,
             StateBeforeOrphan = pause ? RecurringJobState.Active : RecurringJobState.Paused,
@@ -171,8 +171,8 @@ public sealed class RecurringPauseResumeTests
     [Trait("Req", "REQ-215")]
     public async Task ResumingAJobWhoseScheduleThisNodeCannotRead_FailsNamingTheJob_AndChangesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        var stored = await op.Memory.AddDirectlyAsync(Declared("full-moon", StoreNow) with
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        var stored = await op.Memory.AddDirectlyAsync(Declared("full-moon", _storeNow) with
         {
             Schedule = "at every full moon",
             State = RecurringJobState.Paused,

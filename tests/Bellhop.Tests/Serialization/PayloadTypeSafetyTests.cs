@@ -8,14 +8,14 @@ namespace Bellhop.Tests.Serialization;
 
 public sealed class PayloadTypeSafetyTests
 {
-    private const string MissingAssembly = "Bellhop.Evil.Payloads";
+    private const string _missingAssembly = "Bellhop.Evil.Payloads";
 
-    private static readonly Type[] Pool =
+    private static readonly Type[] _pool =
     [
         typeof(PlainJob), typeof(SendWelcomeEmail), typeof(SumJob), typeof(NotifyJob), typeof(PetJob), typeof(BareJob),
     ];
 
-    private static readonly string[] TypeNamesInData =
+    private static readonly string[] _typeNamesInData =
     [
         typeof(Tripwire).AssemblyQualifiedName!,
         typeof(Tripwire).FullName!,
@@ -24,7 +24,7 @@ public sealed class PayloadTypeSafetyTests
         typeof(SmsChannel).AssemblyQualifiedName!,
         "System.Diagnostics.Process, System.Diagnostics.Process",
         "System.IO.FileInfo, System.Runtime",
-        $"Bellhop.Evil.Gadget, {MissingAssembly}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        $"Bellhop.Evil.Gadget, {_missingAssembly}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
         "email",
         "sms",
     ];
@@ -56,8 +56,8 @@ public sealed class PayloadTypeSafetyTests
         }
 
         Tripwire.Constructed.Should().Be(tripwiresBefore, "no payload may instantiate a type it names");
-        resolveRequests.Should().NotContain(n => n.Contains(MissingAssembly, StringComparison.Ordinal));
-        AppDomain.CurrentDomain.GetAssemblies().Should().NotContain(a => a.GetName().Name == MissingAssembly);
+        resolveRequests.Should().NotContain(n => n.Contains(_missingAssembly, StringComparison.Ordinal));
+        AppDomain.CurrentDomain.GetAssemblies().Should().NotContain(a => a.GetName().Name == _missingAssembly);
     }
 
     [Theory]
@@ -129,19 +129,19 @@ public sealed class PayloadTypeSafetyTests
     private static void CheckRandomRead(Random random)
     {
         var registry = new JobRegistry();
-        var registered = Pool.Where(_ => random.Chance()).ToList();
+        var registered = _pool.Where(_ => random.Chance()).ToList();
         foreach (var type in registered)
         {
             registry.Register(type, HandlerFor(type));
         }
 
         var payloads = new JobPayloads(new SystemTextJsonJobSerializer());
-        var poolType = random.Pick(Pool);
+        var poolType = random.Pick(_pool);
         var storedName = random.Next(5) switch
         {
             0 => poolType.FullName!,
             1 => poolType.AssemblyQualifiedName!,
-            2 => random.Pick(TypeNamesInData),
+            2 => random.Pick(_typeNamesInData),
             3 => random.Pick(["send-welcome-email", "welcome-email", "SendWelcome"]),
             _ => poolType.Name,
         };
@@ -184,16 +184,16 @@ public sealed class PayloadTypeSafetyTests
             nameof(SumJob) => new JsonObject { ["A"] = 1, ["B"] = 2 },
             nameof(NotifyJob) => new JsonObject
             {
-                ["Channel"] = new JsonObject { ["$type"] = random.Pick(TypeNamesInData), ["Address"] = "a", ["Number"] = "1" },
+                ["Channel"] = new JsonObject { ["$type"] = random.Pick(_typeNamesInData), ["Address"] = "a", ["Number"] = "1" },
             },
-            nameof(PetJob) => new JsonObject { ["Pet"] = new JsonObject { ["$type"] = random.Pick(TypeNamesInData), ["Name"] = "Rex" } },
+            nameof(PetJob) => new JsonObject { ["Pet"] = new JsonObject { ["$type"] = random.Pick(_typeNamesInData), ["Name"] = "Rex" } },
             _ => new JsonObject(),
         };
 
         var withMetadata = new JsonObject();
         if (random.Chance())
         {
-            withMetadata["$type"] = random.Pick(TypeNamesInData);
+            withMetadata["$type"] = random.Pick(_typeNamesInData);
         }
 
         foreach (var (name, value) in payload)
@@ -201,7 +201,7 @@ public sealed class PayloadTypeSafetyTests
             withMetadata[name] = value?.DeepClone();
         }
 
-        withMetadata[random.Pick(["$type", "__type", "type", "assembly"])] = random.Pick(TypeNamesInData);
+        withMetadata[random.Pick(["$type", "__type", "type", "assembly"])] = random.Pick(_typeNamesInData);
         return withMetadata.ToJsonString();
     }
 

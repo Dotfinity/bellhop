@@ -24,7 +24,7 @@ internal sealed class DashboardNotifications(DashboardStoreReads reads, Dashboar
     /// <summary>The 404 detail of a test for a rule nobody published; it does not echo the name sent.</summary>
     public const string UnknownRule = "No published notification rule has this name, so no test was requested.";
 
-    private static readonly ImmutableArray<string> RuleOnly = ["rule"];
+    private static readonly ImmutableArray<string> _ruleOnly = ["rule"];
 
     /// <summary><c>GET {path}/api/notifications</c>.</summary>
     public Task WriteAsync(HttpContext context) =>
@@ -45,7 +45,7 @@ internal sealed class DashboardNotifications(DashboardStoreReads reads, Dashboar
     /// without the client, the worker or the alerts registration can request one.
     /// </summary>
     public Task TestAsync(HttpContext context) =>
-        actions.RunAsync(context, "send notification test", RuleOnly, values =>
+        actions.RunAsync(context, "send notification test", _ruleOnly, values =>
             FindRuleProblem(values, out var rule) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction($"notification rule {DashboardActions.Quote(rule)}", async (store, ct) =>

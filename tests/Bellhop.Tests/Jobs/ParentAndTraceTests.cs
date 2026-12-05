@@ -14,7 +14,7 @@ public sealed class ParentAndTraceTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private const string TraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    private const string _traceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
     [Fact]
     [Trait("Req", "REQ-154")]
@@ -24,17 +24,17 @@ public sealed class ParentAndTraceTests
         var spawned = new SpawnLog();
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var parent = (await store.CreateJobAsync(
-            new NewJob("SpawnJob", Payload(new SpawnJob(1, [SpawnHow.Enqueue])), "default", traceParent: TraceParent, traceState: "vendor=a"), "test", Ct)).JobId;
+            new NewJob("SpawnJob", Payload(new SpawnJob(1, [SpawnHow.Enqueue])), "default", traceParent: _traceParent, traceState: "vendor=a"), "test", Ct)).JobId;
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddSpawnJobs(spawned));
 
         await node.RunUntilAsync(() => spawned.Children.Count == 1 && store.Job(spawned.Children.Single().Id).State == JobState.Succeeded, "the child ran");
 
         var child = store.Job(spawned.Children.Single().Id);
         child.ParentId.Should().Be(parent);
-        (child.TraceParent, child.TraceState).Should().Be((TraceParent, "vendor=a"));
+        (child.TraceParent, child.TraceState).Should().Be((_traceParent, "vendor=a"));
 
         var parentContext = spawned.Contexts[1];
-        ActivityContext.TryParse(TraceParent, "vendor=a", isRemote: true, out var stored).Should().BeTrue();
+        ActivityContext.TryParse(_traceParent, "vendor=a", isRemote: true, out var stored).Should().BeTrue();
         parentContext.TraceContext.Should().Be(stored);
         parentContext.ParentId.Should().BeNull("the parent was created outside any execution");
         var childContext = spawned.ChildContexts.Single();
@@ -51,14 +51,14 @@ public sealed class ParentAndTraceTests
         var spawned = new SpawnLog();
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var parent = (await store.CreateJobAsync(
-            new NewJob("SpawnJob", Payload(new SpawnJob(1, [how])), "default", traceParent: TraceParent), "test", Ct)).JobId;
+            new NewJob("SpawnJob", Payload(new SpawnJob(1, [how])), "default", traceParent: _traceParent), "test", Ct)).JobId;
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddSpawnJobs(spawned));
 
         await node.RunUntilAsync(() => spawned.Children.Count == 1, "the handler scheduled its child");
 
         var child = store.Job(spawned.Children.Single().Id);
         child.State.Should().Be(JobState.Scheduled);
-        (child.ParentId, child.TraceParent, child.TraceState).Should().Be((parent, TraceParent, (string?)null));
+        (child.ParentId, child.TraceParent, child.TraceState).Should().Be((parent, _traceParent, (string?)null));
     }
 
     [Fact]
@@ -122,10 +122,10 @@ public sealed class ParentAndTraceTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var parent = new JobId("parent-1");
 
-        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: parent, traceParent: TraceParent, traceState: "a=1,b=2"), "n", Ct)).JobId;
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: parent, traceParent: _traceParent, traceState: "a=1,b=2"), "n", Ct)).JobId;
         var plain = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "n", Ct)).JobId;
 
-        (store.Job(id).ParentId, store.Job(id).TraceParent, store.Job(id).TraceState).Should().Be((parent, TraceParent, "a=1,b=2"));
+        (store.Job(id).ParentId, store.Job(id).TraceParent, store.Job(id).TraceState).Should().Be((parent, _traceParent, "a=1,b=2"));
         (store.Job(plain).ParentId, store.Job(plain).TraceParent, store.Job(plain).TraceState).Should().Be(((JobId?)null, (string?)null, (string?)null));
     }
 
@@ -136,13 +136,13 @@ public sealed class ParentAndTraceTests
     [InlineData("00\u00000af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", null)]
     [InlineData("00-0af7651916cd43dd8448eb211c80319c\nb7ad6b7169203331-01", null)]
     [InlineData("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331X01", null)]
-    [InlineData(TraceParent, "line\nbreak")]
+    [InlineData(_traceParent, "line\nbreak")]
     [InlineData(null, "vendor=a")]
     public void NewJob_RefusesATraceContextThatIsNotW3C(string? traceParent, string? traceState)
     {
         FluentActions.Invoking(() => new NewJob("PlainJob", "{}", "default", traceParent: traceParent, traceState: traceState))
             .Should().Throw<ArgumentException>();
-        FluentActions.Invoking(() => new NewJob("PlainJob", "{}", "default", traceParent: TraceParent, traceState: new string('a', NewJob.MaxTraceStateLength + 1)))
+        FluentActions.Invoking(() => new NewJob("PlainJob", "{}", "default", traceParent: _traceParent, traceState: new string('a', NewJob.MaxTraceStateLength + 1)))
             .Should().Throw<ArgumentException>();
     }
 
@@ -155,7 +155,7 @@ public sealed class ParentAndTraceTests
         var spawned = new SpawnLog();
         var inner = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var store = new ObservedStore(inner) { CorruptTraceParent = corrupt };
-        var parent = (await inner.CreateJobAsync(new NewJob("SpawnJob", Payload(new SpawnJob(1, [SpawnHow.Enqueue])), "default", traceParent: TraceParent), "t", Ct)).JobId;
+        var parent = (await inner.CreateJobAsync(new NewJob("SpawnJob", Payload(new SpawnJob(1, [SpawnHow.Enqueue])), "default", traceParent: _traceParent), "t", Ct)).JobId;
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddSpawnJobs(spawned));
 
         await node.RunUntilAsync(() => spawned.Children.Count == 1, "the handler ran");
@@ -176,7 +176,7 @@ public sealed class ParentAndTraceTests
         var audits = new AuditLog();
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var parent = (await store.CreateJobAsync(
-            new NewJob("SpawnJob", Payload(new SpawnJob(1, [SpawnHow.Enqueue, SpawnHow.Enqueue])), "default", traceParent: TraceParent), "test", Ct)).JobId;
+            new NewJob("SpawnJob", Payload(new SpawnJob(1, [SpawnHow.Enqueue, SpawnHow.Enqueue])), "default", traceParent: _traceParent), "test", Ct)).JobId;
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b =>
         {
             b.AddSpawnJobs(spawned).AddJob<PlainJob, PlainJobHandler>();
@@ -189,7 +189,7 @@ public sealed class ParentAndTraceTests
         audits.Created.Should().AllSatisfy(id =>
             (store.Job(id).ParentId, store.Job(id).TraceParent).Should().Be(((JobId?)null, (string?)null)));
         spawned.Children.Should().HaveCount(2).And.AllSatisfy(child =>
-            (store.Job(child.Id).ParentId, store.Job(child.Id).TraceParent).Should().Be((parent, TraceParent), "the handler's flow keeps its context"));
+            (store.Job(child.Id).ParentId, store.Job(child.Id).TraceParent).Should().Be((parent, _traceParent), "the handler's flow keeps its context"));
     }
 
     private static string Payload(SpawnJob job) => JsonSerializer.Serialize(job);

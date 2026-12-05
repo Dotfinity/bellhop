@@ -8,18 +8,18 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class StoredResultTests
 {
-    private const string Secret = "iban DE89370400440532013000";
+    private const string _secret = "iban DE89370400440532013000";
 
     [Fact]
     [Trait("Req", "REQ-128")]
     [Trait("Req", "REQ-184")]
     public void TheTextForm_GivesTheSizeAndWhetherTheResultWasDropped_NeverTheResult()
     {
-        var kept = StoredResult.Of($"{{\"account\":\"{Secret}\"}}");
+        var kept = StoredResult.Of($"{{\"account\":\"{_secret}\"}}");
 
-        kept.ToString().Should().NotContain(Secret).And.Contain($"Size = {kept.Size}").And.Contain("DroppedForSize = False");
+        kept.ToString().Should().NotContain(_secret).And.Contain($"Size = {kept.Size}").And.Contain("DroppedForSize = False");
         StoredResult.Dropped(2_000_000).ToString().Should().Contain("Size = 2000000").And.Contain("DroppedForSize = True");
-        $"{kept}".Should().NotContain(Secret, "an interpolated result is its text form");
+        $"{kept}".Should().NotContain(_secret, "an interpolated result is its text form");
     }
 
     [Theory]

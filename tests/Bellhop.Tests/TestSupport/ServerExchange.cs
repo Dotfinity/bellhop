@@ -9,7 +9,7 @@ namespace Bellhop.Tests.TestSupport;
 /// </summary>
 internal sealed class ServerExchange
 {
-    private const int Chunk = 64 * 1024;
+    private const int _chunk = 64 * 1024;
 
     private readonly Stream _stream;
     private readonly LocalHttpServer _server;
@@ -48,12 +48,12 @@ internal sealed class ServerExchange
     public async Task StreamAsync(long total)
     {
         await WriteHeadAsync(200, ("Content-Type", "text/plain"));
-        var chunk = Encoding.ASCII.GetBytes(new string('a', Chunk));
+        var chunk = Encoding.ASCII.GetBytes(new string('a', _chunk));
         try
         {
-            for (long written = 0; written < total; written += Chunk)
+            for (long written = 0; written < total; written += _chunk)
             {
-                var size = (int)Math.Min(Chunk, total - written);
+                var size = (int)Math.Min(_chunk, total - written);
                 await _stream.WriteAsync(chunk.AsMemory(0, size), _stopping);
                 _server.AddBodyBytes(size);
             }

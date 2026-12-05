@@ -15,9 +15,9 @@ namespace Bellhop.Tests.Logging;
 /// </summary>
 public sealed class JobLogScopeTests
 {
-    private static readonly string[] ScopeKeys = ["JobId", "JobName", "Attempt", "Queue", "CorrelationId"];
+    private static readonly string[] _scopeKeys = ["JobId", "JobName", "Attempt", "Queue", "CorrelationId"];
 
-    private static readonly HashSet<string> HandlerCategories = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> _handlerCategories = new(StringComparer.Ordinal)
     {
         typeof(LogJobHandler).FullName!,
         typeof(UncapturedLogJobHandler).FullName!,
@@ -103,7 +103,7 @@ public sealed class JobLogScopeTests
             go.SetResult();
             await node.RunUntilAsync(() => ids.Values.All(id => store.Job(id).State == JobState.Succeeded), "every job succeeded");
 
-            var lines = scoped.Entries.Where(e => HandlerCategories.Contains(e.Category)).ToList();
+            var lines = scoped.Entries.Where(e => _handlerCategories.Contains(e.Category)).ToList();
             lines.Select(e => Written(e).Label).Should().OnlyContain(label => ids.ContainsKey(label), "only the handlers write in these categories");
             lines.GroupBy(e => (Written(e).Label, Written(e).Attempt)).ToDictionary(g => g.Key, g => g.Count()).Should().BeEquivalentTo(
                 new Dictionary<(string, int), int>
@@ -127,7 +127,7 @@ public sealed class JobLogScopeTests
                     ["Queue"] = job.Queue,
                     ["CorrelationId"] = job.CorrelationId,
                 };
-                foreach (var key in ScopeKeys)
+                foreach (var key in _scopeKeys)
                 {
                     line.Scope.Where(p => p.Key == key).Select(p => p.Value)
                         .Should().ContainSingle("the line '{0}' carries {1} once", line.Message, key)

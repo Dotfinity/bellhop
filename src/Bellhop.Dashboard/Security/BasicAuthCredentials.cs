@@ -13,11 +13,11 @@ namespace Bellhop.Dashboard.Security;
 internal sealed class BasicAuthCredentials : IDisposable
 {
     // Longer user-ids than any configured name can have are still read, so that they count as failures, up to this.
-    private const int MaxNameBytes = 256;
+    private const int _maxNameBytes = 256;
 
-    private const string Scheme = "Basic";
+    private const string _scheme = "Basic";
 
-    private static readonly SearchValues<char> Base64Characters =
+    private static readonly SearchValues<char> _base64Characters =
         SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=");
 
     private readonly int _passwordStart;
@@ -61,7 +61,7 @@ internal sealed class BasicAuthCredentials : IDisposable
         var value = (authorization[0] ?? string.Empty).AsSpan().Trim(' ');
         var space = value.IndexOf(' ');
         var scheme = space < 0 ? value : value[..space];
-        if (!scheme.Equals(Scheme, StringComparison.OrdinalIgnoreCase))
+        if (!scheme.Equals(_scheme, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
@@ -69,7 +69,7 @@ internal sealed class BasicAuthCredentials : IDisposable
         malformed = true;
         var token = space < 0 ? ReadOnlySpan<char>.Empty : value[(space + 1)..].TrimStart(' ');
         if (token.Length == 0 || token.Length % 4 != 0 || token.Length / 4 * 3 > DashboardPasswordHash.MaxCredentialBytes + 2
-            || token.ContainsAnyExcept(Base64Characters))
+            || token.ContainsAnyExcept(_base64Characters))
         {
             return null;
         }
@@ -85,7 +85,7 @@ internal sealed class BasicAuthCredentials : IDisposable
 
             var decoded = buffer.AsSpan(0, written);
             var colon = decoded.IndexOf((byte)':');
-            if (colon is <= 0 or > MaxNameBytes || !Utf8.IsValid(decoded))
+            if (colon is <= 0 or > _maxNameBytes || !Utf8.IsValid(decoded))
             {
                 return null;
             }

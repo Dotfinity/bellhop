@@ -18,7 +18,7 @@ internal sealed class TagPropertyRun
     /// <summary>The sources a run counts, each of which its test expects to see.</summary>
     public static readonly string[] Sources = ["options", "attribute", "middleware", "handler", "bulk"];
 
-    private static readonly string[] Universe = ["a", "b", "k", "k:1", "k:2", TaggedFlowJob.TeamTag, TaggedFlowJob.AreaTag];
+    private static readonly string[] _universe = ["a", "b", "k", "k:1", "k:2", TaggedFlowJob.TeamTag, TaggedFlowJob.AreaTag];
 
     private readonly Random _random;
     private readonly ConcurrentDictionary<string, int> _seen;
@@ -117,7 +117,7 @@ internal sealed class TagPropertyRun
             job.Tags.Should().OnlyHaveUniqueItems();
         }
 
-        foreach (var tag in Universe.Append("absent"))
+        foreach (var tag in _universe.Append("absent"))
         {
             var carrying = expected.Where(e => e.Value.Contains(tag)).Select(e => e.Key).ToList();
             var indexed = await store.IndexedAsync(IJobIndex.TagIndex, tag, pageSize: _random.Next(1, 6));
@@ -147,7 +147,7 @@ internal sealed class TagPropertyRun
     }
 
     /// <summary>Up to three tags of the universe, a repeat now and then, for one source.</summary>
-    private string[] Pick() => [.. Enumerable.Range(0, _random.Next(0, 4)).Select(_ => _random.Pick(Universe))];
+    private string[] Pick() => [.. Enumerable.Range(0, _random.Next(0, 4)).Select(_ => _random.Pick(_universe))];
 
     private void Seen(string source, bool used)
     {

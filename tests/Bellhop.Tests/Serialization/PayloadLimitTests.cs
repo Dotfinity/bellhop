@@ -13,8 +13,8 @@ namespace Bellhop.Tests.Serialization;
 
 public sealed class PayloadLimitTests
 {
-    private const long Kb = 1024;
-    private const long Mb = 1024 * 1024;
+    private const long _kb = 1024;
+    private const long _mb = 1024 * 1024;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -56,17 +56,17 @@ public sealed class PayloadLimitTests
     {
         await using (var node = await JobNode.StartAsync(
             new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)),
-            configuration: new Dictionary<string, string?> { ["Bellhop:PayloadHardLimit"] = (2 * Mb).ToString(System.Globalization.CultureInfo.InvariantCulture) }))
+            configuration: new Dictionary<string, string?> { ["Bellhop:PayloadHardLimit"] = (2 * _mb).ToString(System.Globalization.CultureInfo.InvariantCulture) }))
         {
-            (await TryEnqueue(node, 3 * Mb / 2)).Should().Be(Outcome.Stored);
+            (await TryEnqueue(node, 3 * _mb / 2)).Should().Be(Outcome.Stored);
             node.Logged("PayloadAboveSoftLimit").Should().ContainSingle();
         }
 
         await using (var node = await JobNode.StartAsync(
             new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)),
-            configure: bellhop => bellhop.Configure(o => o.PayloadSoftLimit = 128 * Kb)))
+            configure: bellhop => bellhop.Configure(o => o.PayloadSoftLimit = 128 * _kb)))
         {
-            (await TryEnqueue(node, 100 * Kb)).Should().Be(Outcome.Stored);
+            (await TryEnqueue(node, 100 * _kb)).Should().Be(Outcome.Stored);
             node.Logged("PayloadAboveSoftLimit").Should().BeEmpty();
         }
     }
@@ -77,7 +77,7 @@ public sealed class PayloadLimitTests
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, clock: JobNode.Start);
-        var blob = Payloads.Blob(100 * Kb);
+        var blob = Payloads.Blob(100 * _kb);
 
         var enqueued = (await node.Client.EnqueueAsync(blob, ct: Ct)).JobId;
         var scheduled = (await node.Client.ScheduleAsync(blob, JobNode.Start.AddHours(1), ct: Ct)).JobId;
@@ -101,7 +101,7 @@ public sealed class PayloadLimitTests
         var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
         await using var node = await JobNode.StartAsync(store);
 
-        foreach (var call in EnqueueTests.CreatingCalls(node.Client, null, Payloads.Blob((2 * Mb) + 3)))
+        foreach (var call in EnqueueTests.CreatingCalls(node.Client, null, Payloads.Blob((2 * _mb) + 3)))
         {
             var rejected = (await FluentActions.Awaiting(call).Should().ThrowAsync<JobPayloadTooLargeException>()).Which;
             rejected.Message.Should().Be(
@@ -123,10 +123,10 @@ public sealed class PayloadLimitTests
     {
         // Given PayloadHardLimit = 1 MB; the app enqueues a job with a 2 MB payload.
         var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
-        await using var node = await JobNode.StartAsync(store, configure: bellhop => bellhop.Configure(o => o.PayloadHardLimit = Mb));
+        await using var node = await JobNode.StartAsync(store, configure: bellhop => bellhop.Configure(o => o.PayloadHardLimit = _mb));
 
         // Enqueueing the 2 MB payload is impossible.
-        await FluentActions.Awaiting(() => node.Client.EnqueueAsync(Payloads.Blob(2 * Mb), ct: Ct))
+        await FluentActions.Awaiting(() => node.Client.EnqueueAsync(Payloads.Blob(2 * _mb), ct: Ct))
             .Should().ThrowAsync<JobPayloadTooLargeException>().WithMessage("*2097152 bytes*1048576 bytes*");
 
         (await store.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull("no job was created");
@@ -158,8 +158,8 @@ public sealed class PayloadLimitTests
     [Trait("Req", "REQ-148")]
     public async Task OverRandomSizesAroundBothLimits_AJobIsStoredExactlyWhenNotAboveTheHardLimit_AndWarnedExactlyWhenStoredAboveTheSoftLimit()
     {
-        const long soft = 2 * Kb;
-        const long hard = 8 * Kb;
+        const long soft = 2 * _kb;
+        const long hard = 8 * _kb;
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(
             store,
@@ -236,10 +236,10 @@ public sealed class PayloadLimitTests
     {
         await using var node = await JobNode.StartAsync(
             new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)),
-            configure: bellhop => bellhop.Configure(o => (o.PayloadSoftLimit, o.PayloadHardLimit) = (Kb, Kb)));
+            configure: bellhop => bellhop.Configure(o => (o.PayloadSoftLimit, o.PayloadHardLimit) = (_kb, _kb)));
 
-        (await TryEnqueue(node, Kb)).Should().Be(Outcome.Stored);
-        (await TryEnqueue(node, Kb + 1)).Should().Be(Outcome.Rejected);
+        (await TryEnqueue(node, _kb)).Should().Be(Outcome.Stored);
+        (await TryEnqueue(node, _kb + 1)).Should().Be(Outcome.Rejected);
         node.Logged("PayloadAboveSoftLimit").Should().BeEmpty();
     }
 

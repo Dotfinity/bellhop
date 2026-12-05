@@ -10,7 +10,7 @@ namespace Bellhop.Tests.Nodes;
 /// </summary>
 public sealed class NodeSamplerLifecycleTests
 {
-    private static readonly TimeSpan Interval = NodeSamplerTests.DefaultInterval;
+    private static readonly TimeSpan _interval = NodeSamplerTests.DefaultInterval;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,7 +33,7 @@ public sealed class NodeSamplerLifecycleTests
         foreach (var node in nodes)
         {
             stored.Where(s => s.Node == node.Id).Select(s => s.TakenAt)
-                .Should().Equal([JobNode.Start + Interval, JobNode.Start + (2 * Interval)], "node {0} samples itself", node.Id);
+                .Should().Equal([JobNode.Start + _interval, JobNode.Start + (2 * _interval)], "node {0} samples itself", node.Id);
             node.Store.SamplesSent.Should().HaveCount(2).And.OnlyContain(s => s.Node == node.Id, "a node writes only samples of itself");
         }
 
@@ -71,7 +71,7 @@ public sealed class NodeSamplerLifecycleTests
         await NodeSampling.RunIntervalsAsync(node, 2);
 
         (await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Select(s => s.TakenAt)
-            .Should().Equal(runningAt + Interval, runningAt + (2 * Interval));
+            .Should().Equal(runningAt + _interval, runningAt + (2 * _interval));
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public sealed class NodeSamplerLifecycleTests
         await AdvanceIntervalsAsync(node, 8);
 
         observed.SampleWrites.Should().Be(0);
-        node.Timers!.StartsOf(Interval).Should().BeEmpty("sampling never started");
+        node.Timers!.StartsOf(_interval).Should().BeEmpty("sampling never started");
     }
 
     [Fact]
@@ -133,7 +133,7 @@ public sealed class NodeSamplerLifecycleTests
     {
         for (var i = 0; i < count; i++)
         {
-            node.Clock.Advance(Interval);
+            node.Clock.Advance(_interval);
             await Task.Delay(5, Ct);
         }
     }

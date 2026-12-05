@@ -135,11 +135,11 @@ public sealed class HttpSuccessPredicateTests
     [Trait("Req", "TECH-114")]
     public void AProblem_NeverQuotesThePath()
     {
-        const string Secret = "token-4f2a9c";
+        const string secret = "token-4f2a9c";
 
-        foreach (var path in new[] { $"$.{Secret}*", $"$['{Secret}", $"$..{Secret}", $"{Secret}", $"$[?(@.{Secret})]" })
+        foreach (var path in new[] { $"$.{secret}*", $"$['{secret}", $"$..{secret}", $"{secret}", $"$[?(@.{secret})]" })
         {
-            EqualTo(path, "ok").FindProblem().Should().NotBeNull(path).And.NotContain(Secret);
+            EqualTo(path, "ok").FindProblem().Should().NotBeNull(path).And.NotContain(secret);
         }
     }
 

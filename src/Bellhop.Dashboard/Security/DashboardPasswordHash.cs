@@ -46,10 +46,10 @@ public static class DashboardPasswordHash
     internal const int MaxSaltBytes = 64;
     internal const int HashBytes = 32;
 
-    private const string Prefix = "$pbkdf2-sha256$i=";
-    private const string Form = "$pbkdf2-sha256$i=<iterations>$<salt>$<hash>";
+    private const string _prefix = "$pbkdf2-sha256$i=";
+    private const string _form = "$pbkdf2-sha256$i=<iterations>$<salt>$<hash>";
 
-    private static readonly SearchValues<char> Base64Characters =
+    private static readonly SearchValues<char> _base64Characters =
         SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
 
     /// <summary>
@@ -95,7 +95,7 @@ public static class DashboardPasswordHash
             var written = strictUtf8.GetBytes(password, bytes);
             RandomNumberGenerator.Fill(salt);
             Rfc2898DeriveBytes.Pbkdf2(bytes.AsSpan(0, written), salt, hash, Iterations, HashAlgorithmName.SHA256);
-            return string.Create(CultureInfo.InvariantCulture, $"{Prefix}{Iterations}${ToBase64(salt)}${ToBase64(hash)}");
+            return string.Create(CultureInfo.InvariantCulture, $"{_prefix}{Iterations}${ToBase64(salt)}${ToBase64(hash)}");
         }
         finally
         {
@@ -160,19 +160,19 @@ public static class DashboardPasswordHash
         iterations = 0;
         salt = null;
         hash = null;
-        if (!text.StartsWith(Prefix, StringComparison.Ordinal))
+        if (!text.StartsWith(_prefix, StringComparison.Ordinal))
         {
             return text.StartsWith("$argon2", StringComparison.Ordinal) ? "it is an Argon2 hash, which the dashboard does not support"
                 : text.StartsWith("$pbkdf2$", StringComparison.Ordinal) || text.StartsWith("$pbkdf2-sha1$", StringComparison.Ordinal)
                     ? "it is a PBKDF2-HMAC-SHA1 hash, which the dashboard does not support"
-                : text.StartsWith('$') ? $"it is not in the form {Form}"
-                : $"it is not in the form {Form}; it may be the password itself, in plain text";
+                : text.StartsWith('$') ? $"it is not in the form {_form}"
+                : $"it is not in the form {_form}; it may be the password itself, in plain text";
         }
 
         var parts = text.Split('$');
         if (parts.Length != 5)
         {
-            return $"it is not in the form {Form}";
+            return $"it is not in the form {_form}";
         }
 
         var count = parts[2].AsSpan("i=".Length);
@@ -211,7 +211,7 @@ public static class DashboardPasswordHash
     private static bool TryFromBase64(string text, [NotNullWhen(true)] out byte[]? bytes)
     {
         bytes = null;
-        if (text.Length == 0 || text.Length % 4 == 1 || text.AsSpan().ContainsAnyExcept(Base64Characters))
+        if (text.Length == 0 || text.Length % 4 == 1 || text.AsSpan().ContainsAnyExcept(_base64Characters))
         {
             return false;
         }

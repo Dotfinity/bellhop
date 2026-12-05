@@ -12,7 +12,7 @@ namespace Bellhop.Tests.Conformance;
 [SuppressMessage("Design", "CA1001", Justification = "A test's store lives as long as the test; the gate holds no unmanaged resource.")]
 internal sealed class ReadFirstUniqueKeyStore(IJobStore inner) : ForwardingJobStore(inner)
 {
-    private const string KeyIndex = "unique-key";
+    private const string _keyIndex = "unique-key";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private (JobId Job, string Key)? _unfiled;
@@ -27,10 +27,10 @@ internal sealed class ReadFirstUniqueKeyStore(IJobStore inner) : ForwardingJobSt
         await _gate.WaitAsync(ct);
         try
         {
-            var holders = await Inner.QueryAsync(KeyIndex, key, new JobIndexPage(1), ct);
+            var holders = await Inner.QueryAsync(_keyIndex, key, new JobIndexPage(1), ct);
             if (_unfiled is { } unfiled)
             {
-                await Inner.AddAsync(unfiled.Job, KeyIndex, unfiled.Key, ct);
+                await Inner.AddAsync(unfiled.Job, _keyIndex, unfiled.Key, ct);
                 _unfiled = null;
             }
 

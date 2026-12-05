@@ -17,8 +17,8 @@ public sealed class PayloadVersionToleranceTests
     {
         var payloads = new JobPayloads(Create(serializer));
 
-        RandomCases.ForAll(300, random => CheckRandomPayload(random, payloads, ReaderProperties));
-        RandomCases.ForAll(300, random => CheckRandomPayload(random, payloads, RecordProperties));
+        RandomCases.ForAll(300, random => CheckRandomPayload(random, payloads, _readerProperties));
+        RandomCases.ForAll(300, random => CheckRandomPayload(random, payloads, _recordProperties));
     }
 
     [Theory]
@@ -151,7 +151,7 @@ public sealed class PayloadVersionToleranceTests
         act.Should().Throw<JobPayloadException>().WithMessage("*as null, not a Bellhop.Tests.TestSupport.PlainJob*");
     }
 
-    private static readonly Prop<Reader>[] ReaderProperties =
+    private static readonly Prop<Reader>[] _readerProperties =
     [
         new("Name", RandomString, r => r.Name, null),
         new("Count", r => r.Next(), r => r.Count, 0),
@@ -162,7 +162,7 @@ public sealed class PayloadVersionToleranceTests
         new("RequiredText", RandomString, r => r.RequiredText, null),
     ];
 
-    private static readonly Prop<RecordReader>[] RecordProperties =
+    private static readonly Prop<RecordReader>[] _recordProperties =
     [
         new("Name", RandomString, r => r.Name, null),
         new("Count", r => r.Next(), r => r.Count, 7),
@@ -170,7 +170,7 @@ public sealed class PayloadVersionToleranceTests
     ];
 
     // Properties only another version of the type has.
-    private static readonly string[] ExtraNames = ["Removed", "OldCount", "$type", "__type", "Legacy"];
+    private static readonly string[] _extraNames = ["Removed", "OldCount", "$type", "__type", "Legacy"];
 
     private static void CheckRandomPayload<T>(Random random, JobPayloads payloads, Prop<T>[] properties)
         where T : IJob
@@ -189,7 +189,7 @@ public sealed class PayloadVersionToleranceTests
             }
         }
 
-        foreach (var extra in ExtraNames.Where(_ => random.Chance()))
+        foreach (var extra in _extraNames.Where(_ => random.Chance()))
         {
             written[extra] = RandomValue(random, depth: 0);
         }

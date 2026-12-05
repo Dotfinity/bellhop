@@ -14,14 +14,14 @@ namespace Bellhop.Tests.Logging;
 /// </summary>
 public sealed class LogCaptureTests
 {
-    private static readonly EnqueueOptions NoTimeout = new() { Timeout = TimeSpan.FromDays(30) };
+    private static readonly EnqueueOptions _noTimeout = new() { Timeout = TimeSpan.FromDays(30) };
 
     // Only bounds a wait on an event that is due at once, so a broken build fails instead of hanging.
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(30);
 
-    private static readonly string HandlerCategory = typeof(LogJobHandler).FullName!;
+    private static readonly string _handlerCategory = typeof(LogJobHandler).FullName!;
 
-    private static readonly string InjectedCategory = typeof(LogScript).FullName!;
+    private static readonly string _injectedCategory = typeof(LogScript).FullName!;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -66,20 +66,20 @@ public sealed class LogCaptureTests
         };
         try
         {
-            var id = (await node.Client.EnqueueAsync(new LogJob("one"), NoTimeout, Ct)).JobId;
+            var id = (await node.Client.EnqueueAsync(new LogJob("one"), _noTimeout, Ct)).JobId;
             await node.RunUntilAsync(() => started.Task.IsCompleted, "the handler started");
 
             // The clock stands still until the handler has written, so this is the time of both lines.
             var writtenAt = node.Clock.GetUtcNow();
             write.SetResult();
-            await written.Task.WaitAsync(Within, Ct);
+            await written.Task.WaitAsync(_within, Ct);
             await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
             var log = (await store.GetJobLogAsync(id, Ct))!;
             log.Lines.Should().BeEquivalentTo(
                 [
-                    Expected(writtenAt, LogLevel.Information, HandlerCategory, "one", 1001, "context"),
-                    Expected(writtenAt, LogLevel.Warning, HandlerCategory, "one", 1002, "context"),
+                    Expected(writtenAt, LogLevel.Information, _handlerCategory, "one", 1001, "context"),
+                    Expected(writtenAt, LogLevel.Warning, _handlerCategory, "one", 1002, "context"),
                 ],
                 o => o.WithStrictOrdering(),
                 "the node's clock times a line, its category is the handler type's, and the template is not kept as a property");
@@ -128,13 +128,13 @@ public sealed class LogCaptureTests
             }
         });
 
-        var id = (await node.Client.EnqueueAsync(new LogJob("levels"), NoTimeout, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(new LogJob("levels"), _noTimeout, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
         log.Lines.Select(l => l.Level).Should().Equal(stored, "the capture level is {0}", level);
         log.Lines.Select(l => l.Message).Should().Equal(stored.Select(l => $"levels line {1000 + (int)l} via context"));
-        node.Logs.Entries.Where(e => e.Category == HandlerCategory).Select(e => e.Level)
+        node.Logs.Entries.Where(e => e.Category == _handlerCategory).Select(e => e.Level)
             .Should().Equal(written, "the capture level filters only what is kept with the job");
     }
 
@@ -175,9 +175,9 @@ public sealed class LogCaptureTests
 
         var ids = new Dictionary<string, JobId>(StringComparer.Ordinal)
         {
-            ["plain"] = (await node.Client.EnqueueAsync(new LogJob("plain"), NoTimeout, Ct)).JobId,
-            ["uncaptured"] = (await node.Client.EnqueueAsync(new UncapturedLogJob("uncaptured"), NoTimeout, Ct)).JobId,
-            ["named"] = (await node.Client.EnqueueAsync(new NamedLogJob("named"), NoTimeout, Ct)).JobId,
+            ["plain"] = (await node.Client.EnqueueAsync(new LogJob("plain"), _noTimeout, Ct)).JobId,
+            ["uncaptured"] = (await node.Client.EnqueueAsync(new UncapturedLogJob("uncaptured"), _noTimeout, Ct)).JobId,
+            ["named"] = (await node.Client.EnqueueAsync(new NamedLogJob("named"), _noTimeout, Ct)).JobId,
         };
         await node.RunUntilAsync(() => ids.Values.All(id => store.Job(id).State == JobState.Succeeded), "every job succeeded");
 
@@ -216,20 +216,20 @@ public sealed class LogCaptureTests
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script));
         try
         {
-            var id = (await node.Client.EnqueueAsync(new LogJob("flows"), NoTimeout, Ct)).JobId;
+            var id = (await node.Client.EnqueueAsync(new LogJob("flows"), _noTimeout, Ct)).JobId;
             await node.RunUntilAsync(() => started.Task.IsCompleted, "the handler wrote its first lines");
 
-            var outside = node.Host.Services.GetRequiredService<ILoggerFactory>().CreateLogger(InjectedCategory);
+            var outside = node.Host.Services.GetRequiredService<ILoggerFactory>().CreateLogger(_injectedCategory);
             LogLines.Line(outside, LogLevel.Information, "outside", 1001, "the test");
             outsideWritten.SetResult();
             await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
             var log = (await store.GetJobLogAsync(id, Ct))!;
             log.Lines.Select(l => (l.Category, l.Message)).Should().Equal(
-                (HandlerCategory, "flows line 1001 via context"),
-                (InjectedCategory, "flows line 1002 via injected"),
-                (InjectedCategory, "flows line 1003 via task"),
-                (HandlerCategory, "flows line 1004 via context"));
+                (_handlerCategory, "flows line 1001 via context"),
+                (_injectedCategory, "flows line 1002 via injected"),
+                (_injectedCategory, "flows line 1003 via task"),
+                (_handlerCategory, "flows line 1004 via context"));
             node.Logs.Entries.Should().Contain(e => e.Message == "outside line 1001 via the test", "the line was written, only not captured");
         }
         finally
@@ -261,12 +261,12 @@ public sealed class LogCaptureTests
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script));
         try
         {
-            var id = (await node.Client.EnqueueAsync(new LogJob("leaves"), NoTimeout, Ct)).JobId;
+            var id = (await node.Client.EnqueueAsync(new LogJob("leaves"), _noTimeout, Ct)).JobId;
             await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
             var appends = node.Store.LogAppends.Count;
 
             leftBehindGo.SetResult();
-            await leftBehindWritten.Task.WaitAsync(Within, Ct);
+            await leftBehindWritten.Task.WaitAsync(_within, Ct);
 
             (await store.GetJobLogAsync(id, Ct))!.Lines.Select(l => l.Message).Should().Equal("leaves line 1001 via context");
             node.Store.LogAppends.Should().HaveCount(appends, "the run's capture was closed when its handler returned");
@@ -283,20 +283,20 @@ public sealed class LogCaptureTests
     [Trait("Req", "REQ-165")]
     public async Task JobsRunningAtOnceOnOneNode_EachStoreExactlyTheLinesTheirOwnHandlerWrote_InTheOrderWritten()
     {
-        const int Jobs = 4;
-        const int Lines = 30;
+        const int jobs = 4;
+        const int lines = 30;
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var go = NewGate();
         var started = 0;
         var script = new LogScript();
-        var labels = Enumerable.Range(0, Jobs).Select(i => $"job{i}").ToArray();
+        var labels = Enumerable.Range(0, jobs).Select(i => $"job{i}").ToArray();
         foreach (var label in labels)
         {
             script.On(label, async (ctx, injected, ct) =>
             {
                 Interlocked.Increment(ref started);
                 await go.Task.WaitAsync(ct);
-                for (var n = 0; n < Lines; n++)
+                for (var n = 0; n < lines; n++)
                 {
                     LogLines.Line(n % 2 == 0 ? ctx.Logger : injected, LogLevel.Information, label, 1000 + n, n % 2 == 0 ? "context" : "injected");
                     await Task.Yield();
@@ -304,16 +304,16 @@ public sealed class LogCaptureTests
             });
         }
 
-        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script).AddWorker(o => o.Concurrency = Jobs));
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script).AddWorker(o => o.Concurrency = jobs));
         try
         {
             var ids = new Dictionary<string, JobId>(StringComparer.Ordinal);
             foreach (var label in labels)
             {
-                ids[label] = (await node.Client.EnqueueAsync(new LogJob(label), NoTimeout, Ct)).JobId;
+                ids[label] = (await node.Client.EnqueueAsync(new LogJob(label), _noTimeout, Ct)).JobId;
             }
 
-            await node.RunUntilAsync(() => Volatile.Read(ref started) == Jobs, "every handler runs at once");
+            await node.RunUntilAsync(() => Volatile.Read(ref started) == jobs, "every handler runs at once");
             go.SetResult();
             await node.RunUntilAsync(() => ids.Values.All(id => store.Job(id).State == JobState.Succeeded), "every job succeeded");
 
@@ -321,7 +321,7 @@ public sealed class LogCaptureTests
             {
                 var log = (await store.GetJobLogAsync(id, Ct))!;
                 log.Lines.Select(l => l.Message).Should().Equal(
-                    Enumerable.Range(0, Lines).Select(n => $"{label} line {1000 + n} via {(n % 2 == 0 ? "context" : "injected")}"),
+                    Enumerable.Range(0, lines).Select(n => $"{label} line {1000 + n} via {(n % 2 == 0 ? "context" : "injected")}"),
                     "job {0}'s log holds its own handler's lines and nothing else", label);
                 node.Store.LogAppends.Where(a => a.JobId == id).SelectMany(a => a.Append.Lines)
                     .Should().OnlyContain(l => l.Message.StartsWith(label + " ", StringComparison.Ordinal), "every append of the run carries only its lines");
@@ -355,8 +355,8 @@ public sealed class LogCaptureTests
         await using var b = await JobNode.StartAsync(storeB, worker: true, configure: x => x.AddLogJobs(Script("b")));
         try
         {
-            var onA = (await a.Client.EnqueueAsync(new LogJob("a"), NoTimeout, Ct)).JobId;
-            var onB = (await b.Client.EnqueueAsync(new LogJob("b"), NoTimeout, Ct)).JobId;
+            var onA = (await a.Client.EnqueueAsync(new LogJob("a"), _noTimeout, Ct)).JobId;
+            var onB = (await b.Client.EnqueueAsync(new LogJob("b"), _noTimeout, Ct)).JobId;
             await Eventually.Async(() => Volatile.Read(ref started) == 2, "both handlers run at once", AdvanceBoth);
             go.SetResult();
             await Eventually.Async(
@@ -412,7 +412,7 @@ public sealed class LogCaptureTests
         });
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script));
 
-        var id = (await node.Client.EnqueueAsync(new LogJob("text"), NoTimeout, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(new LogJob("text"), _noTimeout, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var lines = (await store.GetJobLogAsync(id, Ct))!.Lines;

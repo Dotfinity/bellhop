@@ -16,11 +16,11 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class ConfiguredRecurringDifferentialProperties
 {
-    private const string Name = "r";
+    private const string _name = "r";
 
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
-    private static readonly Definition[] Definitions =
+    private static readonly Definition[] _definitions =
     [
         new("0 * * * *", new PlainJob("ops", 1), new RecurringJobOptions()),
         new("0 * * * *", new PlainJob("ops", 2), new RecurringJobOptions()),
@@ -36,7 +36,7 @@ public sealed class ConfiguredRecurringDifferentialProperties
         }),
     ];
 
-    private static readonly string[] EditSchedules = ["*/10 * * * *", "30 * * * *", "0 4 * * *"];
+    private static readonly string[] _editSchedules = ["*/10 * * * *", "30 * * * *", "0 4 * * *"];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -117,7 +117,7 @@ public sealed class ConfiguredRecurringDifferentialProperties
         0 or 1 => new Step(Kind.Start, random.Next(2), RandomDefinition(random)),
         2 => new Step(Kind.Stop, random.Next(2)),
         3 or 4 => new Step(Kind.Change, random.Next(2), RandomDefinition(random)),
-        5 or 6 => new Step(Kind.Edit, Schedule: random.Pick(EditSchedules), Count: random.Next(10, 20)),
+        5 or 6 => new Step(Kind.Edit, Schedule: random.Pick(_editSchedules), Count: random.Next(10, 20)),
         7 => new Step(Kind.Pause),
         8 => new Step(Kind.Resume),
         9 or 10 => new Step(Kind.Remove),
@@ -125,7 +125,7 @@ public sealed class ConfiguredRecurringDifferentialProperties
     };
 
     /// <summary>One of the definitions of r, or none, for a node that does not declare it.</summary>
-    private static int? RandomDefinition(Random random) => random.Next(Definitions.Length + 1) is var i && i == Definitions.Length ? null : i;
+    private static int? RandomDefinition(Random random) => random.Next(_definitions.Length + 1) is var i && i == _definitions.Length ? null : i;
 
     /// <summary>The stored job as both runs must have it: everything but where it was defined, its hash and its version.</summary>
     private static RecurringJobRecord Comparable(RecurringJobRecord job) =>
@@ -153,10 +153,10 @@ public sealed class ConfiguredRecurringDifferentialProperties
     /// <summary>A definition of r, as AddRecurring declares it in code and as its entry declares it in configuration.</summary>
     private sealed record Definition(string Schedule, PlainJob? Job, RecurringJobOptions Options)
     {
-        public Release Code() => new((Name, Bellhop.Scheduling.Schedule.Parse(Schedule), Job, Options));
+        public Release Code() => new((_name, Bellhop.Scheduling.Schedule.Parse(Schedule), Job, Options));
 
         public Dictionary<string, string?> Entry() => Plain(
-            Name,
+            _name,
             Schedule,
             ("MisfirePolicy", Options.MisfirePolicy.ToString()),
             ("OverlapPolicy", Options.OverlapPolicy.ToString()),
@@ -171,7 +171,7 @@ public sealed class ConfiguredRecurringDifferentialProperties
     private sealed class Run
     {
         private readonly bool _inConfiguration;
-        private readonly ManualClock _clock = new(StoreNow);
+        private readonly ManualClock _clock = new(_storeNow);
         private readonly IJobStore _store;
         private readonly RecurringWriters _operator;
         private readonly Node[] _nodes = [new("node-a"), new("node-b")];
@@ -212,18 +212,18 @@ public sealed class ConfiguredRecurringDifferentialProperties
 
                     await node.Writers!.ReconcileAsync(Ct);
                     return "change";
-                case Kind.Edit when await _store.RecurringAsync(Name) is not null:
+                case Kind.Edit when await _store.RecurringAsync(_name) is not null:
                     return await OutcomeAsync("edit", async () =>
                     {
-                        await Manager.AddOrUpdateAsync(Name, step.Schedule!, new PlainJob("ops", step.Count), ct: Ct);
+                        await Manager.AddOrUpdateAsync(_name, step.Schedule!, new PlainJob("ops", step.Count), ct: Ct);
                         return "accepted";
                     });
                 case Kind.Pause:
-                    return await OutcomeAsync("pause", async () => (await Manager.PauseAsync(Name, Ct)).ToString());
+                    return await OutcomeAsync("pause", async () => (await Manager.PauseAsync(_name, Ct)).ToString());
                 case Kind.Resume:
-                    return await OutcomeAsync("resume", async () => (await Manager.ResumeAsync(Name, Ct)).ToString());
+                    return await OutcomeAsync("resume", async () => (await Manager.ResumeAsync(_name, Ct)).ToString());
                 case Kind.Remove:
-                    return await OutcomeAsync("remove", async () => await Manager.RemoveAsync(Name, Ct) ? "removed" : "not stored");
+                    return await OutcomeAsync("remove", async () => await Manager.RemoveAsync(_name, Ct) ? "removed" : "not stored");
                 case Kind.Pass:
                     _clock.Now += TimeSpan.FromMinutes(step.Minutes);
                     foreach (var live in _nodes.Where(n => n.Live))
@@ -245,7 +245,7 @@ public sealed class ConfiguredRecurringDifferentialProperties
 
         /// <summary>The stored job and its occurrences.</summary>
         public async Task<(RecurringJobRecord? Job, IReadOnlyList<(DateTimeOffset, RecurringOccurrenceState)> Occurrences)> ObserveAsync() =>
-            (await _store.RecurringAsync(Name), [.. (await _store.GetOccurrencesAsync(Name, Ct)).Select(o => (o.ScheduledFor, o.State))]);
+            (await _store.RecurringAsync(_name), [.. (await _store.GetOccurrencesAsync(_name, Ct)).Select(o => (o.ScheduledFor, o.State))]);
 
         /// <summary>
         /// Starts the node on the definition: it reconciles what it declares, as a worker node's start does, and
@@ -261,7 +261,7 @@ public sealed class ConfiguredRecurringDifferentialProperties
             }
             else
             {
-                node.Writers = (definition is { } d ? Definitions[d].Code() : new Release()).Writers(_store);
+                node.Writers = (definition is { } d ? _definitions[d].Code() : new Release()).Writers(_store);
             }
 
             node.Live = true;
@@ -272,7 +272,7 @@ public sealed class ConfiguredRecurringDifferentialProperties
             }
         }
 
-        private static Dictionary<string, string?> EntryOf(int? definition) => definition is { } d ? Definitions[d].Entry() : [];
+        private static Dictionary<string, string?> EntryOf(int? definition) => definition is { } d ? _definitions[d].Entry() : [];
 
         /// <summary>What the operator's call answered; a rejection by its reason, the two origins' edit refusals alike.</summary>
         private static async Task<string> OutcomeAsync(string call, Func<Task<string>> act)

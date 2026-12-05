@@ -12,8 +12,8 @@ namespace Bellhop.Dashboard.Streaming;
 /// </summary>
 internal sealed class JobStreamUpdates(JobMasking texts, ShownJobLink? link, DashboardStoreReads reads)
 {
-    private static readonly ImmutableArray<byte> JobEvent = DashboardEventStream.EventHeader("job");
-    private static readonly ImmutableArray<byte> LogEvent = DashboardEventStream.EventHeader("log");
+    private static readonly ImmutableArray<byte> _jobEvent = DashboardEventStream.EventHeader("job");
+    private static readonly ImmutableArray<byte> _logEvent = DashboardEventStream.EventHeader("log");
 
     private ReadOnlyMemory<byte>? _sentJob;
     private int _sentLines;
@@ -46,13 +46,13 @@ internal sealed class JobStreamUpdates(JobMasking texts, ShownJobLink? link, Das
         var events = new List<(ImmutableArray<byte>, ReadOnlyMemory<byte>)>(2);
         if (_sentJob is not { } sent || !job.Span.SequenceEqual(sent.Span))
         {
-            events.Add((JobEvent, job));
+            events.Add((_jobEvent, job));
             _sentJob = job;
         }
 
         if (log is { } update)
         {
-            events.Add((LogEvent, update));
+            events.Add((_logEvent, update));
             _sentLines = lines;
             _sentTruncated = view.Log.Truncated;
         }

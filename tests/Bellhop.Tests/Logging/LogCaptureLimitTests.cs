@@ -12,14 +12,14 @@ namespace Bellhop.Tests.Logging;
 /// </summary>
 public sealed class LogCaptureLimitTests
 {
-    private const long Limit = 2048;
+    private const long _limit = 2048;
 
-    private static readonly EnqueueOptions NoTimeout = new() { Timeout = TimeSpan.FromDays(30) };
+    private static readonly EnqueueOptions _noTimeout = new() { Timeout = TimeSpan.FromDays(30) };
 
     // Only bounds a wait on an event that is due at once, so a broken build fails instead of hanging.
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(30);
 
-    private static readonly Dictionary<string, string?> SmallLimit = new() { ["Bellhop:CapturedLogLimit"] = "2048" };
+    private static readonly Dictionary<string, string?> _smallLimit = new() { ["Bellhop:CapturedLogLimit"] = "2048" };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -28,54 +28,54 @@ public sealed class LogCaptureLimitTests
     [Trait("Req", "REQ-108")]
     public async Task AnAttemptWritingSeveralTimesTheLimit_StoresTheFirstLinesThatFit_InOrder_WithinTheConfiguredLimit_MarkedAndLoggedOnce()
     {
-        const int Lines = 200;
+        const int lines = 200;
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var script = new LogScript().On("within", (ctx, _, _) =>
         {
-            for (var n = 0; n < Lines; n++)
+            for (var n = 0; n < lines; n++)
             {
                 LogLines.Line(ctx.Logger, LogLevel.Information, "within", 1000 + n, "xx");
             }
 
             return Task.CompletedTask;
         });
-        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script), configuration: SmallLimit);
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script), configuration: _smallLimit);
 
-        var id = (await node.Client.EnqueueAsync(new LogJob("within"), NoTimeout, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(new LogJob("within"), _noTimeout, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
-        var written = Enumerable.Range(0, Lines).Select(n => $"within line {1000 + n} via xx").ToList();
+        var written = Enumerable.Range(0, lines).Select(n => $"within line {1000 + n} via xx").ToList();
         log.Lines.Should().NotBeEmpty();
-        (Lines * log.Lines[0].Size).Should().BeGreaterThan(5 * Limit, "the handler writes several times the limit");
+        (lines * log.Lines[0].Size).Should().BeGreaterThan(5 * _limit, "the handler writes several times the limit");
         log.Lines.Select(l => l.Message).Should().Equal(written.Take(log.Lines.Count), "the stored lines are the first ones written, unbroken");
-        log.Size.Should().Be(log.Lines.Sum(l => l.Size)).And.BeLessThanOrEqualTo(Limit);
-        (log.Size + log.Lines[^1].Size).Should().BeGreaterThan(Limit, "the first line that did not fit ended the log, and every line has the same size");
+        log.Size.Should().Be(log.Lines.Sum(l => l.Size)).And.BeLessThanOrEqualTo(_limit);
+        (log.Size + log.Lines[^1].Size).Should().BeGreaterThan(_limit, "the first line that did not fit ended the log, and every line has the same size");
         log.Truncated.Should().BeTrue();
-        node.Store.LogAppends.Should().OnlyContain(a => a.Append.Limit == Limit, "the configured limit is the cap");
+        node.Store.LogAppends.Should().OnlyContain(a => a.Append.Limit == _limit, "the configured limit is the cap");
         var truncated = node.Logged("CapturedLogTruncated").Should().ContainSingle().Subject;
         (truncated.EventId.Id, truncated.Level, truncated.Value("JobId"), truncated.Value("Limit"), truncated.Value("Attempt"))
-            .Should().Be((2292, LogLevel.Information, (object?)id, (object?)Limit, (object?)1));
-        node.Logs.Entries.Count(e => e.EventId.Name == "TestLine").Should().Be(Lines, "every line still reaches the other logging providers");
+            .Should().Be((2292, LogLevel.Information, (object?)id, (object?)_limit, (object?)1));
+        node.Logs.Entries.Count(e => e.EventId.Name == "TestLine").Should().Be(lines, "every line still reaches the other logging providers");
     }
 
     [Fact]
     [Trait("Req", "INV-126")]
     public async Task AttemptsTogetherWritingMoreThanTheLimit_StoreAnUnbrokenRunAcrossThem_WithinTheLimit_AndALaterAttemptAddsNothing()
     {
-        const int LinesPerAttempt = 14;
+        const int linesPerAttempt = 14;
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
         var script = new LogScript().On("retried", (ctx, _, _) =>
         {
-            for (var n = 0; n < LinesPerAttempt; n++)
+            for (var n = 0; n < linesPerAttempt; n++)
             {
                 LogLines.Line(ctx.Logger, LogLevel.Information, "retried", (1000 * ctx.Attempt) + n, "xx");
             }
 
             throw new InvalidOperationException($"attempt {ctx.Attempt} fails");
         });
-        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script), configuration: SmallLimit);
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script), configuration: _smallLimit);
         var options = new EnqueueOptions { Timeout = TimeSpan.FromDays(30), MaxAttempts = 3, RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)] };
 
         var id = (await node.Client.EnqueueAsync(new LogJob("retried"), options, Ct)).JobId;
@@ -85,16 +85,16 @@ public sealed class LogCaptureLimitTests
             meanwhile: () => storeClock.Now += TimeSpan.FromSeconds(1));
 
         var written = Enumerable.Range(1, 3)
-            .SelectMany(attempt => Enumerable.Range(0, LinesPerAttempt).Select(n => (Attempt: attempt, Message: $"retried line {(1000 * attempt) + n} via xx")))
+            .SelectMany(attempt => Enumerable.Range(0, linesPerAttempt).Select(n => (Attempt: attempt, Message: $"retried line {(1000 * attempt) + n} via xx")))
             .ToList();
         var log = (await store.GetJobLogAsync(id, Ct))!;
         log.Lines.Should().NotBeEmpty();
-        (LinesPerAttempt * log.Lines[0].Size).Should().BeLessThan(Limit, "one attempt alone writes less than the limit");
-        (2 * LinesPerAttempt * log.Lines[0].Size).Should().BeGreaterThan(Limit, "two attempts together write more than the limit");
+        (linesPerAttempt * log.Lines[0].Size).Should().BeLessThan(_limit, "one attempt alone writes less than the limit");
+        (2 * linesPerAttempt * log.Lines[0].Size).Should().BeGreaterThan(_limit, "two attempts together write more than the limit");
         log.Lines.Select(l => (l.Attempt, l.Message)).Should().Equal(written.Take(log.Lines.Count), "the stored lines are an unbroken run across attempts");
         log.Lines.Should().Contain(l => l.Attempt == 1).And.Contain(l => l.Attempt == 2, "the limit is reached during the second attempt");
         log.Lines.Should().NotContain(l => l.Attempt == 3, "the log is marked, so a later attempt adds nothing");
-        log.Size.Should().Be(log.Lines.Sum(l => l.Size)).And.BeLessThanOrEqualTo(Limit);
+        log.Size.Should().Be(log.Lines.Sum(l => l.Size)).And.BeLessThanOrEqualTo(_limit);
         log.Truncated.Should().BeTrue();
         node.Logged("CapturedLogTruncated").Should().NotBeEmpty()
             .And.OnlyContain(e => Equals(e.Value("JobId"), id))
@@ -105,18 +105,18 @@ public sealed class LogCaptureLimitTests
     [Trait("Req", "INV-126")]
     public async Task SeveralTasksOfOneHandlerWritingAtOnce_StoreWithinTheLimit_EachTasksFirstLinesInItsOrder_OnceEach_AndTheMark()
     {
-        const int Tasks = 4;
-        const int Lines = 50;
+        const int tasks = 4;
+        const int lines = 50;
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var script = new LogScript().On("tasks", async (ctx, _, ct) =>
         {
             var go = NewGate();
-            var writers = Enumerable.Range(0, Tasks).Select(k => Task.Run(
+            var writers = Enumerable.Range(0, tasks).Select(k => Task.Run(
                 async () =>
                 {
                     var label = $"task{k}";
                     await go.Task;
-                    for (var n = 0; n < Lines; n++)
+                    for (var n = 0; n < lines; n++)
                     {
                         LogLines.Line(ctx.Logger, LogLevel.Information, label, 1000 + n, "xx");
                     }
@@ -125,17 +125,17 @@ public sealed class LogCaptureLimitTests
             go.SetResult();
             await Task.WhenAll(writers);
         });
-        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script), configuration: SmallLimit);
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script), configuration: _smallLimit);
 
-        var id = (await node.Client.EnqueueAsync(new LogJob("tasks"), NoTimeout, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(new LogJob("tasks"), _noTimeout, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
-        log.Size.Should().Be(log.Lines.Sum(l => l.Size)).And.BeLessThanOrEqualTo(Limit);
-        (log.Size + log.Lines[0].Size).Should().BeGreaterThan(Limit, "the first line that did not fit ended the log, and every line has the same size");
+        log.Size.Should().Be(log.Lines.Sum(l => l.Size)).And.BeLessThanOrEqualTo(_limit);
+        (log.Size + log.Lines[0].Size).Should().BeGreaterThan(_limit, "the first line that did not fit ended the log, and every line has the same size");
         log.Truncated.Should().BeTrue();
         log.Lines.Select(l => l.Message).Should().OnlyHaveUniqueItems();
-        for (var k = 0; k < Tasks; k++)
+        for (var k = 0; k < tasks; k++)
         {
             var label = $"task{k}";
             var stored = log.Lines.Where(l => l.Message.StartsWith(label + " ", StringComparison.Ordinal)).Select(l => l.Message).ToList();
@@ -159,14 +159,14 @@ public sealed class LogCaptureLimitTests
 
             return Task.CompletedTask;
         });
-        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script), configuration: SmallLimit);
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script), configuration: _smallLimit);
 
-        var id = (await node.Client.EnqueueAsync(new LogJob("small"), NoTimeout, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(new LogJob("small"), _noTimeout, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
         log.Lines.Select(l => l.Message).Should().Equal(Enumerable.Range(0, 10).Select(n => $"small line {1000 + n} via xx"));
-        log.Size.Should().BeLessThan(Limit);
+        log.Size.Should().BeLessThan(_limit);
         log.Truncated.Should().BeFalse();
         node.Store.LogAppends.Should().NotBeEmpty().And.OnlyContain(a => !a.Append.Truncated);
         node.Logged("CapturedLogTruncated").Should().BeEmpty();
@@ -179,7 +179,7 @@ public sealed class LogCaptureLimitTests
     public async Task ALineLargerThanTheLimit_IsDropped_WithEveryLineAfterIt_AndTheLogIsMarked(int linesBefore)
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var large = new string('x', (int)Limit + 1);
+        var large = new string('x', (int)_limit + 1);
         var script = new LogScript().On("large", (ctx, _, _) =>
         {
             for (var n = 0; n < linesBefore; n++)
@@ -191,9 +191,9 @@ public sealed class LogCaptureLimitTests
             LogLines.Line(ctx.Logger, LogLevel.Information, "large", 1999, "after");
             return Task.CompletedTask;
         });
-        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script), configuration: SmallLimit);
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script), configuration: _smallLimit);
 
-        var id = (await node.Client.EnqueueAsync(new LogJob("large"), NoTimeout, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(new LogJob("large"), _noTimeout, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
@@ -224,13 +224,13 @@ public sealed class LogCaptureLimitTests
         var failures = 0;
         try
         {
-            var id = (await node.Client.EnqueueAsync(new LogJob("failing"), NoTimeout, Ct)).JobId;
+            var id = (await node.Client.EnqueueAsync(new LogJob("failing"), _noTimeout, Ct)).JobId;
             await node.RunUntilAsync(() => firstWritten.Task.IsCompleted, "the handler wrote its first line");
             await Eventually.Async(() => node.Store.LogAppendAnswers.Count == 1, "the first line's append was answered");
 
             node.Store.BeforeAppend = (_, _) => Interlocked.Increment(ref failures) == 1 ? Task.FromException(outage) : Task.CompletedTask;
             writeSecond.SetResult();
-            await secondWritten.Task.WaitAsync(Within, Ct);
+            await secondWritten.Task.WaitAsync(_within, Ct);
             await Eventually.Async(() => node.Logged("CapturedLogWriteFailed").Count == 1, "the failed append was warned about");
             writeThird.SetResult();
             await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
@@ -275,7 +275,7 @@ public sealed class LogCaptureLimitTests
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script).AddWorker(o => o.Concurrency = 1));
         try
         {
-            var id = (await node.Client.EnqueueAsync(new LogJob("stale"), NoTimeout, Ct)).JobId;
+            var id = (await node.Client.EnqueueAsync(new LogJob("stale"), _noTimeout, Ct)).JobId;
             await node.RunUntilAsync(() => firstWritten.Task.IsCompleted, "the handler wrote its first line");
             await Eventually.Async(() => node.Store.LogAppendAnswers.Count == 1, "the first line's append was answered");
 
@@ -286,7 +286,7 @@ public sealed class LogCaptureLimitTests
             claimed!.Job.Id.Should().Be(id);
 
             writeSecond.SetResult();
-            await secondWritten.Task.WaitAsync(Within, Ct);
+            await secondWritten.Task.WaitAsync(_within, Ct);
             await Eventually.Async(() => node.Store.LogAppendAnswers.Count == 2, "the second line's append was answered");
             var completions = node.Store.CompletionCalls;
             writeThird.SetResult();

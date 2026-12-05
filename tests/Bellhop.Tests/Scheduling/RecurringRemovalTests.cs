@@ -13,7 +13,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringRemovalTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -23,7 +23,7 @@ public sealed class RecurringRemovalTests
     [InlineData(RecurringJobState.Paused)]
     public async Task RemovingARuntimeJob_DeletesIt_SoItIsNoLongerListed(RecurringJobState state)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
         await op.Manager.AddAsync<PlainJob>("tenant-8-export", "0 * * * *", ct: Ct);
         if (state == RecurringJobState.Paused)
@@ -34,7 +34,7 @@ public sealed class RecurringRemovalTests
         (await op.Manager.RemoveAsync("tenant-7-export", Ct)).Should().BeTrue();
 
         (await op.Manager.ListAsync(Ct)).Select(j => j.Name).Should().Equal("tenant-8-export");
-        op.Memory.FindDueRecurringJobs(StoreNow.AddYears(1)).Should().NotContain("tenant-7-export");
+        op.Memory.FindDueRecurringJobs(_storeNow.AddYears(1)).Should().NotContain("tenant-7-export");
         var removed = op.Node.Logged("RecurringJobRemovedByOperator").Should().ContainSingle().Subject;
         (removed.Level, removed.EventId.Id).Should().Be((LogLevel.Information, 2112));
         removed.Message.Should().Contain("\"tenant-7-export\"").And.Contain(state.ToString());
@@ -49,8 +49,8 @@ public sealed class RecurringRemovalTests
     [InlineData(RecurringJobOrigin.Configuration, RecurringJobState.Paused)]
     public async Task RemovingAnOrphanedJobOfAnyOrigin_DeletesIt(RecurringJobOrigin origin, RecurringJobState before)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", StoreNow) with
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", _storeNow) with
         {
             Origin = origin,
             State = RecurringJobState.Orphaned,
@@ -68,8 +68,8 @@ public sealed class RecurringRemovalTests
     public async Task ARemovedOrphanedCodeDefinedJob_IsCreatedAgain_WhenANodeThatDeclaresItStarts()
     {
         var release = new Release(("nightly-cleanup", Cron.Daily(3), new PlainJob("ops", 1), null));
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Memory.AddDirectlyAsync(release["nightly-cleanup"].Create(StoreNow) with
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Memory.AddDirectlyAsync(release["nightly-cleanup"].Create(_storeNow) with
         {
             State = RecurringJobState.Orphaned,
             StateBeforeOrphan = RecurringJobState.Paused,
@@ -96,8 +96,8 @@ public sealed class RecurringRemovalTests
     public async Task RemovingACodeOrConfigurationDefinedJobThatIsNotOrphaned_IsRefusedAsItWouldBeRecreated_AndChangesNothing(
         RecurringJobOrigin origin, RecurringJobState state)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", StoreNow) with { Origin = origin, State = state });
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", _storeNow) with { Origin = origin, State = state });
 
         var act = () => op.Manager.RemoveAsync("nightly-cleanup", Ct);
 
@@ -113,7 +113,7 @@ public sealed class RecurringRemovalTests
     [Trait("Req", "REQ-213")]
     public async Task RemovingANameThatIsNotStored_ReturnsFalse_SoARetriedRemovalIsHarmless()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
         await op.Manager.AddAsync<PlainJob>("tenant-8-export", "0 * * * *", ct: Ct);
         await op.Manager.RemoveAsync("tenant-7-export", Ct);
@@ -132,8 +132,8 @@ public sealed class RecurringRemovalTests
     public async Task ARemovalThatReadTheJobOrphaned_AndLosesToARestore_DeletesNothing_AndIsRefusedOnceItReadsTheJobAgain()
     {
         var release = new Release(("nightly-cleanup", Cron.Daily(3), new PlainJob("ops", 1), null));
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Memory.AddDirectlyAsync(release["nightly-cleanup"].Create(StoreNow) with
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Memory.AddDirectlyAsync(release["nightly-cleanup"].Create(_storeNow) with
         {
             State = RecurringJobState.Orphaned,
             StateBeforeOrphan = RecurringJobState.Paused,

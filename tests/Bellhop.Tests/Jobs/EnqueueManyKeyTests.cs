@@ -10,11 +10,11 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class EnqueueManyKeyTests
 {
-    private const string Key = KeyTest.Key;
+    private const string _key = KeyTest.Key;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly PlainJob[] Jobs = [new("p0", 0), new("p1", 1), new("p2", 2), new("p3", 3)];
+    private static readonly PlainJob[] _jobs = [new("p0", 0), new("p1", 1), new("p2", 2), new("p3", 3)];
 
     public static TheoryData<JobState, DuplicatePolicy> ActiveStatesUnderIgnoreAndReplaceSchedule()
     {
@@ -41,7 +41,7 @@ public sealed class EnqueueManyKeyTests
         var before = test.Snapshot(holder);
 
         var results = await test.Node.Client.EnqueueManyAsync(
-            Jobs, job => job.Count == 2 ? new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = policy } : null, Ct);
+            _jobs, job => job.Count == 2 ? new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = policy } : null, Ct);
 
         results[2].Should().Be(new EnqueueResult(holder, WasDuplicate: true));
         var created = results.Where((_, index) => index != 2).ToList();
@@ -52,7 +52,7 @@ public sealed class EnqueueManyKeyTests
         test.Events.All.Select(e => (e.Event, e.Job.JobId)).Should().Equal(created.Select(r => ("OnEnqueued", r.JobId)), "only the created jobs are announced");
         var ignored = test.Node.Logged("DuplicateJobIgnored").Should().ContainSingle().Which;
         (ignored.EventId.Id, ignored.Value("ExistingJobId"), ignored.Value("Policy")).Should().Be((2004, (object?)holder, (object?)policy));
-        ignored.Message.Should().NotContain(Key);
+        ignored.Message.Should().NotContain(_key);
         test.Node.Logged("DuplicateJobRescheduled").Should().BeEmpty("a bulk call schedules nothing");
     }
 
@@ -68,7 +68,7 @@ public sealed class EnqueueManyKeyTests
         var before = test.Snapshot(holder);
 
         var thrown = (await FluentActions.Awaiting(() => test.Node.Client.EnqueueManyAsync(
-                Jobs,
+                _jobs,
                 job => job.Count == 2 ? new EnqueueOptions { UniqueKey = key, DuplicatePolicy = DuplicatePolicy.Error } : new EnqueueOptions { UniqueKey = $"free-{job.Count}" },
                 Ct))
             .Should().ThrowAsync<DuplicateJobException>()).Which;
@@ -125,11 +125,11 @@ public sealed class EnqueueManyKeyTests
         }
 
         var thrown = (await FluentActions.Awaiting(() => test.Node.Client.EnqueueManyAsync(
-                Jobs, job => job.Count is 1 or 3 ? new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = policy } : null, Ct))
+                _jobs, job => job.Count is 1 or 3 ? new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = policy } : null, Ct))
             .Should().ThrowAsync<ArgumentException>()).Which;
 
         thrown.Should().NotBeOfType<DuplicateJobException>();
-        thrown.Message.Should().StartWith("The jobs at indexes 1 and 3 have the same unique key, so nothing was stored.").And.NotContain(Key);
+        thrown.Message.Should().StartWith("The jobs at indexes 1 and 3 have the same unique key, so nothing was stored.").And.NotContain(_key);
         (await test.JobCountAsync()).Should().Be(jobs);
         test.Node.Store.BulkCreateCalls.Should().Be(0);
         test.Node.Logs.Entries.Should().NotContain(e => e.EventId.Id >= 2000, "the caller's mistake is thrown, not logged");
@@ -145,7 +145,7 @@ public sealed class EnqueueManyKeyTests
         await using var test = await KeyTest.StartAsync();
 
         var results = await test.Node.Client.EnqueueManyAsync(
-            Jobs[..2], job => new EnqueueOptions { UniqueKey = job.Count == 0 ? first : second }, Ct);
+            _jobs[..2], job => new EnqueueOptions { UniqueKey = job.Count == 0 ? first : second }, Ct);
 
         results.Should().OnlyContain(r => !r.WasDuplicate);
         results.Select(r => test.Store.Job(r.JobId).UniqueKey).Should().Equal(first, second);

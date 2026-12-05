@@ -7,7 +7,7 @@ namespace Bellhop.Tests.Jobs;
 /// <summary>A job's priority: 0 unless the call, the fluent configuration or the attribute sets one.</summary>
 public sealed class PriorityDefaultTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -24,7 +24,7 @@ public sealed class PriorityDefaultTests
         var c = (await node.Client.EnqueueAsync(new BareJob(), new EnqueueOptions(), Ct)).JobId;
 
         new[] { a, b, c }.Select(id => store.Job(id).Priority).Should().Equal(0, 0, 0);
-        var claim = new JobClaim("node", [BellhopWorkerOptions.DefaultQueue], ["BareJob"], Lease);
+        var claim = new JobClaim("node", [BellhopWorkerOptions.DefaultQueue], ["BareJob"], _lease);
         var order = new List<JobId>();
         while (await ((IJobStore)store).ClaimJobAsync(claim, Ct) is { } claimed)
         {
@@ -50,7 +50,7 @@ public sealed class PriorityDefaultTests
         (store.Job(bare).Priority, store.Job(fluent).Priority, store.Job(perEnqueue).Priority).Should().Be((0, 3, 9), "[Priority(7)] is overridden");
         // Both AttributedJobs carry [Concurrency("smtp")], a mutex unless its Max admits them both at once.
         await ((IJobStore)store).SetConcurrencyKeyMaxAsync("smtp", 2, Ct);
-        var claim = new JobClaim("node", ["q"], ["BareJob", "AttributedJob"], Lease);
+        var claim = new JobClaim("node", ["q"], ["BareJob", "AttributedJob"], _lease);
         var order = new List<JobId>();
         while (await ((IJobStore)store).ClaimJobAsync(claim, Ct) is { } claimed)
         {

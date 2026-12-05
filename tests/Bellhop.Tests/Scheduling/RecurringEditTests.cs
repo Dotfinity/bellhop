@@ -12,7 +12,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringEditTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -20,7 +20,7 @@ public sealed class RecurringEditTests
     [Trait("Req", "REQ-212")]
     public async Task EditingThePayloadAndPolicies_OfAnActiveRuntimeJob_StoresThem_KeepsItActive_AndKeepsNextRunAt()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync("tenant-7-export", "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
         var before = (await op.Memory.RecurringAsync("tenant-7-export"))!;
 
@@ -61,7 +61,7 @@ public sealed class RecurringEditTests
     public async Task EditingTheScheduleOrZone_ComputesNextRunAtFromNow_KeepsTheState_AndCatchesNothingUp(
         RecurringJobState state, string schedule, string? zone, DateTimeOffset expected)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
         if (state == RecurringJobState.Paused)
         {
@@ -92,8 +92,8 @@ public sealed class RecurringEditTests
             Cron.Daily(3),
             new PlainJob("ops", 1),
             new RecurringJobOptions { AllowRuntimeOverride = true, OrphanPolicy = OrphanPolicy.Delete }));
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        var stored = await op.Memory.AddDirectlyAsync(release["nightly-cleanup"].Create(StoreNow));
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        var stored = await op.Memory.AddDirectlyAsync(release["nightly-cleanup"].Create(_storeNow));
 
         await op.Manager.AddOrUpdateAsync("nightly-cleanup", "0 4 * * *", new PlainJob("ops", 2), ct: Ct);
 
@@ -125,8 +125,8 @@ public sealed class RecurringEditTests
     public async Task EditingACodeDefinedJobNotMarkedAllowRuntimeOverride_IsRejectedAsDefinedInCode_AndChangesNothing(
         string edit, string schedule, RecurringJobOptions? options, PlainJob? job)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", StoreNow, "0 3 * * *", new PlainJob("ops", 1)));
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", _storeNow, "0 3 * * *", new PlainJob("ops", 1)));
 
         var act = () => op.Manager.AddOrUpdateAsync("nightly-cleanup", schedule, job, options, Ct);
 
@@ -141,8 +141,8 @@ public sealed class RecurringEditTests
     [Trait("Req", "REQ-212")]
     public async Task EditingAConfigurationDefinedJob_NotMarkedAllowRuntimeOverride_IsRejectedAsDefinedInConfiguration_AndChangesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", StoreNow) with
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", _storeNow) with
         {
             Origin = RecurringJobOrigin.Configuration,
         });
@@ -161,8 +161,8 @@ public sealed class RecurringEditTests
     [Trait("Req", "REQ-212")]
     public async Task EditingAnOrphanedJob_IsRejectedAsOrphaned_AndChangesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", StoreNow, options: new RecurringJobOptions { AllowRuntimeOverride = true }) with
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", _storeNow, options: new RecurringJobOptions { AllowRuntimeOverride = true }) with
         {
             State = RecurringJobState.Orphaned,
             StateBeforeOrphan = RecurringJobState.Active,
@@ -187,7 +187,7 @@ public sealed class RecurringEditTests
     [MemberData(nameof(InvalidEdits))]
     public async Task EditingWithAnInvalidScheduleOrZone_IsRejectedSayingWhatIsWrong_AndChangesNothing(string schedule, TimeMode mode, string? zone, string problem)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
         await op.Manager.PauseAsync("tenant-7-export", Ct);
         var stored = (await op.Memory.RecurringAsync("tenant-7-export"))!;
@@ -203,7 +203,7 @@ public sealed class RecurringEditTests
     [Trait("Req", "REQ-233")]
     public async Task EditingOnlyTheQueuesMaximum_StoresIt_AndARefusedMaximumChangesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue }, ct: Ct);
         var before = (await op.Memory.RecurringAsync("tenant-7-export"))!;
 
@@ -227,7 +227,7 @@ public sealed class RecurringEditTests
     [Trait("Req", "REQ-212")]
     public async Task EditingWithAnotherJobType_IsRejected_AndChangesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
         var stored = (await op.Memory.RecurringAsync("tenant-7-export"))!;
 
@@ -241,7 +241,7 @@ public sealed class RecurringEditTests
     [Trait("Req", "REQ-212")]
     public async Task EditingWithTheStoredDefinition_WritesNothing_AndReportsNoAdd()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync("tenant-7-export", "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
         var stored = (await op.Memory.RecurringAsync("tenant-7-export"))!;
         op.StoreClock.Now = At(2026, 11, 10, 14);

@@ -150,25 +150,25 @@ public sealed class ClaimLockingStoreTests(SqlServerServer server)
     [Trait("Req", "INV-103")]
     public async Task ManyWorkersOnSeveralStores_ClaimingOneQueueUntilItIsEmpty_ClaimEveryJobOnce_AndNoneIsHeldByTwo(bool readCommittedSnapshot)
     {
-        const int Jobs = 400;
-        const int Stores = 4;
-        const int WorkersPerStore = 3;
+        const int JobsCount = 400;
+        const int StoresCount = 4;
+        const int WorkersPerStoreCount = 3;
         await using var db = await server.CreateDatabaseAsync(readCommittedSnapshot);
         await using (var seeder = await db.CreateMigratedStoreAsync())
         {
             await seeder.CreateJobsAsync(
-                [.. Enumerable.Range(0, Jobs).Select(i => new NewJob("PlainJob", "{}", "default", priority: i % 3))], "client", Ct);
+                [.. Enumerable.Range(0, JobsCount).Select(i => new NewJob("PlainJob", "{}", "default", priority: i % 3))], "client", Ct);
         }
 
-        var stores = Enumerable.Range(0, Stores).Select(i => db.CreateStore(applicationName: $"node-{i}")).ToList();
+        var stores = Enumerable.Range(0, StoresCount).Select(i => db.CreateStore(applicationName: $"node-{i}")).ToList();
         try
         {
             var claims = await Task.WhenAll(
-                Enumerable.Range(0, Stores * WorkersPerStore).Select(w => Task.Run(
+                Enumerable.Range(0, StoresCount * WorkersPerStoreCount).Select(w => Task.Run(
                     async () =>
                     {
-                        var node = $"node-{w % Stores}";
-                        var store = stores[w % Stores];
+                        var node = $"node-{w % StoresCount}";
+                        var store = stores[w % StoresCount];
                         var mine = new List<ClaimedJob>();
                         while (await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], Lease), Ct) is { } claimed)
                         {
@@ -186,7 +186,7 @@ public sealed class ClaimLockingStoreTests(SqlServerServer server)
                     Ct)));
 
             var all = claims.SelectMany(c => c).ToList();
-            all.Select(c => c.Job.Id).Should().OnlyHaveUniqueItems("no job is held by two workers").And.HaveCount(Jobs, "every eligible job is claimed");
+            all.Select(c => c.Job.Id).Should().OnlyHaveUniqueItems("no job is held by two workers").And.HaveCount(JobsCount, "every eligible job is claimed");
             all.Select(c => c.LeaseToken).Should().OnlyHaveUniqueItems();
             (await db.ScalarAsync<int>($"SELECT COUNT(*) FROM bellhop.jobs WHERE state = {(int)JobState.Enqueued}")).Should().Be(0);
             (await db.ScalarAsync<int>(

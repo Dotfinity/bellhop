@@ -10,11 +10,11 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class ReplaceScheduleTests
 {
-    private const string Key = KeyTest.Key;
+    private const string _key = KeyTest.Key;
 
-    private static readonly EnqueueOptions Replace = new() { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.ReplaceSchedule };
+    private static readonly EnqueueOptions _replace = new() { UniqueKey = _key, DuplicatePolicy = DuplicatePolicy.ReplaceSchedule };
 
-    private const int SpinsForAClientCall = 2_000;
+    private const int _spinsForAClientCall = 2_000;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -32,7 +32,7 @@ public sealed class ReplaceScheduleTests
         var (before, transitions) = test.Snapshot(holder);
         var t2 = KeyTest.StoreStart.AddHours(hours);
 
-        var result = await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), t2, Replace, Ct);
+        var result = await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), t2, _replace, Ct);
 
         result.Should().Be(new EnqueueResult(holder, WasDuplicate: true));
         var after = test.Store.Job(holder);
@@ -44,7 +44,7 @@ public sealed class ReplaceScheduleTests
         var logged = test.Node.Logged("DuplicateJobRescheduled").Should().ContainSingle().Which;
         (logged.EventId.Id, logged.Level, logged.Value("JobName"), logged.Value("ExistingJobId"))
             .Should().Be((2005, LogLevel.Debug, (object?)"PlainJob", (object?)holder));
-        logged.Message.Should().NotContain(Key);
+        logged.Message.Should().NotContain(_key);
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public sealed class ReplaceScheduleTests
         var holder = await test.HolderAsync(JobState.Scheduled);
         var before = test.Store.Job(holder);
 
-        var result = await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), TimeSpan.FromMinutes(30), Replace, Ct);
+        var result = await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), TimeSpan.FromMinutes(30), _replace, Ct);
 
         result.Should().Be(new EnqueueResult(holder, WasDuplicate: true));
         var after = test.Store.Job(holder);
@@ -83,10 +83,10 @@ public sealed class ReplaceScheduleTests
 
         var (result, requested) = when switch
         {
-            "past time" => (await client.ScheduleAsync(job, now.AddMinutes(-10), Replace, Ct), now.AddMinutes(-10)),
-            "now" => (await client.ScheduleAsync(job, now, Replace, Ct), now),
-            "zero delay" => (await client.ScheduleAsync(job, TimeSpan.Zero, Replace, Ct), now),
-            _ => (await client.ScheduleAsync(job, TimeSpan.FromMinutes(-5), Replace, Ct), now.AddMinutes(-5)),
+            "past time" => (await client.ScheduleAsync(job, now.AddMinutes(-10), _replace, Ct), now.AddMinutes(-10)),
+            "now" => (await client.ScheduleAsync(job, now, _replace, Ct), now),
+            "zero delay" => (await client.ScheduleAsync(job, TimeSpan.Zero, _replace, Ct), now),
+            _ => (await client.ScheduleAsync(job, TimeSpan.FromMinutes(-5), _replace, Ct), now.AddMinutes(-5)),
         };
 
         result.Should().Be(new EnqueueResult(holder, WasDuplicate: true), "a schedule call for a past time still schedules");
@@ -108,7 +108,7 @@ public sealed class ReplaceScheduleTests
         await using var test = await KeyTest.StartAsync();
         var holder = await test.HolderAsync(JobState.Scheduled);
         var t1 = test.Store.Job(holder).ScheduledAt!.Value;
-        await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), t1.AddHours(2), Replace, Ct);
+        await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), t1.AddHours(2), _replace, Ct);
 
         test.Clock.Now = t1.AddHours(1);
         var atOldTime = (await test.Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
@@ -130,7 +130,7 @@ public sealed class ReplaceScheduleTests
         await using var test = await KeyTest.StartAsync();
         var holder = await test.HolderAsync(JobState.Scheduled);
         var t1 = test.Store.Job(holder).ScheduledAt!.Value;
-        await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), t1.AddHours(-2), Replace, Ct);
+        await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), t1.AddHours(-2), _replace, Ct);
 
         test.Clock.Now = t1.AddHours(-2);
         var atNewTime = (await test.Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
@@ -152,7 +152,7 @@ public sealed class ReplaceScheduleTests
         var holder = await test.HolderAsync(JobState.Scheduled);
         var before = test.Snapshot(holder);
 
-        await FluentActions.Awaiting(() => test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), positive ? TimeSpan.MaxValue : TimeSpan.MinValue, Replace, Ct))
+        await FluentActions.Awaiting(() => test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), positive ? TimeSpan.MaxValue : TimeSpan.MinValue, _replace, Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithMessage("*not a representable time*");
 
         test.Snapshot(holder).Should().BeEquivalentTo(before);
@@ -171,9 +171,9 @@ public sealed class ReplaceScheduleTests
 
         var results = new List<EnqueueResult>
         {
-            await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), KeyTest.StoreStart.AddHours(3), Replace, Ct),
-            await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), TimeSpan.FromHours(3), Replace, Ct),
-            await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), KeyTest.StoreStart.AddHours(-3), Replace, Ct),
+            await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), KeyTest.StoreStart.AddHours(3), _replace, Ct),
+            await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), TimeSpan.FromHours(3), _replace, Ct),
+            await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), KeyTest.StoreStart.AddHours(-3), _replace, Ct),
         };
 
         results.Should().AllBeEquivalentTo(new EnqueueResult(holder, WasDuplicate: true));
@@ -196,7 +196,7 @@ public sealed class ReplaceScheduleTests
         (await test.Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().Equal(holder);
         var before = test.Snapshot(holder);
 
-        var result = await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), test.Clock.Now.AddHours(1), Replace, Ct);
+        var result = await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), test.Clock.Now.AddHours(1), _replace, Ct);
 
         result.Should().Be(new EnqueueResult(holder, WasDuplicate: true));
         test.Snapshot(holder).Should().BeEquivalentTo(before, "a promoted holder has left Scheduled, so its time stays");
@@ -224,7 +224,7 @@ public sealed class ReplaceScheduleTests
 
             // The call does more work before it reaches the store than promotion does, so promotion waits a random while,
             // and either may reach the store first.
-            var jitter = new Random(round).Next(SpinsForAClientCall);
+            var jitter = new Random(round).Next(_spinsForAClientCall);
             var promotion = Task.Run(
                 () =>
                 {

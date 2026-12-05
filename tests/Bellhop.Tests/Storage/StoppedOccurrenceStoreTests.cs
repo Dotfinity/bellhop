@@ -12,7 +12,7 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class StoppedOccurrenceStoreTests
 {
-    private const string Name = "sync-crm";
+    private const string _name = "sync-crm";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -44,15 +44,15 @@ public sealed class StoppedOccurrenceStoreTests
     public async Task APause_SkipsBothWaitingOccurrencesOfAQueue2Job_AsPaused_AndNeitherStartsAfterTheResume()
     {
         var store = new OccurrenceStore();
-        var first = await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing, max: 2);
-        var second = await store.CreateAsync(Name, OverlapPolicy.Queue, max: 2);
-        var third = await store.CreateAsync(Name, OverlapPolicy.Queue, max: 2);
+        var first = await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing, max: 2);
+        var second = await store.CreateAsync(_name, OverlapPolicy.Queue, max: 2);
+        var third = await store.CreateAsync(_name, OverlapPolicy.Queue, max: 2);
         var running = store.Memory.Job(first);
         var history = store.Memory.History(first).Count;
 
         await WriteAsync(store, "pause");
 
-        var occurrences = await store.OccurrencesAsync(Name);
+        var occurrences = await store.OccurrencesAsync(_name);
         occurrences.Skip(1).Should().Equal(
             second.Occurrence with { State = RecurringOccurrenceState.Skipped, SkipReason = RecurringOccurrenceSkipReason.Paused },
             third.Occurrence with { State = RecurringOccurrenceState.Skipped, SkipReason = RecurringOccurrenceSkipReason.Paused });
@@ -79,19 +79,19 @@ public sealed class StoppedOccurrenceStoreTests
         string write, RecurringJobState from, RecurringOccurrenceSkipReason reason)
     {
         var store = new OccurrenceStore();
-        var first = await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing, max: 2);
+        var first = await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing, max: 2);
         await SetStateAsync(store, from);
-        var waiting = new[] { await store.CreateAsync(Name, OverlapPolicy.Queue, max: 2), await store.CreateAsync(Name, OverlapPolicy.Queue, max: 2) };
+        var waiting = new[] { await store.CreateAsync(_name, OverlapPolicy.Queue, max: 2), await store.CreateAsync(_name, OverlapPolicy.Queue, max: 2) };
         var jobs = await store.JobsAsync();
         store.Clock.Now += TimeSpan.FromMinutes(3);
 
         await WriteAsync(store, write);
 
-        (await store.OccurrencesAsync(Name)).Skip(1).Select(o => (o.Id, o.State, o.SkipReason, o.JobId)).Should().Equal(
+        (await store.OccurrencesAsync(_name)).Skip(1).Select(o => (o.Id, o.State, o.SkipReason, o.JobId)).Should().Equal(
             waiting.Select(w => (w.Occurrence.Id, RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)reason, (JobId?)null)));
         (await store.JobsAsync()).Should().BeEquivalentTo(jobs, "no job is created or changed");
         store.Memory.Job(first).State.Should().Be(JobState.Processing);
-        (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().Be(new RecurringJobOutcome
+        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().Be(new RecurringJobOutcome
         {
             Kind = RecurringJobOutcomeKind.Skipped,
             OccurrenceId = waiting[1].Occurrence.Id,
@@ -107,14 +107,14 @@ public sealed class StoppedOccurrenceStoreTests
     public async Task AWriteThatDoesNotStopTheJob_SkipsNothing_SoTheWaitingOccurrenceStillStartsInItsTurn(string write, RecurringJobState from)
     {
         var store = new OccurrenceStore();
-        var first = await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
+        var first = await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
         await SetStateAsync(store, from);
-        var waiting = await store.CreateAsync(Name, OverlapPolicy.Queue);
+        var waiting = await store.CreateAsync(_name, OverlapPolicy.Queue);
 
         await WriteAsync(store, write);
 
-        (await store.OccurrencesAsync(Name))[1].Should().Be(waiting.Occurrence);
-        (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().BeNull("nothing ended");
+        (await store.OccurrencesAsync(_name))[1].Should().Be(waiting.Occurrence);
+        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().BeNull("nothing ended");
         await store.MoveAsync(first, JobState.Succeeded);
         (await store.StartWaitingAsync()).Should().ContainSingle().Which.Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
     }
@@ -128,17 +128,17 @@ public sealed class StoppedOccurrenceStoreTests
     public async Task AStopWriteThatLosesItsCompareAndSet_SkipsNothing_AndChangesNothing(string write)
     {
         var store = new OccurrenceStore();
-        await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
-        var waiting = await store.CreateAsync(Name, OverlapPolicy.Queue);
-        var stale = (await store.RecurringAsync(Name))!;
+        await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
+        var waiting = await store.CreateAsync(_name, OverlapPolicy.Queue);
+        var stale = (await store.RecurringAsync(_name))!;
         var edited = await EditAsync(store, j => j with { Schedule = "30 * * * *" });
 
         var landed = await store.Store.ReplaceRecurringAsync(stale, Stop(stale, write), Ct);
 
         landed.Should().BeFalse("the job changed after it was read");
-        (await store.RecurringAsync(Name)).Should().Be(edited);
-        (await store.OccurrencesAsync(Name))[1].Should().Be(waiting.Occurrence, "the lost write skipped nothing");
-        (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().BeNull();
+        (await store.RecurringAsync(_name)).Should().Be(edited);
+        (await store.OccurrencesAsync(_name))[1].Should().Be(waiting.Occurrence, "the lost write skipped nothing");
+        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().BeNull();
     }
 
     [Fact]
@@ -146,15 +146,15 @@ public sealed class StoppedOccurrenceStoreTests
     public async Task AStopWrite_LeavesTheOccurrencesOfOtherRecurringJobsAlone()
     {
         var store = new OccurrenceStore();
-        await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
-        await store.CreateAsync(Name, OverlapPolicy.Queue);
+        await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
+        await store.CreateAsync(_name, OverlapPolicy.Queue);
         await store.StartedAsync("other-sync", OverlapPolicy.Queue, JobState.Processing);
         var other = await store.CreateAsync("other-sync", OverlapPolicy.Queue);
 
         await WriteAsync(store, "pause");
 
         (await store.OccurrencesAsync("other-sync"))[1].Should().Be(other.Occurrence);
-        (await store.OccurrencesAsync(Name))[1].State.Should().Be(RecurringOccurrenceState.Skipped);
+        (await store.OccurrencesAsync(_name))[1].State.Should().Be(RecurringOccurrenceState.Skipped);
     }
 
     [Theory]
@@ -165,10 +165,10 @@ public sealed class StoppedOccurrenceStoreTests
     public async Task AnOccurrenceThatWaitsAfterThePauseOrOrphaning_IsNotSkipped_AndStartsInItsTurn(RecurringJobState state)
     {
         var store = new OccurrenceStore();
-        var first = await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
+        var first = await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
         await SetStateAsync(store, state);
 
-        var waiting = await store.CreateAsync(Name, OverlapPolicy.Queue);
+        var waiting = await store.CreateAsync(_name, OverlapPolicy.Queue);
 
         waiting.Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting, "a trigger now is allowed while the job is paused or orphaned");
         await store.MoveAsync(first, JobState.Succeeded);
@@ -182,14 +182,14 @@ public sealed class StoppedOccurrenceStoreTests
     public async Task AWaitingOccurrenceOfANameNoLongerStored_IsSkippedAsRemovedByTheNextWaitingStart_EvenWithItsEarlierJobUnfinished()
     {
         var store = new OccurrenceStore();
-        var first = await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing, max: 2);
+        var first = await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing, max: 2);
         await WriteAsync(store, "removal");
 
         // Two trigger nows whose writes landed after the removal, as when they read the job just before it.
         var late = new[]
         {
-            await store.Store.CreateOccurrenceAsync(Occurrence(Name, OverlapPolicy.Queue, max: 2), Trigger, Ct),
-            await store.Store.CreateOccurrenceAsync(Occurrence(Name, OverlapPolicy.Queue, max: 2), Trigger, Ct),
+            await store.Store.CreateOccurrenceAsync(Occurrence(_name, OverlapPolicy.Queue, max: 2), Trigger, Ct),
+            await store.Store.CreateOccurrenceAsync(Occurrence(_name, OverlapPolicy.Queue, max: 2), Trigger, Ct),
         };
         late.Select(d => d.Occurrence.State).Should().AllBeEquivalentTo(RecurringOccurrenceState.Waiting);
         store.Clock.Now += TimeSpan.FromMinutes(1);
@@ -199,7 +199,7 @@ public sealed class StoppedOccurrenceStoreTests
         decisions.Select(d => (d.Occurrence.Id, d.Occurrence.State, d.Occurrence.SkipReason, d.Job)).Should().Equal(
             late.Select(d => (d.Occurrence.Id, RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Removed, (JobInfo?)null)));
         (await store.JobsAsync()).Should().ContainSingle().Which.Id.Should().Be(first, "nothing starts for a removed job");
-        (await store.Store.GetLastOutcomeAsync(Name, Ct))!.Should().Match<RecurringJobOutcome>(o =>
+        (await store.Store.GetLastOutcomeAsync(_name, Ct))!.Should().Match<RecurringJobOutcome>(o =>
             o.Kind == RecurringJobOutcomeKind.Skipped && o.OccurrenceId == late[1].Occurrence.Id && o.At == store.Clock.Now);
         (await store.StartWaitingAsync()).Should().BeEmpty("nothing is left waiting");
     }
@@ -210,16 +210,16 @@ public sealed class StoppedOccurrenceStoreTests
     public async Task AddingTheNameAgain_SkipsAsRemovedWhatALateTriggerLeftWaiting_SoItNeverStartsForTheNewJob()
     {
         var store = new OccurrenceStore();
-        var first = await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
+        var first = await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
         await WriteAsync(store, "removal");
-        var late = await store.Store.CreateOccurrenceAsync(Occurrence(Name, OverlapPolicy.Queue), Trigger, Ct);
+        var late = await store.Store.CreateOccurrenceAsync(Occurrence(_name, OverlapPolicy.Queue), Trigger, Ct);
         store.Clock.Now += TimeSpan.FromMinutes(1);
 
-        (await store.Store.AddRecurringJobAsync(store.Recurring(Name, OverlapPolicy.Queue), Ct)).Should().BeTrue();
+        (await store.Store.AddRecurringJobAsync(store.Recurring(_name, OverlapPolicy.Queue), Ct)).Should().BeTrue();
 
-        (await store.OccurrencesAsync(Name))[1].Should().Be(
+        (await store.OccurrencesAsync(_name))[1].Should().Be(
             late.Occurrence with { State = RecurringOccurrenceState.Skipped, SkipReason = RecurringOccurrenceSkipReason.Removed });
-        (await store.Store.GetLastOutcomeAsync(Name, Ct))!.Should().Match<RecurringJobOutcome>(
+        (await store.Store.GetLastOutcomeAsync(_name, Ct))!.Should().Match<RecurringJobOutcome>(
             o => o.OccurrenceId == late.Occurrence.Id && o.SkipReason == RecurringOccurrenceSkipReason.Removed && o.At == store.Clock.Now);
         await store.MoveAsync(first, JobState.Succeeded);
         (await store.StartWaitingAsync()).Should().BeEmpty("the new job's occurrences are its own");
@@ -230,12 +230,12 @@ public sealed class StoppedOccurrenceStoreTests
     public async Task AnAddThatFindsTheNameTaken_SkipsNothing()
     {
         var store = new OccurrenceStore();
-        await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
-        var waiting = await store.CreateAsync(Name, OverlapPolicy.Queue);
+        await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
+        var waiting = await store.CreateAsync(_name, OverlapPolicy.Queue);
 
-        (await store.Store.AddRecurringJobAsync(store.Recurring(Name, OverlapPolicy.Queue), Ct)).Should().BeFalse();
+        (await store.Store.AddRecurringJobAsync(store.Recurring(_name, OverlapPolicy.Queue), Ct)).Should().BeFalse();
 
-        (await store.OccurrencesAsync(Name))[1].Should().Be(waiting.Occurrence);
+        (await store.OccurrencesAsync(_name))[1].Should().Be(waiting.Occurrence);
     }
 
     [Fact]
@@ -243,16 +243,16 @@ public sealed class StoppedOccurrenceStoreTests
     public async Task AWaitingStartThatSkipsAsRemoved_StopsAtItsMaximum_AndTheNextCallSkipsTheRest()
     {
         var store = new OccurrenceStore();
-        await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing, max: 3);
+        await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing, max: 3);
         await WriteAsync(store, "removal");
         for (var i = 0; i < 3; i++)
         {
-            await store.Store.CreateOccurrenceAsync(Occurrence(Name, OverlapPolicy.Queue, max: 3), Trigger, Ct);
+            await store.Store.CreateOccurrenceAsync(Occurrence(_name, OverlapPolicy.Queue, max: 3), Trigger, Ct);
         }
 
         (await store.StartWaitingAsync(maxCount: 2)).Should().HaveCount(2);
         (await store.StartWaitingAsync(maxCount: 2)).Should().ContainSingle();
-        (await store.OccurrencesAsync(Name)).Skip(1).Should().OnlyContain(o => o.SkipReason == RecurringOccurrenceSkipReason.Removed);
+        (await store.OccurrencesAsync(_name)).Skip(1).Should().OnlyContain(o => o.SkipReason == RecurringOccurrenceSkipReason.Removed);
     }
 
     [Fact]
@@ -265,10 +265,10 @@ public sealed class StoppedOccurrenceStoreTests
         for (var round = 0; round < 200; round++)
         {
             var store = new OccurrenceStore();
-            var first = await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
-            var waiting = await store.CreateAsync(Name, OverlapPolicy.Queue);
+            var first = await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
+            var waiting = await store.CreateAsync(_name, OverlapPolicy.Queue);
             await store.MoveAsync(first, JobState.Succeeded);
-            var read = (await store.RecurringAsync(Name))!;
+            var read = (await store.RecurringAsync(_name))!;
             using var barrier = new Barrier(2);
             var jitter = new Random(round).Next(2000);
 
@@ -277,7 +277,7 @@ public sealed class StoppedOccurrenceStoreTests
             var (paused, started) = (await pause, await start);
 
             paused.Should().BeTrue($"round {round}: a waiting start does not change the recurring job");
-            var occurrence = (await store.OccurrencesAsync(Name))[1];
+            var occurrence = (await store.OccurrencesAsync(_name))[1];
             seen.Add(occurrence.State);
             var jobs = await store.JobsAsync();
             if (occurrence.State == RecurringOccurrenceState.Started)
@@ -308,18 +308,18 @@ public sealed class StoppedOccurrenceStoreTests
         for (var round = 0; round < 200; round++)
         {
             var store = new OccurrenceStore();
-            var first = await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
-            var read = (await store.RecurringAsync(Name))!;
+            var first = await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
+            var read = (await store.RecurringAsync(_name))!;
             using var barrier = new Barrier(2);
             var jitter = new Random(round).Next(2000);
 
             var stop = Task.Run(() => { barrier.SignalAndWait(Ct); Thread.SpinWait(jitter); return store.Store.ReplaceRecurringAsync(read, Stop(read, write), Ct); }, Ct);
-            var trigger = Task.Run(() => { barrier.SignalAndWait(Ct); return store.Store.CreateOccurrenceAsync(Occurrence(Name, OverlapPolicy.Queue), Trigger, Ct); }, Ct);
+            var trigger = Task.Run(() => { barrier.SignalAndWait(Ct); return store.Store.CreateOccurrenceAsync(Occurrence(_name, OverlapPolicy.Queue), Trigger, Ct); }, Ct);
             var (stopped, decided) = (await stop, await trigger);
 
             stopped.Should().BeTrue($"round {round}");
             decided.Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting, $"round {round}: the earlier job is unfinished");
-            var occurrence = (await store.OccurrencesAsync(Name))[1];
+            var occurrence = (await store.OccurrencesAsync(_name))[1];
             if (occurrence.State == RecurringOccurrenceState.Skipped)
             {
                 occurrence.SkipReason.Should().Be(reason, $"round {round}: the trigger landed first and the {write} skipped its occurrence");
@@ -337,7 +337,7 @@ public sealed class StoppedOccurrenceStoreTests
     /// <summary>Moves the stored job into <paramref name="state"/>, before any occurrence waits, so the move skips none.</summary>
     private static async Task SetStateAsync(OccurrenceStore store, RecurringJobState state)
     {
-        (await store.OccurrencesAsync(Name)).Should().NotContain(o => o.State == RecurringOccurrenceState.Waiting, "the test sets the state first");
+        (await store.OccurrencesAsync(_name)).Should().NotContain(o => o.State == RecurringOccurrenceState.Waiting, "the test sets the state first");
         switch (state)
         {
             case RecurringJobState.Paused:
@@ -351,9 +351,9 @@ public sealed class StoppedOccurrenceStoreTests
 
     private static async Task<RecurringJobRecord?> EditAsync(OccurrenceStore store, Func<RecurringJobRecord, RecurringJobRecord?> edit)
     {
-        var read = (await store.RecurringAsync(Name))!;
+        var read = (await store.RecurringAsync(_name))!;
         (await store.Store.ReplaceRecurringAsync(read, edit(read), Ct)).Should().BeTrue("nothing else writes the job");
-        return await store.RecurringAsync(Name);
+        return await store.RecurringAsync(_name);
     }
 
     private static Task<RecurringJobRecord?> WriteAsync(OccurrenceStore store, string write) => EditAsync(store, read => Stop(read, write));

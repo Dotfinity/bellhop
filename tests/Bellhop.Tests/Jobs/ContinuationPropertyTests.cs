@@ -11,21 +11,21 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class ContinuationPropertyTests
 {
-    private static readonly ContinuationCondition[] Conditions =
+    private static readonly ContinuationCondition[] _conditions =
         [ContinuationCondition.OnSuccess, ContinuationCondition.OnFailure, ContinuationCondition.OnCompletion];
 
-    private static readonly string?[] Keys = [null, null, null, "k1", "k2"];
+    private static readonly string?[] _keys = [null, null, null, "k1", "k2"];
 
-    private static readonly DuplicatePolicy[] Policies = [DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
+    private static readonly DuplicatePolicy[] _policies = [DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
 
-    private static readonly JobTransitionReason[] DeadLetterReasons =
+    private static readonly JobTransitionReason[] _deadLetterReasons =
         [JobTransitionReason.AttemptsExhausted, JobTransitionReason.RetryDeclined, JobTransitionReason.PermanentFailure, JobTransitionReason.Timeout];
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
-    private static readonly TimeSpan Retention = TimeSpan.FromHours(1);
+    private static readonly TimeSpan _retention = TimeSpan.FromHours(1);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -82,14 +82,14 @@ public sealed class ContinuationPropertyTests
             {
                 case 0 or 1:
                     var job = new NewJob("PlainJob", "{}", "default", delay: random.Next(4) == 0 ? TimeSpan.FromMinutes(random.Next(1, 30)) : null,
-                        maxAttempts: random.Next(1, 3), uniqueKey: random.Pick(Keys));
+                        maxAttempts: random.Next(1, 3), uniqueKey: random.Pick(_keys));
                     Remember((await Store.CreateJobAsync(job, "client", Ct)).JobId);
                     return "create";
                 case 2 or 3 or 4:
                     return await AddAsync();
                 case 5:
                     var steps = Enumerable.Range(0, random.Next(1, 5))
-                        .Select(_ => new NewJob("PlainJob", "{}", "default", maxAttempts: random.Next(1, 3), uniqueKey: random.Pick(Keys), duplicatePolicy: random.Pick(Policies)))
+                        .Select(_ => new NewJob("PlainJob", "{}", "default", maxAttempts: random.Next(1, 3), uniqueKey: random.Pick(_keys), duplicatePolicy: random.Pick(_policies)))
                         .ToList();
                     foreach (var created in await Store.CreateChainAsync(steps, "client", Ct))
                     {
@@ -98,7 +98,7 @@ public sealed class ContinuationPropertyTests
 
                     return "chain";
                 case 6 or 7:
-                    if (Pick(JobState.Enqueued) is { } enqueued && (await Store.ClaimJobByIdAsync(enqueued, "runner", Lease, Ct)).Claimed is { } claimed)
+                    if (Pick(JobState.Enqueued) is { } enqueued && (await Store.ClaimJobByIdAsync(enqueued, "runner", _lease, Ct)).Claimed is { } claimed)
                     {
                         _claims[enqueued] = claimed.LeaseToken;
                     }
@@ -227,9 +227,9 @@ public sealed class ContinuationPropertyTests
             var parent = random.Pick(_ever);
             var stored = await Store.GetJobAsync(parent, Ct) is not null;
             var before = Store.ListJobs().Count;
-            var job = new NewJob("PlainJob", "{}", "default", parentId: parent, maxAttempts: random.Next(1, 3), uniqueKey: random.Pick(Keys), duplicatePolicy: random.Pick(Policies));
+            var job = new NewJob("PlainJob", "{}", "default", parentId: parent, maxAttempts: random.Next(1, 3), uniqueKey: random.Pick(_keys), duplicatePolicy: random.Pick(_policies));
 
-            var creation = await Store.CreateContinuationAsync(job, random.Pick(Conditions), "client", Ct);
+            var creation = await Store.CreateContinuationAsync(job, random.Pick(_conditions), "client", Ct);
 
             if (!stored)
             {
@@ -257,10 +257,10 @@ public sealed class ContinuationPropertyTests
                     await Store.MarkJobSucceededAsync(id, token, "runner", null, Ct);
                     return "succeed";
                 case 2:
-                    await Store.MarkJobFailedAsync(id, token, "runner", Failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed, null, Ct);
+                    await Store.MarkJobFailedAsync(id, token, "runner", _failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed, null, Ct);
                     return "fail and retry";
                 case 3:
-                    await Store.MarkJobFailedAsync(id, token, "runner", Failure, null, random.Pick(DeadLetterReasons), null, Ct);
+                    await Store.MarkJobFailedAsync(id, token, "runner", _failure, null, random.Pick(_deadLetterReasons), null, Ct);
                     return "dead-letter";
                 default:
                     await Store.CancelJobAsync(id, "operator", Ct);
@@ -281,7 +281,7 @@ public sealed class ContinuationPropertyTests
                     await Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct);
                     return "promote";
                 case 2:
-                    await Store.RemoveExpiredJobsAsync(Retention, Retention, Retention, 100, "cleaner", Ct);
+                    await Store.RemoveExpiredJobsAsync(_retention, _retention, _retention, 100, "cleaner", Ct);
                     return "retention";
                 default:
                     if (Pick(null) is { } delete)

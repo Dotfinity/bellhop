@@ -18,7 +18,7 @@ internal sealed class DashboardQueues(DashboardStoreReads reads, DashboardAction
     /// <summary>Every query parameter the list read takes, as the OpenAPI document names them.</summary>
     public static readonly ImmutableArray<string> ListParameters = ["after"];
 
-    private static readonly ImmutableArray<string> QueueOnly = ["queue"];
+    private static readonly ImmutableArray<string> _queueOnly = ["queue"];
 
     /// <summary>
     /// <c>GET {path}/api/queues</c>: a page of the queues with an enqueued job or a stored setting, ascending by name, so
@@ -85,7 +85,7 @@ internal sealed class DashboardQueues(DashboardStoreReads reads, DashboardAction
 
     /// <summary><c>POST {path}/api/queues/pause</c>.</summary>
     public Task PauseAsync(HttpContext context) =>
-        actions.RunAsync(context, "pause queue", QueueOnly, values =>
+        actions.RunAsync(context, "pause queue", _queueOnly, values =>
             FindQueueProblem(values, out var queue) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(queue), async (_, ct) => DashboardActionResult.Changed(
@@ -93,7 +93,7 @@ internal sealed class DashboardQueues(DashboardStoreReads reads, DashboardAction
 
     /// <summary><c>POST {path}/api/queues/resume</c>.</summary>
     public Task ResumeAsync(HttpContext context) =>
-        actions.RunAsync(context, "resume queue", QueueOnly, values =>
+        actions.RunAsync(context, "resume queue", _queueOnly, values =>
             FindQueueProblem(values, out var queue) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(queue), async (_, ct) => DashboardActionResult.Changed(

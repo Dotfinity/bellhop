@@ -8,17 +8,17 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class NotificationDigestTests
 {
-    private static readonly NotificationDigest Said = new() { SuppressedDeliveries = 6, SuppressedSubjects = 5, Subjects = ["s11", "s12", "s13", "s14", "s15"] };
+    private static readonly NotificationDigest _said = new() { SuppressedDeliveries = 6, SuppressedSubjects = 5, Subjects = ["s11", "s12", "s13", "s14", "s15"] };
 
     public static TheoryData<string, NotificationDigest> Different => new()
     {
-        { "deliveries", Said with { SuppressedDeliveries = 7 } },
-        { "subject count", Said with { SuppressedSubjects = 6 } },
-        { "order", Said with { Subjects = ["s12", "s11", "s13", "s14", "s15"] } },
-        { "case", Said with { Subjects = ["S11", "s12", "s13", "s14", "s15"] } },
-        { "one fewer", Said with { Subjects = ["s11", "s12", "s13", "s14"] } },
-        { "one more", Said with { Subjects = ["s11", "s12", "s13", "s14", "s15", "s16"] } },
-        { "none", Said with { Subjects = [] } },
+        { "deliveries", _said with { SuppressedDeliveries = 7 } },
+        { "subject count", _said with { SuppressedSubjects = 6 } },
+        { "order", _said with { Subjects = ["s12", "s11", "s13", "s14", "s15"] } },
+        { "case", _said with { Subjects = ["S11", "s12", "s13", "s14", "s15"] } },
+        { "one fewer", _said with { Subjects = ["s11", "s12", "s13", "s14"] } },
+        { "one more", _said with { Subjects = ["s11", "s12", "s13", "s14", "s15", "s16"] } },
+        { "none", _said with { Subjects = [] } },
     };
 
     [Fact]
@@ -27,11 +27,11 @@ public sealed class NotificationDigestTests
     {
         var copy = new NotificationDigest { SuppressedDeliveries = 6, SuppressedSubjects = 5, Subjects = new List<string> { "s11", "s12", "s13", "s14", "s15" } };
 
-        copy.Should().Be(Said);
-        (copy == Said).Should().BeTrue();
-        copy.GetHashCode().Should().Be(Said.GetHashCode());
-        new HashSet<NotificationDigest> { Said, copy }.Should().ContainSingle();
-        Said.Equals(Said).Should().BeTrue();
+        copy.Should().Be(_said);
+        (copy == _said).Should().BeTrue();
+        copy.GetHashCode().Should().Be(_said.GetHashCode());
+        new HashSet<NotificationDigest> { _said, copy }.Should().ContainSingle();
+        _said.Equals(_said).Should().BeTrue();
     }
 
     [Theory]
@@ -39,15 +39,15 @@ public sealed class NotificationDigestTests
     [MemberData(nameof(Different))]
     public void TwoDigestsThatDiffer_AreNotEqual(string difference, NotificationDigest other)
     {
-        other.Should().NotBe(Said, "they differ in {0}", difference);
-        (other != Said).Should().BeTrue();
+        other.Should().NotBe(_said, "they differ in {0}", difference);
+        (other != _said).Should().BeTrue();
     }
 
     [Fact]
     [Trait("Req", "REQ-414")]
     public void ADigest_IsNotEqualToNull_AndDeliveriesCompareTheirDigestsByValue()
     {
-        Said.Equals(null).Should().BeFalse();
+        _said.Equals(null).Should().BeFalse();
         var delivery = new NotificationDelivery
         {
             Id = 1,
@@ -55,7 +55,7 @@ public sealed class NotificationDigestTests
             Subject = NotificationDelivery.DigestSubject,
             State = NotificationDeliveryState.Pending,
             IsDigest = true,
-            Digest = Said,
+            Digest = _said,
             CreatedAt = JobNode.Start,
             UpdatedAt = JobNode.Start,
             Node = "a1",

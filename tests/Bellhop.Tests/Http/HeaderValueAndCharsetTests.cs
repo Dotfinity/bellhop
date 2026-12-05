@@ -9,25 +9,25 @@ namespace Bellhop.Tests.Http;
 /// </summary>
 public sealed class HeaderValueAndCharsetTests
 {
-    private const string Secret = "sekret-v4lu";
+    private const string _secret = "sekret-v4lu";
 
-    private static readonly Uri Url = new("https://api.example.com/orders");
+    private static readonly Uri _url = new("https://api.example.com/orders");
 
-    private static HttpRequestJob WithValue(string value) => new() { Url = Url, Headers = new Dictionary<string, string> { ["X-Note"] = value } };
+    private static HttpRequestJob WithValue(string value) => new() { Url = _url, Headers = new Dictionary<string, string> { ["X-Note"] = value } };
 
-    private static HttpRequestJob WithContentType(string contentType) => new() { Url = Url, Body = """{"a": 1}""", ContentType = contentType };
+    private static HttpRequestJob WithContentType(string contentType) => new() { Url = _url, Body = """{"a": 1}""", ContentType = contentType };
 
     public static TheoryData<string, string> RefusedValues => new()
     {
-        { "a letter outside ASCII", $"{Secret}-naïve" },
-        { "a Latin-1 letter", $"café-{Secret}" },
-        { "a line separator", $"{Secret}\u2028X-Injected: 1" },
-        { "a paragraph separator", $"{Secret}\u2029" },
-        { "a next line", $"{Secret}\u0085" },
-        { "a no-break space", $"{Secret}\u00A0" },
-        { "DEL", $"{Secret}\u007F" },
-        { "another control character", $"{Secret}\u001B[0m" },
-        { "a character outside the basic plane", $"{Secret}\U0001F600" },
+        { "a letter outside ASCII", $"{_secret}-naïve" },
+        { "a Latin-1 letter", $"café-{_secret}" },
+        { "a line separator", $"{_secret}\u2028X-Injected: 1" },
+        { "a paragraph separator", $"{_secret}\u2029" },
+        { "a next line", $"{_secret}\u0085" },
+        { "a no-break space", $"{_secret}\u00A0" },
+        { "DEL", $"{_secret}\u007F" },
+        { "another control character", $"{_secret}\u001B[0m" },
+        { "a character outside the basic plane", $"{_secret}\U0001F600" },
     };
 
     [Theory]
@@ -38,7 +38,7 @@ public sealed class HeaderValueAndCharsetTests
         var problem = HttpRequestJobRules.Find(WithValue(value));
 
         problem.Should().NotBeNull(what);
-        problem!.Text.Should().Contain("X-Note").And.Contain("visible ASCII").And.NotContain(Secret, what);
+        problem!.Text.Should().Contain("X-Note").And.Contain("visible ASCII").And.NotContain(_secret, what);
         problem.IsCredential.Should().BeFalse();
     }
 
@@ -59,9 +59,9 @@ public sealed class HeaderValueAndCharsetTests
     {
         await using var node = await HttpJobNode.StartAsync(["api.example.com"], worker: false);
 
-        var failure = await FluentActions.Awaiting(() => node.EnqueueAsync(WithValue(Secret + character))).Should().ThrowAsync<ArgumentException>();
+        var failure = await FluentActions.Awaiting(() => node.EnqueueAsync(WithValue(_secret + character))).Should().ThrowAsync<ArgumentException>();
 
-        failure.Which.Message.Should().StartWith("The HTTP job is not valid, so nothing was stored.").And.NotContain(Secret);
+        failure.Which.Message.Should().StartWith("The HTTP job is not valid, so nothing was stored.").And.NotContain(_secret);
         (await KeyHolders.AllJobsAsync(node.Store)).Should().BeEmpty();
     }
 

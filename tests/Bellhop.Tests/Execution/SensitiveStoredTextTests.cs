@@ -17,16 +17,16 @@ namespace Bellhop.Tests.Execution;
 public sealed class SensitiveStoredTextTests
 {
     // No run of three of its characters occurs in the filler, the stack frames or the texts around it.
-    private const string Key = "Zq7Vw9Kp2Jm4";
-    private const string Password = "pw-Hx5Rt";
-    private const long Account = 73915046;
-    private const string Mask = "***";
-    private const string TruncatedMarker = " [truncated]";
+    private const string _key = "Zq7Vw9Kp2Jm4";
+    private const string _password = "pw-Hx5Rt";
+    private const long _account = 73915046;
+    private const string _mask = "***";
+    private const string _truncatedMarker = " [truncated]";
 
     // How much of the value a text cut before masking would keep.
-    private const int KeptBeforeCut = 5;
+    private const int _keptBeforeCut = 5;
 
-    private static readonly EnqueueOptions Once = new() { MaxAttempts = 1, Timeout = TimeSpan.FromDays(30) };
+    private static readonly EnqueueOptions _once = new() { MaxAttempts = 1, Timeout = TimeSpan.FromDays(30) };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -48,13 +48,13 @@ public sealed class SensitiveStoredTextTests
             ? Straddling(JobFailure.MaxMessageLength, before: 0)
             : Straddling(JobFailure.MaxStackTraceLength, before: typePrefix.Length);
 
-        var (store, id) = await RunAsync(inline, Job("fail", Key), (_, _, _) => throw new InvalidOperationException(message));
+        var (store, id) = await RunAsync(inline, Job("fail", _key), (_, _, _) => throw new InvalidOperationException(message));
 
         var failure = await StoredFailureAsync(store, id);
         failure.ExceptionType.Should().Be(typeof(InvalidOperationException).FullName);
         var cut = cutText == nameof(JobFailure.Message) ? failure.Message : failure.StackTrace;
-        cut.Should().EndWith(TruncatedMarker, "the text is longer than the store keeps, so it is cut where the value was");
-        cut.Should().Contain(Mask, "the value is masked before the cut, so the mask is kept in its place");
+        cut.Should().EndWith(_truncatedMarker, "the text is longer than the store keeps, so it is cut where the value was");
+        cut.Should().Contain(_mask, "the value is masked before the cut, so the mask is kept in its place");
         PiecesOfTheKeyIn(failure.Message + "\n" + failure.StackTrace).Should().BeEmpty("no part of the value is left at the cut");
     }
 
@@ -65,7 +65,7 @@ public sealed class SensitiveStoredTextTests
     {
         var options = new EnqueueOptions { MaxAttempts = 1, Timeout = TimeSpan.FromMinutes(1) };
 
-        var (store, id) = await RunAsync(inline: false, Job("timeout", Key), async (job, _, ct) =>
+        var (store, id) = await RunAsync(inline: false, Job("timeout", _key), async (job, _, ct) =>
         {
             try
             {
@@ -81,7 +81,7 @@ public sealed class SensitiveStoredTextTests
 
         var failure = await StoredFailureAsync(store, id);
         failure.ExceptionType.Should().Be(typeof(TimeoutException).FullName, "the handler threw after its timeout was signalled");
-        failure.StackTrace.Should().Contain($"cancelled while sending with {Mask}", "Bellhop's exception wraps the handler's, whose message is masked");
+        failure.StackTrace.Should().Contain($"cancelled while sending with {_mask}", "Bellhop's exception wraps the handler's, whose message is masked");
         PiecesOfTheKeyIn(failure.Message + "\n" + failure.StackTrace).Should().BeEmpty();
     }
 
@@ -92,12 +92,12 @@ public sealed class SensitiveStoredTextTests
     [InlineData(true)]
     public async Task AProgressMessageQuotingAValue_IsStoredWithTheMask(bool inline)
     {
-        var (store, id) = await RunAsync(inline, Job("progress", Key), (job, ctx, _) =>
+        var (store, id) = await RunAsync(inline, Job("progress", _key), (job, ctx, _) =>
             ctx.ReportProgressAsync(0.5, $"sending with {job.ApiKey} to {job.Login.User}"));
 
         var progress = store.Job(id).Progress;
         progress.Should().NotBeNull();
-        progress!.Message.Should().Be($"sending with {Mask} to visible-user");
+        progress!.Message.Should().Be($"sending with {_mask} to visible-user");
     }
 
     [Theory]
@@ -110,23 +110,23 @@ public sealed class SensitiveStoredTextTests
     public async Task AProgressMessageTheMaskLengthens_IsStoredCutToTheLimit_NeverBetweenTheHalvesOfAPair(bool inline, bool pairAtTheCut)
     {
         // A one-character value, ten times, each masked by three: the message of the limit's length grows by twenty.
-        const string Value = "Q";
-        const string Pair = "\U0001F600";
-        var growth = 10 * (Mask.Length - Value.Length);
-        var values = string.Concat(Enumerable.Repeat(Value + ".", 10));
+        const string value = "Q";
+        const string pair = "\U0001F600";
+        var growth = 10 * (_mask.Length - value.Length);
+        var values = string.Concat(Enumerable.Repeat(value + ".", 10));
         var message = pairAtTheCut
-            ? values + new string('x', JobProgress.MaxMessageLength - 1 - growth - values.Length) + Pair + new string('x', growth - 1)
-            : Pair + values + new string('x', JobProgress.MaxMessageLength - Pair.Length - values.Length);
+            ? values + new string('x', JobProgress.MaxMessageLength - 1 - growth - values.Length) + pair + new string('x', growth - 1)
+            : pair + values + new string('x', JobProgress.MaxMessageLength - pair.Length - values.Length);
         message.Length.Should().Be(JobProgress.MaxMessageLength, "the message itself fits");
-        var masked = message.Replace(Value, Mask, StringComparison.Ordinal);
+        var masked = message.Replace(value, _mask, StringComparison.Ordinal);
         var expected = pairAtTheCut ? masked[..(JobProgress.MaxMessageLength - 1)] : masked[..JobProgress.MaxMessageLength];
 
-        var (store, id) = await RunAsync(inline, Job("cut", Value), (_, ctx, _) => ctx.ReportProgressAsync(0.5, message));
+        var (store, id) = await RunAsync(inline, Job("cut", value), (_, ctx, _) => ctx.ReportProgressAsync(0.5, message));
 
         var stored = store.Job(id).Progress!.Message!;
         stored.Should().Be(expected, pairAtTheCut ? "the pair the limit falls in is left out whole" : "the masked text is cut to the limit");
         char.IsHighSurrogate(stored[^1]).Should().BeFalse("no half of a pair is stored");
-        stored.Should().NotContain(Value);
+        stored.Should().NotContain(value);
     }
 
     [Theory]
@@ -138,7 +138,7 @@ public sealed class SensitiveStoredTextTests
         // The payload is not JSON, so no value can be told apart: the dashboard withholds these texts instead.
         var (store, id) = await RunAsync(
             inline,
-            Job("unreadable", Key),
+            Job("unreadable", _key),
             async (job, ctx, _) =>
             {
                 await ctx.ReportProgressAsync(0.5, $"sending with {job.ApiKey}");
@@ -147,18 +147,18 @@ public sealed class SensitiveStoredTextTests
             configure: b => b.Services.AddSingleton<IJobSerializer>(new PrefixedSerializer()));
 
         store.Job(id).Payload.Should().StartWith(PrefixedSerializer.Prefix, "the payload is stored in the serializer's own format");
-        store.Job(id).Progress!.Message.Should().Be($"sending with {Key}");
-        (await StoredFailureAsync(store, id)).Message.Should().Be($"refused {Key}");
+        store.Job(id).Progress!.Message.Should().Be($"sending with {_key}");
+        (await StoredFailureAsync(store, id)).Message.Should().Be($"refused {_key}");
     }
 
-    /// <summary>A message of filler with the key starting <see cref="KeptBeforeCut"/> characters before where a text it starts <paramref name="before"/> characters into is cut.</summary>
+    /// <summary>A message of filler with the key starting <see cref="_keptBeforeCut"/> characters before where a text it starts <paramref name="before"/> characters into is cut.</summary>
     private static string Straddling(int limit, int before) =>
-        new string('x', limit - TruncatedMarker.Length - KeptBeforeCut - before) + Key + "-" + new string('y', 100);
+        new string('x', limit - _truncatedMarker.Length - _keptBeforeCut - before) + _key + "-" + new string('y', 100);
 
-    private static SensitiveJob Job(string label, string key) => new(label, "visible-name", key, Account, new SensitiveLogin("visible-user", Password));
+    private static SensitiveJob Job(string label, string key) => new(label, "visible-name", key, _account, new SensitiveLogin("visible-user", _password));
 
     private static List<string> PiecesOfTheKeyIn(string text) =>
-        [.. Enumerable.Range(0, Key.Length - 2).Select(i => Key.Substring(i, 3)).Where(piece => text.Contains(piece, StringComparison.Ordinal))];
+        [.. Enumerable.Range(0, _key.Length - 2).Select(i => _key.Substring(i, 3)).Where(piece => text.Contains(piece, StringComparison.Ordinal))];
 
     private static async Task<JobFailure> StoredFailureAsync(InMemoryJobStore store, JobId id) =>
         (await store.GetJobHistoryAsync(id, Ct))!.Select(t => t.Failure).OfType<JobFailure>().Should().ContainSingle().Subject;
@@ -196,7 +196,7 @@ public sealed class SensitiveStoredTextTests
         {
             try
             {
-                await node.Client.EnqueueAsync(job, options ?? Once, Ct);
+                await node.Client.EnqueueAsync(job, options ?? _once, Ct);
             }
             catch (InvalidOperationException)
             {
@@ -206,7 +206,7 @@ public sealed class SensitiveStoredTextTests
             return (store, ran.Should().ContainSingle().Subject);
         }
 
-        var id = (await node.Client.EnqueueAsync(job, options ?? Once, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(job, options ?? _once, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State is JobState.Succeeded or JobState.DeadLettered, "the job has ended");
         return (store, id);
     }

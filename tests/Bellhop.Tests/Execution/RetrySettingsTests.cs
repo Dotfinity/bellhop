@@ -12,7 +12,7 @@ namespace Bellhop.Tests.Execution;
 /// <summary>Max attempts and retry delays: their defaults, where each can be set and which wins, and the retry policy contract.</summary>
 public sealed class RetrySettingsTests
 {
-    private static readonly TimeSpan[] Defaults = [TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(30)];
+    private static readonly TimeSpan[] _defaults = [TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(30)];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -21,12 +21,12 @@ public sealed class RetrySettingsTests
     public void Backoff_WaitsRoughly10s1m5mAnd30m_TheLastOneRepeating_EachWithinAFifthOfItsDelay()
     {
         var middle = Enumerable.Range(1, 8).Select(attempt => RetryBackoff.Delay(RetryBackoff.DefaultDelays, attempt, 0.5));
-        middle.Should().Equal(Defaults.Concat(Enumerable.Repeat(TimeSpan.FromMinutes(30), 4)), "after the fourth wait the last delay repeats");
+        middle.Should().Equal(_defaults.Concat(Enumerable.Repeat(TimeSpan.FromMinutes(30), 4)), "after the fourth wait the last delay repeats");
 
         for (var attempt = 1; attempt <= 4; attempt++)
         {
-            RetryBackoff.Delay(RetryBackoff.DefaultDelays, attempt, 0).Should().Be(Defaults[attempt - 1] * 0.8);
-            RetryBackoff.Delay(RetryBackoff.DefaultDelays, attempt, 1).Should().Be(Defaults[attempt - 1] * 1.2);
+            RetryBackoff.Delay(RetryBackoff.DefaultDelays, attempt, 0).Should().Be(_defaults[attempt - 1] * 0.8);
+            RetryBackoff.Delay(RetryBackoff.DefaultDelays, attempt, 1).Should().Be(_defaults[attempt - 1] * 1.2);
         }
 
         RetryBackoff.Delay([TimeSpan.Zero], 3, 0.9).Should().Be(TimeSpan.Zero, "a zero delay retries at once");
@@ -47,7 +47,7 @@ public sealed class RetrySettingsTests
 
         var job = store.Job(id);
         job.MaxAttempts.Should().Be(5);
-        job.RetryDelays.Should().Equal(Defaults);
+        job.RetryDelays.Should().Equal(_defaults);
     }
 
     [Fact]
@@ -102,7 +102,7 @@ public sealed class RetrySettingsTests
             int? attribute = attributed ? 3 : null;
             TimeSpan[]? attributeDelays = attributed ? [TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(70)] : null;
             job.MaxAttempts.Should().Be(perEnqueue ?? fluent ?? attribute ?? global ?? 5);
-            job.RetryDelays.Should().Equal(perEnqueueDelays ?? fluentDelays ?? attributeDelays ?? globalDelays ?? Defaults);
+            job.RetryDelays.Should().Equal(perEnqueueDelays ?? fluentDelays ?? attributeDelays ?? globalDelays ?? _defaults);
         });
     }
 

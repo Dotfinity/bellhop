@@ -11,7 +11,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringNextOccurrencesTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -21,7 +21,7 @@ public sealed class RecurringNextOccurrencesTests
     [InlineData(TimeMode.Utc, null, 3)]
     public async Task TheNextThreeOccurrences_OfADailyJobAt0300_AreAt0300InItsZoneOnThreeDays_StartingAtNextRunAt(TimeMode mode, string? zone, int utcHour)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("nightly-export", "0 3 * * *", options: new RecurringJobOptions { TimeMode = mode, TimeZone = zone }, ct: Ct);
 
         var occurrences = await op.Manager.GetNextOccurrencesAsync("nightly-export", 3, Ct);
@@ -73,8 +73,8 @@ public sealed class RecurringNextOccurrencesTests
     public async Task AfterARuntimeEditOfTheSchedule_TheNextOccurrencesFollowTheEditedSchedule()
     {
         var release = new Release(("nightly-export", Cron.Daily(3), null, new RecurringJobOptions { AllowRuntimeOverride = true }));
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Memory.AddDirectlyAsync(release["nightly-export"].Create(StoreNow));
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Memory.AddDirectlyAsync(release["nightly-export"].Create(_storeNow));
 
         await op.Manager.AddOrUpdateAsync<PlainJob>("nightly-export", "0 */6 * * *", ct: Ct);
 
@@ -86,7 +86,7 @@ public sealed class RecurringNextOccurrencesTests
     [Trait("Req", "REQ-230")]
     public async Task ForAnActiveJobWhoseNextRunAtHasPassed_TheListStartsAtNextRunAt_TheOccurrenceStillToBeCreated()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
         op.StoreClock.Now = At(2026, 11, 10, 15, 20);
 
@@ -100,8 +100,8 @@ public sealed class RecurringNextOccurrencesTests
     [InlineData(RecurringJobState.Orphaned)]
     public async Task ForAPausedOrOrphanedJob_TheListStartsAfterNow_WhereAResumeOrRestoreWouldRunItFrom(RecurringJobState state)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", StoreNow) with
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", _storeNow) with
         {
             State = state,
             StateBeforeOrphan = state == RecurringJobState.Orphaned ? RecurringJobState.Active : null,
@@ -115,7 +115,7 @@ public sealed class RecurringNextOccurrencesTests
     [Trait("Req", "REQ-230")]
     public async Task AnIntervalSchedule_GivesOccurrencesOneIntervalApart()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("quarter-hourly", "@every 00:15:00", ct: Ct);
 
         var occurrences = await op.Manager.GetNextOccurrencesAsync("quarter-hourly", 4, Ct);
@@ -131,7 +131,7 @@ public sealed class RecurringNextOccurrencesTests
     [InlineData(1000)]
     public async Task TheCount_FromOneTo1000_GivesThatManyOccurrences(int count)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("minutely", "* * * * *", ct: Ct);
 
         (await op.Manager.GetNextOccurrencesAsync("minutely", count, Ct)).Should().HaveCount(count);
@@ -144,7 +144,7 @@ public sealed class RecurringNextOccurrencesTests
     [InlineData(1001)]
     public async Task ACountOutsideOneTo1000_IsRejected(int count)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("minutely", "* * * * *", ct: Ct);
 
         await FluentActions.Awaiting(() => op.Manager.GetNextOccurrencesAsync("minutely", count, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
@@ -154,7 +154,7 @@ public sealed class RecurringNextOccurrencesTests
     [Trait("Req", "REQ-230")]
     public async Task ANameThatIsNotStored_IsRejectedAsNotFound()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         var rejection = (await FluentActions.Awaiting(() => op.Manager.GetNextOccurrencesAsync("never-stored", 3, Ct))
             .Should().ThrowAsync<RecurringJobRejectedException>()).Which;
@@ -167,8 +167,8 @@ public sealed class RecurringNextOccurrencesTests
     [Trait("Req", "REQ-230")]
     public async Task AJobWhoseScheduleThisNodeCannotRead_FailsNamingTheJob()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Memory.AddDirectlyAsync(Declared("full-moon", StoreNow) with { Schedule = "at every full moon" });
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Memory.AddDirectlyAsync(Declared("full-moon", _storeNow) with { Schedule = "at every full moon" });
 
         (await FluentActions.Awaiting(() => op.Manager.GetNextOccurrencesAsync("full-moon", 3, Ct)).Should().ThrowAsync<InvalidOperationException>())
             .Which.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Contain("\"full-moon\"");
@@ -178,16 +178,16 @@ public sealed class RecurringNextOccurrencesTests
     [Trait("Req", "TECH-21")]
     public async Task List_ReturnsEveryStoredJob_OfEveryOriginAndState_OrderedByName()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("d-runtime-active", "0 * * * *", ct: Ct);
         await op.Manager.AddAsync<PlainJob>("a-runtime-paused", "0 * * * *", ct: Ct);
         await op.Manager.PauseAsync("a-runtime-paused", Ct);
-        await op.Memory.AddDirectlyAsync(Declared("c-code-orphaned", StoreNow) with
+        await op.Memory.AddDirectlyAsync(Declared("c-code-orphaned", _storeNow) with
         {
             State = RecurringJobState.Orphaned,
             StateBeforeOrphan = RecurringJobState.Paused,
         });
-        await op.Memory.AddDirectlyAsync(Declared("b-configuration-active", StoreNow) with { Origin = RecurringJobOrigin.Configuration });
+        await op.Memory.AddDirectlyAsync(Declared("b-configuration-active", _storeNow) with { Origin = RecurringJobOrigin.Configuration });
 
         var listed = await op.Manager.ListAsync(Ct);
 
@@ -203,7 +203,7 @@ public sealed class RecurringNextOccurrencesTests
     [Trait("Req", "TECH-21")]
     public async Task List_OfAStoreWithNoRecurringJobs_IsEmpty()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         (await op.Manager.ListAsync(Ct)).Should().BeEmpty();
     }
@@ -213,11 +213,11 @@ public sealed class RecurringNextOccurrencesTests
     [Trait("Req", "REQ-310")]
     public async Task TheSharedComputation_TheDashboardUses_GivesExactlyTheManagersNextOccurrences_ForEveryState()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("active-berlin", "30 2 * * *", options: new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Europe/Berlin" }, ct: Ct);
         await op.Manager.AddAsync<PlainJob>("paused-hourly", "0 * * * *", ct: Ct);
         await op.Manager.PauseAsync("paused-hourly", Ct);
-        await op.Memory.AddDirectlyAsync(Declared("orphaned-daily", StoreNow, "0 3 * * *") with
+        await op.Memory.AddDirectlyAsync(Declared("orphaned-daily", _storeNow, "0 3 * * *") with
         {
             State = RecurringJobState.Orphaned,
             StateBeforeOrphan = RecurringJobState.Active,

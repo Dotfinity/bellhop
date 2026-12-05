@@ -12,7 +12,7 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class NamespaceClaimRaceTests
 {
-    private const int Steps = 80;
+    private const int _steps = 80;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -69,7 +69,7 @@ public sealed class NamespaceClaimRaceTests
     {
         IJobStore store = side.Store;
         var held = new List<ClaimedJob>();
-        for (var step = 0; step < Steps; step++)
+        for (var step = 0; step < _steps; step++)
         {
             var move = random.Next(100);
             if (move < 30)

@@ -232,11 +232,12 @@ public sealed class NodeFailureTests(DemoApps apps)
         const string AlertsExpected = "SCN-406: another alerts node takes the notification lease, and no alert is lost or repeated";
 
         // On SQLite one node runs every job, so none runs through the kill on another node.
-        var manyExpected = cluster.IsClustered ? ManyExpected + KeptExpected : ManyExpected;
+        var manyExpectedReason = cluster.IsClustered ? ManyExpected + KeptExpected : ManyExpected;
+
         if (store == ScenarioStore.InMemory)
         {
             const string Why = "the in-memory store lives in the node's process: the jobs die with it, and no other process shares it";
-            record.NotRun(ManyStep, manyExpected, Why);
+            record.NotRun(ManyStep, manyExpectedReason, Why);
             record.NotRun(KeyStep, KeyExpected, Why);
             record.NotRun(LastStep, LastExpected, Why);
             record.NotRun(ParentStep, ParentExpected, Why);

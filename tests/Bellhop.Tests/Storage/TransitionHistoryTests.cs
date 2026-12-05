@@ -7,7 +7,7 @@ namespace Bellhop.Tests.Storage;
 /// <summary>Every change of a job's state is recorded once, in order, with its time, node and reason.</summary>
 public sealed class TransitionHistoryTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -86,7 +86,7 @@ public sealed class TransitionHistoryTests
 
                         break;
                     case 3 or 4:
-                        if (await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], Lease), Ct) is { } claimed)
+                        if (await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], _lease), Ct) is { } claimed)
                         {
                             Current(claimed.Job.Id).Should().Be(JobState.Enqueued);
                             expected[claimed.Job.Id].Add((JobState.Enqueued, JobState.Processing, JobTransitionReason.Claimed, node, now));

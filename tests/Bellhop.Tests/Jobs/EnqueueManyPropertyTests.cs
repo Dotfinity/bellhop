@@ -10,9 +10,9 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class EnqueueManyPropertyTests
 {
-    private const int CallsPerCase = 8;
+    private const int _callsPerCase = 8;
 
-    private static readonly string[] KeyPool = ["k0", "k1", "k2", "k3", "k4", "k5"];
+    private static readonly string[] _keyPool = ["k0", "k1", "k2", "k3", "k4", "k5"];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -34,11 +34,11 @@ public sealed class EnqueueManyPropertyTests
         {
             await using var test = await KeyTest.StartAsync();
             var holders = new Dictionary<string, JobId>(StringComparer.Ordinal);
-            for (var call = 0; call < CallsPerCase; call++)
+            for (var call = 0; call < _callsPerCase; call++)
             {
                 var size = random.Next(0, 13);
                 var jobs = Enumerable.Range(0, size).Select(i => new PlainJob($"call-{call}", i)).ToArray();
-                var keys = KeyPool.OrderBy(_ => random.Next()).ToArray();
+                var keys = _keyPool.OrderBy(_ => random.Next()).ToArray();
                 var options = jobs.Select((_, i) => random.Next(3) == 0 && i < keys.Length
                         ? new EnqueueOptions { UniqueKey = keys[i], DuplicatePolicy = random.Pick(Enum.GetValues<DuplicatePolicy>()) }
                         : null)

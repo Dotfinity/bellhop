@@ -12,9 +12,9 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class UniqueKeyPropertyTests
 {
-    private static readonly string?[] Keys = [null, "k1", "k2", "k3"];
+    private static readonly string?[] _keys = [null, "k1", "k2", "k3"];
 
-    private static readonly DuplicatePolicy?[] Policies = [null, DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
+    private static readonly DuplicatePolicy?[] _policies = [null, DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -124,7 +124,7 @@ public sealed class UniqueKeyPropertyTests
     /// <summary>One run: a client node over its own store, and the lease tokens of the jobs it claimed.</summary>
     private sealed class Run : IAsyncDisposable
     {
-        private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+        private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
         private readonly ManualClock _clock;
         private readonly InMemoryJobStore _store;
@@ -157,8 +157,8 @@ public sealed class UniqueKeyPropertyTests
         /// <returns>The rule that applied, the holder's state when there was one, and whether the key had been held before.</returns>
         public async Task<(Rule Rule, JobState? HolderState, bool FreedKeyTaken)> CreateAsync(Random random)
         {
-            var key = random.Pick(Keys);
-            var policy = random.Pick(Policies);
+            var key = random.Pick(_keys);
+            var policy = random.Pick(_policies);
             var kind = random.Next(4);
             var now = _clock.Now;
             var at = kind switch
@@ -319,7 +319,7 @@ public sealed class UniqueKeyPropertyTests
                     await _store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct);
                     break;
                 case 1 or 2:
-                    if (await _store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct) is { } claimed)
+                    if (await _store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct) is { } claimed)
                     {
                         _tokens[claimed.Job.Id] = claimed.LeaseToken;
                     }
@@ -343,7 +343,7 @@ public sealed class UniqueKeyPropertyTests
                     await _store.ReleaseJobAsync(running.Id, _tokens[running.Id], "node-a", Ct);
                     break;
                 case 8:
-                    _clock.Now += Lease + TimeSpan.FromSeconds(1);
+                    _clock.Now += _lease + TimeSpan.FromSeconds(1);
                     await _store.RecoverExpiredLeasesAsync(100, "node-a", Ct);
                     break;
                 case 9:
@@ -357,7 +357,7 @@ public sealed class UniqueKeyPropertyTests
                     break;
                 case 11:
                     // Nothing creates an awaiting job yet, so it is written directly, holding its key only when it is free.
-                    var key = random.Pick(Keys);
+                    var key = random.Pick(_keys);
                     var free = key is not null && !jobs.Any(job => job.UniqueKey == key && KeyHolders.IsActive(job.State));
                     _store.InsertForTest(new NewJob("PlainJob", "{}", "default", uniqueKey: free ? key : null), JobState.Awaiting);
                     break;

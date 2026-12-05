@@ -10,11 +10,11 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class NotificationDeliveryLifecycleTests
 {
-    private const string Rule = "dead-letters";
-    private const string Channel = "ops-hook";
-    private const string Failed = "bellhop.notifications.failed";
+    private const string _rule = "dead-letters";
+    private const string _channel = "ops-hook";
+    private const string _failed = "bellhop.notifications.failed";
 
-    private static readonly TimeSpan Poll = NotificationSender.PollInterval;
+    private static readonly TimeSpan _poll = NotificationSender.PollInterval;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -27,7 +27,7 @@ public sealed class NotificationDeliveryLifecycleTests
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock).AnswerWith(500);
         await lifecycle.StartNodeAsync(Hook(webhook));
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
 
         await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Failed, "the delivery failed", TimeSpan.FromMinutes(25));
         await lifecycle.RunAsync(TimeSpan.FromHours(1));
@@ -45,23 +45,23 @@ public sealed class NotificationDeliveryLifecycleTests
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock).AnswerWith(503);
         await lifecycle.StartNodeAsync(Hook(webhook));
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
 
         await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Failed, "the delivery failed", TimeSpan.FromMinutes(25));
 
         var at = webhook.Calls.Select(c => c.At).ToList();
         at.Should().HaveCount(5);
-        (at[0] - delivery.CreatedAt).Should().BeLessThanOrEqualTo(Poll, "a new delivery is due at once, so the next poll sends it");
+        (at[0] - delivery.CreatedAt).Should().BeLessThanOrEqualTo(_poll, "a new delivery is due at once, so the next poll sends it");
         var gaps = at.Zip(at.Skip(1), (earlier, later) => later - earlier).ToList();
         for (var k = 1; k <= 4; k++)
         {
             gaps[k - 1].Should().BeGreaterThanOrEqualTo(NotificationBackoff.After(k), "attempt {0} is not retried before its backoff", k)
-                .And.BeLessThan(NotificationBackoff.After(k) + Poll, "attempt {0} is retried at the first poll after its backoff", k);
+                .And.BeLessThan(NotificationBackoff.After(k) + _poll, "attempt {0} is retried at the first poll after its backoff", k);
         }
 
         gaps.Should().BeInAscendingOrder("the gaps never shrink");
-        gaps[0].Should().BeCloseTo(TimeSpan.FromSeconds(10), Poll, "the first retry comes about 10 seconds after the first attempt");
-        gaps[^1].Should().BeCloseTo(TimeSpan.FromMinutes(10), Poll, "the last gap is about 10 minutes");
+        gaps[0].Should().BeCloseTo(TimeSpan.FromSeconds(10), _poll, "the first retry comes about 10 seconds after the first attempt");
+        gaps[^1].Should().BeCloseTo(TimeSpan.FromMinutes(10), _poll, "the last gap is about 10 minutes");
         (at[^1] - at[0]).Should().BeCloseTo(TimeSpan.FromMinutes(20), TimeSpan.FromSeconds(30), "the five attempts span about 20 minutes");
     }
 
@@ -75,7 +75,7 @@ public sealed class NotificationDeliveryLifecycleTests
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock).AnswerWith(500);
         await lifecycle.StartNodeAsync(Hook(webhook), o => o.NotificationMaxAttempts = maxAttempts);
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
 
         await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Failed, "the delivery failed", TimeSpan.FromMinutes(15));
         await lifecycle.RunAsync(TimeSpan.FromMinutes(30));
@@ -93,7 +93,7 @@ public sealed class NotificationDeliveryLifecycleTests
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock).AnswerWith(500);
         var node = await lifecycle.StartNodeAsync(Hook(webhook), o => o.NotificationMaxAttempts = 3);
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
         await lifecycle.RunUntilAsync(() => webhook.Calls.Count == 2, "the second attempt was made", TimeSpan.FromMinutes(1));
 
         var pending = lifecycle.Delivery(delivery.Id);
@@ -108,7 +108,7 @@ public sealed class NotificationDeliveryLifecycleTests
         await lifecycle.RunUntilAsync(() => lifecycle.Now >= second + TimeSpan.FromMinutes(2) - TimeSpan.FromSeconds(1), "the backoff has all but passed", TimeSpan.FromMinutes(3));
         webhook.Calls.Should().HaveCount(2, "the delivery is not retried before its backoff has passed");
 
-        await lifecycle.RunUntilAsync(() => webhook.Calls.Count == 3, "the third attempt was made", Poll + TimeSpan.FromSeconds(1));
+        await lifecycle.RunUntilAsync(() => webhook.Calls.Count == 3, "the third attempt was made", _poll + TimeSpan.FromSeconds(1));
         webhook.Calls.Last().At.Should().BeOnOrAfter(second + TimeSpan.FromMinutes(2));
     }
 
@@ -121,7 +121,7 @@ public sealed class NotificationDeliveryLifecycleTests
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock).AnswerWith(502);
         var node = await lifecycle.StartNodeAsync(Hook(webhook), o => o.NotificationMaxAttempts = 3);
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
 
         await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Failed, "the delivery failed", TimeSpan.FromMinutes(5));
         await lifecycle.RunAsync(TimeSpan.FromMinutes(15));
@@ -129,14 +129,14 @@ public sealed class NotificationDeliveryLifecycleTests
         var error = node.Logged("NotificationDeliveryFailed").Should().ContainSingle().Subject;
         error.Level.Should().Be(LogLevel.Error);
         (error.EventId.Id, error.Value("Rule"), error.Value("Channel"), error.Value("ChannelType"), error.Value("Host"), error.Value("Attempts"), error.Value("Reason"))
-            .Should().Be((1068, (object?)Rule, (object?)Channel, (object?)"Webhook", (object?)AlertsLifecycle.Loopback, (object?)3, (object?)"The channel answered 502."));
+            .Should().Be((1068, (object?)_rule, (object?)_channel, (object?)"Webhook", (object?)AlertsLifecycle.Loopback, (object?)3, (object?)"The channel answered 502."));
         node.Logs().Where(e => e.Level >= LogLevel.Error).Should().ContainSingle();
         node.Logs().Should().NotContain(e => e.Message.Contains(webhook.Url.AbsolutePath, StringComparison.Ordinal), "a webhook URL is a secret: logs name its host at most");
         lifecycle.Delivery(delivery.Id).LastError.Should().NotContain(webhook.Url.AbsolutePath);
 
-        var counted = node.Metrics.Of(Failed).Should().ContainSingle().Subject;
+        var counted = node.Metrics.Of(_failed).Should().ContainSingle().Subject;
         counted.Value.Should().Be(1);
-        (counted.Tag("bellhop.notification.rule"), counted.Tag("bellhop.notification.channel")).Should().Be(((object?)Rule, (object?)Channel));
+        (counted.Tag("bellhop.notification.rule"), counted.Tag("bellhop.notification.channel")).Should().Be(((object?)_rule, (object?)_channel));
     }
 
     [Fact]
@@ -147,7 +147,7 @@ public sealed class NotificationDeliveryLifecycleTests
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock).AnswerInTurn(500, 404, 204);
         var node = await lifecycle.StartNodeAsync(Hook(webhook));
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
 
         await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Sent, "the delivery was sent", TimeSpan.FromMinutes(5));
         await lifecycle.RunAsync(TimeSpan.FromMinutes(30));
@@ -170,7 +170,7 @@ public sealed class NotificationDeliveryLifecycleTests
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
         var a1 = await lifecycle.StartNodeAsync(Hook(webhook));
         var a2 = await lifecycle.StartNodeAsync(Hook(webhook));
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
         await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Sent, "the delivery was sent", TimeSpan.FromMinutes(1));
         await lifecycle.RunAsync(TimeSpan.FromMinutes(5));
 
@@ -198,7 +198,7 @@ public sealed class NotificationDeliveryLifecycleTests
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock).AnswerWith(500);
         var a1 = await lifecycle.StartNodeAsync(Hook(webhook));
         var a2 = await lifecycle.StartNodeAsync(Hook(webhook));
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
         await lifecycle.RunUntilAsync(() => webhook.Calls.Count == 2, "a1 made two attempts", TimeSpan.FromMinutes(1));
         var second = webhook.Calls.Last().At;
 
@@ -231,12 +231,12 @@ public sealed class NotificationDeliveryLifecycleTests
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
         var holder = await lifecycle.StartNodeAsync(Hook(webhook));
 
-        var requested = (await lifecycle.Store.RequestNotificationTestAsync(Rule, "dashboard-node", Ct))!;
+        var requested = (await lifecycle.Store.RequestNotificationTestAsync(_rule, "dashboard-node", Ct))!;
         (requested.State, requested.IsTest, requested.Node).Should().Be((NotificationDeliveryState.Pending, true, "dashboard-node"));
         await lifecycle.RunUntilAsync(() => lifecycle.Delivery(requested.Id).State == NotificationDeliveryState.Sent, "the test delivery was sent", TimeSpan.FromMinutes(1));
 
         var call = webhook.Calls.Should().ContainSingle().Subject;
-        (call.DeliveryId, call.Rule, call.Subject, call.IsTest, call.Attempt).Should().Be((requested.Id, Rule, NotificationDelivery.TestSubject, true, 1));
+        (call.DeliveryId, call.Rule, call.Subject, call.IsTest, call.Attempt).Should().Be((requested.Id, _rule, NotificationDelivery.TestSubject, true, 1));
         var sent = lifecycle.Delivery(requested.Id);
         (sent.Attempts, sent.Node).Should().Be((1, holder.Id));
     }
@@ -251,17 +251,17 @@ public sealed class NotificationDeliveryLifecycleTests
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock).AnswerWith(500);
         var holder = await lifecycle.StartNodeAsync(Hook(webhook), o => o.NotificationMaxAttempts = 2);
 
-        var requested = (await lifecycle.Store.RequestNotificationTestAsync(Rule, "dashboard-node", Ct))!;
+        var requested = (await lifecycle.Store.RequestNotificationTestAsync(_rule, "dashboard-node", Ct))!;
         await lifecycle.RunUntilAsync(() => lifecycle.Delivery(requested.Id).State == NotificationDeliveryState.Failed, "the test delivery failed", TimeSpan.FromMinutes(1));
         await lifecycle.RunAsync(TimeSpan.FromMinutes(15));
 
         webhook.Calls.Select(c => (c.Attempt, c.IsTest)).Should().Equal((1, true), (2, true));
         lifecycle.Delivery(requested.Id).Attempts.Should().Be(2);
-        holder.Logged("NotificationDeliveryFailed").Should().ContainSingle().Which.Value("Rule").Should().Be(Rule);
-        holder.Metrics.Sum(Failed, m => Equals(m.Tag("bellhop.notification.rule"), Rule)).Should().Be(1);
+        holder.Logged("NotificationDeliveryFailed").Should().ContainSingle().Which.Value("Rule").Should().Be(_rule);
+        holder.Metrics.Sum(_failed, m => Equals(m.Tag("bellhop.notification.rule"), _rule)).Should().Be(1);
     }
 
     private static Action<BellhopAlertsBuilder> Hook(LifecycleWebhook webhook) => alerts => alerts
-        .AddRule(new NotificationRule { Name = Rule, Trigger = NotificationTrigger.DeadLettered, Channel = Channel })
-        .AddChannel(new NotificationChannel { Name = Channel, Type = NotificationChannelType.Webhook, Url = webhook.Url });
+        .AddRule(new NotificationRule { Name = _rule, Trigger = NotificationTrigger.DeadLettered, Channel = _channel })
+        .AddChannel(new NotificationChannel { Name = _channel, Type = NotificationChannelType.Webhook, Url = webhook.Url });
 }

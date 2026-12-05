@@ -12,7 +12,7 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class TagPropertyTests
 {
-    private const int Seeds = 20;
+    private const int _seeds = 20;
 
     [Fact]
     [Trait("Req", "REQ-167")]
@@ -20,7 +20,7 @@ public sealed class TagPropertyTests
     public async Task OverRandomJobsAndTagSources_AQueryByATag_AndItsCount_GiveExactlyTheJobsCarryingIt()
     {
         var seen = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
-        await RandomCases.ForAllAsync(Seeds, async random =>
+        await RandomCases.ForAllAsync(_seeds, async random =>
         {
             var run = new TagPropertyRun(random, seen);
             var store = NewStore();

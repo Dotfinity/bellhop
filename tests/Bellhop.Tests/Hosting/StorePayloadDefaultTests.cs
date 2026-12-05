@@ -17,8 +17,8 @@ namespace Bellhop.Tests.Hosting;
 /// </summary>
 public sealed class StorePayloadDefaultTests
 {
-    private const long Kb = 1024;
-    private const long StoreDefault = 256 * Kb;
+    private const long _kb = 1024;
+    private const long _storeDefault = 256 * _kb;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -28,13 +28,13 @@ public sealed class StorePayloadDefaultTests
     public async Task StoreWithA256KbDefault_StoresAPayloadOfExactly256Kb_WithTheSoftLimitWarning()
     {
         var store = NewStore();
-        await using var host = await StartAsync(b => b.UseStore(_ => store, "a store with a 256 KB default", StoreDefault));
+        await using var host = await StartAsync(b => b.UseStore(_ => store, "a store with a 256 KB default", _storeDefault));
 
-        var id = (await host.Client.EnqueueAsync(Payloads.Blob(StoreDefault), ct: Ct)).JobId;
+        var id = (await host.Client.EnqueueAsync(Payloads.Blob(_storeDefault), ct: Ct)).JobId;
 
         (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued);
         host.Logged("PayloadAboveSoftLimit").Should().ContainSingle()
-            .Which.Message.Should().Contain($"is {StoreDefault} bytes, larger than the payload soft limit of 65536 bytes");
+            .Which.Message.Should().Contain($"is {_storeDefault} bytes, larger than the payload soft limit of 65536 bytes");
     }
 
     [Fact]
@@ -43,13 +43,13 @@ public sealed class StorePayloadDefaultTests
     public async Task StoreWithA256KbDefault_RejectsAPayloadOneByteOver_NamingTheSizeAndTheLimit_AndStoresNothing()
     {
         var store = NewStore();
-        await using var host = await StartAsync(b => b.UseStore(_ => store, "a store with a 256 KB default", StoreDefault));
+        await using var host = await StartAsync(b => b.UseStore(_ => store, "a store with a 256 KB default", _storeDefault));
 
-        var rejected = (await FluentActions.Awaiting(() => host.Client.EnqueueAsync(Payloads.Blob(StoreDefault + 1), ct: Ct))
+        var rejected = (await FluentActions.Awaiting(() => host.Client.EnqueueAsync(Payloads.Blob(_storeDefault + 1), ct: Ct))
             .Should().ThrowAsync<JobPayloadTooLargeException>()).Which;
 
-        (rejected.Size, rejected.Limit).Should().Be((StoreDefault + 1, StoreDefault));
-        rejected.Message.Should().Contain($"is {StoreDefault + 1} bytes, larger than the payload hard limit of {StoreDefault} bytes")
+        (rejected.Size, rejected.Limit).Should().Be((_storeDefault + 1, _storeDefault));
+        rejected.Message.Should().Contain($"is {_storeDefault + 1} bytes, larger than the payload hard limit of {_storeDefault} bytes")
             .And.Contain("nothing was stored");
         (await store.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull("nothing was stored");
     }
@@ -75,7 +75,7 @@ public sealed class StorePayloadDefaultTests
                 b.Configure(o => o.PayloadHardLimit = configured);
             }
 
-            b.UseStore(_ => store, "a store with a 256 KB default", StoreDefault).AddClient();
+            b.UseStore(_ => store, "a store with a 256 KB default", _storeDefault).AddClient();
             if (how == "code after the store")
             {
                 b.Configure(o => o.PayloadHardLimit = configured);
@@ -88,12 +88,12 @@ public sealed class StorePayloadDefaultTests
 
     public static TheoryData<string, long> ConfiguredLimits => new()
     {
-        { "configuration", 2 * 1024 * Kb },
-        { "configuration", 100 * Kb },
-        { "code before the store", 2 * 1024 * Kb },
-        { "code after the store", 100 * Kb },
+        { "configuration", 2 * 1024 * _kb },
+        { "configuration", 100 * _kb },
+        { "code before the store", 2 * 1024 * _kb },
+        { "code after the store", 100 * _kb },
         // The core's own default, set on purpose, is a configured value too: it wins over the store's.
-        { "code after the store", 1024 * Kb },
+        { "code after the store", 1024 * _kb },
     };
 
     [Fact]
@@ -103,13 +103,13 @@ public sealed class StorePayloadDefaultTests
     {
         var store = NewStore();
         await using var host = await StartAsync(
-            b => b.UseStore(_ => store, "a store with a 256 KB default", StoreDefault),
-            new Dictionary<string, string?> { ["Bellhop:PayloadHardLimit"] = (512 * Kb).ToString(CultureInfo.InvariantCulture) });
+            b => b.UseStore(_ => store, "a store with a 256 KB default", _storeDefault),
+            new Dictionary<string, string?> { ["Bellhop:PayloadHardLimit"] = (512 * _kb).ToString(CultureInfo.InvariantCulture) });
 
-        var id = (await host.Client.EnqueueAsync(Payloads.Blob(StoreDefault + 1), ct: Ct)).JobId;
+        var id = (await host.Client.EnqueueAsync(Payloads.Blob(_storeDefault + 1), ct: Ct)).JobId;
 
         (await store.GetJobAsync(id, Ct)).Should().NotBeNull();
-        await FluentActions.Awaiting(() => host.Client.EnqueueAsync(Payloads.Blob((512 * Kb) + 1), ct: Ct))
+        await FluentActions.Awaiting(() => host.Client.EnqueueAsync(Payloads.Blob((512 * _kb) + 1), ct: Ct))
             .Should().ThrowAsync<JobPayloadTooLargeException>().WithMessage("*524289 bytes*524288 bytes*");
     }
 
@@ -136,7 +136,7 @@ public sealed class StorePayloadDefaultTests
         });
         using var host = builder.Build();
 
-        host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.PayloadHardLimit.Should().Be(1024 * Kb);
+        host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.PayloadHardLimit.Should().Be(1024 * _kb);
     }
 
     [Fact]
@@ -147,7 +147,7 @@ public sealed class StorePayloadDefaultTests
         var store = NewStore();
         await using var host = await StartAsync(b => b.UseStore(_ => store));
 
-        var id = (await host.Client.EnqueueAsync(Payloads.Blob(StoreDefault + 1), ct: Ct)).JobId;
+        var id = (await host.Client.EnqueueAsync(Payloads.Blob(_storeDefault + 1), ct: Ct)).JobId;
 
         (await store.GetJobAsync(id, Ct)).Should().NotBeNull("the 1 MB default applies");
     }
@@ -170,9 +170,9 @@ public sealed class StorePayloadDefaultTests
     {
         var services = new ServiceCollection();
 
-        FluentActions.Invoking(() => services.AddBellhop(b => b.UseStore(_ => NewStore(), "the first store", StoreDefault).UseStore(NewStore())))
+        FluentActions.Invoking(() => services.AddBellhop(b => b.UseStore(_ => NewStore(), "the first store", _storeDefault).UseStore(NewStore())))
             .Should().Throw<InvalidOperationException>().WithMessage("Bellhop already uses the first store*");
-        FluentActions.Invoking(() => new ServiceCollection().AddBellhop(b => b.UseInMemoryStore().UseStore(_ => NewStore(), "the second store", StoreDefault)))
+        FluentActions.Invoking(() => new ServiceCollection().AddBellhop(b => b.UseInMemoryStore().UseStore(_ => NewStore(), "the second store", _storeDefault)))
             .Should().Throw<InvalidOperationException>().WithMessage("*cannot also use the second store*");
     }
 

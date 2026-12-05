@@ -9,7 +9,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class ValidityWindowTests
 {
-    private static readonly DateTimeOffset Ten = At(2026, 12, 1, 10);
+    private static readonly DateTimeOffset _ten = At(2026, 12, 1, 10);
 
     [Fact]
     [Trait("Req", "INV-202")]
@@ -27,7 +27,7 @@ public sealed class ValidityWindowTests
     [InlineData(-1, 10)]
     public void BeforeTheWindow_TheNextOccurrenceIsTheFirstInstantFromActiveFrom_WhichIsIncluded(int fromSeconds, int expectedHour)
     {
-        var window = ValidityWindow.Apply(Cron.Hourly(), Ten.AddSeconds(fromSeconds), null);
+        var window = ValidityWindow.Apply(Cron.Hourly(), _ten.AddSeconds(fromSeconds), null);
 
         window.GetNextOccurrence(At(2026, 12, 1, 7, 30), TimeZoneInfo.Utc).Should().Be(At(2026, 12, 1, expectedHour));
     }
@@ -36,10 +36,10 @@ public sealed class ValidityWindowTests
     [Trait("Req", "INV-202")]
     public void AtActiveFromItself_TheNextOccurrenceIsTheOneAfter_AsAnyScheduleCountsStrictlyAfter()
     {
-        var window = ValidityWindow.Apply(Cron.Hourly(), Ten, null);
+        var window = ValidityWindow.Apply(Cron.Hourly(), _ten, null);
 
-        window.GetNextOccurrence(Ten, TimeZoneInfo.Utc).Should().Be(Ten.AddHours(1));
-        window.GetNextOccurrence(Ten.AddTicks(-1), TimeZoneInfo.Utc).Should().Be(Ten, "one tick before the bound, the bound is next");
+        window.GetNextOccurrence(_ten, TimeZoneInfo.Utc).Should().Be(_ten.AddHours(1));
+        window.GetNextOccurrence(_ten.AddTicks(-1), TimeZoneInfo.Utc).Should().Be(_ten, "one tick before the bound, the bound is next");
     }
 
     [Theory]
@@ -62,7 +62,7 @@ public sealed class ValidityWindowTests
     [InlineData(30, 0)]
     public void AWindowOfOneInstant_HasThatOccurrenceOnlyWhenTheInstantIsOnTheSchedule(int minute, int expected)
     {
-        var bound = Ten.AddMinutes(minute);
+        var bound = _ten.AddMinutes(minute);
         var window = ValidityWindow.Apply(Cron.Hourly(), bound, bound);
 
         Occurrences(window, At(2026, 11, 1), 10).Should().HaveCount(expected);
@@ -94,7 +94,7 @@ public sealed class ValidityWindowTests
     [Trait("Req", "INV-202")]
     public void TheWindowedScheduleIsWrittenAsTheScheduleAlone()
     {
-        ValidityWindow.Apply(Cron.Daily(3), Ten, Ten.AddDays(1)).ToString().Should().Be("0 3 * * *");
+        ValidityWindow.Apply(Cron.Daily(3), _ten, _ten.AddDays(1)).ToString().Should().Be("0 3 * * *");
     }
 
     [Fact]
@@ -120,10 +120,10 @@ public sealed class ValidityWindowTests
 
     public static TheoryData<string, DateTimeOffset?, DateTimeOffset?, string> InvalidWindows => new()
     {
-        { "a start within a second", Ten.AddMilliseconds(1), null, "ActiveFrom" },
-        { "an end within a second", null, Ten.AddTicks(1), "ActiveUntil" },
-        { "an end before the start", Ten, Ten.AddSeconds(-1), "is before the ActiveFrom" },
-        { "an end before the start, written in other offsets", Ten.ToOffset(TimeSpan.FromHours(5)), Ten.AddHours(-1).ToOffset(TimeSpan.FromHours(-8)), "is before the ActiveFrom" },
+        { "a start within a second", _ten.AddMilliseconds(1), null, "ActiveFrom" },
+        { "an end within a second", null, _ten.AddTicks(1), "ActiveUntil" },
+        { "an end before the start", _ten, _ten.AddSeconds(-1), "is before the ActiveFrom" },
+        { "an end before the start, written in other offsets", _ten.ToOffset(TimeSpan.FromHours(5)), _ten.AddHours(-1).ToOffset(TimeSpan.FromHours(-8)), "is before the ActiveFrom" },
     };
 
     [Theory]
@@ -143,10 +143,10 @@ public sealed class ValidityWindowTests
     public static TheoryData<DateTimeOffset?, DateTimeOffset?> ValidWindows => new()
     {
         { null, null },
-        { Ten, null },
-        { null, Ten },
-        { Ten, Ten },
-        { Ten.ToOffset(TimeSpan.FromHours(2)), Ten.AddSeconds(1).ToOffset(TimeSpan.FromHours(-5)) },
+        { _ten, null },
+        { null, _ten },
+        { _ten, _ten },
+        { _ten.ToOffset(TimeSpan.FromHours(2)), _ten.AddSeconds(1).ToOffset(TimeSpan.FromHours(-5)) },
     };
 
     [Theory]

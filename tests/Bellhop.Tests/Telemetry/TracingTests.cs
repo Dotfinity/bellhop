@@ -16,7 +16,7 @@ namespace Bellhop.Tests.Telemetry;
 [Collection(typeof(TelemetryListeners))]
 public sealed class TracingTests
 {
-    private const string SchemaUrl = "https://opentelemetry.io/schemas/1.44.0";
+    private const string _schemaUrl = "https://opentelemetry.io/schemas/1.44.0";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -35,7 +35,7 @@ public sealed class TracingTests
         var producer = spans.ProducerOf(id);
         (producer.Kind, producer.DisplayName, producer.Source.Name, producer.Status).Should().Be(
             (ActivityKind.Producer, "enqueue default", "Bellhop", ActivityStatusCode.Unset));
-        producer.Source.TelemetrySchemaUrl.Should().Be(SchemaUrl, "the spans follow the messaging conventions of this version");
+        producer.Source.TelemetrySchemaUrl.Should().Be(_schemaUrl, "the spans follow the messaging conventions of this version");
         Tags(producer).Should().BeEquivalentTo(new Dictionary<string, object?>
         {
             ["messaging.system"] = "bellhop",

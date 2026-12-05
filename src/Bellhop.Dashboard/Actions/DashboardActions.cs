@@ -41,7 +41,7 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
     // Operate needs a principal, so this is only for a request the guard did not name.
     public const string Unnamed = "unnamed";
 
-    private const string BodyUnreadable = "The request's body could not be read.";
+    private const string _bodyUnreadable = "The request's body could not be read.";
 
     // Created on first use, from services AddBellhop itself registers, so a node that only maps the dashboard can act.
     private readonly Lazy<JobClient> _ownClient = new(() => ActivatorUtilities.CreateInstance<JobClient>(services));
@@ -131,12 +131,12 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
         }
         catch (BadHttpRequestException exception)
         {
-            await DashboardResponses.ProblemAsync(context, exception.StatusCode, BodyUnreadable).ConfigureAwait(false);
+            await DashboardResponses.ProblemAsync(context, exception.StatusCode, _bodyUnreadable).ConfigureAwait(false);
             return;
         }
         catch (IOException)
         {
-            await DashboardResponses.ProblemAsync(context, StatusCodes.Status400BadRequest, BodyUnreadable).ConfigureAwait(false);
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status400BadRequest, _bodyUnreadable).ConfigureAwait(false);
             return;
         }
 

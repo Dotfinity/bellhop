@@ -11,9 +11,9 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class WeightedQueueTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
-    private static readonly Dictionary<string, int> Weights = new(StringComparer.Ordinal) { ["a"] = 3, ["b"] = 2, ["c"] = 1 };
+    private static readonly Dictionary<string, int> _weights = new(StringComparer.Ordinal) { ["a"] = 3, ["b"] = 2, ["c"] = 1 };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -23,13 +23,13 @@ public sealed class WeightedQueueTests
     {
         await using var cluster = await Cluster.StartAsync([], ["a", "b", "c"]);
         var queues = await EnqueueAsync(cluster, ("a", 40), ("b", 40), ("c", 40));
-        await cluster.AddWorkerAsync(1, ["a", "b", "c"], worker: o => o.QueueWeights = Weights);
+        await cluster.AddWorkerAsync(1, ["a", "b", "c"], worker: o => o.QueueWeights = _weights);
 
         await cluster.RunUntilAsync(() => cluster.Claims.Count >= 60, "60 jobs were claimed");
 
         var claimed = cluster.Claims.Take(60).Select(id => queues[id]).ToList();
         claimed.Chunk(6).Should().AllSatisfy(run => run.GroupBy(q => q).ToDictionary(g => g.Key, g => g.Count())
-            .Should().BeEquivalentTo(Weights, "while every queue has jobs, each run of 6 claims gives each queue its weight"));
+            .Should().BeEquivalentTo(_weights, "while every queue has jobs, each run of 6 claims gives each queue its weight"));
         claimed.IndexOf("c").Should().BeLessThan(6, "c is claimed from while a still has jobs, as strict order would not");
         cluster.Violations.Should().BeEmpty();
     }
@@ -81,7 +81,7 @@ public sealed class WeightedQueueTests
         IJobStore jobs = store;
         var weights = new Dictionary<string, int>(StringComparer.Ordinal) { ["a"] = 5, ["b"] = 3, ["c"] = 1, ["d"] = 1 };
         var order = new WeightedQueueOrder([.. weights.Keys], weights);
-        var claim = new JobClaim("node", [.. weights.Keys], ["PlainJob"], Lease);
+        var claim = new JobClaim("node", [.. weights.Keys], ["PlainJob"], _lease);
         foreach (var queue in weights.Keys)
         {
             for (var i = 0; i < 2; i++)
@@ -116,7 +116,7 @@ public sealed class WeightedQueueTests
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var weights = new Dictionary<string, int>(StringComparer.Ordinal) { ["a"] = 1, ["b"] = 1 };
         var order = new WeightedQueueOrder(["a", "b"], weights);
-        var claim = new JobClaim("node", ["a", "b"], ["PlainJob"], Lease);
+        var claim = new JobClaim("node", ["a", "b"], ["PlainJob"], _lease);
         async Task<JobId> CreateAsync(string queue, int priority, string? key = null) =>
             (await store.CreateJobAsync(new NewJob("PlainJob", "{}", queue, priority, concurrencyKey: key), "client", Ct)).JobId;
 

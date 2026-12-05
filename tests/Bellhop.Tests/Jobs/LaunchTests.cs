@@ -14,7 +14,7 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class LaunchTests
 {
-    private const string Launcher = "apikey:deploy-bot";
+    private const string _launcher = "apikey:deploy-bot";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,7 +33,7 @@ public sealed class LaunchTests
         var store = NewStore();
         await using var node = await StartAsync(store);
 
-        var result = await Client(node).LaunchAsync(new PlainJob("ops@example.com", 3), at: null, Launcher, Ct);
+        var result = await Client(node).LaunchAsync(new PlainJob("ops@example.com", 3), at: null, _launcher, Ct);
 
         result.WasDuplicate.Should().BeFalse();
         var job = store.Job(result.JobId);
@@ -60,12 +60,12 @@ public sealed class LaunchTests
         await using var stamping = await StartAsync(
             stampedStore,
             configure: b => b.Services.AddSingleton<IEnqueueMiddleware>(reader).AddSingleton<IEnqueueMiddleware, EnqueueMiddlewareTests.TenantStamp>());
-        var stamped = await Client(stamping).LaunchAsync(new PlainJob("b@example.com", 2), at: null, Launcher, Ct);
+        var stamped = await Client(stamping).LaunchAsync(new PlainJob("b@example.com", 2), at: null, _launcher, Ct);
 
-        reader.Seen.Should().Equal("Zoë \"ops\" Ramírez", Launcher);
+        reader.Seen.Should().Equal("Zoë \"ops\" Ramírez", _launcher);
         var job = stampedStore.Job(stamped.JobId);
         job.Parameters.Keys.Should().BeEquivalentTo([JobParameters.LaunchedByKey, "tenant"], "the middleware's parameter is stored beside the launcher's");
-        Read(job, JobParameters.LaunchedByKey).Should().Be(Launcher);
+        Read(job, JobParameters.LaunchedByKey).Should().Be(_launcher);
     }
 
     [Fact]
@@ -91,11 +91,11 @@ public sealed class LaunchTests
         await using var node = await StartAsync(store);
         var at = JobNode.Start.AddHours(26).AddMinutes(30);
 
-        var result = await Client(node).LaunchAsync(new PlainJob("d@example.com", 4), at, Launcher, Ct);
+        var result = await Client(node).LaunchAsync(new PlainJob("d@example.com", 4), at, _launcher, Ct);
 
         var job = store.Job(result.JobId);
         (job.State, job.ScheduledAt).Should().Be((JobState.Scheduled, (DateTimeOffset?)at));
-        Read(job, JobParameters.LaunchedByKey).Should().Be(Launcher);
+        Read(job, JobParameters.LaunchedByKey).Should().Be(_launcher);
     }
 
     private static JobClient Client(JobNode node) => (JobClient)node.Client;

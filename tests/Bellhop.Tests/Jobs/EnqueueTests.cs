@@ -274,7 +274,7 @@ public sealed class EnqueueTests
     }
 
     // Keyed by name, so test discovery never has to serialize a NUL or a lone surrogate.
-    private static readonly Dictionary<string, (string Value, string Problem)> InvalidNames = new()
+    private static readonly Dictionary<string, (string Value, string Problem)> _invalidNames = new()
     {
         ["empty"] = ("", "*empty or white space*"),
         ["blank"] = (" ", "*empty or white space*"),
@@ -298,7 +298,7 @@ public sealed class EnqueueTests
     [InlineData("too long")]
     public async Task InvalidQueueGivenPerCall_IsRejected_WithoutQuotingIt_AndNothingIsStoredOrLogged(string invalid)
     {
-        var (queue, problem) = InvalidNames[invalid];
+        var (queue, problem) = _invalidNames[invalid];
         var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
         await using var node = await JobNode.StartAsync(store);
 
@@ -356,7 +356,7 @@ public sealed class EnqueueTests
     [InlineData("too long")]
     public void NewJob_RejectsANameOrQueueThatNoStoreCanKeep_WithoutQuotingIt(string invalid)
     {
-        var (value, problem) = InvalidNames[invalid];
+        var (value, problem) = _invalidNames[invalid];
 
         foreach (var (create, parameter) in new (Func<NewJob>, string)[]
         {

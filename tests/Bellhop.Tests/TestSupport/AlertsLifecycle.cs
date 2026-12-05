@@ -14,7 +14,7 @@ internal sealed class AlertsLifecycle : IAsyncDisposable
     /// <summary>The host every node's allowlist names: the loopback address <see cref="LocalHttpServer"/> listens on.</summary>
     public const string Loopback = "127.0.0.1";
 
-    private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _step = TimeSpan.FromSeconds(1);
 
     private readonly List<LifecycleNode> _running = [];
 
@@ -86,7 +86,7 @@ internal sealed class AlertsLifecycle : IAsyncDisposable
         var end = Now + span;
         while (Now < end)
         {
-            await StepAsync(Step, senders);
+            await StepAsync(_step, senders);
         }
     }
 
@@ -115,7 +115,7 @@ internal sealed class AlertsLifecycle : IAsyncDisposable
                 throw new TimeoutException($"{limit} passed on the clock before {what}.");
             }
 
-            Clock.Advance(Step);
+            Clock.Advance(_step);
             await Eventually.Async(() => condition() || IsParked(senders), $"every alerts node waits for its next pass, or {what}");
         }
     }

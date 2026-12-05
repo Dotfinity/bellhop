@@ -13,7 +13,7 @@ namespace Bellhop.Tests.Health;
 /// </summary>
 public sealed class UnhealthyCheckTests
 {
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -387,7 +387,7 @@ public sealed class UnhealthyCheckTests
         await b.DisposeAsync();
         var lastHeartbeat = storeClock.Now;
 
-        storeClock.Now = lastHeartbeat + TimeSpan.FromMinutes(5) - Tick;
+        storeClock.Now = lastHeartbeat + TimeSpan.FromMinutes(5) - _tick;
         await a.RunHeartbeatsAsync();
         var justAlive = await a.CheckHealthAsync();
         storeClock.Now = lastHeartbeat + TimeSpan.FromMinutes(5);

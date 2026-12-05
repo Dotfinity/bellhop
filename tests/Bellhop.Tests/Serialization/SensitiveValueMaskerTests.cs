@@ -37,9 +37,9 @@ public sealed class SensitiveValueMaskerTests
     public void ATextWithoutAnyValue_IsReturnedItself_AndNullOrEmptyStaysSo()
     {
         var masker = new SensitiveValueMasker(["secret-value", "4821"]);
-        const string Text = "nothing to hide: secret-valu 482";
+        const string text = "nothing to hide: secret-valu 482";
 
-        masker.Mask(Text).Should().BeSameAs(Text);
+        masker.Mask(text).Should().BeSameAs(text);
         masker.Mask(null).Should().BeNull();
         masker.Mask(string.Empty).Should().BeEmpty();
     }

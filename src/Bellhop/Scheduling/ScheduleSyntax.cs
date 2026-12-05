@@ -16,15 +16,15 @@ internal static class ScheduleSyntax
 {
     public const string IntervalPrefix = "@every";
 
-    private static readonly CronField Seconds = new("second", 0, 59, []);
-    private static readonly CronField Minutes = new("minute", 0, 59, []);
-    private static readonly CronField Hours = new("hour", 0, 23, []);
-    private static readonly CronField DaysOfMonth = new("day-of-month", 1, 31, []);
-    private static readonly CronField Months = new(
+    private static readonly CronField _seconds = new("second", 0, 59, []);
+    private static readonly CronField _minutes = new("minute", 0, 59, []);
+    private static readonly CronField _hours = new("hour", 0, 23, []);
+    private static readonly CronField _daysOfMonth = new("day-of-month", 1, 31, []);
+    private static readonly CronField _months = new(
         "month", 1, 12, ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]);
 
     // 7 is Sunday as well as 0; it is folded into 0 after parsing.
-    private static readonly CronField DaysOfWeek = new(
+    private static readonly CronField _daysOfWeek = new(
         "day-of-week", 0, 7, ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]);
 
     /// <summary>
@@ -58,12 +58,12 @@ internal static class ScheduleSyntax
         }
 
         var offset = fields.Length - 5;
-        var seconds = offset == 1 ? ParseField(expression, fields[0], Seconds) : 1UL;
-        var minutes = ParseField(expression, fields[offset], Minutes);
-        var hours = ParseField(expression, fields[offset + 1], Hours);
-        var daysOfMonth = ParseField(expression, fields[offset + 2], DaysOfMonth);
-        var months = ParseField(expression, fields[offset + 3], Months);
-        var daysOfWeek = ParseField(expression, fields[offset + 4], DaysOfWeek);
+        var seconds = offset == 1 ? ParseField(expression, fields[0], _seconds) : 1UL;
+        var minutes = ParseField(expression, fields[offset], _minutes);
+        var hours = ParseField(expression, fields[offset + 1], _hours);
+        var daysOfMonth = ParseField(expression, fields[offset + 2], _daysOfMonth);
+        var months = ParseField(expression, fields[offset + 3], _months);
+        var daysOfWeek = ParseField(expression, fields[offset + 4], _daysOfWeek);
         if ((daysOfWeek & (1UL << 7)) != 0)
         {
             daysOfWeek = (daysOfWeek & ~(1UL << 7)) | 1UL;

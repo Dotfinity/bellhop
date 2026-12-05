@@ -16,8 +16,8 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class CancellationTests
 {
-    private static readonly TimeSpan OneMinute = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan FiveSeconds = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _oneMinute = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _fiveSeconds = TimeSpan.FromSeconds(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -180,16 +180,16 @@ public sealed class CancellationTests
         var policy = new ScriptedRetryPolicy(_ => true);
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = Worker(store, storeClock, log, events, policy, Grace(5));
-        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, OneMinute, maxAttempts: 5, attempt: attempt);
+        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, _oneMinute, maxAttempts: 5, attempt: attempt);
         try
         {
             await StartedAsync(node, log, attempt);
             await node.Client.CancelAsync(id, Ct);
             await node.RunUntilAsync(() => node.Logged("JobCancellationSignalled").Count == 1, "the node signalled the handler");
 
-            await node.AdvanceToAsync(JobNode.Start + OneMinute);
-            await Eventually.Async(() => node.Timers!.StartsOf(FiveSeconds).Count > 0, "the grace period started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute + FiveSeconds);
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute);
+            await Eventually.Async(() => node.Timers!.StartsOf(_fiveSeconds).Count > 0, "the grace period started");
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute + _fiveSeconds);
             await Eventually.Async(() => events.Of(id).Count == 1, "OnCancelled was raised");
 
             var job = store.Inner.Job(id);
@@ -222,11 +222,11 @@ public sealed class CancellationTests
         var events = new EventLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = Worker(store, storeClock, log, events, configuration: Grace(30));
-        var id = store.Insert(1, TimeoutBehaviour.HonoursItsTokenOnRelease, OneMinute, maxAttempts: 5, attempt: attempt);
+        var id = store.Insert(1, TimeoutBehaviour.HonoursItsTokenOnRelease, _oneMinute, maxAttempts: 5, attempt: attempt);
         try
         {
             await StartedAsync(node, log, attempt);
-            await node.AdvanceToAsync(JobNode.Start + OneMinute);
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute);
             log.Run(1, attempt).Token.IsCancellationRequested.Should().BeTrue("the timeout signalled the token first");
 
             await node.Client.CancelAsync(id, Ct);
@@ -261,7 +261,7 @@ public sealed class CancellationTests
         var events = new EventLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = Worker(store, storeClock, log, events, new ScriptedRetryPolicy(_ => true), Grace(5));
-        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, timesOut ? OneMinute : ShutdownTesting.NoTimeout, maxAttempts: 5, attempt: attempt);
+        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, timesOut ? _oneMinute : ShutdownTesting.NoTimeout, maxAttempts: 5, attempt: attempt);
         var failureWrites = new ConcurrentQueue<JobTransitionReason>();
         store.OnFailure = (_, _, reason) => failureWrites.Enqueue(reason);
         try
@@ -272,9 +272,9 @@ public sealed class CancellationTests
 
             if (timesOut)
             {
-                await node.AdvanceToAsync(JobNode.Start + OneMinute);
-                await Eventually.Async(() => node.Timers!.StartsOf(FiveSeconds).Count > 0, "the grace period started");
-                await node.AdvanceToAsync(JobNode.Start + OneMinute + FiveSeconds);
+                await node.AdvanceToAsync(JobNode.Start + _oneMinute);
+                await Eventually.Async(() => node.Timers!.StartsOf(_fiveSeconds).Count > 0, "the grace period started");
+                await node.AdvanceToAsync(JobNode.Start + _oneMinute + _fiveSeconds);
             }
             else
             {
@@ -379,7 +379,7 @@ public sealed class CancellationTests
                     () => cases.Where(c => !c.Value.AtShutdown).All(c => inner.Job(c.Key).State != JobState.Processing),
                     "every run not left to the shutdown ended");
                 var (stop, stoppedAt) = await node.BeginStopAsync();
-                await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+                await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
                 await stop.StoppedAsync();
 
                 foreach (var (id, c) in cases)

@@ -14,7 +14,7 @@ namespace Bellhop.Dashboard.Streaming;
 /// </remarks>
 internal sealed class DashboardEvents(DashboardOverview overview, DashboardEventStream stream)
 {
-    private static readonly ImmutableArray<byte> OverviewEvent = DashboardEventStream.EventHeader("overview");
+    private static readonly ImmutableArray<byte> _overviewEvent = DashboardEventStream.EventHeader("overview");
 
     public Task StreamAsync(HttpContext context)
     {
@@ -25,7 +25,7 @@ internal sealed class DashboardEvents(DashboardOverview overview, DashboardEvent
             var current = await overview.GetAsync(ct).ConfigureAwait(false);
             if (sent is null || !current.AsSpan().SequenceEqual(sent))
             {
-                await writer.WriteEventAsync(OverviewEvent, current).ConfigureAwait(false);
+                await writer.WriteEventAsync(_overviewEvent, current).ConfigureAwait(false);
                 sent = current;
             }
 

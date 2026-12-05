@@ -13,10 +13,10 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class NotificationSenderFailureTests
 {
-    private const string Rule = "dead-letters";
-    private const string Channel = "ops-hook";
+    private const string _rule = "dead-letters";
+    private const string _channel = "ops-hook";
 
-    private static readonly TimeSpan Poll = NotificationSender.PollInterval;
+    private static readonly TimeSpan _poll = NotificationSender.PollInterval;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,8 +33,8 @@ public sealed class NotificationSenderFailureTests
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock).AnswerInTurn(status, 200);
         var node = await lifecycle.StartNodeAsync(Hook(webhook.Url));
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
-        await lifecycle.RunUntilAsync(() => webhook.Calls.Count == 1, "the first attempt was made", Poll);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
+        await lifecycle.RunUntilAsync(() => webhook.Calls.Count == 1, "the first attempt was made", _poll);
 
         var rejected = lifecycle.Delivery(delivery.Id);
         (rejected.State, rejected.Attempts, rejected.LastError).Should().Be((NotificationDeliveryState.Pending, 1, $"The channel answered {status}."));
@@ -52,17 +52,17 @@ public sealed class NotificationSenderFailureTests
         using var closed = ClosedPort.Reserve();
         var url = new Uri($"http://{AlertsLifecycle.Loopback}:{closed.Port}/hooks/secret-path");
         var node = await lifecycle.StartNodeAsync(Hook(url));
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
         var retrying = node.Logged("NotificationDeliveryRetrying");
 
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).Attempts == 1 && lifecycle.Delivery(delivery.Id).LastError is not null, "the first attempt failed", Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).Attempts == 1 && lifecycle.Delivery(delivery.Id).LastError is not null, "the first attempt failed", _poll);
 
         var rejected = lifecycle.Delivery(delivery.Id);
         rejected.State.Should().Be(NotificationDeliveryState.Pending);
         rejected.LastError.Should().Be($"The channel's host {AlertsLifecycle.Loopback} could not be reached (ConnectionError).");
         rejected.NextAttemptAt.Should().Be(rejected.UpdatedAt + TimeSpan.FromSeconds(10));
         var attempted = lifecycle.Now;
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).Attempts == 2, "the second attempt was made", TimeSpan.FromSeconds(10) + Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).Attempts == 2, "the second attempt was made", TimeSpan.FromSeconds(10) + _poll);
         (lifecycle.Now - attempted).Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(10));
         node.Logs().Should().NotContain(e => e.Message.Contains("secret-path", StringComparison.Ordinal));
     }
@@ -76,9 +76,9 @@ public sealed class NotificationSenderFailureTests
         lifecycle.Resolver.Fail(host, SocketError.HostNotFound);
         // Only a host a wildcard entry covers is resolved by Bellhop, through the resolver the test controls.
         var node = await lifecycle.StartNodeAsync(Hook(new Uri($"https://{host}/hooks/secret-path")), o => o.DestinationAllowlist = ["*.bellhop.test"]);
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
 
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).Attempts == 2, "the second attempt was made", TimeSpan.FromSeconds(10) + (2 * Poll));
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).Attempts == 2, "the second attempt was made", TimeSpan.FromSeconds(10) + (2 * _poll));
 
         var rejected = lifecycle.Delivery(delivery.Id);
         rejected.State.Should().Be(NotificationDeliveryState.Pending);
@@ -95,8 +95,8 @@ public sealed class NotificationSenderFailureTests
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
         webhook.Answer = (call, e) => call.Attempt == 1 ? e.HoldAsync() : e.RespondAsync(200);
         var node = await lifecycle.StartNodeAsync(Hook(webhook.Url));
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
-        await lifecycle.RunUntilHeldAsync(() => webhook.Calls.Count == 1, "the request arrived", Poll);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
+        await lifecycle.RunUntilHeldAsync(() => webhook.Calls.Count == 1, "the request arrived", _poll);
         var sent = webhook.Calls.Single().At;
 
         await lifecycle.RunAsync(TimeSpan.FromSeconds(9), senders: false);
@@ -111,7 +111,7 @@ public sealed class NotificationSenderFailureTests
         (rejected.State, rejected.Attempts, rejected.LastError).Should().Be((NotificationDeliveryState.Pending, 1, "The channel did not answer within 10 s."));
         rejected.UpdatedAt.Should().Be(sent + TimeSpan.FromSeconds(10));
 
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Sent, "the retry was sent", TimeSpan.FromSeconds(10) + Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Sent, "the retry was sent", TimeSpan.FromSeconds(10) + _poll);
         webhook.Calls.Last().At.Should().BeOnOrAfter(rejected.UpdatedAt + TimeSpan.FromSeconds(10));
         node.Logged("NotificationDeliverySent").Should().ContainSingle();
     }
@@ -138,11 +138,11 @@ public sealed class NotificationSenderFailureTests
         try
         {
             // The next poll comes a few seconds before the next renewal, so the renewal falls inside the slow send.
-            await lifecycle.RunUntilAsync(() => NextRenewal(node) - NextPoll(node) == Poll, "the next renewal is a poll after the next poll", TimeSpan.FromSeconds(30));
+            await lifecycle.RunUntilAsync(() => NextRenewal(node) - NextPoll(node) == _poll, "the next renewal is a poll after the next poll", TimeSpan.FromSeconds(30));
             var renewal = NextRenewal(node);
             var slowDelivery = await lifecycle.CreateDeliveryAsync("slow-rule");
             var quickDelivery = await lifecycle.CreateDeliveryAsync("quick-rule");
-            await lifecycle.RunUntilHeldAsync(() => slow.Calls.Count == 1, "the slow channel has the request", Poll);
+            await lifecycle.RunUntilHeldAsync(() => slow.Calls.Count == 1, "the slow channel has the request", _poll);
             var started = lifecycle.Now;
             await Eventually.Async(() => lifecycle.Delivery(quickDelivery.Id).State == NotificationDeliveryState.Sent, "the other channel's delivery was sent");
 
@@ -174,9 +174,9 @@ public sealed class NotificationSenderFailureTests
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
         var offTheAllowlist = webhook.Server.Url("/hooks/secret-path", host: "localhost");
         var node = await lifecycle.StartNodeAsync(Hook(offTheAllowlist));
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
 
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Failed, "the delivery failed", Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Failed, "the delivery failed", _poll);
         await lifecycle.RunAsync(TimeSpan.FromMinutes(15));
 
         webhook.Server.Connections.Should().Be(0, "nothing was sent to a refused destination");
@@ -199,18 +199,18 @@ public sealed class NotificationSenderFailureTests
     {
         await using var lifecycle = new AlertsLifecycle();
         var node = await lifecycle.StartNodeAsync(
-            a => a.AddRule(new NotificationRule { Name = Rule, Trigger = NotificationTrigger.DeadLettered, Channel = "nowhere" }),
+            a => a.AddRule(new NotificationRule { Name = _rule, Trigger = NotificationTrigger.DeadLettered, Channel = "nowhere" }),
             o => o.NotificationMaxAttempts = 2);
-        var delivery = await lifecycle.CreateDeliveryAsync(channel ? Rule : "removed-rule");
+        var delivery = await lifecycle.CreateDeliveryAsync(channel ? _rule : "removed-rule");
 
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).Attempts == 1, "the first attempt was made", Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).Attempts == 1, "the first attempt was made", _poll);
         var retried = lifecycle.Delivery(delivery.Id);
         retried.State.Should().Be(NotificationDeliveryState.Pending);
         retried.LastError.Should().StartWith(channel
             ? "No notification channel named \"nowhere\" is defined on this node"
             : "No notification rule named \"removed-rule\" is defined on this node");
 
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Failed, "the delivery failed", TimeSpan.FromSeconds(10) + Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Failed, "the delivery failed", TimeSpan.FromSeconds(10) + _poll);
         lifecycle.Delivery(delivery.Id).Attempts.Should().Be(2);
         var error = node.Logged("NotificationDeliveryFailed").Should().ContainSingle().Subject;
         (error.Value("Channel"), error.Value("ChannelType")).Should().Be(channel ? ("nowhere", "not defined") : ("(unknown)", "not defined"));
@@ -227,12 +227,12 @@ public sealed class NotificationSenderFailureTests
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
         var node = await lifecycle.StartNodeAsync(Hook(webhook.Url));
         node.Store.DueDeliveriesFailure = new TimeoutException("the store is slow");
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
 
         var reads = node.Store.DueDeliveryReads;
-        await lifecycle.RunUntilAsync(() => node.Store.DueDeliveryReads == reads + 3, "three reads failed", 4 * Poll);
+        await lifecycle.RunUntilAsync(() => node.Store.DueDeliveryReads == reads + 3, "three reads failed", 4 * _poll);
         node.Store.DueDeliveriesFailure = null;
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Sent, "the delivery was sent", 2 * Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Sent, "the delivery was sent", 2 * _poll);
 
         node.Logged("NotificationSendingFailed").Should().ContainSingle().Which.Level.Should().Be(LogLevel.Warning);
         node.Logged("NotificationSendingStillFailing").Should().HaveCount(2).And.OnlyContain(e => e.Level == LogLevel.Debug);
@@ -253,15 +253,15 @@ public sealed class NotificationSenderFailureTests
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
         var node = await lifecycle.StartNodeAsync(Hook(webhook.Url));
-        var first = await lifecycle.CreateDeliveryAsync(Rule, "job-1");
-        var second = await lifecycle.CreateDeliveryAsync(Rule, "job-2");
+        var first = await lifecycle.CreateDeliveryAsync(_rule, "job-1");
+        var second = await lifecycle.CreateDeliveryAsync(_rule, "job-2");
         var failures = 0;
         node.Store.FailDeliveryUpdate = u =>
             u.Id == first.Id && (claim ? u.State == NotificationDeliveryState.Pending : u.State == NotificationDeliveryState.Sent) && Interlocked.Exchange(ref failures, 1) == 0
                 ? new TimeoutException("the write timed out")
                 : null;
 
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(second.Id).State == NotificationDeliveryState.Sent, "the second delivery was sent", Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(second.Id).State == NotificationDeliveryState.Sent, "the second delivery was sent", _poll);
         var write = node.Logged("NotificationDeliveryWriteFailed").Should().ContainSingle().Subject;
         (write.Level, write.Value("DeliveryId"), write.Value("Write"))
             .Should().Be((LogLevel.Warning, (object?)first.Id, (object?)(claim ? "claim attempt 1" : "record it as sent after attempt 1")));
@@ -270,7 +270,7 @@ public sealed class NotificationSenderFailureTests
         (left.State, left.Attempts).Should().Be((NotificationDeliveryState.Pending, claim ? 0 : 1), "the delivery stays as the store last recorded it");
         webhook.Calls.Count(c => c.DeliveryId == first.Id).Should().Be(claim ? 0 : 1, "an unclaimed attempt sends nothing");
 
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(first.Id).State == NotificationDeliveryState.Sent, "the first delivery was sent", TimeSpan.FromSeconds(10) + Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(first.Id).State == NotificationDeliveryState.Sent, "the first delivery was sent", TimeSpan.FromSeconds(10) + _poll);
         webhook.Calls.Where(c => c.DeliveryId == first.Id).Select(c => c.Attempt).Should().Equal(claim ? [1] : [1, 2], "a sent message whose outcome was lost is sent again");
     }
 
@@ -284,8 +284,8 @@ public sealed class NotificationSenderFailureTests
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
         var sink = new BreakingLoggerProvider();
         var node = await lifecycle.StartNodeAsync(Hook(webhook.Url), configure: b => b.Services.AddSingleton<ILoggerProvider>(sink));
-        var first = await lifecycle.CreateDeliveryAsync(Rule, "job-1");
-        var second = await lifecycle.CreateDeliveryAsync(Rule, "job-2");
+        var first = await lifecycle.CreateDeliveryAsync(_rule, "job-1");
+        var second = await lifecycle.CreateDeliveryAsync(_rule, "job-2");
         sink.BreakOnSentOf(first.Id);
 
         // The second channel answers only once the first delivery's handling has thrown, so a cancelled poll would cut it off.
@@ -299,15 +299,15 @@ public sealed class NotificationSenderFailureTests
 
             await e.RespondAsync(200);
         };
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(second.Id).State == NotificationDeliveryState.Sent, "the second delivery was sent", Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(second.Id).State == NotificationDeliveryState.Sent, "the second delivery was sent", _poll);
 
         lifecycle.Delivery(first.Id).State.Should().Be(NotificationDeliveryState.Sent, "its write landed before the log entry after it threw");
         var error = node.Logged("NotificationSendingError").Should().ContainSingle().Subject;
         (error.EventId.Id, error.Level, error.Value("What")).Should().Be((1074, LogLevel.Error, (object?)$"notification delivery {first.Id}"));
         error.Exception!.ToString().Should().Contain(BreakingLoggerProvider.Failure);
 
-        var third = await lifecycle.CreateDeliveryAsync(Rule, "job-3");
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(third.Id).State == NotificationDeliveryState.Sent, "a later delivery was sent", Poll);
+        var third = await lifecycle.CreateDeliveryAsync(_rule, "job-3");
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(third.Id).State == NotificationDeliveryState.Sent, "a later delivery was sent", _poll);
         webhook.Calls.Select(c => c.DeliveryId).Should().BeEquivalentTo([first.Id, second.Id, third.Id]);
 
         await lifecycle.StopNodeAsync(node);
@@ -316,19 +316,19 @@ public sealed class NotificationSenderFailureTests
     }
 
     private static Action<BellhopAlertsBuilder> Hook(Uri url) => alerts => alerts
-        .AddRule(new NotificationRule { Name = Rule, Trigger = NotificationTrigger.DeadLettered, Channel = Channel })
-        .AddChannel(new NotificationChannel { Name = Channel, Type = NotificationChannelType.Webhook, Url = url });
+        .AddRule(new NotificationRule { Name = _rule, Trigger = NotificationTrigger.DeadLettered, Channel = _channel })
+        .AddChannel(new NotificationChannel { Name = _channel, Type = NotificationChannelType.Webhook, Url = url });
 
     /// <summary>Runs until the next attempt, and checks it came at the first poll once <paramref name="backoff"/> had passed.</summary>
     private static async Task RetriedAfterAsync(AlertsLifecycle lifecycle, LifecycleWebhook webhook, TimeSpan backoff)
     {
         var calls = webhook.Calls.Count;
         var last = webhook.Calls.Last().At;
-        await lifecycle.RunUntilAsync(() => webhook.Calls.Count > calls, "the delivery was retried", backoff + Poll);
-        (webhook.Calls.Last().At - last).Should().BeGreaterThanOrEqualTo(backoff, "not retried before the backoff").And.BeLessThan(backoff + Poll);
+        await lifecycle.RunUntilAsync(() => webhook.Calls.Count > calls, "the delivery was retried", backoff + _poll);
+        (webhook.Calls.Last().At - last).Should().BeGreaterThanOrEqualTo(backoff, "not retried before the backoff").And.BeLessThan(backoff + _poll);
     }
 
-    private static DateTimeOffset NextPoll(LifecycleNode node) => node.Waits.WaitsOf(Poll)[^1] + Poll;
+    private static DateTimeOffset NextPoll(LifecycleNode node) => node.Waits.WaitsOf(_poll)[^1] + _poll;
 
     private static DateTimeOffset NextRenewal(LifecycleNode node) => node.Waits.WaitsOf(node.Interval)[^1] + node.Interval;
 

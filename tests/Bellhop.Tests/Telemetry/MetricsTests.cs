@@ -14,18 +14,18 @@ namespace Bellhop.Tests.Telemetry;
 [Collection(typeof(TelemetryListeners))]
 public sealed class MetricsTests
 {
-    private const string Enqueued = "bellhop.jobs.enqueued";
-    private const string Started = "bellhop.jobs.started";
-    private const string Succeeded = "bellhop.jobs.succeeded";
-    private const string Failed = "bellhop.jobs.failed";
-    private const string Retried = "bellhop.jobs.retried";
-    private const string DeadLettered = "bellhop.jobs.dead_lettered";
-    private const string Interrupted = "bellhop.jobs.interrupted";
-    private const string Removed = "bellhop.jobs.removed";
-    private const string Duration = "bellhop.jobs.execution.duration";
-    private const string SchedulingLag = "bellhop.jobs.scheduling_lag";
-    private const string QueueDepth = "bellhop.queue.depth";
-    private const string ActiveWorkers = "bellhop.workers.active";
+    private const string _enqueued = "bellhop.jobs.enqueued";
+    private const string _started = "bellhop.jobs.started";
+    private const string _succeeded = "bellhop.jobs.succeeded";
+    private const string _failed = "bellhop.jobs.failed";
+    private const string _retried = "bellhop.jobs.retried";
+    private const string _deadLettered = "bellhop.jobs.dead_lettered";
+    private const string _interrupted = "bellhop.jobs.interrupted";
+    private const string _removed = "bellhop.jobs.removed";
+    private const string _duration = "bellhop.jobs.execution.duration";
+    private const string _schedulingLag = "bellhop.jobs.scheduling_lag";
+    private const string _queueDepth = "bellhop.queue.depth";
+    private const string _activeWorkers = "bellhop.workers.active";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -40,34 +40,34 @@ public sealed class MetricsTests
         await node.Host.StartAsync(Ct);
 
         var id = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
-        await node.RunUntilAsync(() => metrics.Sum(Succeeded) == 1, "the job's success was counted");
+        await node.RunUntilAsync(() => metrics.Sum(_succeeded) == 1, "the job's success was counted");
 
         var kinds = metrics.Instruments.ToDictionary(i => i.Key, i => i.Value.GetType().GetGenericTypeDefinition());
         kinds.Should().Contain(new Dictionary<string, Type>
         {
-            [Enqueued] = typeof(Counter<>),
-            [Started] = typeof(Counter<>),
-            [Succeeded] = typeof(Counter<>),
-            [Failed] = typeof(Counter<>),
-            [Retried] = typeof(Counter<>),
-            [DeadLettered] = typeof(Counter<>),
-            [Interrupted] = typeof(Counter<>),
-            [Duration] = typeof(Histogram<>),
-            [SchedulingLag] = typeof(Histogram<>),
-            [QueueDepth] = typeof(ObservableGauge<>),
-            [ActiveWorkers] = typeof(ObservableGauge<>),
+            [_enqueued] = typeof(Counter<>),
+            [_started] = typeof(Counter<>),
+            [_succeeded] = typeof(Counter<>),
+            [_failed] = typeof(Counter<>),
+            [_retried] = typeof(Counter<>),
+            [_deadLettered] = typeof(Counter<>),
+            [_interrupted] = typeof(Counter<>),
+            [_duration] = typeof(Histogram<>),
+            [_schedulingLag] = typeof(Histogram<>),
+            [_queueDepth] = typeof(ObservableGauge<>),
+            [_activeWorkers] = typeof(ObservableGauge<>),
         });
-        kinds.Keys.Except([Enqueued, Started, Succeeded, Failed, Retried, DeadLettered, Interrupted, Duration, SchedulingLag, QueueDepth, ActiveWorkers])
-            .Should().Equal([Removed, "bellhop.notifications.failed"], "the only other instruments count retention's removals and failed notification deliveries");
-        var meter = metrics.Instruments[Started].Meter;
+        kinds.Keys.Except([_enqueued, _started, _succeeded, _failed, _retried, _deadLettered, _interrupted, _duration, _schedulingLag, _queueDepth, _activeWorkers])
+            .Should().Equal([_removed, "bellhop.notifications.failed"], "the only other instruments count retention's removals and failed notification deliveries");
+        var meter = metrics.Instruments[_started].Meter;
         meter.TelemetrySchemaUrl.Should().Be("https://opentelemetry.io/schemas/1.44.0");
-        (metrics.Instruments[Duration].Unit, metrics.Instruments[SchedulingLag].Unit, metrics.Instruments[Started].Unit).Should().Be(("s", "s", "{job}"));
+        (metrics.Instruments[_duration].Unit, metrics.Instruments[_schedulingLag].Unit, metrics.Instruments[_started].Unit).Should().Be(("s", "s", "{job}"));
 
-        (metrics.Sum(Enqueued), metrics.Sum(Started), metrics.Sum(Succeeded)).Should().Be((1, 1, 1));
-        metrics.Of(Started).Single().Tags.Should().BeEquivalentTo(
+        (metrics.Sum(_enqueued), metrics.Sum(_started), metrics.Sum(_succeeded)).Should().Be((1, 1, 1));
+        metrics.Of(_started).Single().Tags.Should().BeEquivalentTo(
             new Dictionary<string, object?> { ["messaging.destination.name"] = "default", ["bellhop.job.name"] = "PlainJob" },
             "a measurement names the queue and the job, never the job's id or data");
-        metrics.Of(Duration).Should().ContainSingle();
+        metrics.Of(_duration).Should().ContainSingle();
         store.Job(id).State.Should().Be(JobState.Succeeded);
     }
 
@@ -85,16 +85,16 @@ public sealed class MetricsTests
         var failing = (await node.Client.EnqueueAsync(
             new FailingJob(), new EnqueueOptions { MaxAttempts = 3, RetryDelays = [TimeSpan.FromSeconds(1)] }, Ct)).JobId;
         await node.RunUntilAsync(
-            () => store.Inner.Job(plain).State == JobState.Succeeded && store.Inner.Job(failing).State == JobState.DeadLettered && metrics.Sum(DeadLettered) == 1,
+            () => store.Inner.Job(plain).State == JobState.Succeeded && store.Inner.Job(failing).State == JobState.DeadLettered && metrics.Sum(_deadLettered) == 1,
             "both jobs ended");
 
         bool Failing(RecordedMeasurement m) => Equals(m.Tag("bellhop.job.name"), "FailingJob");
-        (metrics.Sum(Enqueued), metrics.Sum(Started), metrics.Sum(Succeeded)).Should().Be((2, 4, 1), "each attempt is a start");
-        (metrics.Sum(Failed, Failing), metrics.Sum(Retried, Failing), metrics.Sum(DeadLettered, Failing)).Should().Be((3, 2, 1));
-        metrics.Of(Failed).Should().OnlyContain(m => Equals(m.Tag("error.type"), "System.InvalidOperationException"));
-        metrics.Sum(Interrupted).Should().Be(0);
-        metrics.Of(Duration).Where(Failing).Should().HaveCount(3).And.OnlyContain(m => Equals(m.Tag("error.type"), "System.InvalidOperationException"));
-        metrics.Of(Duration).Where(m => !Failing(m)).Should().ContainSingle().Which.Tag("error.type").Should().BeNull();
+        (metrics.Sum(_enqueued), metrics.Sum(_started), metrics.Sum(_succeeded)).Should().Be((2, 4, 1), "each attempt is a start");
+        (metrics.Sum(_failed, Failing), metrics.Sum(_retried, Failing), metrics.Sum(_deadLettered, Failing)).Should().Be((3, 2, 1));
+        metrics.Of(_failed).Should().OnlyContain(m => Equals(m.Tag("error.type"), "System.InvalidOperationException"));
+        metrics.Sum(_interrupted).Should().Be(0);
+        metrics.Of(_duration).Where(Failing).Should().HaveCount(3).And.OnlyContain(m => Equals(m.Tag("error.type"), "System.InvalidOperationException"));
+        metrics.Of(_duration).Where(m => !Failing(m)).Should().ContainSingle().Which.Tag("error.type").Should().BeNull();
     }
 
     [Fact]
@@ -107,15 +107,15 @@ public sealed class MetricsTests
         await node.Host.StartAsync(Ct);
 
         var timedOut = (await node.Client.EnqueueAsync(new TokenJob(), new EnqueueOptions { MaxAttempts = 1, Timeout = TimeSpan.FromSeconds(2) }, Ct)).JobId;
-        await node.RunUntilAsync(() => store.Job(timedOut).State == JobState.DeadLettered && metrics.Sum(DeadLettered) == 1, "the attempt timed out");
+        await node.RunUntilAsync(() => store.Job(timedOut).State == JobState.DeadLettered && metrics.Sum(_deadLettered) == 1, "the attempt timed out");
         var cancelled = (await node.Client.EnqueueAsync(new TokenJob(), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(cancelled).State == JobState.Processing, "the second job runs");
         await node.Client.CancelAsync(cancelled, Ct);
-        await node.RunUntilAsync(() => store.Job(cancelled).State == JobState.Cancelled && metrics.Of(Duration).Count == 2, "the run ended cancelled");
+        await node.RunUntilAsync(() => store.Job(cancelled).State == JobState.Cancelled && metrics.Of(_duration).Count == 2, "the run ended cancelled");
 
-        metrics.Of(Failed).Should().ContainSingle().Which.Tag("error.type").Should().Be("System.TimeoutException");
-        (metrics.Sum(Started), metrics.Sum(Succeeded), metrics.Sum(Retried)).Should().Be((2, 0, 0));
-        metrics.Of(Duration).Select(m => m.Tag("error.type")).Should().BeEquivalentTo(new object?[] { "System.TimeoutException", null });
+        metrics.Of(_failed).Should().ContainSingle().Which.Tag("error.type").Should().Be("System.TimeoutException");
+        (metrics.Sum(_started), metrics.Sum(_succeeded), metrics.Sum(_retried)).Should().Be((2, 0, 0));
+        metrics.Of(_duration).Select(m => m.Tag("error.type")).Should().BeEquivalentTo(new object?[] { "System.TimeoutException", null });
     }
 
     [Fact]
@@ -140,11 +140,11 @@ public sealed class MetricsTests
             storeClock.Now = shared.Job(id).LeaseExpiresAt!.Value + TimeSpan.FromSeconds(1);
             await b.RunUntilAsync(() => gateB.Running == 1, "node B started the job again");
             gateB.Release(1);
-            await b.RunUntilAsync(() => metricsB.Sum(Succeeded) == 1, "node B's run succeeded");
+            await b.RunUntilAsync(() => metricsB.Sum(_succeeded) == 1, "node B's run succeeded");
 
-            (metricsB.Sum(Interrupted), metricsB.Sum(Started), metricsB.Sum(DeadLettered)).Should().Be((1, 1, 0));
-            (metricsA.Sum(Interrupted), metricsA.Sum(Started), metricsA.Sum(Enqueued)).Should().Be((0, 1, 1), "node A only enqueued and started the job");
-            metricsB.Of(Interrupted).Single().Tags.Should().BeEquivalentTo(
+            (metricsB.Sum(_interrupted), metricsB.Sum(_started), metricsB.Sum(_deadLettered)).Should().Be((1, 1, 0));
+            (metricsA.Sum(_interrupted), metricsA.Sum(_started), metricsA.Sum(_enqueued)).Should().Be((0, 1, 1), "node A only enqueued and started the job");
+            metricsB.Of(_interrupted).Single().Tags.Should().BeEquivalentTo(
                 new Dictionary<string, object?> { ["messaging.destination.name"] = "default", ["bellhop.job.name"] = "WaitJob" });
         }
         finally
@@ -172,9 +172,9 @@ public sealed class MetricsTests
 
             await b.Host.StartAsync(Ct);
             storeClock.Now = shared.Job(id).LeaseExpiresAt!.Value + TimeSpan.FromSeconds(1);
-            await b.RunUntilAsync(() => shared.Job(id).State == JobState.DeadLettered && metricsB.Sum(DeadLettered) == 1, "node B dead-lettered the job");
+            await b.RunUntilAsync(() => shared.Job(id).State == JobState.DeadLettered && metricsB.Sum(_deadLettered) == 1, "node B dead-lettered the job");
 
-            (metricsB.Sum(Interrupted), metricsB.Sum(DeadLettered), metricsB.Sum(Failed)).Should().Be((1, 1, 0), "no handler failed");
+            (metricsB.Sum(_interrupted), metricsB.Sum(_deadLettered), metricsB.Sum(_failed)).Should().Be((1, 1, 0), "no handler failed");
         }
         finally
         {
@@ -203,7 +203,7 @@ public sealed class MetricsTests
             await stop.StoppedAsync();
 
             shared.Job(id).State.Should().Be(JobState.Enqueued);
-            (metrics.Sum(Interrupted), metrics.Sum(Failed), metrics.Sum(Succeeded)).Should().Be((1, 0, 0));
+            (metrics.Sum(_interrupted), metrics.Sum(_failed), metrics.Sum(_succeeded)).Should().Be((1, 0, 0));
         }
         finally
         {
@@ -266,7 +266,7 @@ public sealed class MetricsTests
 
             gate.ReleaseAll();
             await node.RunUntilAsync(() => Workers(metrics.Collect()) == 0, "the runs ended");
-            metrics.Sum(Succeeded).Should().Be(3);
+            metrics.Sum(_succeeded).Should().Be(3);
         }
         finally
         {
@@ -382,9 +382,9 @@ public sealed class MetricsTests
         await using var worker = JobNode.Create(store, worker: true);
         using var metrics = new RecordingMeterListener(Scope(worker));
         await worker.Host.StartAsync(Ct);
-        await worker.RunUntilAsync(() => metrics.Sum(Succeeded) == 1, "the job ran");
+        await worker.RunUntilAsync(() => metrics.Sum(_succeeded) == 1, "the job ran");
 
-        metrics.Of(SchedulingLag).Should().ContainSingle().Which.Value.Should().Be(42.5);
+        metrics.Of(_schedulingLag).Should().ContainSingle().Which.Value.Should().Be(42.5);
         store.Job(id).State.Should().Be(JobState.Succeeded);
     }
 
@@ -392,7 +392,7 @@ public sealed class MetricsTests
     [Trait("Req", "NFR-55")]
     public async Task ManyJobsOnTwoNodesAtOnce_AreEachCountedExactlyOnce()
     {
-        const int Jobs = 200;
+        const int jobs = 200;
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var a = JobNode.Create(store, worker: true, configure: b => b.AddWorker(o => o.Concurrency = 8));
         await using var b = JobNode.Create(store, worker: true, configure: c => c.AddWorker(o => o.Concurrency = 8));
@@ -401,16 +401,16 @@ public sealed class MetricsTests
         await a.Host.StartAsync(Ct);
         await b.Host.StartAsync(Ct);
 
-        var ids = await Task.WhenAll(Enumerable.Range(0, Jobs).Select(async n =>
+        var ids = await Task.WhenAll(Enumerable.Range(0, jobs).Select(async n =>
             (await (n % 2 == 0 ? a : b).Client.EnqueueAsync(new PlainJob("ada", n), ct: Ct)).JobId));
         await a.RunUntilAsync(
-            () => metricsA.Sum(Succeeded) + metricsB.Sum(Succeeded) == Jobs,
+            () => metricsA.Sum(_succeeded) + metricsB.Sum(_succeeded) == jobs,
             "every job's success was counted",
             meanwhile: () => b.Clock.Advance(b.PollInterval));
 
-        (metricsA.Sum(Enqueued), metricsB.Sum(Enqueued)).Should().Be((Jobs / 2, Jobs / 2));
-        (metricsA.Sum(Started) + metricsB.Sum(Started)).Should().Be(Jobs);
-        (metricsA.Of(Duration).Count + metricsB.Of(Duration).Count).Should().Be(Jobs);
+        (metricsA.Sum(_enqueued), metricsB.Sum(_enqueued)).Should().Be((jobs / 2, jobs / 2));
+        (metricsA.Sum(_started) + metricsB.Sum(_started)).Should().Be(jobs);
+        (metricsA.Of(_duration).Count + metricsB.Of(_duration).Count).Should().Be(jobs);
         ids.Should().OnlyContain(id => store.Job(id).State == JobState.Succeeded);
     }
 
@@ -429,8 +429,8 @@ public sealed class MetricsTests
         await first.Client.EnqueueAsync(new PlainJob("ada", 2), ct: Ct);
         await second.Client.EnqueueAsync(new PlainJob("bob", 3), ct: Ct);
 
-        (metricsFirst.Sum(Enqueued), metricsSecond.Sum(Enqueued)).Should().Be((2, 1));
-        metricsFirst.Instruments[Enqueued].Meter.Should().NotBeSameAs(metricsSecond.Instruments[Enqueued].Meter);
+        (metricsFirst.Sum(_enqueued), metricsSecond.Sum(_enqueued)).Should().Be((2, 1));
+        metricsFirst.Instruments[_enqueued].Meter.Should().NotBeSameAs(metricsSecond.Instruments[_enqueued].Meter);
     }
 
     [Fact]
@@ -450,9 +450,9 @@ public sealed class MetricsTests
         await using var node = JobNode.Create(store, worker: true);
         using var metrics = new RecordingMeterListener(Scope(node));
         await node.Host.StartAsync(Ct);
-        await node.RunUntilAsync(() => metrics.Sum(Removed) == 3, "retention removed the three jobs");
+        await node.RunUntilAsync(() => metrics.Sum(_removed) == 3, "retention removed the three jobs");
 
-        metrics.Of(Removed).Select(m => m.Tag("bellhop.job.state")).Should().BeEquivalentTo(["succeeded", "cancelled", "dead_lettered"]);
+        metrics.Of(_removed).Select(m => m.Tag("bellhop.job.state")).Should().BeEquivalentTo(["succeeded", "cancelled", "dead_lettered"]);
         jobs.Values.Should().OnlyContain(id => store.GetJobAsync(id, Ct).GetAwaiter().GetResult() == null);
         node.Logged("RetentionDeadLetterRemoved").Should().ContainSingle("each removal is still logged");
     }
@@ -460,8 +460,8 @@ public sealed class MetricsTests
     private static object Scope(JobNode node) => node.Host.Services.GetRequiredService<IMeterFactory>();
 
     private static Dictionary<string, double> Depths(IEnumerable<RecordedMeasurement> collected) =>
-        collected.Where(m => m.Instrument == QueueDepth).ToDictionary(m => (string)m.Tag("messaging.destination.name")!, m => m.Value);
+        collected.Where(m => m.Instrument == _queueDepth).ToDictionary(m => (string)m.Tag("messaging.destination.name")!, m => m.Value);
 
     private static double Workers(IEnumerable<RecordedMeasurement> collected) =>
-        collected.Single(m => m.Instrument == ActiveWorkers).Value;
+        collected.Single(m => m.Instrument == _activeWorkers).Value;
 }

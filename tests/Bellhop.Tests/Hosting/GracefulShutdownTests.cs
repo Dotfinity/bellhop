@@ -19,7 +19,7 @@ namespace Bellhop.Tests.Hosting;
 /// </summary>
 public sealed class GracefulShutdownTests
 {
-    private static readonly TimeSpan OneMillisecond = TimeSpan.FromMilliseconds(1);
+    private static readonly TimeSpan _oneMillisecond = TimeSpan.FromMilliseconds(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -56,7 +56,7 @@ public sealed class GracefulShutdownTests
             var run = log.Run(1);
 
             var (stop, stoppedAt) = await node.BeginStopAsync();
-            await node.AdvanceToAsync(stoppedAt + shutdownTimeout - OneMillisecond);
+            await node.AdvanceToAsync(stoppedAt + shutdownTimeout - _oneMillisecond);
             await TimeoutTesting.SettleAsync();
 
             run.Token.IsCancellationRequested.Should().BeFalse($"less than {shutdownTimeout} has passed since the stop");
@@ -64,7 +64,7 @@ public sealed class GracefulShutdownTests
             (node.Host.Node().State, store.Inner.Job(id).State).Should().Be((NodeState.Draining, JobState.Processing));
             node.Logged("ShutdownTimeoutPassed").Should().BeEmpty();
 
-            node.Clock.Advance(OneMillisecond);
+            node.Clock.Advance(_oneMillisecond);
             await stop.StoppedAsync();
 
             run.Token.IsCancellationRequested.Should().BeTrue($"{shutdownTimeout} has passed since the stop");
@@ -469,12 +469,12 @@ public sealed class GracefulShutdownTests
                 await node.AdvanceToAsync(stoppedAt + TimeSpan.FromSeconds(10));
                 log.Run(1).Release();
                 await Eventually.Async(() => store.Inner.Job(finishes).State == JobState.Succeeded, "the first job finished in time");
-                await node.AdvanceToAsync(stoppedAt + TimeSpan.FromSeconds(30) - OneMillisecond);
+                await node.AdvanceToAsync(stoppedAt + TimeSpan.FromSeconds(30) - _oneMillisecond);
                 await TimeoutTesting.SettleAsync();
                 stop.IsCompleted.Should().BeFalse("the second job still has time");
 
                 // 2. ShutdownTimeout passes: the remaining job's token is cancelled and its lease released.
-                node.Clock.Advance(OneMillisecond);
+                node.Clock.Advance(_oneMillisecond);
                 await stop.StoppedAsync();
 
                 node.Host.Node().State.Should().Be(NodeState.Stopped);
@@ -631,12 +631,12 @@ public sealed class GracefulShutdownTests
             await node.AdvanceToAsync(signal + TimeSpan.FromSeconds(1));
 
             var (stop, _) = await node.BeginStopAsync();
-            await node.AdvanceToAsync(signal + grace - OneMillisecond);
+            await node.AdvanceToAsync(signal + grace - _oneMillisecond);
             await TimeoutTesting.SettleAsync();
             stop.IsCompleted.Should().BeFalse("the timed-out job has not settled, and ShutdownTimeout has not passed");
             store.Inner.Job(id).State.Should().Be(JobState.Processing);
 
-            node.Clock.Advance(OneMillisecond);
+            node.Clock.Advance(_oneMillisecond);
             await stop.StoppedAsync();
 
             node.Clock.GetUtcNow().Should().Be(signal + grace, "the node stopped once the job settled, long before ShutdownTimeout passed");

@@ -14,7 +14,7 @@ namespace Bellhop.Tests.Http;
 /// </summary>
 public sealed class DestinationGuardTests
 {
-    private static readonly string[] Public = ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946", "8.8.8.8"];
+    private static readonly string[] _public = ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946", "8.8.8.8"];
 
     public static TheoryData<string> PrivateResolutions => new(
         "10.0.0.5", "127.0.0.1", "169.254.169.254", "100.64.0.1", "172.16.0.1", "192.168.1.1", "0.0.0.0",
@@ -110,7 +110,7 @@ public sealed class DestinationGuardTests
     public async Task AWildcardCoveredName_ResolvingOnlyToPublicAddresses_IsSent()
     {
         await using var harness = HttpJobHarness.Create(["*.example.com"]);
-        harness.Resolver.Answer("api.example.com", Public);
+        harness.Resolver.Answer("api.example.com", _public);
 
         var response = await harness.RunAsync(To("https://api.example.com/ping"));
 
@@ -315,8 +315,8 @@ public sealed class DestinationGuardTests
                 string[]? answer = random.Next(6) switch
                 {
                     0 => null,
-                    1 or 2 => [.. Enumerable.Range(0, random.Next(1, 3)).Select(_ => random.Pick(privates)), random.Pick(Public)],
-                    _ => [.. Enumerable.Range(0, random.Next(1, 4)).Select(_ => random.Pick(Public))],
+                    1 or 2 => [.. Enumerable.Range(0, random.Next(1, 3)).Select(_ => random.Pick(privates)), random.Pick(_public)],
+                    _ => [.. Enumerable.Range(0, random.Next(1, 4)).Select(_ => random.Pick(_public))],
                 };
                 resolutions[host] = answer;
                 if (answer is null)

@@ -14,9 +14,9 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class CorrelationIdTests
 {
-    private const string Header = "X-Correlation-Id";
+    private const string _header = "X-Correlation-Id";
 
-    private const string Hex32 = "^[0-9a-f]{32}$";
+    private const string _hex32 = "^[0-9a-f]{32}$";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -27,7 +27,7 @@ public sealed class CorrelationIdTests
         var store = NewStore();
         var accessor = new FakeCorrelationIdAccessor { Value = "from-accessor" };
         var headers = HeadersWith("from-header");
-        await using var node = await StartAsync(store, accessor, headers, Header);
+        await using var node = await StartAsync(store, accessor, headers, _header);
         using var activity = new Activity("request").Start();
 
         var id = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
@@ -42,13 +42,13 @@ public sealed class CorrelationIdTests
     {
         var store = NewStore();
         var headers = HeadersWith("from-header");
-        await using var node = await StartAsync(store, headers: headers, header: Header);
+        await using var node = await StartAsync(store, headers: headers, header: _header);
         using var activity = new Activity("request").Start();
 
         var id = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
 
         store.Job(id).CorrelationId.Should().Be("from-header");
-        headers.Reads.Should().Equal([Header], "the configured header is the one read");
+        headers.Reads.Should().Equal([_header], "the configured header is the one read");
     }
 
     [Fact]
@@ -68,7 +68,7 @@ public sealed class CorrelationIdTests
         }
 
         var traceId = request.TraceId.ToHexString();
-        traceId.Should().MatchRegex(Hex32);
+        traceId.Should().MatchRegex(_hex32);
         store.Job(first).CorrelationId.Should().Be(traceId, "the W3C trace id is captured, as 32 lowercase hex digits");
         store.Job(second).CorrelationId.Should().Be(traceId, "two jobs enqueued under one Activity share its id");
         store.Job(nested).CorrelationId.Should().Be(traceId, "a span inside the same trace has the same trace id");
@@ -132,7 +132,7 @@ public sealed class CorrelationIdTests
             ids.Add(store.Job(id).CorrelationId!);
         }
 
-        ids.Should().AllSatisfy(id => id.Should().MatchRegex(Hex32).And.NotBe(new string('0', 32)));
+        ids.Should().AllSatisfy(id => id.Should().MatchRegex(_hex32).And.NotBe(new string('0', 32)));
         ids.Should().OnlyHaveUniqueItems("each call with nothing to capture gets an id of its own");
         node.Logged("CorrelationIdSourceRejected").Should().BeEmpty();
     }
@@ -147,11 +147,11 @@ public sealed class CorrelationIdTests
         var store = NewStore();
         var accessor = new FakeCorrelationIdAccessor { Value = nothing };
         var headers = HeadersWith("from-header");
-        await using var node = await StartAsync(store, accessor, headers, Header);
+        await using var node = await StartAsync(store, accessor, headers, _header);
         using var activity = new Activity("request").Start();
 
         var fromHeader = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
-        headers.Headers[Header] = nothing;
+        headers.Headers[_header] = nothing;
         var fromActivity = (await node.Client.EnqueueAsync(new PlainJob("ada", 2), ct: Ct)).JobId;
 
         store.Job(fromHeader).CorrelationId.Should().Be("from-header", "the accessor gave nothing");
@@ -182,7 +182,7 @@ public sealed class CorrelationIdTests
         var store = NewStore();
         var accessor = new FakeCorrelationIdAccessor { Value = source == "accessor" ? invalid : null };
         var headers = HeadersWith(source == "header" ? invalid : null);
-        await using var node = await StartAsync(store, accessor, headers, Header);
+        await using var node = await StartAsync(store, accessor, headers, _header);
         using var activity = new Activity("request").Start();
 
         var id = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
@@ -190,7 +190,7 @@ public sealed class CorrelationIdTests
         store.Job(id).CorrelationId.Should().Be(activity.TraceId.ToHexString(), "the invalid value is skipped for the next source");
         var warning = node.Logged("CorrelationIdSourceRejected").Should().ContainSingle().Subject;
         (warning.Level, warning.EventId.Id).Should().Be((LogLevel.Warning, 2280));
-        warning.Value("Source").Should().BeOfType<string>().Which.Should().Contain(source == "accessor" ? nameof(ICorrelationIdAccessor) : Header);
+        warning.Value("Source").Should().BeOfType<string>().Which.Should().Contain(source == "accessor" ? nameof(ICorrelationIdAccessor) : _header);
         warning.Value("Problem").Should().BeOfType<string>().Which.Should().NotBeNullOrWhiteSpace();
         warning.Message.Should().NotContain("secret", "the value may be a client's header text");
         warning.State!.Values.OfType<string>().Should().NotContain(v => v.Contains("secret", StringComparison.Ordinal));
@@ -233,7 +233,7 @@ public sealed class CorrelationIdTests
         var outage = new InvalidOperationException("the request context is gone");
         var accessor = source == "accessor" ? new FakeCorrelationIdAccessor() : null;
         var headers = new FakeRequestHeaders();
-        await using var node = await StartAsync(store, accessor, headers, source == "header" ? Header : null);
+        await using var node = await StartAsync(store, accessor, headers, source == "header" ? _header : null);
         var parent = call == "continuation" ? (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "test", Ct)).JobId : null;
         var before = store.ListJobs().Count;
         if (accessor is not null)
@@ -265,7 +265,7 @@ public sealed class CorrelationIdTests
     [Trait("Req", "REQ-168")]
     public async Task AHeaderConfiguredWithoutARequestHeaderReader_FailsTheHostsStart_SayingWhatToRegister()
     {
-        await using var node = JobNode.Create(NewStore(), configuration: new Dictionary<string, string?> { ["Bellhop:CorrelationIdHeader"] = Header });
+        await using var node = JobNode.Create(NewStore(), configuration: new Dictionary<string, string?> { ["Bellhop:CorrelationIdHeader"] = _header });
 
         var failure = await FluentActions.Awaiting(() => node.Host.StartAsync(Ct)).Should().ThrowAsync<Exception>();
 
@@ -324,7 +324,7 @@ public sealed class CorrelationIdTests
 
         var firstIds = first.Select(r => store.Job(r.JobId).CorrelationId).Distinct().ToList();
         var secondIds = second.Select(r => store.Job(r.JobId).CorrelationId).Distinct().ToList();
-        firstIds.Should().ContainSingle().Which.Should().MatchRegex(Hex32);
+        firstIds.Should().ContainSingle().Which.Should().MatchRegex(_hex32);
         secondIds.Should().ContainSingle().Which.Should().NotBe(firstIds[0]);
     }
 
@@ -352,7 +352,7 @@ public sealed class CorrelationIdTests
     internal static FakeRequestHeaders HeadersWith(string? value)
     {
         var headers = new FakeRequestHeaders();
-        headers.Headers[Header] = value;
+        headers.Headers[_header] = value;
         return headers;
     }
 

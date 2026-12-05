@@ -30,15 +30,15 @@ internal sealed class DashboardBasicAuth
 
     public static readonly TimeSpan MaxLoginLockoutWindow = TimeSpan.FromDays(1);
 
-    private const string UsersSection = DashboardBasicAuthOptions.SectionName + ":Users";
-    private const string UnknownAddress = "unknown";
+    private const string _usersSection = DashboardBasicAuthOptions.SectionName + ":Users";
+    private const string _unknownAddress = "unknown";
 
-    private const string HowToHash =
+    private const string _howToHash =
         "Make the hash with DashboardPasswordHash.Create(password) from the Bellhop.Dashboard package, for example with a " +
         "one-line program: Console.WriteLine(Bellhop.Dashboard.Security.DashboardPasswordHash.Create(Console.ReadLine()!)); and put " +
         "the result, which starts with $pbkdf2-sha256$, in the user's PasswordHash.";
 
-    private static readonly SearchValues<char> NameCharacters =
+    private static readonly SearchValues<char> _nameCharacters =
         SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-@");
 
     private readonly FrozenDictionary<string, ConfiguredBasicAuthUser> _users;
@@ -119,7 +119,7 @@ internal sealed class DashboardBasicAuth
         if (options.Users is not { Count: > 0 } configured)
         {
             throw new InvalidOperationException(
-                $"{refused}it has no user. Add users under {UsersSection} in the application's configuration, each with a Name, " +
+                $"{refused}it has no user. Add users under {_usersSection} in the application's configuration, each with a Name, " +
                 "a PasswordHash made by DashboardPasswordHash.Create and a Permission, View or Operate; or add them in " +
                 "RequireBasicAuth(options => options.Users.Add(...)).");
         }
@@ -128,7 +128,7 @@ internal sealed class DashboardBasicAuth
         var seen = new Dictionary<string, (string Name, int Index)>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < configured.Count; i++)
         {
-            var at = $"{UsersSection}:{i}";
+            var at = $"{_usersSection}:{i}";
             if (configured[i] is not { } user)
             {
                 throw new InvalidOperationException($"{refused}the user at {at} is null.");
@@ -144,7 +144,7 @@ internal sealed class DashboardBasicAuth
             if (seen.TryGetValue(name, out var other))
             {
                 throw new InvalidOperationException(
-                    $"{refused}{who} has the name of the user \"{other.Name}\" ({UsersSection}:{other.Index}), ignoring " +
+                    $"{refused}{who} has the name of the user \"{other.Name}\" ({_usersSection}:{other.Index}), ignoring " +
                     "case. Give each user a name of its own, so that the principal names their actions carry tell them apart.");
             }
 
@@ -156,14 +156,14 @@ internal sealed class DashboardBasicAuth
 
             if (string.IsNullOrWhiteSpace(user.PasswordHash))
             {
-                throw new InvalidOperationException($"{refused}{who} has no password hash. {HowToHash}");
+                throw new InvalidOperationException($"{refused}{who} has no password hash. {_howToHash}");
             }
 
             if (!DashboardPasswordHash.TryParse(user.PasswordHash, out var hash, out var hashProblem))
             {
                 throw new InvalidOperationException(
                     $"{refused}the password of {who} is not a supported salted hash: {hashProblem}. Only PBKDF2-HMAC-SHA256 " +
-                    $"hashes with at least {DashboardPasswordHash.Iterations:N0} iterations are accepted. {HowToHash}");
+                    $"hashes with at least {DashboardPasswordHash.Iterations:N0} iterations are accepted. {_howToHash}");
             }
 
             users.Add(new ConfiguredBasicAuthUser(name, user.Permission, hash));
@@ -378,7 +378,7 @@ internal sealed class DashboardBasicAuth
     {
         if (address is null)
         {
-            return UnknownAddress;
+            return _unknownAddress;
         }
 
         if (address.IsIPv4MappedToIPv6)
@@ -398,13 +398,13 @@ internal sealed class DashboardBasicAuth
     }
 
     private static string AddressSubject(string key) =>
-        key == UnknownAddress ? "clients whose address is unknown"
+        key == _unknownAddress ? "clients whose address is unknown"
         : key.EndsWith("/64", StringComparison.Ordinal) ? $"the client addresses {key}"
         : $"the client address {key}";
 
     private static string? FindNameProblem(string? name) =>
         string.IsNullOrEmpty(name) ? "has no name"
-        : name.Length > MaxNameLength || !char.IsAsciiLetterOrDigit(name[0]) || name.AsSpan().ContainsAnyExcept(NameCharacters)
+        : name.Length > MaxNameLength || !char.IsAsciiLetterOrDigit(name[0]) || name.AsSpan().ContainsAnyExcept(_nameCharacters)
             ? $"has a name that is not 1 to {MaxNameLength} ASCII letters, digits, '.', '_', '-' or '@', starting with a letter or digit"
         : name.Equals("anonymous", StringComparison.OrdinalIgnoreCase) || name.Equals("unnamed", StringComparison.OrdinalIgnoreCase)
             ? $"is named \"{name}\", a principal name the dashboard gives requests without a user; give it another name"

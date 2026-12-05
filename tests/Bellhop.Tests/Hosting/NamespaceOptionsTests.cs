@@ -7,7 +7,7 @@ namespace Bellhop.Tests.Hosting;
 /// <summary>Bellhop:Namespace: where it is read from, its default, and the names a start refuses.</summary>
 public sealed class NamespaceOptionsTests
 {
-    private const string Rule = "it must be 1 to 32 lowercase letters a-z, digits 0-9 or underscores, starting with a letter. " +
+    private const string _rule = "it must be 1 to 32 lowercase letters a-z, digits 0-9 or underscores, starting with a letter. " +
         "Set a name such as \"orders\", the same on every node of this application, or remove it for the \"default\" default.";
 
     public static TheoryData<string, string> Invalid => new()
@@ -75,7 +75,7 @@ public sealed class NamespaceOptionsTests
         using var host = HostingTesting.Build(bellhop => bellhop.AddWorker(), new Dictionary<string, string?> { ["Bellhop:Namespace"] = value });
 
         await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken))
-            .Should().ThrowAsync<OptionsValidationException>().WithMessage($"Bellhop:Namespace is {quoted}; {Rule}");
+            .Should().ThrowAsync<OptionsValidationException>().WithMessage($"Bellhop:Namespace is {quoted}; {_rule}");
 
         host.Node().Store.Should().BeNull("validation fails before the node opens a store");
         host.WorkerIsRunning().Should().BeFalse();
@@ -93,7 +93,7 @@ public sealed class NamespaceOptionsTests
         using var host = HostingTesting.Build(bellhop => bellhop.Configure(o => o.Namespace = value));
 
         var thrown = await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken))
-            .Should().ThrowAsync<OptionsValidationException>().WithMessage($"Bellhop:Namespace is *; {Rule}");
+            .Should().ThrowAsync<OptionsValidationException>().WithMessage($"Bellhop:Namespace is *; {_rule}");
 
         thrown.Which.Message.Should().NotContain(((char)control).ToString(), "the value is quoted with its control character escaped");
     }
@@ -106,7 +106,7 @@ public sealed class NamespaceOptionsTests
         using var host = HostingTesting.Build(bellhop => bellhop.Configure(o => o.Namespace = null!));
 
         await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken))
-            .Should().ThrowAsync<OptionsValidationException>().WithMessage($"Bellhop:Namespace is null; {Rule}");
+            .Should().ThrowAsync<OptionsValidationException>().WithMessage($"Bellhop:Namespace is null; {_rule}");
     }
 
     [Theory]

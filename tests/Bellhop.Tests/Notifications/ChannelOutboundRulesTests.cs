@@ -15,8 +15,8 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class ChannelOutboundRulesTests
 {
-    private const string Public = "93.184.216.34";
-    private const string Host = "hooks.bellhop.test";
+    private const string _public = "93.184.216.34";
+    private const string _host = "hooks.bellhop.test";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -69,12 +69,12 @@ public sealed class ChannelOutboundRulesTests
     {
         await using var server = LocalHttpServer.Start(e => e.RespondAsync(200));
         await using var harness = await StartAsync(type, At(server, "/hook"), ["*.bellhop.test"]);
-        harness.Resolver.Answer(Host, "127.0.0.1");
+        harness.Resolver.Answer(_host, "127.0.0.1");
 
         var delivery = await harness.AttemptAsync((await harness.RequestTestAsync("alerts")).Id);
 
-        await ExpectRefusedAsync(harness, delivery, type, Host, "resolves to a private-network or loopback address");
-        (server.Connections, harness.Resolver.CallsFor(Host)).Should().Be((0, 1));
+        await ExpectRefusedAsync(harness, delivery, type, _host, "resolves to a private-network or loopback address");
+        (server.Connections, harness.Resolver.CallsFor(_host)).Should().Be((0, 1));
     }
 
     [Theory]
@@ -85,12 +85,12 @@ public sealed class ChannelOutboundRulesTests
     {
         await using var server = LocalHttpServer.Start(e => e.RespondAsync(200));
         await using var harness = await StartAsync(type, At(server, "/hook"), ["*.bellhop.test"]);
-        harness.Resolver.AnswerInTurn(Host, [Public], ["127.0.0.1"]);
+        harness.Resolver.AnswerInTurn(_host, [_public], ["127.0.0.1"]);
 
         var delivery = await harness.AttemptAsync((await harness.RequestTestAsync("alerts")).Id);
 
-        await ExpectRefusedAsync(harness, delivery, type, Host, "resolves to a private-network or loopback address");
-        (server.Connections, harness.Resolver.CallsFor(Host)).Should().Be((0, 2), "once before the request, once when its connection was made");
+        await ExpectRefusedAsync(harness, delivery, type, _host, "resolves to a private-network or loopback address");
+        (server.Connections, harness.Resolver.CallsFor(_host)).Should().Be((0, 2), "once before the request, once when its connection was made");
     }
 
     [Theory]
@@ -292,7 +292,7 @@ public sealed class ChannelOutboundRulesTests
         return data;
     }
 
-    private static Uri At(LocalHttpServer server, string path) => new($"http://{Host}:{server.Port}{path}");
+    private static Uri At(LocalHttpServer server, string path) => new($"http://{_host}:{server.Port}{path}");
 
     private static Task<ChannelHarness> StartAsync(
         NotificationChannelType type,

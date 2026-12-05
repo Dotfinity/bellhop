@@ -12,7 +12,7 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class RequeueTests
 {
-    private const string Key = KeyTest.Key;
+    private const string _key = KeyTest.Key;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -76,18 +76,18 @@ public sealed class RequeueTests
     public async Task RequeueAsync_OfAFinishedJobWhoseKeyAnotherActiveJobHolds_FailsNamingTheHolder_NotTheKey(JobState state)
     {
         await using var test = await KeyTest.StartAsync();
-        var id = await DeadLetters.FinishedAsync(test.Store, state, DeadLetters.Plain(Key));
+        var id = await DeadLetters.FinishedAsync(test.Store, state, DeadLetters.Plain(_key));
         var holder = await test.HolderAsync(JobState.Enqueued);
         var before = test.Snapshot(id);
 
         var refused = await FluentActions.Awaiting(() => test.Node.Client.RequeueAsync(id, Ct)).Should().ThrowAsync<InvalidOperationException>();
 
         refused.Which.Message.Should().Contain(id.Value).And.Contain(holder.Value).And.Contain("unique key");
-        refused.Which.Message.Should().NotContain(Key, "a key can carry application data");
+        refused.Which.Message.Should().NotContain(_key, "a key can carry application data");
         test.Snapshot(id).Should().BeEquivalentTo(before, "the job is unchanged, still finished");
         test.Store.Job(id).State.Should().Be(state);
         var logged = test.Node.Logged("JobRequeueRefused").Should().ContainSingle().Subject;
-        (logged.Value("Outcome"), logged.Message.Contains(Key, StringComparison.Ordinal)).Should().Be(((object?)JobRequeueOutcome.KeyHeld, false));
+        (logged.Value("Outcome"), logged.Message.Contains(_key, StringComparison.Ordinal)).Should().Be(((object?)JobRequeueOutcome.KeyHeld, false));
         (await test.JobCountAsync()).Should().Be(2);
     }
 
@@ -230,8 +230,8 @@ public sealed class RequeueTests
             await using var test = await KeyTest.StartAsync();
             JobId[] ids =
             [
-                await DeadLetters.CreateAsync(test.Store, key: Key),
-                await DeadLetters.CancelledWhileProcessingAsync(test.Store, DeadLetters.Plain(Key)),
+                await DeadLetters.CreateAsync(test.Store, key: _key),
+                await DeadLetters.CancelledWhileProcessingAsync(test.Store, DeadLetters.Plain(_key)),
             ];
             var before = ids.Select(test.Snapshot).ToList();
             using var start = new Barrier(2);

@@ -21,9 +21,9 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class OverlapProperties
 {
-    private const string Name = "nightly-sync";
+    private const string _name = "nightly-sync";
 
-    private static readonly (OverlapPolicy Policy, int Max)[] Policies =
+    private static readonly (OverlapPolicy Policy, int Max)[] _policies =
     [
         (OverlapPolicy.Skip, 1),
         (OverlapPolicy.Queue, 1),
@@ -82,7 +82,7 @@ public sealed class OverlapProperties
         var outcomes = new Dictionary<Outcome, int>();
         await RandomCases.ForAllAsync(60, async random =>
         {
-            var (policy, max) = Policies[random.Next(Policies.Length)];
+            var (policy, max) = _policies[random.Next(_policies.Length)];
             var misfire = random.Pick([MisfirePolicy.RunOnce, MisfirePolicy.Skip, MisfirePolicy.RunAll]);
             var run = new Run(policy, max, misfire, misfire == MisfirePolicy.RunAll ? random.Next(1, 4) : 1);
             await run.StartAsync();
@@ -110,8 +110,8 @@ public sealed class OverlapProperties
         for (var round = 0; round < 200; round++)
         {
             var store = new OccurrenceStore();
-            var first = await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
-            var waiting = await store.CreateAsync(Name, OverlapPolicy.Queue);
+            var first = await store.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
+            var waiting = await store.CreateAsync(_name, OverlapPolicy.Queue);
             await store.MoveAsync(first, JobState.Succeeded);
             using var barrier = new Barrier(4);
 
@@ -137,12 +137,12 @@ public sealed class OverlapProperties
         for (var round = 0; round < 200; round++)
         {
             var store = new OccurrenceStore();
-            var old = await store.StartedAsync(Name, policy, JobState.Unroutable);
+            var old = await store.StartedAsync(_name, policy, JobState.Unroutable);
             var heartbeat = new NodeHeartbeat("late-worker", ["PlainJob"]);
             using var barrier = new Barrier(2);
             var jitter = new Random(round).Next(2000);
 
-            var create = Task.Run(() => { barrier.SignalAndWait(Ct); Thread.SpinWait(jitter); return store.CreateAsync(Name, policy); }, Ct);
+            var create = Task.Run(() => { barrier.SignalAndWait(Ct); Thread.SpinWait(jitter); return store.CreateAsync(_name, policy); }, Ct);
             var returns = Task.Run(() => { barrier.SignalAndWait(Ct); return store.Store.ReturnUnroutableJobsAsync(heartbeat, 100, Ct); }, Ct);
             var (decision, returned) = (await create, await returns);
 
@@ -161,7 +161,7 @@ public sealed class OverlapProperties
                 store.Memory.History(old)[^1].Reason.Should().Be(JobTransitionReason.Superseded, $"round {round}");
             }
 
-            var claim = new JobClaim("late-worker", [Name], ["PlainJob"], Lease);
+            var claim = new JobClaim("late-worker", [_name], ["PlainJob"], Lease);
             (await store.Store.ClaimJobAsync(claim, Ct)).Should().NotBeNull($"round {round}");
             (await store.Store.ClaimJobAsync(claim, Ct)).Should().BeNull($"round {round}: only one of the recurring job's jobs can run");
         }
@@ -181,11 +181,11 @@ public sealed class OverlapProperties
     /// </summary>
     private sealed class Run(OverlapPolicy policy, int max, MisfirePolicy misfire, int maxRunAll)
     {
-        private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
-        private static readonly TimeSpan Threshold = new BellhopOptions().MisfireThreshold;
-        private static readonly CronSchedule Hourly = CronSchedule.Parse("0 * * * *");
-        private static readonly string[] Nodes = ["node-a", "node-b", "node-c"];
-        private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+        private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
+        private static readonly TimeSpan _threshold = new BellhopOptions().MisfireThreshold;
+        private static readonly CronSchedule _hourly = CronSchedule.Parse("0 * * * *");
+        private static readonly string[] _nodes = ["node-a", "node-b", "node-c"];
+        private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
         private readonly OccurrenceStore _store = new();
         private readonly Dictionary<JobId, string> _tokens = [];
@@ -207,7 +207,7 @@ public sealed class OverlapProperties
         public Task StartAsync() => StoreRecurringAsync();
 
         private Task StoreRecurringAsync() =>
-            Store.AddRecurringJobAsync(_store.Recurring(Name, policy, max) with { MisfirePolicy = misfire, MaxRunAllOccurrences = maxRunAll }, Ct);
+            Store.AddRecurringJobAsync(_store.Recurring(_name, policy, max) with { MisfirePolicy = misfire, MaxRunAllOccurrences = maxRunAll }, Ct);
 
         /// <summary>Makes one random step and checks the decisions it made; returns what happened.</summary>
         public async Task<IReadOnlyList<Outcome>> StepAsync(Random random, string what)
@@ -221,14 +221,14 @@ public sealed class OverlapProperties
                 return candidates.Count == 0 ? null : random.Pick(candidates);
             }
 
-            var node = random.Pick(Nodes);
+            var node = random.Pick(_nodes);
             switch (random.Next(23))
             {
                 case 0 or 1 or 2:
                     return await CreateAsync(node, what);
                 case 3 or 4:
                     // Trigger nows enqueue into the job's own queue, scheduled occurrences into their job type's.
-                    if (await Store.ClaimJobAsync(new JobClaim(node, [Name, BellhopWorkerOptions.DefaultQueue], ["PlainJob"], Lease), Ct) is { } claimed)
+                    if (await Store.ClaimJobAsync(new JobClaim(node, [_name, BellhopWorkerOptions.DefaultQueue], ["PlainJob"], _lease), Ct) is { } claimed)
                     {
                         _tokens[claimed.Job.Id] = claimed.LeaseToken;
                     }
@@ -239,19 +239,19 @@ public sealed class OverlapProperties
                     break;
                 case 6 when Pick(j => j.State == JobState.Processing) is { } running:
                     await Store.MarkJobFailedAsync(
-                        running.Id, _tokens[running.Id], running.LeaseOwner!, Failure, TimeSpan.FromMinutes(random.Next(1, 5)), JobTransitionReason.Failed, null, Ct);
+                        running.Id, _tokens[running.Id], running.LeaseOwner!, _failure, TimeSpan.FromMinutes(random.Next(1, 5)), JobTransitionReason.Failed, null, Ct);
                     break;
                 case 7 when Pick(j => j.State == JobState.Processing) is { } running:
-                    await Store.MarkJobFailedAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                    await Store.MarkJobFailedAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
                     break;
                 case 8 when Pick(j => j.State == JobState.Processing) is { } running:
                     // A timeout that abandons the handler: the job leaves Processing while the handler may still run.
                     await Store.RecordDetachmentAsync(running.Id, _tokens[running.Id], AttemptDetachment.Abandoned, Ct);
                     var retry = random.Chance() ? TimeSpan.FromMinutes(1) : (TimeSpan?)null;
-                    await Store.MarkJobFailedAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, Failure, retry, JobTransitionReason.Timeout, null, Ct);
+                    await Store.MarkJobFailedAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, _failure, retry, JobTransitionReason.Timeout, null, Ct);
                     break;
                 case 9:
-                    _store.Clock.Now += Lease + TimeSpan.FromSeconds(1);
+                    _store.Clock.Now += _lease + TimeSpan.FromSeconds(1);
                     await Store.RecoverExpiredLeasesAsync(100, node, Ct);
                     break;
                 case 10 when Pick(j => j.State is JobState.Enqueued or JobState.Processing or JobState.Failed or JobState.Unroutable) is { } cancelled:
@@ -297,7 +297,7 @@ public sealed class OverlapProperties
         /// <summary>The invariants that hold between any two steps; returns the job outcomes the step recorded.</summary>
         public async Task<IReadOnlyList<Outcome>> CheckAsync(string what)
         {
-            var occurrences = await _store.OccurrencesAsync(Name);
+            var occurrences = await _store.OccurrencesAsync(_name);
             var processing = occurrences.Count(o => o.JobId is { } id && _store.Memory.Job(id).State == JobState.Processing);
             if (policy is OverlapPolicy.Skip or OverlapPolicy.Queue)
             {
@@ -309,7 +309,7 @@ public sealed class OverlapProperties
 
             var jobs = await SnapshotAsync();
             var ended = Recorded(occurrences);
-            var last = await Store.GetLastOutcomeAsync(Name, Ct);
+            var last = await Store.GetLastOutcomeAsync(_name, Ct);
             if (ended.Count == 0)
             {
                 last.Should().Be(_seenLast, $"{what}: a step that ends no occurrence leaves the last outcome as it was");
@@ -382,12 +382,12 @@ public sealed class OverlapProperties
         /// </summary>
         private async Task<IReadOnlyList<Outcome>> ChangeStateAsync(Random random, string what)
         {
-            var read = await _store.RecurringAsync(Name);
+            var read = await _store.RecurringAsync(_name);
             if (read is null)
             {
-                var left = await _store.OccurrencesAsync(Name);
+                var left = await _store.OccurrencesAsync(_name);
                 await StoreRecurringAsync();
-                (await _store.OccurrencesAsync(Name)).Should().Equal(
+                (await _store.OccurrencesAsync(_name)).Should().Equal(
                     left.Select(o => o.State == RecurringOccurrenceState.Waiting
                         ? o with { State = RecurringOccurrenceState.Skipped, SkipReason = RecurringOccurrenceSkipReason.Removed }
                         : o),
@@ -404,11 +404,11 @@ public sealed class OverlapProperties
                 _ => (read with { State = RecurringJobState.Orphaned, StateBeforeOrphan = read.State }, RecurringOccurrenceSkipReason.Orphaned),
             };
             var before = await SnapshotAsync();
-            var earlier = await _store.OccurrencesAsync(Name);
+            var earlier = await _store.OccurrencesAsync(_name);
 
-            (await Store.ReplaceRecurringAsync(read, replacement, Ct)).Should().BeTrue($"{what}: nothing else writes {Name}");
+            (await Store.ReplaceRecurringAsync(read, replacement, Ct)).Should().BeTrue($"{what}: nothing else writes {_name}");
 
-            var after = await _store.OccurrencesAsync(Name);
+            var after = await _store.OccurrencesAsync(_name);
             var expected = earlier.Select(o => reason is { } why && o.State == RecurringOccurrenceState.Waiting
                 ? o with { State = RecurringOccurrenceState.Skipped, SkipReason = why }
                 : o);
@@ -423,7 +423,7 @@ public sealed class OverlapProperties
         /// </summary>
         private async Task<IReadOnlyList<Outcome>> TriggerAsync(Random random, string what)
         {
-            var read = await _store.RecurringAsync(Name);
+            var read = await _store.RecurringAsync(_name);
             if (read?.NextRunAt is { } next && random.Next(4) > 0)
             {
                 var lateness = TimeSpan.FromSeconds(random.Next(3) == 0 ? random.Next(0, 3 * 3600) : random.Next(0, 90));
@@ -434,14 +434,14 @@ public sealed class OverlapProperties
             var now = _store.Clock.Now;
             var maintenance = (await Store.GetProcessingControlsAsync(Ct)).MaintenanceOn;
             var before = await SnapshotAsync();
-            var earlier = await _store.OccurrencesAsync(Name);
+            var earlier = await _store.OccurrencesAsync(_name);
             var misses = await Store.GetRecurringMissesAsync(0, 10_000, Ct);
 
             await Writers.TriggerAsync(Ct);
 
-            var created = (await _store.OccurrencesAsync(Name)).Skip(earlier.Count).ToList();
+            var created = (await _store.OccurrencesAsync(_name)).Skip(earlier.Count).ToList();
             var newMisses = (await Store.GetRecurringMissesAsync(0, 10_000, Ct)).Skip(misses.Count).ToList();
-            var after = await _store.RecurringAsync(Name);
+            var after = await _store.RecurringAsync(_name);
             if (read is not { State: RecurringJobState.Active, NextRunAt: { } due } || due > now || maintenance)
             {
                 (created.Count, newMisses.Count).Should().Be((0, 0), $"{what}: no trigger for a job that is {read?.State.ToString() ?? "removed"}, not due or held by maintenance");
@@ -452,12 +452,12 @@ public sealed class OverlapProperties
 
             // The stored next run need not be on the hour; the schedule's instants after it are.
             var instants = new List<DateTimeOffset>();
-            for (var instant = due; instant <= now; instant = Hourly.GetNextOccurrence(instant, TimeZoneInfo.Utc)!.Value)
+            for (var instant = due; instant <= now; instant = _hourly.GetNextOccurrence(instant, TimeZoneInfo.Utc)!.Value)
             {
                 instants.Add(instant);
             }
 
-            var late = instants.Where(i => now - i > Threshold).ToList();
+            var late = instants.Where(i => now - i > _threshold).ToList();
             var onTime = instants.Except(late).ToList();
             IEnumerable<DateTimeOffset> expected = misfire switch
             {
@@ -466,7 +466,7 @@ public sealed class OverlapProperties
                 _ => instants.TakeLast(Math.Max(maxRunAll, onTime.Count)),
             };
             created.Select(o => o.ScheduledFor).Should().Equal(expected, $"{what}: the misfire policy's occurrences, oldest first");
-            after!.NextRunAt.Should().Be(Hourly.GetNextOccurrence(now, TimeZoneInfo.Utc), $"{what}: the next run is the first instant after now");
+            after!.NextRunAt.Should().Be(_hourly.GetNextOccurrence(now, TimeZoneInfo.Utc), $"{what}: the next run is the first instant after now");
             CheckDecisions(earlier, before, created, what);
             foreach (var occurrence in created)
             {
@@ -535,11 +535,11 @@ public sealed class OverlapProperties
         private async Task<IReadOnlyList<Outcome>> CreateAsync(string node, string what)
         {
             var before = await SnapshotAsync();
-            var earlier = await _store.OccurrencesAsync(Name);
+            var earlier = await _store.OccurrencesAsync(_name);
             var inTheWay = earlier.Any(o => o.State == RecurringOccurrenceState.Waiting || (o.JobId is { } id && IsUnfinished(before[id].State)));
             var waiting = earlier.Count(o => o.State == RecurringOccurrenceState.Waiting);
 
-            var decision = await Store.CreateOccurrenceAsync(Occurrence(Name, policy, max), node, Ct);
+            var decision = await Store.CreateOccurrenceAsync(Occurrence(_name, policy, max), node, Ct);
 
             var expected = !inTheWay || policy is OverlapPolicy.Allow or OverlapPolicy.CancelPrevious
                 ? (RecurringOccurrenceState.Started, (RecurringOccurrenceSkipReason?)null)
@@ -561,8 +561,8 @@ public sealed class OverlapProperties
         private async Task<IReadOnlyList<Outcome>> StartWaitingAsync(string node, string what)
         {
             var before = await SnapshotAsync();
-            var earlier = await _store.OccurrencesAsync(Name);
-            if (await _store.RecurringAsync(Name) is null)
+            var earlier = await _store.OccurrencesAsync(_name);
+            if (await _store.RecurringAsync(_name) is null)
             {
                 return await SkipRemovedAsync(before, earlier, node, what);
             }

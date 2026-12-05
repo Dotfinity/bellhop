@@ -16,17 +16,17 @@ namespace Bellhop.Tests.TestSupport;
 /// </summary>
 internal static class FloorSchemaChecks
 {
-    private const string Name = "FloorJob";
-    private const string ChildName = "FloorChild";
-    private const string Queue = "floor";
-    private const string OtherQueue = "other";
-    private const string Tag = "floor";
-    private const string Flow = "flow-1";
-    private const string Recurring = "floor-recurring";
-    private const string OtherRecurring = "floor-weekly";
-    private const string Cleaner = "cleaner";
-    private static readonly TimeSpan Week = TimeSpan.FromDays(7);
-    private static readonly TimeSpan Month = TimeSpan.FromDays(30);
+    private const string _name = "FloorJob";
+    private const string _childName = "FloorChild";
+    private const string _queue = "floor";
+    private const string _otherQueue = "other";
+    private const string _tag = "floor";
+    private const string _flow = "flow-1";
+    private const string _recurring = "floor-recurring";
+    private const string _otherRecurring = "floor-weekly";
+    private const string _cleaner = "cleaner";
+    private static readonly TimeSpan _week = TimeSpan.FromDays(7);
+    private static readonly TimeSpan _month = TimeSpan.FromDays(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -42,21 +42,21 @@ internal static class FloorSchemaChecks
         var start = await store.GetUtcNowAsync(Ct);
         var expired = new List<JobId>
         {
-            await SucceededAsync(s, new NewJob(Name, "{}", Queue, tags: [Tag], correlationId: Flow, parameters: Parameters()), log: true),
+            await SucceededAsync(s, new NewJob(_name, "{}", _queue, tags: [_tag], correlationId: _flow, parameters: Parameters()), log: true),
             await s.CreateAsync(JobState.Cancelled),
             await s.CreateAsync(JobState.DeadLettered),
         };
         var (expiredBatch, expiredMember) = await SucceededBatchAsync(s, "floor-old");
-        (await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(Recurring, start.AddDays(1)), Ct)).Should().BeTrue();
-        (await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(OtherRecurring, start.AddDays(2)), Ct)).Should().BeTrue();
+        (await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(_recurring, start.AddDays(1)), Ct)).Should().BeTrue();
+        (await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(_otherRecurring, start.AddDays(2)), Ct)).Should().BeTrue();
         await MissAsync(store);
-        await store.RecordHeartbeatAsync(new NodeHeartbeat("worker-old", [Name]), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat("worker-old", [_name]), Ct);
         await store.WriteNodeSampleAsync(NodeSampleStoreChecks.Sample("worker-old", start.AddDays(-8)), Ct);
         await store.WriteNodeSampleAsync(NodeSampleStoreChecks.ClientSample("client-old", start.AddDays(-8)), Ct);
-        await conformance.PassTimeAsync(Month + TimeSpan.FromDays(1), Ct);
+        await conformance.PassTimeAsync(_month + TimeSpan.FromDays(1), Ct);
 
         // Records kept: those written before the minute passes, then those after.
-        var kept = await SucceededAsync(s, new NewJob(Name, "{}", Queue, tags: [Tag], correlationId: Flow, parameters: Parameters()), log: true);
+        var kept = await SucceededAsync(s, new NewJob(_name, "{}", _queue, tags: [_tag], correlationId: _flow, parameters: Parameters()), log: true);
         var dead = await s.CreateAsync(JobState.DeadLettered);
         var failed = await s.CreateAsync(JobState.Failed);
         var (keptBatch, _) = await SucceededBatchAsync(s, "floor-new");
@@ -64,30 +64,30 @@ internal static class FloorSchemaChecks
         var occurrenceJob = await TriggerAndSucceedAsync(s);
         await conformance.PassTimeAsync(TimeSpan.FromMinutes(1), Ct);
         var mark = await store.GetUtcNowAsync(Ct);
-        var parent = (await store.CreateJobAsync(new NewJob(Name, "{}", Queue, correlationId: Flow), "client", Ct)).JobId;
-        var child = (await store.CreateJobAsync(new NewJob(ChildName, "{}", Queue, parentId: parent, tags: [Tag]), "client", Ct)).JobId;
-        var other = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", OtherQueue), "client", Ct)).JobId;
-        await store.RecordHeartbeatAsync(new NodeHeartbeat("worker-1", [Name]), Ct);
+        var parent = (await store.CreateJobAsync(new NewJob(_name, "{}", _queue, correlationId: _flow), "client", Ct)).JobId;
+        var child = (await store.CreateJobAsync(new NewJob(_childName, "{}", _queue, parentId: parent, tags: [_tag]), "client", Ct)).JobId;
+        var other = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _otherQueue), "client", Ct)).JobId;
+        await store.RecordHeartbeatAsync(new NodeHeartbeat("worker-1", [_name]), Ct);
         await store.WriteNodeSampleAsync(NodeSampleStoreChecks.Sample("worker-1", mark.AddSeconds(-1)), Ct);
         await store.WriteNodeSampleAsync(NodeSampleStoreChecks.ClientSample("client-1", mark.AddSeconds(-2)), Ct);
 
         // Retention: the batch first, so its removal takes its member with it, then the jobs a few at a time.
-        var batches = await store.RemoveExpiredBatchesAsync(Week, Week, Month, 100, Cleaner, Ct);
+        var batches = await store.RemoveExpiredBatchesAsync(_week, _week, _month, 100, _cleaner, Ct);
         batches.Should().ContainSingle("only the old batch expired").Which.Batch.Id.Should().Be(expiredBatch);
         batches[0].Members.Select(m => m.Id).Should().Equal(expiredMember);
-        var first = await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, Cleaner, Ct);
-        var rest = await store.RemoveExpiredJobsAsync(Week, Week, Month, 100, Cleaner, Ct);
+        var first = await store.RemoveExpiredJobsAsync(_week, _week, _month, 2, _cleaner, Ct);
+        var rest = await store.RemoveExpiredJobsAsync(_week, _week, _month, 100, _cleaner, Ct);
         first.Jobs.Should().HaveCount(2, "a call removes at most the count asked");
         first.Jobs.Concat(rest.Jobs).Select(j => j.Id).Should().BeEquivalentTo(expired, "every old finished job expired, and no kept one");
-        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 100, Cleaner, Ct)).Jobs.Should().BeEmpty("nothing else expired");
+        (await store.RemoveExpiredJobsAsync(_week, _week, _month, 100, _cleaner, Ct)).Jobs.Should().BeEmpty("nothing else expired");
         (await store.GetJobLogAsync(expired[0], Ct)).Should().BeNull("a removed job's log goes with it");
         (await store.GetJobLogAsync(kept, Ct)).Should().NotBeNull("a kept job keeps its log");
-        (await store.RemoveExpiredBatchesAsync(Week, Week, Month, 100, Cleaner, Ct)).Should().BeEmpty("the new batch is kept");
+        (await store.RemoveExpiredBatchesAsync(_week, _week, _month, 100, _cleaner, Ct)).Should().BeEmpty("the new batch is kept");
         (await store.GetBatchAsync(keptBatch, Ct)).Should().NotBeNull();
-        (await store.RemoveExpiredRecurringMissesAsync(Month, 100, Ct)).Should().Be(1, "the old miss expired and the new one is kept");
-        (await store.RemoveExpiredRecurringMissesAsync(Month, 100, Ct)).Should().Be(0);
-        (await store.RemoveNodeSamplesAsync(mark - Week, 100, Ct)).Should().Be(2, "the old nodes' samples expired");
-        (await store.RemoveNodeSamplesAsync(mark - Week, 100, Ct)).Should().Be(0);
+        (await store.RemoveExpiredRecurringMissesAsync(_month, 100, Ct)).Should().Be(1, "the old miss expired and the new one is kept");
+        (await store.RemoveExpiredRecurringMissesAsync(_month, 100, Ct)).Should().Be(0);
+        (await store.RemoveNodeSamplesAsync(mark - _week, 100, Ct)).Should().Be(2, "the old nodes' samples expired");
+        (await store.RemoveNodeSamplesAsync(mark - _week, 100, Ct)).Should().Be(0);
 
         // The jobs list by each filter that can drive it, alone and with another, walked two at a time: newest first.
         var all = (await conformance.ReadAllJobsAsync(Ct)).Select(j => j.Id).Reverse().ToList();
@@ -97,23 +97,23 @@ internal static class FloorSchemaChecks
         await ShouldListAsync(store, new JobQuery(), all, "no filter");
         await ShouldListAsync(store, new JobQuery(state: JobState.Succeeded), succeeded, "a state");
         await ShouldListAsync(store, new JobQuery(state: JobState.Enqueued), [other, child, parent], "the enqueued state");
-        await ShouldListAsync(store, new JobQuery(names: [Name]), [parent, kept], "a name");
-        await ShouldListAsync(store, new JobQuery(names: [Name, ChildName]), [child, parent, kept], "two names");
-        await ShouldListAsync(store, new JobQuery(queue: Queue), [child, parent, kept], "a queue");
-        await ShouldListAsync(store, new JobQuery(tag: Tag), [child, kept], "a tag");
-        await ShouldListAsync(store, new JobQuery(correlationId: Flow), [parent, kept], "a correlation id");
+        await ShouldListAsync(store, new JobQuery(names: [_name]), [parent, kept], "a name");
+        await ShouldListAsync(store, new JobQuery(names: [_name, _childName]), [child, parent, kept], "two names");
+        await ShouldListAsync(store, new JobQuery(queue: _queue), [child, parent, kept], "a queue");
+        await ShouldListAsync(store, new JobQuery(tag: _tag), [child, kept], "a tag");
+        await ShouldListAsync(store, new JobQuery(correlationId: _flow), [parent, kept], "a correlation id");
         await ShouldListAsync(store, new JobQuery(parentId: parent), [child], "a parent");
         await ShouldListAsync(store, new JobQuery(createdFrom: mark.AddSeconds(-30)), [other, child, parent], "a creation time from");
         await ShouldListAsync(store, new JobQuery(createdBefore: mark.AddSeconds(-30)), all.Except([other, child, parent]).ToList(), "a creation time before");
         await ShouldListAsync(
             store, new JobQuery(createdFrom: mark.AddSeconds(-30), createdBefore: mark.AddDays(1)), [other, child, parent], "a creation time range");
-        await ShouldListAsync(store, new JobQuery(state: JobState.Enqueued, queue: Queue, tag: Tag), [child], "a state, a queue and a tag");
-        await ShouldListAsync(store, new JobQuery(names: [Name], correlationId: Flow, createdFrom: mark.AddSeconds(-30)), [parent], "a name, a flow and a time");
+        await ShouldListAsync(store, new JobQuery(state: JobState.Enqueued, queue: _queue, tag: _tag), [child], "a state, a queue and a tag");
+        await ShouldListAsync(store, new JobQuery(names: [_name], correlationId: _flow, createdFrom: mark.AddSeconds(-30)), [parent], "a name, a flow and a time");
 
         (await store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(), new JobIndexPage(10), Ct)).Should().Equal([dead], "the old dead letter expired");
         (await store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(queue: ContinuationStore.ParentQueue), new JobIndexPage(10), Ct)).Should().Equal(dead);
         (await store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(names: [ContinuationStore.Name]), new JobIndexPage(10), Ct)).Should().Equal(dead);
-        (await store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(tag: Tag), new JobIndexPage(10), Ct)).Should().BeEmpty("no dead letter is tagged");
+        (await store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(tag: _tag), new JobIndexPage(10), Ct)).Should().BeEmpty("no dead letter is tagged");
         (await store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(deadLetteredFrom: mark.AddDays(-1)), new JobIndexPage(10), Ct)).Should().Equal(dead);
 
         // The overview.
@@ -132,17 +132,17 @@ internal static class FloorSchemaChecks
         (await store.GetSamplesOfNodesAsync(since, ["client-1", "worker-1", "client-old", "worker-old"], Ct)).Select(n => n.Node)
             .Should().BeEquivalentTo(["client-1", "worker-1"], "the old samples are removed and the new ones read");
 
-        (await store.GetQueuesAsync(null, 1, Ct)).Select(q => (q.Name, q.Depth)).Should().Equal((Queue, 2L));
-        (await store.GetQueuesAsync(Queue, 10, Ct)).Select(q => (q.Name, q.Depth)).Should().Equal((OtherQueue, 1L));
+        (await store.GetQueuesAsync(null, 1, Ct)).Select(q => (q.Name, q.Depth)).Should().Equal((_queue, 2L));
+        (await store.GetQueuesAsync(_queue, 10, Ct)).Select(q => (q.Name, q.Depth)).Should().Equal((_otherQueue, 1L));
 
         var recurring = await store.GetRecurringJobPageAsync(null, 1, Ct);
-        recurring.Select(j => j.Name).Should().Equal(Recurring);
-        (await store.GetRecurringJobPageAsync(Recurring, 10, Ct)).Select(j => j.Name).Should().Equal(OtherRecurring);
-        (await store.GetRecurringJobAsync(Recurring, Ct)).Should().BeEquivalentTo(recurring[0]);
+        recurring.Select(j => j.Name).Should().Equal(_recurring);
+        (await store.GetRecurringJobPageAsync(_recurring, 10, Ct)).Select(j => j.Name).Should().Equal(_otherRecurring);
+        (await store.GetRecurringJobAsync(_recurring, Ct)).Should().BeEquivalentTo(recurring[0]);
         (await store.GetRecurringJobAsync("floor-never", Ct)).Should().BeNull();
-        var outcomes = await store.GetLastOutcomesAsync([Recurring, OtherRecurring], Ct);
-        outcomes.Keys.Should().Equal(Recurring);
-        (outcomes[Recurring].Kind, outcomes[Recurring].JobId).Should().Be((RecurringJobOutcomeKind.Succeeded, occurrenceJob));
+        var outcomes = await store.GetLastOutcomesAsync([_recurring, _otherRecurring], Ct);
+        outcomes.Keys.Should().Equal(_recurring);
+        (outcomes[_recurring].Kind, outcomes[_recurring].JobId).Should().Be((RecurringJobOutcomeKind.Succeeded, occurrenceJob));
 
         (await store.CreateApiKeyAsync(ApiKeyStoreChecks.Key("floor-a", expiresAt: mark.AddHours(1)), Ct)).Should().BeTrue();
         (await store.CreateApiKeyAsync(ApiKeyStoreChecks.Key("floor-b", expiresAt: mark.AddDays(1)), Ct)).Should().BeTrue();
@@ -185,7 +185,7 @@ internal static class FloorSchemaChecks
     // A miss record of the recurring job, written as an operator's change of its schedule.
     private static async Task MissAsync(IJobStore store)
     {
-        var read = (await store.GetRecurringJobAsync(Recurring, Ct))!;
+        var read = (await store.GetRecurringJobAsync(_recurring, Ct))!;
         var at = read.NextRunAt!.Value;
         var result = await store.WriteRecurringJobAsync(
             new RecurringJobWrite(read, read with { NextRunAt = at.AddHours(1) }, missed: new MissedInstants(at, at, 1, 1, RecurringMissDropReason.ScheduleChange)),
@@ -197,7 +197,7 @@ internal static class FloorSchemaChecks
     // The recurring job, due since time passed, triggered: its occurrence's job runs and succeeds, its last outcome.
     private static async Task<JobId> TriggerAndSucceedAsync(ContinuationStore s)
     {
-        var read = (await s.Store.GetRecurringJobAsync(Recurring, Ct))!;
+        var read = (await s.Store.GetRecurringJobAsync(_recurring, Ct))!;
         var result = await s.Store.WriteRecurringJobAsync(RecurringTriggerChecks.TriggerOf(read), "runner", Ct);
         var job = result!.Occurrences.Should().ContainSingle().Subject.Job!.Id;
         var claim = await s.ClaimAsync(job);

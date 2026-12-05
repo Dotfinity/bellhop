@@ -15,7 +15,7 @@ namespace Bellhop.Tests.Http;
 /// </summary>
 public sealed class HttpJobSensitiveHeaderTests
 {
-    private const string Canary = SecretScan.CanaryHeaderValue;
+    private const string _canary = SecretScan.CanaryHeaderValue;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -23,12 +23,12 @@ public sealed class HttpJobSensitiveHeaderTests
     {
         Url = new Uri("https://api.example.com/hooks?id=1"),
         ClientName = clientName,
-        Headers = new Dictionary<string, string> { ["X-Api-Key"] = Canary, ["X-Trace"] = "visible-trace" },
+        Headers = new Dictionary<string, string> { ["X-Api-Key"] = _canary, ["X-Trace"] = "visible-trace" },
         SensitiveHeaders = ["x-api-key", "X-Session"],
     };
 
     private static HttpResponseMessage Answer(HttpStatusCode status) => RecordingHttpHandler.Answer(
-        status, "the body", ("X-Session", Canary), ("Set-Cookie", $"sid={Canary}; HttpOnly"), ("X-Served-By", "visible-id"));
+        status, "the body", ("X-Session", _canary), ("Set-Cookie", $"sid={_canary}; HttpOnly"), ("X-Served-By", "visible-id"));
 
     [Fact]
     [Trait("Req", "INV-405")]
@@ -42,7 +42,7 @@ public sealed class HttpJobSensitiveHeaderTests
         // The dead letter is logged after its write commits, so the store shows it before the log does.
         await node.RunUntilAsync(() => node.Node.Logged("JobDeadLettered").Count > 0, "the dead letter was logged");
 
-        node.Transport.Requests.Should().HaveCount(3).And.OnlyContain(r => r.Header("X-Api-Key") == Canary, "the request itself carries the value");
+        node.Transport.Requests.Should().HaveCount(3).And.OnlyContain(r => r.Header("X-Api-Key") == _canary, "the request itself carries the value");
         var entries = node.Node.Logs.Entries.ToList();
         var client = entries.Where(e => e.Category.StartsWith("System.Net.Http.HttpClient.rec.", StringComparison.Ordinal)).ToList();
         client.Should().Contain(e => e.Level == LogLevel.Trace, "Microsoft.Extensions.Http logged the request's headers at Trace");
@@ -66,7 +66,7 @@ public sealed class HttpJobSensitiveHeaderTests
 
         await node.RunAsync(Marked("unredacted"), JobState.Succeeded);
 
-        transport.Requests.Should().ContainSingle().Which.Header("X-Api-Key").Should().Be(Canary);
+        transport.Requests.Should().ContainSingle().Which.Header("X-Api-Key").Should().Be(_canary);
         var client = node.Node.Logs.Entries.Where(e => e.Category.StartsWith("System.Net.Http.HttpClient.unredacted.", StringComparison.Ordinal)).ToList();
         client.Should().Contain(e => e.Level == LogLevel.Trace && e.Message.Contains("X-Trace: *", StringComparison.Ordinal), "the opt-in's redaction, of every header, wins");
         node.Node.Logs.Entries.Should().NotContain(e => Leaks(e));
@@ -83,7 +83,7 @@ public sealed class HttpJobSensitiveHeaderTests
 
         var result = (await node.Client.GetResultAsync<HttpJobResponse>(id, Ct))!;
         (result.Headers["X-Session"], result.Headers["Set-Cookie"], result.Headers["X-Served-By"]).Should().Be(("***", "***", "visible-id"));
-        (await node.Store.GetJobResultAsync(id, Ct))!.Json.Should().NotContain(Canary);
+        (await node.Store.GetJobResultAsync(id, Ct))!.Json.Should().NotContain(_canary);
     }
 
     [Fact]
@@ -98,7 +98,7 @@ public sealed class HttpJobSensitiveHeaderTests
 
         var kept = node.FailedResponse(id)!;
         (kept.StatusCode, kept.Headers["X-Session"], kept.Headers["Set-Cookie"], kept.Headers["X-Served-By"]).Should().Be((502, "***", "***", "visible-id"));
-        node.Job(id).Parameters.Values.Should().NotContain(v => v.Contains(Canary, StringComparison.Ordinal));
+        node.Job(id).Parameters.Values.Should().NotContain(v => v.Contains(_canary, StringComparison.Ordinal));
     }
 
     [Theory]
@@ -109,7 +109,7 @@ public sealed class HttpJobSensitiveHeaderTests
     public async Task AResponseHeaderName_IsMaskedInAnyLetterCase(string name)
     {
         await using var harness = HttpJobHarness.Create(["api.example.com"]);
-        harness.Transport.Respond = (_, _) => RecordingHttpHandler.Answer(HttpStatusCode.OK, "", (name, Canary));
+        harness.Transport.Respond = (_, _) => RecordingHttpHandler.Answer(HttpStatusCode.OK, "", (name, _canary));
 
         var response = await harness.RunAsync(Marked());
 
@@ -117,7 +117,7 @@ public sealed class HttpJobSensitiveHeaderTests
     }
 
     private static bool Leaks(LogEntry entry) =>
-        entry.Message.Contains(Canary, StringComparison.Ordinal)
-        || (entry.Exception?.ToString().Contains(Canary, StringComparison.Ordinal) ?? false)
-        || (entry.State?.Values.Any(v => v?.ToString()?.Contains(Canary, StringComparison.Ordinal) ?? false) ?? false);
+        entry.Message.Contains(_canary, StringComparison.Ordinal)
+        || (entry.Exception?.ToString().Contains(_canary, StringComparison.Ordinal) ?? false)
+        || (entry.State?.Values.Any(v => v?.ToString()?.Contains(_canary, StringComparison.Ordinal) ?? false) ?? false);
 }

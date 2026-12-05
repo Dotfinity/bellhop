@@ -10,14 +10,14 @@ namespace Bellhop.Tests.Http;
 /// </summary>
 public sealed class MaskedPayloadTextTests
 {
-    private const string Body = """{"name": "Zoë", "note": "a<b & c>d", "quote": "it's"}""";
+    private const string _body = """{"name": "Zoë", "note": "a<b & c>d", "quote": "it's"}""";
 
     private static string Masked() => HttpJobMasking.MaskPayload(JsonSerializer.Serialize(new HttpRequestJob
     {
         Url = new Uri("https://api.example.com/orders"),
         Headers = new Dictionary<string, string> { ["X-Api-Key"] = "sekret-t3xt", ["X-Trace"] = "visible" },
         SensitiveHeaders = ["X-Api-Key"],
-        Body = Body,
+        Body = _body,
         ContentType = "application/json",
     }));
 
@@ -37,7 +37,7 @@ public sealed class MaskedPayloadTextTests
     {
         using var document = JsonDocument.Parse(Masked());
 
-        document.RootElement.GetProperty("body").GetString().Should().Be(Body);
+        document.RootElement.GetProperty("body").GetString().Should().Be(_body);
         document.RootElement.GetProperty("headers").GetProperty("X-Api-Key").GetString().Should().Be(HttpJobMasking.Mask);
         document.RootElement.GetProperty("headers").GetProperty("X-Trace").GetString().Should().Be("visible");
     }

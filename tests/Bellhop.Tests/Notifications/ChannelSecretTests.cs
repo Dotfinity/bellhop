@@ -16,7 +16,7 @@ namespace Bellhop.Tests.Notifications;
 /// </remarks>
 public sealed class ChannelSecretTests
 {
-    private const string Canary = "cnry-hook-7c41e9b2";
+    private const string _canary = "cnry-hook-7c41e9b2";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,7 +25,7 @@ public sealed class ChannelSecretTests
 
     public static TheoryData<string> StartProblems => ["client-not-opted-in", "user-info", "too-long", "bad-scheme", "logger-with-url"];
 
-    private static string SecretPath(string prefix) => $"/{prefix}/services/T000/B000/{Canary}?sig={Canary}";
+    private static string SecretPath(string prefix) => $"/{prefix}/services/T000/B000/{_canary}?sig={_canary}";
 
     [Theory]
     [Trait("Req", "NFR-41")]
@@ -40,7 +40,7 @@ public sealed class ChannelSecretTests
         {
             "sent" => e.RespondAsync(200),
             "timeout" => e.HoldAsync(),
-            _ => e.RespondAsync(503, $"the body echoes {Canary}"),
+            _ => e.RespondAsync(503, $"the body echoes {_canary}"),
         });
         using var closed = ClosedPort.Reserve();
         NotificationChannel[] channels =
@@ -69,10 +69,10 @@ public sealed class ChannelSecretTests
         refused.LastError.Should().StartWith("The destination host hooks.slack.com is not on the destination allowlist");
         timeout.LastError.Should().Be("The channel did not answer within 10 s.");
         unreachable.LastError.Should().Be("The channel's host 127.0.0.1 could not be reached (ConnectionError).");
-        harness.Deliveries().Select(d => d.LastError).Should().NotContain(e => e != null && e.Contains(Canary, StringComparison.Ordinal));
+        harness.Deliveries().Select(d => d.LastError).Should().NotContain(e => e != null && e.Contains(_canary, StringComparison.Ordinal));
         harness.Node.Logged("NotificationDeliveryFailed").Select(e => e.Value("Host")).Should().BeEquivalentTo(["127.0.0.1", "hooks.slack.com"], "the host may be named");
         ExpectNoCanaryLogged(harness.Node);
-        channels.Select(c => c.ToString()).Should().NotContain(text => text.Contains(Canary, StringComparison.Ordinal));
+        channels.Select(c => c.ToString()).Should().NotContain(text => text.Contains(_canary, StringComparison.Ordinal));
     }
 
     [Theory]
@@ -80,7 +80,7 @@ public sealed class ChannelSecretTests
     [MemberData(nameof(WebhookTypes))]
     public void AChannelsToString_NamesItsHost_AndNoOtherPartOfItsUrl(NotificationChannelType type)
     {
-        var channel = new NotificationChannel { Name = "ops", Type = type, Url = new Uri($"https://Hooks.Slack.com:8443{SecretPath("x")}#{Canary}"), ClientName = "hooks" };
+        var channel = new NotificationChannel { Name = "ops", Type = type, Url = new Uri($"https://Hooks.Slack.com:8443{SecretPath("x")}#{_canary}"), ClientName = "hooks" };
 
         channel.ToString().Should().Be($"NotificationChannel {{ Name = ops, Type = {type}, Host = hooks.slack.com, ClientName = hooks }}");
     }
@@ -102,7 +102,7 @@ public sealed class ChannelSecretTests
             ["Bellhop:Notifications:Channels:ops:Type"] = problem == "logger-with-url" ? "Logger" : "Slack",
             ["Bellhop:Notifications:Channels:ops:Url"] = problem switch
             {
-                "user-info" => $"https://bellhop:{Canary}@hooks.slack.com{SecretPath("x")}",
+                "user-info" => $"https://bellhop:{_canary}@hooks.slack.com{SecretPath("x")}",
                 "too-long" => $"https://hooks.slack.com{SecretPath("x")}&pad={new string('a', NotificationChannel.MaxUrlLength)}",
                 "bad-scheme" => $"ftp://hooks.slack.com{SecretPath("x")}",
                 _ => $"https://hooks.slack.com{SecretPath("x")}",
@@ -119,7 +119,7 @@ public sealed class ChannelSecretTests
             var failure = (await FluentActions.Awaiting(() => node.Host.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>()).Which;
 
             failure.Message.Should().Contain("The notification channel \"ops\" in configuration section Bellhop:Notifications:Channels");
-            failure.ToString().Should().NotContain(Canary).And.NotContain("/services/");
+            failure.ToString().Should().NotContain(_canary).And.NotContain("/services/");
             ExpectNoCanaryLogged(node);
         }
     }
@@ -139,7 +139,7 @@ public sealed class ChannelSecretTests
         var refused = FluentActions.Invoking(() => services.AddBellhop(b => b.AddAlerts(a => a.AddChannel(channel)))).Should().Throw<ArgumentException>().Which;
 
         refused.Message.Should().StartWith("The notification channel \"ops\" has a Url of ");
-        refused.ToString().Should().NotContain(Canary);
+        refused.ToString().Should().NotContain(_canary);
     }
 
     [Theory]
@@ -168,7 +168,7 @@ public sealed class ChannelSecretTests
         var factoryLogs = harness.Node.Logs.Entries.Where(e => e.Category.StartsWith("System.Net.Http.HttpClient.app-hooks.", StringComparison.Ordinal)).ToList();
         if (addLoggerBack)
         {
-            factoryLogs.Should().Contain(e => e.Message.Contains($"/services/T000/B000/{Canary}", StringComparison.Ordinal), "a logger added after the opt-in is the application's choice");
+            factoryLogs.Should().Contain(e => e.Message.Contains($"/services/T000/B000/{_canary}", StringComparison.Ordinal), "a logger added after the opt-in is the application's choice");
         }
         else
         {
@@ -197,7 +197,7 @@ public sealed class ChannelSecretTests
         {
             var texts = new List<string?> { entry.Message, entry.Exception?.ToString() };
             texts.AddRange(entry.State?.Values.Select(v => v?.ToString()) ?? []);
-            texts.Should().NotContain(t => t != null && t.Contains(Canary, StringComparison.Ordinal), "entry {0} ({1}) must not carry the webhook URL", entry.EventId, entry.Category);
+            texts.Should().NotContain(t => t != null && t.Contains(_canary, StringComparison.Ordinal), "entry {0} ({1}) must not carry the webhook URL", entry.EventId, entry.Category);
         }
     }
 }

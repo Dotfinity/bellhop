@@ -17,12 +17,12 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class JobResultTests
 {
-    private const long Mb = 1024 * 1024;
+    private const long _mb = 1024 * 1024;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>Writes non-ASCII characters as they are, so a result's UTF-8 bytes and its characters differ.</summary>
-    private static readonly IJobSerializer RawUnicode = new SystemTextJsonJobSerializer(new JsonSerializerOptions { Encoder = JavaScriptEncoder.Create(UnicodeRanges.All) });
+    private static readonly IJobSerializer _rawUnicode = new SystemTextJsonJobSerializer(new JsonSerializerOptions { Encoder = JavaScriptEncoder.Create(UnicodeRanges.All) });
 
     /// <summary>A worker node with the result jobs on an in-memory store whose clock follows the node's, so retries come due.</summary>
     private static async Task<(JobNode Node, InMemoryJobStore Store)> StartAsync(
@@ -82,10 +82,10 @@ public sealed class JobResultTests
     [MemberData(nameof(Limits))]
     public async Task AResultOfExactlyTheLimit_IsStoredWhole_WithNoMarkOrWarning_AndIsReadBack(long? limit, bool multiByte)
     {
-        var bytes = limit ?? Mb;
+        var bytes = limit ?? _mb;
         var (node, store) = await StartAsync(b =>
         {
-            b.Services.AddSingleton(RawUnicode);
+            b.Services.AddSingleton(_rawUnicode);
             if (limit is { } given)
             {
                 b.Configure(o => o.ResultSizeLimit = given);
@@ -110,10 +110,10 @@ public sealed class JobResultTests
     [MemberData(nameof(Limits))]
     public async Task AResultOneByteOverTheLimit_IsDropped_TheJobSucceeds_AndOneWarningGivesTheSizeAndTheLimit(long? limit, bool multiByte)
     {
-        var bytes = limit ?? Mb;
+        var bytes = limit ?? _mb;
         var (node, store) = await StartAsync(b =>
         {
-            b.Services.AddSingleton(RawUnicode);
+            b.Services.AddSingleton(_rawUnicode);
             if (limit is { } given)
             {
                 b.Configure(o => o.ResultSizeLimit = given);

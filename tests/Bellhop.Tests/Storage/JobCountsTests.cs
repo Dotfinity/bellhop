@@ -6,7 +6,7 @@ namespace Bellhop.Tests.Storage;
 /// <summary>What a store answers GetJobCountsAsync with, which every store, a custom one included, must build validly.</summary>
 public sealed class JobCountsTests
 {
-    private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _window = TimeSpan.FromMinutes(1);
 
     [Fact]
     [Trait("Req", "REQ-307")]
@@ -15,12 +15,12 @@ public sealed class JobCountsTests
         var byState = Every(3);
         var at = new DateTimeOffset(2026, 11, 10, 11, 0, 0, TimeSpan.FromHours(2));
 
-        var counts = new JobCounts(at, Window, byState, succeeded: 4, failedAttempts: 5);
+        var counts = new JobCounts(at, _window, byState, succeeded: 4, failedAttempts: 5);
         byState[JobState.Enqueued] = 99;
 
         counts.At.Should().Be(at);
         counts.At.Offset.Should().Be(TimeSpan.Zero);
-        (counts.Window, counts.Succeeded, counts.FailedAttempts).Should().Be((Window, 4L, 5L));
+        (counts.Window, counts.Succeeded, counts.FailedAttempts).Should().Be((_window, 4L, 5L));
         counts.ByState.Should().BeEquivalentTo(Every(3), "the counts are a copy, which the store's dictionary no longer changes");
     }
 
@@ -37,7 +37,7 @@ public sealed class JobCountsTests
     [Trait("Req", "REQ-307")]
     public void NoCountsByState_AreRefused()
     {
-        var create = () => new JobCounts(DateTimeOffset.UnixEpoch, Window, null!, 0, 0);
+        var create = () => new JobCounts(DateTimeOffset.UnixEpoch, _window, null!, 0, 0);
 
         create.Should().Throw<ArgumentNullException>().WithParameterName("byState");
     }
@@ -52,7 +52,7 @@ public sealed class JobCountsTests
         var byState = Every(1);
         byState.Remove(missing);
 
-        var create = () => new JobCounts(DateTimeOffset.UnixEpoch, Window, byState, 0, 0);
+        var create = () => new JobCounts(DateTimeOffset.UnixEpoch, _window, byState, 0, 0);
 
         create.Should().Throw<ArgumentException>().WithParameterName("byState").WithMessage($"*{missing}*");
     }
@@ -65,7 +65,7 @@ public sealed class JobCountsTests
         var byState = Every(1);
         byState[negative] = -1;
 
-        var create = () => new JobCounts(DateTimeOffset.UnixEpoch, Window, byState, 0, 0);
+        var create = () => new JobCounts(DateTimeOffset.UnixEpoch, _window, byState, 0, 0);
 
         create.Should().Throw<ArgumentException>().WithParameterName("byState");
     }

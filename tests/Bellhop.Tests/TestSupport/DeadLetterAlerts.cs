@@ -15,9 +15,9 @@ internal static class DeadLetterAlerts
     public const string Channel = "ops-hook";
 
     // Heartbeats every 15 s, so the worker's heartbeat wait is never taken for the alerts duty's 20 s one.
-    private static readonly TimeSpan NodeLostAfter = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan _nodeLostAfter = TimeSpan.FromSeconds(45);
 
-    private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _second = TimeSpan.FromSeconds(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -58,7 +58,7 @@ internal static class DeadLetterAlerts
             alerts,
             o =>
             {
-                o.NodeLostAfter = NodeLostAfter;
+                o.NodeLostAfter = _nodeLostAfter;
                 options?.Invoke(o);
             },
             b =>
@@ -106,7 +106,7 @@ internal static class DeadLetterAlerts
     public static async Task StepWorkerAsync(this AlertsLifecycle lifecycle, LifecycleNode node)
     {
         var waits = node.Store.WorkWaits;
-        await lifecycle.StepAsync(Second);
+        await lifecycle.StepAsync(_second);
         await Eventually.Async(() => node.Store.WorkWaits > waits, "the node's claim loop waits for its next poll again");
     }
 
@@ -144,7 +144,7 @@ internal static class DeadLetterAlerts
         {
             if (lifecycle.IsParked())
             {
-                lifecycle.Clock.Advance(Second);
+                lifecycle.Clock.Advance(_second);
             }
         });
     }

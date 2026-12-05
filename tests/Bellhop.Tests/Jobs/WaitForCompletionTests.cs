@@ -15,14 +15,14 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class WaitForCompletionTests
 {
-    private static readonly TimeSpan Poll = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
+    private static readonly TimeSpan _poll = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _hour = TimeSpan.FromHours(1);
 
     // Long enough that a wait that should return at once and does not is seen as stuck, not slow.
-    private static readonly TimeSpan Stuck = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _stuck = TimeSpan.FromSeconds(10);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,8 +33,8 @@ public sealed class WaitForCompletionTests
         // the waits for them are left out of the timers counted here, which are then the wait's own. The sampler's wait
         // is a day less the moments since its reading, which the clock may have moved by when the wait starts, so it is
         // told apart by its length: no wait of a test here comes near a day.
-        private static readonly TimeSpan SampleInterval = TimeSpan.FromDays(1);
-        private static readonly TimeSpan ShortestSampleWait = SampleInterval - TimeSpan.FromHours(1);
+        private static readonly TimeSpan _sampleInterval = TimeSpan.FromDays(1);
+        private static readonly TimeSpan _shortestSampleWait = _sampleInterval - TimeSpan.FromHours(1);
 
         private int _timersSeen;
 
@@ -59,7 +59,7 @@ public sealed class WaitForCompletionTests
         public IReadOnlyList<TimeSpan> Waits => [.. WaitTimers.Select(t => t.DueTime)];
 
         private List<(DateTimeOffset StartedAt, TimeSpan DueTime, bool LimitsACall, Type? StartedBy)> WaitTimers =>
-            [.. Node.Timers!.Timers.Where(t => t.DueTime < ShortestSampleWait)];
+            [.. Node.Timers!.Timers.Where(t => t.DueTime < _shortestSampleWait)];
 
         public static async Task<Waiter> StartAsync(Action<BellhopBuilder>? configure = null)
         {
@@ -69,7 +69,7 @@ public sealed class WaitForCompletionTests
                 store,
                 configure: b =>
                 {
-                    b.Configure(o => o.NodeSampleInterval = SampleInterval);
+                    b.Configure(o => o.NodeSampleInterval = _sampleInterval);
                     configure?.Invoke(b);
                 },
                 recordTimers: true);
@@ -79,7 +79,7 @@ public sealed class WaitForCompletionTests
         public async Task<(JobId Id, ClaimedJob Claim)> ProcessingAsync()
         {
             var id = (await Store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-            return (id, (await Store.ClaimJobByIdAsync(id, "node-b", Lease, Ct)).Claimed!);
+            return (id, (await Store.ClaimJobByIdAsync(id, "node-b", _lease, Ct)).Claimed!);
         }
 
         public async Task SucceedAsync(JobId id, ClaimedJob claim) =>
@@ -147,7 +147,7 @@ public sealed class WaitForCompletionTests
         try
         {
             var at = node.Clock.GetUtcNow();
-            var wait = node.Client.WaitForCompletionAsync(id, Hour, Ct);
+            var wait = node.Client.WaitForCompletionAsync(id, _hour, Ct);
             await Task.Delay(50, Ct);
             wait.IsCompleted.Should().BeFalse("the job is still running");
             if (outcome == JobState.Cancelled)
@@ -156,7 +156,7 @@ public sealed class WaitForCompletionTests
             }
 
             gate.Release(1);
-            var job = await wait.WaitAsync(Stuck, Ct);
+            var job = await wait.WaitAsync(_stuck, Ct);
 
             (job!.Id, job.State).Should().Be((id, outcome));
             node.Clock.GetUtcNow().Should().Be(at, "a job that finishes on this node wakes the wait at once, before any poll");
@@ -177,10 +177,10 @@ public sealed class WaitForCompletionTests
         await using var _ = node;
         var child = (await node.Client.ContinueWithAsync(parent, new PlainJob("child", 1), ContinuationCondition.OnFailure, ct: Ct)).JobId;
         var at = node.Clock.GetUtcNow();
-        var wait = node.Client.WaitForCompletionAsync(child, Hour, Ct);
+        var wait = node.Client.WaitForCompletionAsync(child, _hour, Ct);
 
         gate.Release(1);
-        var job = await wait.WaitAsync(Stuck, Ct);
+        var job = await wait.WaitAsync(_stuck, Ct);
 
         job!.State.Should().Be(JobState.Cancelled, "the parent succeeded, so its OnFailure continuation is cancelled");
         node.Clock.GetUtcNow().Should().Be(at);
@@ -202,14 +202,14 @@ public sealed class WaitForCompletionTests
                 // The read saw the job processing; it finishes, and its signal comes, before the wait starts.
                 first = false;
                 gate.Release(1);
-                SpinWait.SpinUntil(() => events.Of(id).Any(e => e.Event == "OnSucceeded"), Stuck).Should().BeTrue();
+                SpinWait.SpinUntil(() => events.Of(id).Any(e => e.Event == "OnSucceeded"), _stuck).Should().BeTrue();
             }
 
             return job;
         };
         var at = node.Clock.GetUtcNow();
 
-        var job = await Task.Run(() => node.Client.WaitForCompletionAsync(id, Hour, Ct), Ct).WaitAsync(Stuck, Ct);
+        var job = await Task.Run(() => node.Client.WaitForCompletionAsync(id, _hour, Ct), Ct).WaitAsync(_stuck, Ct);
 
         job!.State.Should().Be(JobState.Succeeded);
         node.Clock.GetUtcNow().Should().Be(at, "the watch was in place before the read, so the signal was kept for the wait");
@@ -227,7 +227,7 @@ public sealed class WaitForCompletionTests
         var wait = Task.Run(() => waiter.Node.Client.WaitForCompletionAsync(id, TimeSpan.FromTicks(5_000), Ct), Ct);
         (await waiter.RunNextWaitAsync(wait)).Should().Be(TimeSpan.FromMilliseconds(1), "a timer of less than a millisecond would fire at once");
 
-        (await wait.WaitAsync(Stuck, Ct))!.State.Should().Be(JobState.Processing);
+        (await wait.WaitAsync(_stuck, Ct))!.State.Should().Be(JobState.Processing);
         waiter.Waits.Should().Equal(TimeSpan.FromMilliseconds(1));
         waiter.Node.Store.JobReads.Should().Be(2, "a read at the start and one when the timeout passed");
     }
@@ -244,7 +244,7 @@ public sealed class WaitForCompletionTests
         (await waiter.RunNextWaitAsync(wait)).Should().Be(TimeSpan.FromMilliseconds(1));
         (await waiter.RunNextWaitAsync(wait, () => waiter.SucceedAsync(id, claim))).Should().Be(TimeSpan.FromMilliseconds(1));
 
-        (await wait.WaitAsync(Stuck, Ct))!.State.Should().Be(JobState.Succeeded);
+        (await wait.WaitAsync(_stuck, Ct))!.State.Should().Be(JobState.Succeeded);
         waiter.Node.Store.JobReads.Should().Be(3, "one read for each millisecond the clock moved, and the first");
     }
 
@@ -266,7 +266,7 @@ public sealed class WaitForCompletionTests
         var job = await wait;
         job!.State.Should().Be(JobState.Processing, "the job had not finished when the timeout passed");
         waiter.Elapsed.Should().Be(TimeSpan.FromMilliseconds(3_500));
-        waiter.Waits.Should().Equal(Poll, Poll, Poll, TimeSpan.FromMilliseconds(500));
+        waiter.Waits.Should().Equal(_poll, _poll, _poll, TimeSpan.FromMilliseconds(500));
         waiter.Node.Store.JobReads.Should().Be(5, "a read at the start, at each poll and when the timeout passed");
 
         await waiter.SucceedAsync(id, claim);
@@ -293,7 +293,7 @@ public sealed class WaitForCompletionTests
 
         (await wait)!.State.Should().Be(JobState.Succeeded);
         waiter.Elapsed.Should().Be(TimeSpan.FromMilliseconds(seenAtMs), "the next read after the finish saw it, the last one when the timeout passed");
-        waiter.Waits.Should().Equal(new[] { Poll, Poll, TimeSpan.FromMilliseconds(400) }.Take(finishedDuringWait + 1));
+        waiter.Waits.Should().Equal(new[] { _poll, _poll, TimeSpan.FromMilliseconds(400) }.Take(finishedDuringWait + 1));
     }
 
     [Fact]
@@ -307,7 +307,7 @@ public sealed class WaitForCompletionTests
         {
             var id = (await worker.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
             await worker.RunUntilAsync(() => gate.Running == 1, "the second node runs the job");
-            var wait = waiter.Node.Client.WaitForCompletionAsync(id, Hour, Ct);
+            var wait = waiter.Node.Client.WaitForCompletionAsync(id, _hour, Ct);
 
             await waiter.RunNextWaitAsync(wait, async () =>
             {
@@ -315,8 +315,8 @@ public sealed class WaitForCompletionTests
                 await Eventually.Async(() => waiter.Store.Job(id).State == JobState.Succeeded, "the second node finished the job");
             });
 
-            (await wait.WaitAsync(Stuck, Ct))!.State.Should().Be(JobState.Succeeded);
-            waiter.Elapsed.Should().Be(Poll, "the waiting node is not told; it sees the finish at its next read");
+            (await wait.WaitAsync(_stuck, Ct))!.State.Should().Be(JobState.Succeeded);
+            waiter.Elapsed.Should().Be(_poll, "the waiting node is not told; it sees the finish at its next read");
         }
         finally
         {
@@ -331,21 +331,21 @@ public sealed class WaitForCompletionTests
     {
         await using var waiter = await Waiter.StartAsync();
         var (id, claim) = await waiter.ProcessingAsync();
-        (await waiter.Store.MarkJobFailedAsync(id, claim.LeaseToken, "node-b", Failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct))
+        (await waiter.Store.MarkJobFailedAsync(id, claim.LeaseToken, "node-b", _failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct))
             .Should().NotBeNull();
 
-        var wait = waiter.Node.Client.WaitForCompletionAsync(id, Hour, Ct);
+        var wait = waiter.Node.Client.WaitForCompletionAsync(id, _hour, Ct);
         await waiter.RunNextWaitAsync(wait);
         await waiter.RunNextWaitAsync(wait, async () =>
         {
             waiter.StoreClock.Now += TimeSpan.FromSeconds(10);
             (await waiter.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-b", Ct)).Promoted.Should().Equal(id);
-            var retry = (await waiter.Store.ClaimJobByIdAsync(id, "node-b", Lease, Ct)).Claimed!;
-            (await waiter.Store.MarkJobFailedAsync(id, retry.LeaseToken, "node-b", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+            var retry = (await waiter.Store.ClaimJobByIdAsync(id, "node-b", _lease, Ct)).Claimed!;
+            (await waiter.Store.MarkJobFailedAsync(id, retry.LeaseToken, "node-b", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
                 .Should().NotBeNull();
         });
 
-        var job = await wait.WaitAsync(Stuck, Ct);
+        var job = await wait.WaitAsync(_stuck, Ct);
         (job!.State, job.Attempt).Should().Be((JobState.DeadLettered, 2));
         waiter.Node.Store.JobReads.Should().Be(3, "the read that found it Failed did not end the wait");
     }
@@ -357,7 +357,7 @@ public sealed class WaitForCompletionTests
     {
         await using var waiter = await Waiter.StartAsync();
         var (id, claim) = await waiter.ProcessingAsync();
-        (await waiter.Store.MarkJobFailedAsync(id, claim.LeaseToken, "node-b", Failure, Hour, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await waiter.Store.MarkJobFailedAsync(id, claim.LeaseToken, "node-b", _failure, _hour, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
 
         var wait = waiter.Node.Client.WaitForCompletionAsync(id, TimeSpan.FromMilliseconds(1_500), Ct);
         while (await waiter.RunNextWaitAsync(wait) is not null)
@@ -386,11 +386,11 @@ public sealed class WaitForCompletionTests
         }
         else
         {
-            (await waiter.Store.MarkJobFailedAsync(id, claim.LeaseToken, "node-b", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+            (await waiter.Store.MarkJobFailedAsync(id, claim.LeaseToken, "node-b", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
                 .Should().NotBeNull();
         }
 
-        var job = await waiter.Node.Client.WaitForCompletionAsync(id, Hour, Ct).WaitAsync(Stuck, Ct);
+        var job = await waiter.Node.Client.WaitForCompletionAsync(id, _hour, Ct).WaitAsync(_stuck, Ct);
 
         job!.State.Should().Be(outcome);
         waiter.Waits.Should().BeEmpty();
@@ -405,7 +405,7 @@ public sealed class WaitForCompletionTests
     {
         await using var waiter = await Waiter.StartAsync();
 
-        (await waiter.Node.Client.WaitForCompletionAsync(new JobId("0000000000000000042"), Hour, Ct).WaitAsync(Stuck, Ct)).Should().BeNull();
+        (await waiter.Node.Client.WaitForCompletionAsync(new JobId("0000000000000000042"), _hour, Ct).WaitAsync(_stuck, Ct)).Should().BeNull();
 
         waiter.Waits.Should().BeEmpty();
         WatchedJobs(waiter.Node).Should().Be(0);
@@ -419,11 +419,11 @@ public sealed class WaitForCompletionTests
         await using var waiter = await Waiter.StartAsync();
         var id = (await waiter.Store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
 
-        var wait = waiter.Node.Client.WaitForCompletionAsync(id, Hour, Ct);
+        var wait = waiter.Node.Client.WaitForCompletionAsync(id, _hour, Ct);
         await waiter.RunNextWaitAsync(wait, async () => (await waiter.Store.DeleteJobAsync(id, "operator", Ct)).Should().NotBeNull());
 
-        (await wait.WaitAsync(Stuck, Ct)).Should().BeNull();
-        waiter.Elapsed.Should().Be(Poll);
+        (await wait.WaitAsync(_stuck, Ct)).Should().BeNull();
+        waiter.Elapsed.Should().Be(_poll);
         WatchedJobs(waiter.Node).Should().Be(0);
     }
 
@@ -435,7 +435,7 @@ public sealed class WaitForCompletionTests
         await using var waiter = await Waiter.StartAsync();
         var (id, _) = await waiter.ProcessingAsync();
 
-        var job = await waiter.Node.Client.WaitForCompletionAsync(id, TimeSpan.Zero, Ct).WaitAsync(Stuck, Ct);
+        var job = await waiter.Node.Client.WaitForCompletionAsync(id, TimeSpan.Zero, Ct).WaitAsync(_stuck, Ct);
 
         job!.State.Should().Be(JobState.Processing);
         waiter.Waits.Should().BeEmpty();
@@ -462,8 +462,8 @@ public sealed class WaitForCompletionTests
 
         await waiter.RunNextWaitAsync(wait, () => waiter.SucceedAsync(id, claim));
 
-        (await wait.WaitAsync(Stuck, Ct))!.State.Should().Be(JobState.Succeeded);
-        waiter.Waits.Should().HaveCount(26).And.OnlyContain(w => w == Poll, "no timer is longer than the poll interval, however long the timeout");
+        (await wait.WaitAsync(_stuck, Ct))!.State.Should().Be(JobState.Succeeded);
+        waiter.Waits.Should().HaveCount(26).And.OnlyContain(w => w == _poll, "no timer is longer than the poll interval, however long the timeout");
     }
 
     public static TheoryData<string> NegativeTimeouts => new("one tick", "two milliseconds", "min");
@@ -487,7 +487,7 @@ public sealed class WaitForCompletionTests
 
         thrown.Which.ParamName.Should().Be("timeout");
         waiter.Node.Store.JobReads.Should().Be(0);
-        await FluentActions.Awaiting(() => waiter.Node.Client.WaitForCompletionAsync(null!, Hour, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => waiter.Node.Client.WaitForCompletionAsync(null!, _hour, Ct)).Should().ThrowAsync<ArgumentNullException>();
     }
 
     [Fact]
@@ -501,13 +501,13 @@ public sealed class WaitForCompletionTests
         await before.CancelAsync();
         using var during = CancellationTokenSource.CreateLinkedTokenSource(Ct);
 
-        await FluentActions.Awaiting(() => waiter.Node.Client.WaitForCompletionAsync(id, Hour, before.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => waiter.Node.Client.WaitForCompletionAsync(id, _hour, before.Token)).Should().ThrowAsync<OperationCanceledException>();
         waiter.Node.Store.JobReads.Should().Be(0);
-        var wait = waiter.Node.Client.WaitForCompletionAsync(id, Hour, during.Token);
+        var wait = waiter.Node.Client.WaitForCompletionAsync(id, _hour, during.Token);
         await Eventually.Async(() => waiter.Waits.Count == 1, "the wait started its timer");
         await during.CancelAsync();
 
-        await FluentActions.Awaiting(() => wait.WaitAsync(Stuck, Ct)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => wait.WaitAsync(_stuck, Ct)).Should().ThrowAsync<OperationCanceledException>();
         waiter.Node.Clock.GetUtcNow().Should().Be(waiter.Start, "the cancellation ended the wait, not its timer");
         waiter.Node.Logged("JobReadFailed").Should().BeEmpty("the caller's cancellation is not a failure");
         WatchedJobs(waiter.Node).Should().Be(0);
@@ -528,7 +528,7 @@ public sealed class WaitForCompletionTests
             waiter.Node.Store.ReadFailure = failure;
         }
 
-        var wait = waiter.Node.Client.WaitForCompletionAsync(id, Hour, Ct);
+        var wait = waiter.Node.Client.WaitForCompletionAsync(id, _hour, Ct);
         if (later)
         {
             await waiter.RunNextWaitAsync(wait, () =>
@@ -538,7 +538,7 @@ public sealed class WaitForCompletionTests
             });
         }
 
-        (await FluentActions.Awaiting(() => wait.WaitAsync(Stuck, Ct)).Should().ThrowAsync<IOException>()).Which.Should().BeSameAs(failure);
+        (await FluentActions.Awaiting(() => wait.WaitAsync(_stuck, Ct)).Should().ThrowAsync<IOException>()).Which.Should().BeSameAs(failure);
         var entry = waiter.Node.Logged("JobReadFailed").Should().ContainSingle().Which;
         (entry.EventId.Id, entry.Level, entry.Exception).Should().Be((2002, LogLevel.Error, (Exception?)failure));
         entry.Message.Should().Contain(id.Value);
@@ -554,10 +554,10 @@ public sealed class WaitForCompletionTests
         await using var node = await JobNode.StartAsync(store, configure: b => b.EnableInlineExecution(), recordTimers: true);
 
         var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
-        var job = await node.Client.WaitForCompletionAsync(id, Hour, Ct).WaitAsync(Stuck, Ct);
+        var job = await node.Client.WaitForCompletionAsync(id, _hour, Ct).WaitAsync(_stuck, Ct);
 
         job!.State.Should().Be(JobState.Succeeded);
-        node.Timers!.Timers.Where(t => t.DueTime == Poll).Should().BeEmpty("the wait read the job once and found it finished");
+        node.Timers!.Timers.Where(t => t.DueTime == _poll).Should().BeEmpty("the wait read the job once and found it finished");
     }
 
     [Fact]
@@ -567,21 +567,21 @@ public sealed class WaitForCompletionTests
     {
         await RandomCases.ForAllAsync(5, async random =>
         {
-            const int Jobs = 12;
+            const int jobs = 12;
             var gate = new WaitGate();
             var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-            await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = Jobs));
+            await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = jobs));
             try
             {
                 var ids = new List<JobId>();
-                for (var n = 0; n < Jobs; n++)
+                for (var n = 0; n < jobs; n++)
                 {
                     ids.Add((await node.Client.EnqueueAsync(new WaitJob(n), new EnqueueOptions { Timeout = TimeSpan.FromDays(30) }, Ct)).JobId);
                 }
 
-                await node.RunUntilAsync(() => gate.Running == Jobs, "every job is running");
+                await node.RunUntilAsync(() => gate.Running == jobs, "every job is running");
                 var at = node.Clock.GetUtcNow();
-                var steps = Enumerable.Range(0, Jobs).SelectMany(n => new (int Job, bool Release)[] { (n, true), (n, false), (n, false), (n, false) })
+                var steps = Enumerable.Range(0, jobs).SelectMany(n => new (int Job, bool Release)[] { (n, true), (n, false), (n, false), (n, false) })
                     .OrderBy(_ => random.Next())
                     .ToList();
                 var waits = new List<Task<JobInfo?>>();
@@ -606,8 +606,8 @@ public sealed class WaitForCompletionTests
                     await Task.Delay(random.Next(0, 3), Ct);
                 }
 
-                var jobs = await Task.WhenAll(waits).WaitAsync(Stuck, Ct);
-                jobs.Should().HaveCount(Jobs * 3).And.OnlyContain(j => j!.State == JobState.Succeeded, "no wait was missed or stuck");
+                var jobsInfos = await Task.WhenAll(waits).WaitAsync(_stuck, Ct);
+                jobsInfos.Should().HaveCount(jobs * 3).And.OnlyContain(j => j!.State == JobState.Succeeded, "no wait was missed or stuck");
                 node.Clock.GetUtcNow().Should().Be(at, "every wait was woken or read its job finished, none by a poll");
                 WatchedJobs(node).Should().Be(0);
             }
@@ -652,7 +652,7 @@ public sealed class WaitForCompletionTests
             var reads = new List<TimeSpan> { TimeSpan.Zero };
             while (reads[^1] < timeout)
             {
-                reads.Add(reads[^1] + Poll < timeout ? reads[^1] + Poll : timeout);
+                reads.Add(reads[^1] + _poll < timeout ? reads[^1] + _poll : timeout);
             }
 
             var expected = reads.FirstOrDefault(r => r >= finish, timeout);
@@ -661,7 +661,7 @@ public sealed class WaitForCompletionTests
             job!.State.Should().Be(finish <= expected ? JobState.Succeeded : JobState.Processing, what);
             if (finish <= timeout)
             {
-                (waiter.Elapsed - finish).Should().BeLessThan(Poll, $"{what}: a finish elsewhere is seen within one poll interval");
+                (waiter.Elapsed - finish).Should().BeLessThan(_poll, $"{what}: a finish elsewhere is seen within one poll interval");
             }
 
             WatchedJobs(waiter.Node).Should().Be(0);
@@ -679,7 +679,7 @@ public sealed class WaitForCompletionTests
             var gate = new WaitGate();
             var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
             var id = (await store.CreateJobAsync(new NewJob("WaitJob", "{\"Number\":1,\"Throw\":false}", "default", timeout: TimeSpan.FromDays(30)), "client", Ct)).JobId;
-            var node = JobNode.Create(store, worker: true, recordTimers: true, configure: b => b.AddWaitJobs(gate).Configure(o => o.PollInterval = Hour));
+            var node = JobNode.Create(store, worker: true, recordTimers: true, configure: b => b.AddWaitJobs(gate).Configure(o => o.PollInterval = _hour));
             await node.Host.StartAsync(Ct);
             await using var _ = node;
             try
@@ -701,7 +701,7 @@ public sealed class WaitForCompletionTests
                     node.Clock.Advance(timeout);
                 }
 
-                var job = await wait.WaitAsync(Stuck, Ct);
+                var job = await wait.WaitAsync(_stuck, Ct);
                 var what = $"timeout {timeout.TotalMilliseconds} ms, finished at {finish.TotalMilliseconds} ms";
                 (node.Clock.GetUtcNow() - start).Should().Be(finish < timeout ? finish : timeout, what);
                 job!.State.Should().Be(finish < timeout ? JobState.Succeeded : JobState.Processing, what);

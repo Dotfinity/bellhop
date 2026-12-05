@@ -10,11 +10,11 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class CancellationStoreTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static JobClaim Claim(string node = "node-a") => new(node, ["default"], ["PlainJob"], Lease);
+    private static JobClaim Claim(string node = "node-a") => new(node, ["default"], ["PlainJob"], _lease);
 
     public static TheoryData<JobState> NotProcessing => new(JobState.Scheduled, JobState.Enqueued, JobState.Awaiting, JobState.Failed, JobState.Unroutable);
 
@@ -138,7 +138,7 @@ public sealed class CancellationStoreTests
         (job.State, job.Attempt, job.LeaseOwner, job.LeaseExpiresAt, job.CancellationRequested)
             .Should().Be((JobState.Processing, 1, "node-a", claimed.Job.LeaseExpiresAt, true));
         store.History(id).Should().HaveCount(transitions, "a request is not a transition");
-        (await store.RenewLeaseAsync(id, claimed.LeaseToken, Lease, Ct)).Should().NotBeNull("the run still holds the job");
+        (await store.RenewLeaseAsync(id, claimed.LeaseToken, _lease, Ct)).Should().NotBeNull("the run still holds the job");
     }
 
     [Fact]
@@ -258,7 +258,7 @@ public sealed class CancellationStoreTests
         (cancelled.From, cancelled.To, cancelled.Reason, cancelled.Node, cancelled.At).Should().Be(
             (JobState.Processing, JobState.Cancelled, JobTransitionReason.Cancelled, "node-a", clock.Now));
         cancelled.Failure.Should().BeEquivalentTo(Failure());
-        (await store.RenewLeaseAsync(id, claimed.LeaseToken, Lease, Ct)).Should().BeNull("the run is stale once its job is cancelled");
+        (await store.RenewLeaseAsync(id, claimed.LeaseToken, _lease, Ct)).Should().BeNull("the run is stale once its job is cancelled");
         (await store.ClaimJobAsync(Claim("node-b"), Ct)).Should().BeNull("a cancelled job is never claimed again");
     }
 
@@ -407,7 +407,7 @@ public sealed class CancellationStoreTests
         claims.Select(t => t.Detachment).Should().Equal(AttemptDetachment.LeaseLost, null);
         history.Where(t => t.Reason != JobTransitionReason.Claimed).Should().OnlyContain(t => t.Detachment == null);
         (claims[0].Node, claims[0].From, claims[0].To).Should().Be(("node-a", JobState.Enqueued, JobState.Processing), "the rest of the transition is kept");
-        (await store.RenewLeaseAsync(id, second.LeaseToken, Lease, Ct)).Should().NotBeNull("the current run is untouched");
+        (await store.RenewLeaseAsync(id, second.LeaseToken, _lease, Ct)).Should().NotBeNull("the current run is untouched");
     }
 
     [Fact]

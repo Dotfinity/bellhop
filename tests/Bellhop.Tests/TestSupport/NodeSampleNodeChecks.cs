@@ -13,10 +13,10 @@ namespace Bellhop.Tests.TestSupport;
 /// </summary>
 internal static class NodeSampleNodeChecks
 {
-    private const string Seeded = "seeded-node";
+    private const string _seeded = "seeded-node";
 
     // Unlike the retention run's pause, so the timers the checks count are the cleanup's own.
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(7);
+    private static readonly TimeSpan _pollInterval = TimeSpan.FromSeconds(7);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -95,7 +95,7 @@ internal static class NodeSampleNodeChecks
     }
 
     private static Task<JobNode> StartWorkerAsync(IJobStore store, DateTimeOffset start) =>
-        JobNode.StartAsync(store, worker: true, claims: false, clock: start, recordTimers: true, configure: b => b.Configure(o => o.PollInterval = PollInterval));
+        JobNode.StartAsync(store, worker: true, claims: false, clock: start, recordTimers: true, configure: b => b.Configure(o => o.PollInterval = _pollInterval));
 
     /// <summary>
     /// Waits until each node's cleanup run at its start has ended, which it has once the wait for the next run begins,
@@ -126,11 +126,11 @@ internal static class NodeSampleNodeChecks
         foreach (var at in takenAt)
         {
             await store.WriteNodeSampleAsync(
-                new NodeSample { Node = Seeded, TakenAt = at, Cpu = 0.1, WorkingSet = 1024, GcHeap = 512, ThreadPoolQueue = 0, InFlight = 0 }, Ct);
+                new NodeSample { Node = _seeded, TakenAt = at, Cpu = 0.1, WorkingSet = 1024, GcHeap = 512, ThreadPoolQueue = 0, InFlight = 0 }, Ct);
         }
     }
 
     /// <summary>When each seeded sample still stored was taken, oldest first; none was taken more than a year before <paramref name="start"/>.</summary>
     private static async Task<IReadOnlyList<DateTimeOffset>> SeededAsync(IJobStore store, DateTimeOffset start) =>
-        [.. (await store.GetNodeSamplesAsync(start.AddYears(-1), Ct)).Where(s => s.Node == Seeded).Select(s => s.TakenAt)];
+        [.. (await store.GetNodeSamplesAsync(start.AddYears(-1), Ct)).Where(s => s.Node == _seeded).Select(s => s.TakenAt)];
 }

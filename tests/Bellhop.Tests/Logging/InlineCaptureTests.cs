@@ -17,19 +17,19 @@ namespace Bellhop.Tests.Logging;
 /// </summary>
 public sealed class InlineCaptureTests
 {
-    private const string Key = "ak-inline-5d1e";
-    private const string Password = "pw-inline-77c0";
-    private const long Account = 70315528461;
-    private const string Inline = "run by the creating call";
-    private const string Drained = "run by the harness's drain";
+    private const string _key = "ak-inline-5d1e";
+    private const string _password = "pw-inline-77c0";
+    private const long _account = 70315528461;
+    private const string _inline = "run by the creating call";
+    private const string _drained = "run by the harness's drain";
 
-    private static readonly string[] ScopeKeys = ["JobId", "JobName", "Attempt", "Queue", "CorrelationId"];
+    private static readonly string[] _scopeKeys = ["JobId", "JobName", "Attempt", "Queue", "CorrelationId"];
 
-    private static readonly string[] Secrets = [Key, Password, Account.ToString(CultureInfo.InvariantCulture)];
+    private static readonly string[] _secrets = [_key, _password, _account.ToString(CultureInfo.InvariantCulture)];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public static TheoryData<string> Runs => new() { Inline, Drained };
+    public static TheoryData<string> Runs => new() { _inline, _drained };
 
     [Theory]
     [Trait("Req", "INV-124")]
@@ -74,11 +74,11 @@ public sealed class InlineCaptureTests
         outerLog.Lines.Select(l => (l.Category, l.Message)).Should().Equal(
             [(typeof(LogJobHandler).FullName!, "outer before"), (typeof(LogScript).FullName!, "outer after")],
             "the nested run's claim, failure and dead-letter lines are written in its own scope, which captures none of them");
-        SecretScan.Find(Text(outerLog), Secrets).Should().BeEmpty("the nested job's failure line, which quotes its values, is not in the outer job's log");
+        SecretScan.Find(Text(outerLog), _secrets).Should().BeEmpty("the nested job's failure line, which quotes its values, is not in the outer job's log");
         var nestedLog = (await store.GetJobLogAsync(nested!, Ct))!;
         nestedLog.Lines.Select(l => (l.Category, l.Message)).Should().Equal(
             [(typeof(SensitiveScript).FullName!, "value visible-name")], "the nested handler's line is its own job's, and Bellhop's own lines are no job's");
-        SecretScan.Find(Text(nestedLog), Secrets).Should().BeEmpty();
+        SecretScan.Find(Text(nestedLog), _secrets).Should().BeEmpty();
         node.Logged("JobExecutionFailed").Should().ContainSingle("the nested failure still reaches the application's other providers")
             .Which.Value("JobId").Should().Be(nested);
     }
@@ -114,7 +114,7 @@ public sealed class InlineCaptureTests
             b.AddSensitiveJobs(script);
         });
 
-        await RunAsync(node, store, new SensitiveJob("scoped", "visible-name", Key, Account, new SensitiveLogin("u", Password)), SensitiveJob.StoredName, how);
+        await RunAsync(node, store, new SensitiveJob("scoped", "visible-name", _key, _account, new SensitiveLogin("u", _password)), SensitiveJob.StoredName, how);
 
         var id = ran!;
         var job = store.Job(id);
@@ -135,7 +135,7 @@ public sealed class InlineCaptureTests
         runnerLines.Should().HaveCount(3, "the run's claim, failure and dead-letter lines: {0}", string.Join(" | ", runnerLines.Select(e => e.Message)));
         handlerLines.Concat(runnerLines).Should().AllSatisfy(line =>
         {
-            foreach (var key in ScopeKeys)
+            foreach (var key in _scopeKeys)
             {
                 line.Scope.Where(p => p.Key == key).Select(p => p.Value)
                     .Should().ContainSingle("the line '{0}' carries {1} once", line.Message, key)
@@ -151,7 +151,7 @@ public sealed class InlineCaptureTests
             configure(b);
         });
 
-    private static SensitiveJob Nested() => new("nested", "visible-name", Key, Account, new SensitiveLogin("visible-user", Password));
+    private static SensitiveJob Nested() => new("nested", "visible-name", _key, _account, new SensitiveLogin("visible-user", _password));
 
     /// <summary>
     /// Runs the job as the creating call does, or stores it and runs it as the harness's drain does: a claim, then the
@@ -159,7 +159,7 @@ public sealed class InlineCaptureTests
     /// </summary>
     private static async Task RunAsync(JobNode node, InMemoryJobStore store, IJob job, string name, string how)
     {
-        if (how == Inline)
+        if (how == _inline)
         {
             try
             {

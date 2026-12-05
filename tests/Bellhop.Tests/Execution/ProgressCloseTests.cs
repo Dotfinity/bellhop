@@ -10,12 +10,12 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class ProgressCloseTests
 {
-    private const string Label = "unawaited";
+    private const string _label = "unawaited";
 
-    private static readonly EnqueueOptions NoTimeout = new() { Timeout = TimeSpan.FromDays(30) };
+    private static readonly EnqueueOptions _noTimeout = new() { Timeout = TimeSpan.FromDays(30) };
 
     // Only bounds a wait on an event that is due at once, so a broken build fails instead of hanging.
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -28,7 +28,7 @@ public sealed class ProgressCloseTests
         var (entered, release) = (NewGate(), NewGate());
         Task? inFlight = null;
         Task? waiting = null;
-        var script = new FlowScript().On(Label, (ctx, _, _) =>
+        var script = new FlowScript().On(_label, (ctx, _, _) =>
         {
             inFlight = ctx.ReportProgressAsync(0.2, "in flight");
             waiting = ctx.ReportProgressAsync(0.3, "waiting");
@@ -44,7 +44,7 @@ public sealed class ProgressCloseTests
         };
         try
         {
-            var id = (await node.Client.EnqueueAsync(new FlowJob(Label), NoTimeout, Ct)).JobId;
+            var id = (await node.Client.EnqueueAsync(new FlowJob(_label), _noTimeout, Ct)).JobId;
             await node.RunUntilAsync(
                 () => (waiting?.IsCompleted ?? false) || node.Store.CompletionCalls > 0,
                 "the handler returned, and the run either dropped the waiting report or wrote its outcome");
@@ -58,13 +58,13 @@ public sealed class ProgressCloseTests
             release.SetResult();
             await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
-            await inFlight.WaitAsync(Within, Ct);
+            await inFlight.WaitAsync(_within, Ct);
             progressAtOutcome.Should().NotBeNull("the write in flight was stored before the outcome");
             (progressAtOutcome!.Fraction, progressAtOutcome.Message).Should().Be((0.2, "in flight"));
             node.Store.ProgressWrites.Should().Equal([(0.2, "in flight")], "the dropped report never reached the store");
             node.Logged("StaleProgressRefused").Should().BeEmpty("no report reached the store once the run had ended");
 
-            var late = script.Contexts[Label].ReportProgressAsync(0.9, "late");
+            var late = script.Contexts[_label].ReportProgressAsync(0.9, "late");
 
             late.IsCompletedSuccessfully.Should().BeTrue("a report once the run has ended completes at once");
             node.Store.ProgressWrites.Should().HaveCount(1, "it makes no store call");

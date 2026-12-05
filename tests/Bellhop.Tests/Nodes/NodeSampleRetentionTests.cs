@@ -13,9 +13,9 @@ namespace Bellhop.Tests.Nodes;
 /// </summary>
 public sealed class NodeSampleRetentionTests
 {
-    private const string Seeded = "seeded-node";
+    private const string _seeded = "seeded-node";
 
-    private static readonly DateTimeOffset T = JobNode.Start;
+    private static readonly DateTimeOffset _ = JobNode.Start;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -24,13 +24,13 @@ public sealed class NodeSampleRetentionTests
     public async Task ByDefault_ASampleEightDaysOldIsRemoved_AndOnesSixDaysAndAnHourOldAreKept()
     {
         var (store, _) = RetentionCleanupTests.NewStore();
-        await SeedAsync(store, T.AddDays(-8), T.AddDays(-6), T.AddHours(-1));
+        await SeedAsync(store, _.AddDays(-8), _.AddDays(-6), _.AddHours(-1));
         await using var node = await RetentionCleanupTests.StartAsync(store);
         node.Host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.NodeSampleRetention.Should().Be(TimeSpan.FromDays(7));
 
         await RetentionCleanupTests.RunCleanupAsync(node);
 
-        (await SeededAsync(store)).Should().Equal(T.AddDays(-6), T.AddHours(-1));
+        (await SeededAsync(store)).Should().Equal(_.AddDays(-6), _.AddHours(-1));
         var removed = node.Logged("NodeSamplesRemoved").Should().ContainSingle("later runs found nothing to remove").Which;
         (removed.EventId.Id, removed.Level, removed.Value("Removed"), removed.Value("Retention"))
             .Should().Be((1152, LogLevel.Debug, 1, TimeSpan.FromDays(7)));
@@ -41,13 +41,13 @@ public sealed class NodeSampleRetentionTests
     public async Task RetentionConfiguredAsOneDay_RemovesTheEightAndSixDayOldSamples_AndKeepsTheHourOldOne()
     {
         var (store, _) = RetentionCleanupTests.NewStore();
-        await SeedAsync(store, T.AddDays(-8), T.AddDays(-6), T.AddHours(-1));
+        await SeedAsync(store, _.AddDays(-8), _.AddDays(-6), _.AddHours(-1));
         await using var node = await RetentionCleanupTests.StartAsync(
             store, configuration: new Dictionary<string, string?> { ["Bellhop:NodeSampleRetention"] = "1" });
 
         await RetentionCleanupTests.RunCleanupAsync(node);
 
-        (await SeededAsync(store)).Should().Equal(T.AddHours(-1));
+        (await SeededAsync(store)).Should().Equal(_.AddHours(-1));
         node.Logged("NodeSamplesRemoved").Should().ContainSingle()
             .Which.Should().Match<LogEntry>(e => (int)e.Value("Removed")! == 2 && (TimeSpan)e.Value("Retention")! == TimeSpan.FromDays(1));
     }
@@ -57,18 +57,18 @@ public sealed class NodeSampleRetentionTests
     public async Task ASampleIsJudgedByTheNodesClock_AndOneExactlyNodeSampleRetentionOldIsKept()
     {
         var (store, storeClock) = RetentionCleanupTests.NewStore();
-        var exactly = T.AddDays(-7);
-        await SeedAsync(store, exactly - TimeSpan.FromTicks(1), exactly, T.AddDays(-6));
+        var exactly = _.AddDays(-7);
+        await SeedAsync(store, exactly - TimeSpan.FromTicks(1), exactly, _.AddDays(-6));
 
         // Thirty days on by the store's clock: judged by it, every sample would be old.
-        storeClock.Now = T.AddDays(30);
+        storeClock.Now = _.AddDays(30);
         await using var node = await RetentionCleanupTests.StartAsync(store);
 
         // The run at the start, with the node's clock still at T.
         await Eventually.Async(() => node.Timers!.StartsOf(RetentionCleanupDuty.Interval).Count == 1, "the run at the start ended");
 
-        node.Clock.GetUtcNow().Should().Be(T);
-        (await SeededAsync(store)).Should().Equal([exactly, T.AddDays(-6)], "a sample is removed once it is older than 7 days by the node's clock");
+        node.Clock.GetUtcNow().Should().Be(_);
+        (await SeededAsync(store)).Should().Equal([exactly, _.AddDays(-6)], "a sample is removed once it is older than 7 days by the node's clock");
     }
 
     [Fact]
@@ -76,14 +76,14 @@ public sealed class NodeSampleRetentionTests
     public async Task MoreThanTwiceTheBatchSize_IsRemovedInBatchesOfAtMost500_WithAPauseBetweenThem()
     {
         var (store, _) = RetentionCleanupTests.NewStore();
-        var old = Enumerable.Range(0, (2 * RetentionCleanupDuty.BatchSize) + 7).Select(i => T.AddDays(-8).AddSeconds(-i)).ToArray();
+        var old = Enumerable.Range(0, (2 * RetentionCleanupDuty.BatchSize) + 7).Select(i => _.AddDays(-8).AddSeconds(-i)).ToArray();
         await SeedAsync(store, old);
-        await SeedAsync(store, T.AddHours(-1));
+        await SeedAsync(store, _.AddHours(-1));
         await using var node = await RetentionCleanupTests.StartAsync(store);
 
         await RetentionCleanupTests.RunCleanupAsync(node);
 
-        (await SeededAsync(store)).Should().Equal(T.AddHours(-1));
+        (await SeededAsync(store)).Should().Equal(_.AddHours(-1));
         node.Timers!.StartsOf(RetentionCleanupDuty.BatchPause).Should().HaveCount(2, "a pause after each full batch, none after the last");
         node.Logged("NodeSamplesRemoved").Should().ContainSingle().Which.Value("Removed").Should().Be(old.Length);
     }
@@ -93,8 +93,8 @@ public sealed class NodeSampleRetentionTests
     public async Task TwoWorkerNodesPruningAtOnce_RemoveEveryOldSampleOnce_KeepEveryYoungOne_AndLogNoError()
     {
         var (store, _) = RetentionCleanupTests.NewStore();
-        var old = Enumerable.Range(0, 1200).Select(i => T.AddDays(-8).AddMinutes(-i)).ToArray();
-        var young = Enumerable.Range(0, 60).Select(i => T.AddDays(-6).AddMinutes(i)).ToArray();
+        var old = Enumerable.Range(0, 1200).Select(i => _.AddDays(-8).AddMinutes(-i)).ToArray();
+        var young = Enumerable.Range(0, 60).Select(i => _.AddDays(-6).AddMinutes(i)).ToArray();
         await SeedAsync(store, [.. old, .. young]);
 
         var nodes = await Task.WhenAll(
@@ -143,17 +143,17 @@ public sealed class NodeSampleRetentionTests
             .Should().Be(TimeSpan.Parse(value, CultureInfo.InvariantCulture));
     }
 
-    /// <summary>Stores a sample of <see cref="Seeded"/> taken at each time.</summary>
+    /// <summary>Stores a sample of <see cref="_seeded"/> taken at each time.</summary>
     internal static async Task SeedAsync(IJobStore store, params DateTimeOffset[] takenAt)
     {
         foreach (var at in takenAt)
         {
             await store.WriteNodeSampleAsync(
-                new NodeSample { Node = Seeded, TakenAt = at, Cpu = 0.1, WorkingSet = 1024, GcHeap = 512, ThreadPoolQueue = 0, InFlight = 0 }, Ct);
+                new NodeSample { Node = _seeded, TakenAt = at, Cpu = 0.1, WorkingSet = 1024, GcHeap = 512, ThreadPoolQueue = 0, InFlight = 0 }, Ct);
         }
     }
 
-    /// <summary>When each sample of <see cref="Seeded"/> still stored was taken, oldest first.</summary>
+    /// <summary>When each sample of <see cref="_seeded"/> still stored was taken, oldest first.</summary>
     internal static async Task<IReadOnlyList<DateTimeOffset>> SeededAsync(IJobStore store) =>
-        [.. (await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Where(s => s.Node == Seeded).Select(s => s.TakenAt)];
+        [.. (await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Where(s => s.Node == _seeded).Select(s => s.TakenAt)];
 }

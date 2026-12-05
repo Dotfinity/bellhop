@@ -12,16 +12,16 @@ namespace Bellhop.Tests.Logging;
 /// </summary>
 public sealed class SensitiveCaptureTests
 {
-    private const string Key = "ak-7f3c9e\"<q>";
-    private const string Password = "pw-51be20";
-    private const long Account = 90817263545;
+    private const string _key = "ak-7f3c9e\"<q>";
+    private const string _password = "pw-51be20";
+    private const long _account = 90817263545;
 
-    private static readonly EnqueueOptions TwoAttempts = new() { MaxAttempts = 2, RetryDelays = [TimeSpan.Zero], Timeout = TimeSpan.FromDays(30) };
+    private static readonly EnqueueOptions _twoAttempts = new() { MaxAttempts = 2, RetryDelays = [TimeSpan.Zero], Timeout = TimeSpan.FromDays(30) };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>The values, and the key as the stored JSON escapes it.</summary>
-    private static string[] Secrets => [Key, Password, Account.ToString(System.Globalization.CultureInfo.InvariantCulture), JsonEncodedText.Encode(Key).ToString()];
+    private static string[] Secrets => [_key, _password, _account.ToString(System.Globalization.CultureInfo.InvariantCulture), JsonEncodedText.Encode(_key).ToString()];
 
     [Fact]
     [Trait("Req", "INV-124")]
@@ -44,21 +44,21 @@ public sealed class SensitiveCaptureTests
             return ctx.Attempt == 1 ? Task.FromException(refused) : Task.CompletedTask;
         });
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddSensitiveJobs(script));
-        var enqueued = new SensitiveJob("capture", "visible-name", Key, Account, new SensitiveLogin("visible-user", Password));
+        var enqueued = new SensitiveJob("capture", "visible-name", _key, _account, new SensitiveLogin("visible-user", _password));
 
-        var id = (await node.Client.EnqueueAsync(enqueued, TwoAttempts, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(enqueued, _twoAttempts, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded on its second attempt");
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
         log.Lines.Select(l => l.Attempt).Distinct().Should().Equal([1, 2], "both attempts logged");
         SecretScan.Find(Text(log), Secrets).Should().BeEmpty("no message, property value or exception of a captured line holds a [Sensitive] value");
-        const string Shown = "SensitiveJob { Label = capture, Name = visible-name, ApiKey = ***, AccountNumber = ***, Login = SensitiveLogin { User = visible-user, Password = *** } }";
+        const string shown = "SensitiveJob { Label = capture, Name = visible-name, ApiKey = ***, AccountNumber = ***, Login = SensitiveLogin { User = visible-user, Password = *** } }";
         foreach (var attempt in new[] { 1, 2 })
         {
             var lines = log.Lines.Where(l => l.Attempt == attempt).ToList();
             var payload = lines.Single(l => l.Message.StartsWith("running ", StringComparison.Ordinal));
-            payload.Message.Should().Be("running " + Shown, "the payload object keeps its other members' values");
-            payload.Properties.Should().Equal([new KeyValuePair<string, string?>("Payload", Shown)], "the structured property is masked as the message is");
+            payload.Message.Should().Be("running " + shown, "the payload object keeps its other members' values");
+            payload.Properties.Should().Equal([new KeyValuePair<string, string?>("Payload", shown)], "the structured property is masked as the message is");
             lines.Where(l => l.Message.StartsWith("value ", StringComparison.Ordinal) && !l.Message.StartsWith("value {", StringComparison.Ordinal))
                 .Select(l => (l.Message, l.Properties.Single().Value)).Should().Equal([("value ***", "***"), ("value ***", "***")], "a value logged as a plain argument");
             lines.Single(l => l.Message.StartsWith("number ", StringComparison.Ordinal)).Message.Should().Be("number ***", "a number logged as itself");
@@ -76,7 +76,7 @@ public sealed class SensitiveCaptureTests
 
         script.Received["capture"].Should().Equal([enqueued, enqueued], "each attempt's handler receives the payload as enqueued");
         node.Logs.Entries.Should().Contain(
-            e => e.Message.Contains(Key, StringComparison.Ordinal), "the capture masks what it stores; the other logging providers receive the lines as written");
+            e => e.Message.Contains(_key, StringComparison.Ordinal), "the capture masks what it stores; the other logging providers receive the lines as written");
     }
 
     [Fact]
@@ -94,7 +94,7 @@ public sealed class SensitiveCaptureTests
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b =>
             b.AddSensitiveJobs(script).Configure(o => o.CapturedLogLimit = 4096));
 
-        var id = (await node.Client.EnqueueAsync(new SensitiveJob("long", "n", longKey, Account, new SensitiveLogin("u", Password)), TwoAttempts, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(new SensitiveJob("long", "n", longKey, _account, new SensitiveLogin("u", _password)), _twoAttempts, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
@@ -117,12 +117,12 @@ public sealed class SensitiveCaptureTests
         });
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddSensitiveJobs(script));
 
-        var id = (await node.Client.EnqueueAsync(new OpenJob("open", "visible-name", Key), TwoAttempts, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(new OpenJob("open", "visible-name", _key), _twoAttempts, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
         log.Lines.Select(l => l.Message).Should().Equal(
-            [$"running OpenJob {{ Label = open, Name = visible-name, ApiKey = {Key} }}", $"value {Key}"], "nothing is marked, so nothing is masked");
+            [$"running OpenJob {{ Label = open, Name = visible-name, ApiKey = {_key} }}", $"value {_key}"], "nothing is marked, so nothing is masked");
     }
 
     private static string Text(JobLog log) =>

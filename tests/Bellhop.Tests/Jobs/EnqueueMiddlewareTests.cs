@@ -17,7 +17,7 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class EnqueueMiddlewareTests
 {
-    private const string StampTag = "tenant:acme";
+    private const string _stampTag = "tenant:acme";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -102,10 +102,10 @@ public sealed class EnqueueMiddlewareTests
         every.Should().HaveCount(15);
         every.Should().AllSatisfy(id =>
         {
-            store.Job(id).Tags.Should().Equal(StampTag);
+            store.Job(id).Tags.Should().Equal(_stampTag);
             tenants[id].Should().Be(new TenantId("acme"), "the handler reads back the typed parameter the middleware set");
         });
-        (await store.TaggedAsync(StampTag)).Should().BeEquivalentTo(every, "every stamped job is filed under the tag");
+        (await store.TaggedAsync(_stampTag)).Should().BeEquivalentTo(every, "every stamped job is filed under the tag");
     }
 
     [Fact]
@@ -228,7 +228,7 @@ public sealed class EnqueueMiddlewareTests
     {
         public Task OnEnqueueAsync(EnqueueContext ctx, CancellationToken ct)
         {
-            ctx.AddTag(StampTag);
+            ctx.AddTag(_stampTag);
             ctx.Parameters.Set("tenant", new TenantId("acme"));
             return Task.CompletedTask;
         }

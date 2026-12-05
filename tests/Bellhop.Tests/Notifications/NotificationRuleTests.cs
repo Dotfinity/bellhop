@@ -11,7 +11,7 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class NotificationRuleTests
 {
-    private const string Section = "Bellhop:Notifications:Rules:";
+    private const string _section = "Bellhop:Notifications:Rules:";
 
     public static TheoryData<NotificationTrigger> Triggers => new(Enum.GetValues<NotificationTrigger>());
 
@@ -87,15 +87,15 @@ public sealed class NotificationRuleTests
     {
         var rules = Load(new()
         {
-            [Section + "slow-rate:trigger"] = "failureRate",
-            [Section + "slow-rate:Channel"] = "ops-chat",
-            [Section + "slow-rate:THRESHOLD"] = "0.25",
-            [Section + "slow-rate:Window"] = "00:15:00",
-            [Section + "slow-rate:Template"] = "{rule}: {subject}",
-            [Section + "slow-rate:Cooldown"] = "1.02:00:00",
-            [Section + "late:Trigger"] = "RecurringLate",
-            [Section + "late:Channel"] = "ops",
-            [Section + "late:Tolerance"] = "00:00:00",
+            [_section + "slow-rate:trigger"] = "failureRate",
+            [_section + "slow-rate:Channel"] = "ops-chat",
+            [_section + "slow-rate:THRESHOLD"] = "0.25",
+            [_section + "slow-rate:Window"] = "00:15:00",
+            [_section + "slow-rate:Template"] = "{rule}: {subject}",
+            [_section + "slow-rate:Cooldown"] = "1.02:00:00",
+            [_section + "late:Trigger"] = "RecurringLate",
+            [_section + "late:Channel"] = "ops",
+            [_section + "late:Tolerance"] = "00:00:00",
         });
 
         rules.Should().Equal(
@@ -135,9 +135,9 @@ public sealed class NotificationRuleTests
     {
         var settings = new Dictionary<string, string?>
         {
-            [Section + "dead-letters:Trigger"] = "DeadLettered",
-            [Section + "dead-letters:Channel"] = "ops",
-            [Section + "dead-letters:" + key] = value,
+            [_section + "dead-letters:Trigger"] = "DeadLettered",
+            [_section + "dead-letters:Channel"] = "ops",
+            [_section + "dead-letters:" + key] = value,
         };
 
         var problem = FluentActions.Invoking(() => Load(settings)).Should().Throw<InvalidOperationException>().Which.Message;
@@ -155,12 +155,12 @@ public sealed class NotificationRuleTests
         var rules = Load(
             new()
             {
-                [Section + "backlog:Trigger"] = "QueueDepth",
-                [Section + "backlog:Channel"] = "ops",
-                [Section + "backlog:Threshold"] = "1000",
-                [Section + "backlog:Template"] = "from configuration",
-                [Section + "nodes:Trigger"] = "NodeLost",
-                [Section + "nodes:Channel"] = "ops",
+                [_section + "backlog:Trigger"] = "QueueDepth",
+                [_section + "backlog:Channel"] = "ops",
+                [_section + "backlog:Threshold"] = "1000",
+                [_section + "backlog:Template"] = "from configuration",
+                [_section + "nodes:Trigger"] = "NodeLost",
+                [_section + "nodes:Channel"] = "ops",
             },
             code,
             NotificationStoreChecks.Rule("dead-letters"));

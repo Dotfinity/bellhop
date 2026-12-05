@@ -9,7 +9,7 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class SlotUsageTests
 {
-    private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _second = TimeSpan.FromSeconds(1);
 
     [Fact]
     [Trait("Req", "REQ-314")]
@@ -29,16 +29,16 @@ public sealed class SlotUsageTests
     {
         var clock = new FakeTimeProvider(JobNode.Start);
         var usage = new SlotUsage(clock);
-        clock.Advance(3 * Second);
+        clock.Advance(3 * _second);
 
         usage.Started();
-        clock.Advance(10 * Second);
+        clock.Advance(10 * _second);
         var during = usage.Read();
         usage.Ended();
-        clock.Advance(5 * Second);
+        clock.Advance(5 * _second);
 
-        during.Should().Be((1, 10 * Second), "the time before the run started is not held");
-        usage.Read().Should().Be((0, 10 * Second), "an ended run holds no more time");
+        during.Should().Be((1, 10 * _second), "the time before the run started is not held");
+        usage.Read().Should().Be((0, 10 * _second), "an ended run holds no more time");
     }
 
     [Fact]
@@ -51,17 +51,17 @@ public sealed class SlotUsageTests
 
         // One run from 0 s to 5 s, another from 2 s to 9 s: 5 + 7 = 12 slot-seconds.
         usage.Started();
-        clock.Advance(2 * Second);
+        clock.Advance(2 * _second);
         usage.Started();
         reads.Add(usage.Read());
-        clock.Advance(3 * Second);
+        clock.Advance(3 * _second);
         usage.Ended();
         reads.Add(usage.Read());
-        clock.Advance(4 * Second);
+        clock.Advance(4 * _second);
         usage.Ended();
         reads.Add(usage.Read());
 
-        reads.Should().Equal((2, 2 * Second), (1, 8 * Second), (0, 12 * Second));
+        reads.Should().Equal((2, 2 * _second), (1, 8 * _second), (0, 12 * _second));
     }
 
     [Fact]
@@ -71,14 +71,14 @@ public sealed class SlotUsageTests
         var clock = new FakeTimeProvider(JobNode.Start);
         var usage = new SlotUsage(clock);
         usage.Started();
-        clock.Advance(7 * Second);
+        clock.Advance(7 * _second);
 
         var first = usage.Read();
         var second = usage.Read();
-        clock.Advance(Second);
+        clock.Advance(_second);
 
-        (first, second).Should().Be(((1, 7 * Second), (1, 7 * Second)));
-        usage.Read().Should().Be((1, 8 * Second), "reading does not restart the run's time");
+        (first, second).Should().Be(((1, 7 * _second), (1, 7 * _second)));
+        usage.Read().Should().Be((1, 8 * _second), "reading does not restart the run's time");
     }
 
     [Fact]

@@ -14,7 +14,7 @@ namespace Bellhop.Tests.Conformance;
 /// </remarks>
 internal sealed class OtherNamespacesOccurrenceReadStore(IJobStore inner) : ForwardingJobStore(inner)
 {
-    private static readonly string[] SuiteNamespaces = ["orders", "billing", StoreNamespace.Default];
+    private static readonly string[] _suiteNamespaces = ["orders", "billing", StoreNamespace.Default];
 
     public override async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
     {
@@ -25,7 +25,7 @@ internal sealed class OtherNamespacesOccurrenceReadStore(IJobStore inner) : Forw
         }
 
         var all = new List<RecurringOccurrenceRun>(own);
-        foreach (var other in SuiteNamespaces.Select(memory.ForNamespace).Where(other => !ReferenceEquals(other, memory)))
+        foreach (var other in _suiteNamespaces.Select(memory.ForNamespace).Where(other => !ReferenceEquals(other, memory)))
         {
             all.AddRange(await other.GetLatestOccurrencesAsync(recurringJobName, maxCount, ct));
         }

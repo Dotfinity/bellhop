@@ -9,7 +9,7 @@ namespace Bellhop.Tests.Execution;
 /// <summary>A job's timeout and the grace period: their defaults, where each can be set and which wins, and the values refused.</summary>
 public sealed class TimeoutSettingsTests
 {
-    private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _fiveMinutes = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -19,16 +19,16 @@ public sealed class TimeoutSettingsTests
     public async Task NothingConfigured_StoresAFiveMinuteTimeoutWithTheJob_AndGivesAThirtySecondGracePeriod()
     {
         var options = new BellhopOptions();
-        (options.DefaultJobTimeout, options.TimeoutGracePeriod).Should().Be((FiveMinutes, TimeSpan.FromSeconds(30)));
-        new NewJob("TimeoutJob", "{}", "default").Timeout.Should().Be(FiveMinutes);
+        (options.DefaultJobTimeout, options.TimeoutGracePeriod).Should().Be((_fiveMinutes, TimeSpan.FromSeconds(30)));
+        new NewJob("TimeoutJob", "{}", "default").Timeout.Should().Be(_fiveMinutes);
         new JobInfo { Id = Payloads.NthId(1), Name = "a", State = JobState.Enqueued, Queue = "default", Payload = "{}", CreatedAt = JobNode.Start }.Timeout
-            .Should().Be(FiveMinutes, "a store that keeps no timeout hands out the default");
+            .Should().Be(_fiveMinutes, "a store that keeps no timeout hands out the default");
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, configure: b => b.AddTimeoutJobs(new TimeoutLog()));
 
         var id = (await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), ct: Ct)).JobId;
 
-        store.Job(id).Timeout.Should().Be(FiveMinutes);
+        store.Job(id).Timeout.Should().Be(_fiveMinutes);
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public sealed class TimeoutSettingsTests
                 : (await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), options, Ct)).JobId;
 
             TimeSpan? attribute = attributed ? TimeSpan.FromSeconds(90) : null;
-            store.Job(id).Timeout.Should().Be(perEnqueue ?? fluent ?? attribute ?? global ?? FiveMinutes);
+            store.Job(id).Timeout.Should().Be(perEnqueue ?? fluent ?? attribute ?? global ?? _fiveMinutes);
         });
     }
 

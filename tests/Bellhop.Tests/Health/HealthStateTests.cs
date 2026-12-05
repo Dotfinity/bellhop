@@ -9,12 +9,12 @@ namespace Bellhop.Tests.Health;
 /// </summary>
 public sealed class HealthStateTests
 {
-    private const int Defaults = 3;
+    private const int _defaults = 3;
 
     // One run's outcome: a check that reports Unhealthy failed, a threshold was exceeded, or every check passed.
-    private static readonly (bool Unhealthy, bool Degraded) Pass = (false, false);
-    private static readonly (bool Unhealthy, bool Degraded) Threshold = (false, true);
-    private static readonly (bool Unhealthy, bool Degraded) Failing = (true, false);
+    private static readonly (bool Unhealthy, bool Degraded) _pass = (false, false);
+    private static readonly (bool Unhealthy, bool Degraded) _threshold = (false, true);
+    private static readonly (bool Unhealthy, bool Degraded) _failing = (true, false);
 
     [Fact]
     [Trait("Req", "REQ-35")]
@@ -26,7 +26,7 @@ public sealed class HealthStateTests
     [Trait("Req", "REQ-35")]
     [Trait("Req", "REQ-58")]
     public void DefaultPasses_FromStart_ReportDegradedThenHealthyOnTheThirdPassingRun_CountingTheRunThatLeftUnhealthy() =>
-        Run(HealthState.Initial, Defaults, Pass, Pass, Pass, Pass).Should().Equal(
+        Run(HealthState.Initial, _defaults, _pass, _pass, _pass, _pass).Should().Equal(
             HealthStatus.Degraded, HealthStatus.Degraded, HealthStatus.Healthy, HealthStatus.Healthy);
 
     [Theory]
@@ -36,9 +36,9 @@ public sealed class HealthStateTests
     [InlineData(false)]
     public void CheckFailingOnTheSecondPassingRun_StartsTheCountAgain(bool unhealthy)
     {
-        var second = unhealthy ? Failing : Threshold;
+        var second = unhealthy ? _failing : _threshold;
 
-        var statuses = Run(HealthState.Initial, Defaults, Pass, second, Pass, Pass, Pass, Pass);
+        var statuses = Run(HealthState.Initial, _defaults, _pass, second, _pass, _pass, _pass, _pass);
 
         statuses.Should().Equal(
             HealthStatus.Degraded,
@@ -53,14 +53,14 @@ public sealed class HealthStateTests
     [Trait("Req", "REQ-50")]
     [Trait("Req", "REQ-35")]
     public void FivePassesConfigured_NeedsFivePassingRunsInARow() =>
-        Run(HealthState.Initial, 5, Pass, Pass, Pass, Pass, Pass).Should().Equal(
+        Run(HealthState.Initial, 5, _pass, _pass, _pass, _pass, _pass).Should().Equal(
             HealthStatus.Degraded, HealthStatus.Degraded, HealthStatus.Degraded, HealthStatus.Degraded, HealthStatus.Healthy);
 
     [Fact]
     [Trait("Req", "REQ-35")]
     [Trait("Req", "REQ-58")]
     public void OnePassConfigured_StillGoesFromUnhealthyThroughDegraded() =>
-        Run(HealthState.Initial, 1, Pass, Pass).Should().Equal(HealthStatus.Degraded, HealthStatus.Healthy);
+        Run(HealthState.Initial, 1, _pass, _pass).Should().Equal(HealthStatus.Degraded, HealthStatus.Healthy);
 
     [Theory]
     [Trait("Req", "REQ-30")]
@@ -80,7 +80,7 @@ public sealed class HealthStateTests
     {
         var state = new HealthState(status, status == HealthStatus.Unhealthy ? 0 : 2);
 
-        state.Next(unhealthy: true, degraded, Defaults).Should().Be(new HealthState(HealthStatus.Unhealthy, 0));
+        state.Next(unhealthy: true, degraded, _defaults).Should().Be(new HealthState(HealthStatus.Unhealthy, 0));
     }
 
     [Theory]
@@ -92,7 +92,7 @@ public sealed class HealthStateTests
     {
         var state = new HealthState(status, 2);
 
-        state.Next(unhealthy: false, degraded: true, Defaults).Should().Be(new HealthState(HealthStatus.Degraded, 0));
+        state.Next(unhealthy: false, degraded: true, _defaults).Should().Be(new HealthState(HealthStatus.Degraded, 0));
     }
 
     [Theory]
@@ -101,13 +101,13 @@ public sealed class HealthStateTests
     [InlineData(false, 1)]
     [InlineData(true, 0)]
     public void UnhealthyNode_WhoseUnhealthyChecksPass_ReportsDegraded_CountingThePassOnlyWithoutAThreshold(bool degraded, int passes) =>
-        HealthState.Initial.Next(unhealthy: false, degraded, Defaults).Should().Be(new HealthState(HealthStatus.Degraded, passes));
+        HealthState.Initial.Next(unhealthy: false, degraded, _defaults).Should().Be(new HealthState(HealthStatus.Degraded, passes));
 
     [Fact]
     [Trait("Req", "REQ-34")]
     public void HealthyNode_WithEveryCheckPassing_StaysHealthy() =>
-        new HealthState(HealthStatus.Healthy, Defaults).Next(unhealthy: false, degraded: false, Defaults)
-            .Should().Be(new HealthState(HealthStatus.Healthy, Defaults));
+        new HealthState(HealthStatus.Healthy, _defaults).Next(unhealthy: false, degraded: false, _defaults)
+            .Should().Be(new HealthState(HealthStatus.Healthy, _defaults));
 
     [Fact]
     [Trait("Req", "REQ-35")]

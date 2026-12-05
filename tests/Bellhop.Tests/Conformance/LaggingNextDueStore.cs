@@ -8,11 +8,11 @@ namespace Bellhop.Tests.Conformance;
 /// </summary>
 internal sealed class LaggingNextDueStore(IJobStore inner) : ForwardingJobStore(inner)
 {
-    private static readonly TimeSpan Lag = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan _lag = TimeSpan.FromMilliseconds(200);
 
     public override async Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct)
     {
         var promotion = await base.PromoteDueJobsAsync(maxCount, lookAhead, node, ct);
-        return new(promotion.Promoted, promotion.NextDueIn + Lag);
+        return new(promotion.Promoted, promotion.NextDueIn + _lag);
     }
 }

@@ -62,17 +62,17 @@ internal static class TaggedJobsRaceChecks
     public const string RaceQueue = "tag-race";
 
     /// <summary>A queue no worker node drains, so its jobs stay in the state the check puts them in.</summary>
-    private const string ParkedQueue = "tag-parked";
+    private const string _parkedQueue = "tag-parked";
 
-    private const int Rounds = 3;
+    private const int _rounds = 3;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(30);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
-    private static readonly JobState[] NotStarted = [JobState.Scheduled, JobState.Enqueued, JobState.Awaiting, JobState.Failed, JobState.Unroutable];
+    private static readonly JobState[] _notStarted = [JobState.Scheduled, JobState.Enqueued, JobState.Awaiting, JobState.Failed, JobState.Unroutable];
 
-    private static readonly JobState[] Finished = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
+    private static readonly JobState[] _finished = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -89,7 +89,7 @@ internal static class TaggedJobsRaceChecks
     public static async Task TaggedAction_RacingWorkerNodesAndTaggers_CountsEachJobOfItsSnapshotOnce_ChangesEachWhollyAtMostOnce_AndTouchesNoLaterJobAsync(
         ConformanceStore store, string action)
     {
-        for (var round = 0; round < Rounds; round++)
+        for (var round = 0; round < _rounds; round++)
         {
             await RoundAsync(store, action, $"race:{action}-{round}", round);
         }
@@ -179,7 +179,7 @@ internal static class TaggedJobsRaceChecks
             case "JobRequeued":
                 var requeue = byActor.Should().ContainSingle($"{because}: a job is requeued once").Subject;
                 (requeue.To, requeue.Reason).Should().Be((JobState.Enqueued, JobTransitionReason.Requeued), because);
-                Finished.Should().Contain(requeue.From!.Value, because);
+                _finished.Should().Contain(requeue.From!.Value, because);
                 var claimsSince = history!.SkipWhile(t => !ReferenceEquals(t, requeue)).Count(t => t.To == JobState.Processing);
                 job!.Attempt.Should().Be(claimsSince, $"{because}: a requeue resets the attempt, and each claim after it counts one");
                 job.CancellationRequested.Should().BeFalse($"{because}: a requeue clears the cancellation request");
@@ -188,7 +188,7 @@ internal static class TaggedJobsRaceChecks
             case "JobCancelled":
                 var cancel = byActor.Should().ContainSingle($"{because}: a job is cancelled once").Subject;
                 (cancel.To, cancel.Reason).Should().Be((JobState.Cancelled, JobTransitionReason.Cancelled), because);
-                NotStarted.Should().Contain(cancel.From!.Value, $"{because}: only a job not started is cancelled at once");
+                _notStarted.Should().Contain(cancel.From!.Value, $"{because}: only a job not started is cancelled at once");
                 job!.State.Should().Be(JobState.Cancelled, because);
                 break;
             case "JobCancellationRequested":
@@ -231,20 +231,20 @@ internal static class TaggedJobsRaceChecks
     /// </summary>
     private static async Task SeedAsync(IJobStore store, IJobClient client, string tag)
     {
-        var parked = Options(tag, ParkedQueue, maxAttempts: 3);
+        var parked = Options(tag, _parkedQueue, maxAttempts: 3);
         for (var i = 0; i < 2; i++)
         {
             await client.ScheduleAsync(new TagRaceJob(tag, TagRaceStep.Succeed), TimeSpan.FromDays(1), parked, Ct);
             await client.EnqueueAsync(new TagRaceJob(tag, TagRaceStep.Succeed), parked, Ct);
         }
 
-        var parent = await client.ScheduleAsync(new TagRaceJob(tag, TagRaceStep.Succeed), TimeSpan.FromDays(1), Options(null, ParkedQueue), Ct);
+        var parent = await client.ScheduleAsync(new TagRaceJob(tag, TagRaceStep.Succeed), TimeSpan.FromDays(1), Options(null, _parkedQueue), Ct);
         await client.ContinueWithAsync(parent.JobId, new TagRaceJob(tag, TagRaceStep.Succeed), ContinuationCondition.OnSuccess, parked, Ct);
 
         await ClaimedAsync(store, client, parked);
         var failed = await ClaimedAsync(store, client, parked);
-        (await store.MarkJobFailedAsync(failed.Id, failed.Token, "seeder", Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
-        foreach (var state in Finished)
+        (await store.MarkJobFailedAsync(failed.Id, failed.Token, "seeder", _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        foreach (var state in _finished)
         {
             for (var i = 0; i < 2; i++)
             {
@@ -253,7 +253,7 @@ internal static class TaggedJobsRaceChecks
                 var ended = state switch
                 {
                     JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "seeder", null, Ct),
-                    JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "seeder", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
+                    JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "seeder", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
                     _ => await store.MarkJobCancelledAsync(id, token, "seeder", null, null, Ct),
                 };
                 ended.Should().NotBeNull();
@@ -276,7 +276,7 @@ internal static class TaggedJobsRaceChecks
     private static async Task<(JobId Id, string Token)> ClaimedAsync(IJobStore store, IJobClient client, EnqueueOptions options)
     {
         var id = (await client.EnqueueAsync(new TagRaceJob("unused", TagRaceStep.Succeed), options, Ct)).JobId;
-        return (id, (await store.ClaimJobByIdAsync(id, "seeder", Lease, Ct)).Claimed!.LeaseToken);
+        return (id, (await store.ClaimJobByIdAsync(id, "seeder", _lease, Ct)).Claimed!.LeaseToken);
     }
 
     private static BellhopBuilder Register(BellhopBuilder bellhop, TagRaceLedger ledger)

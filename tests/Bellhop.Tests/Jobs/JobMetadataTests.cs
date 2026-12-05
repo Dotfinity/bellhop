@@ -7,7 +7,7 @@ namespace Bellhop.Tests.Jobs;
 
 public sealed class JobMetadataTests
 {
-    private static readonly Type[] MetadataAttributes =
+    private static readonly Type[] _metadataAttributes =
     [
         typeof(QueueAttribute),
         typeof(PriorityAttribute),
@@ -24,7 +24,7 @@ public sealed class JobMetadataTests
     [Trait("Req", "TECH-17")]
     public void MetadataAttributes_AreDataOnly()
     {
-        foreach (var attribute in MetadataAttributes.Append(typeof(JobNameAttribute)))
+        foreach (var attribute in _metadataAttributes.Append(typeof(JobNameAttribute)))
         {
             attribute.IsSealed.Should().BeTrue($"{attribute.Name} is sealed");
             attribute.BaseType.Should().Be<Attribute>($"{attribute.Name} derives from Attribute directly");

@@ -5,7 +5,7 @@ namespace Bellhop.Tests.Storage;
 
 public sealed class JobStoreContractTests
 {
-    private static readonly Type[] AsyncReturnTypes =
+    private static readonly Type[] _asyncReturnTypes =
     [
         typeof(Task), typeof(Task<>), typeof(ValueTask), typeof(ValueTask<>), typeof(IAsyncEnumerable<>),
     ];
@@ -75,7 +75,7 @@ public sealed class JobStoreContractTests
     private static bool IsAsynchronous(Type returnType)
     {
         var shape = returnType.IsGenericType ? returnType.GetGenericTypeDefinition() : returnType;
-        return AsyncReturnTypes.Contains(shape);
+        return _asyncReturnTypes.Contains(shape);
     }
 
     private interface IStoreWithASynchronousMethod : IJobStore

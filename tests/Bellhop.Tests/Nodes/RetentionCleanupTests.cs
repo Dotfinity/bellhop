@@ -16,8 +16,8 @@ namespace Bellhop.Tests.Nodes;
 /// </summary>
 public sealed class RetentionCleanupTests
 {
-    private static readonly DateTimeOffset T = JobNode.Start;
-    private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
+    private static readonly DateTimeOffset _ = JobNode.Start;
+    private static readonly TimeSpan _second = TimeSpan.FromSeconds(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -40,20 +40,20 @@ public sealed class RetentionCleanupTests
         (options.RetentionSucceeded, options.RetentionCancelled, options.RetentionDeadLettered)
             .Should().Be((TimeSpan.FromDays(7), TimeSpan.FromDays(7), TimeSpan.FromDays(30)));
 
-        storeClock.Now = T.AddDays(7);
+        storeClock.Now = _.AddDays(7);
         await RunCleanupAsync(node);
         jobs.Values.Should().OnlyContain(id => Stored(store, id), "nothing has been finished for longer than 7 days yet");
 
-        storeClock.Now = T.AddDays(7) + Second;
+        storeClock.Now = _.AddDays(7) + _second;
         await RunCleanupAsync(node);
         (Stored(store, jobs[JobState.Succeeded]), Stored(store, jobs[JobState.Cancelled]), Stored(store, jobs[JobState.DeadLettered]))
             .Should().Be((false, false, true));
 
-        storeClock.Now = T.AddDays(30);
+        storeClock.Now = _.AddDays(30);
         await RunCleanupAsync(node);
         Stored(store, jobs[JobState.DeadLettered]).Should().BeTrue("a dead letter is kept 30 days");
 
-        storeClock.Now = T.AddDays(30) + Second;
+        storeClock.Now = _.AddDays(30) + _second;
         await RunCleanupAsync(node);
         Stored(store, jobs[JobState.DeadLettered]).Should().BeFalse();
     }
@@ -68,13 +68,13 @@ public sealed class RetentionCleanupTests
         var jobs = await FinishedOfEachStateAsync(store);
         await using var node = await StartAsync(store, configuration: new Dictionary<string, string?> { [$"Bellhop:{option}"] = "1" });
 
-        storeClock.Now = T.AddDays(1) + Second;
+        storeClock.Now = _.AddDays(1) + _second;
         await RunCleanupAsync(node);
 
         Stored(store, jobs[state]).Should().BeFalse($"{option} is 1 day, a bare number being days");
         jobs.Where(pair => pair.Key != state).Should().OnlyContain(pair => Stored(store, pair.Value), "the other states keep their defaults");
 
-        storeClock.Now = T.AddDays(7) + Second;
+        storeClock.Now = _.AddDays(7) + _second;
         await RunCleanupAsync(node);
         jobs.Where(pair => pair.Key != state).Select(pair => Stored(store, pair.Value))
             .Should().Equal(state == JobState.DeadLettered ? [false, false] : [false, true], "the defaults then apply: 7 days, and 30 for a dead letter");
@@ -94,11 +94,11 @@ public sealed class RetentionCleanupTests
             configure: b => b.Configure(o => property.SetValue(o, TimeSpan.FromDays(3))),
             configuration: new Dictionary<string, string?> { [$"Bellhop:{option}"] = "1" });
 
-        storeClock.Now = T.AddDays(2);
+        storeClock.Now = _.AddDays(2);
         await RunCleanupAsync(node);
         Stored(store, jobs[state]).Should().BeTrue("the code's 3 days win over the configured 1 day");
 
-        storeClock.Now = T.AddDays(3) + Second;
+        storeClock.Now = _.AddDays(3) + _second;
         await RunCleanupAsync(node);
         Stored(store, jobs[state]).Should().BeFalse();
     }
@@ -146,10 +146,10 @@ public sealed class RetentionCleanupTests
         var ids = Enumerable.Range(0, (2 * RetentionCleanupDuty.BatchSize) + 7)
             .Select(_ => store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Succeeded))
             .ToHashSet();
-        storeClock.Now = T.AddDays(8);
+        storeClock.Now = _.AddDays(8);
         var callStarts = new ConcurrentQueue<DateTimeOffset>();
         var observed = new ObservedStore(store);
-        await using var node = JobNode.Create(observed, worker: true, claims: false, clock: T, recordTimers: true, configure: OtherPollInterval);
+        await using var node = JobNode.Create(observed, worker: true, claims: false, clock: _, recordTimers: true, configure: OtherPollInterval);
         observed.BeforeCleanup = () => callStarts.Enqueue(node.Clock.GetUtcNow());
         await node.Host.StartAsync(Ct);
         var pause = RetentionCleanupDuty.BatchPause;
@@ -186,7 +186,7 @@ public sealed class RetentionCleanupTests
             store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.DeadLettered);
         }
 
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
         await using var node = await StartAsync(store, recordTimers: true);
 
         await Eventually.Async(() => node.Store.CleanupCalls == 1, "the run at the start ran");
@@ -208,7 +208,7 @@ public sealed class RetentionCleanupTests
             .ToDictionary(i => store.InsertForTest(new NewJob($"Report{i}", "{}", "default"), JobState.DeadLettered), i => $"Report{i}");
         var succeeded = Enumerable.Range(0, 5).Select(_ => store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Succeeded)).ToList();
         var cancelled = Enumerable.Range(0, 3).Select(_ => store.InsertForTest(new NewJob("BareJob", "{}", "default"), JobState.Cancelled)).ToList();
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
 
         await using var node = await StartAsync(store);
         await RunCleanupAsync(node);
@@ -240,7 +240,7 @@ public sealed class RetentionCleanupTests
         var parent = await DeadLetters.CreateAsync(store);
         var c = (await store.CreateContinuationAsync(new NewJob("PlainJob", "{}", "later", parentId: parent), ContinuationCondition.OnSuccess, "client", Ct))!.JobId;
         var below = (await store.CreateContinuationAsync(new NewJob("BareJob", "{}", "later", parentId: c), ContinuationCondition.OnFailure, "client", Ct))!.JobId;
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
         var events = new EventLog();
         await using var node = await StartAsync(store, configure: b => b.AddObserver<RecordingObserver>(events));
 
@@ -261,8 +261,8 @@ public sealed class RetentionCleanupTests
     {
         var (store, storeClock) = NewStore();
         var jobs = await FinishedOfEachStateAsync(store);
-        await NodeSampleRetentionTests.SeedAsync(store, T.AddDays(-30));
-        await using var node = await JobNode.StartAsync(store, worker: false, clock: T);
+        await NodeSampleRetentionTests.SeedAsync(store, _.AddDays(-30));
+        await using var node = await JobNode.StartAsync(store, worker: false, clock: _);
 
         for (var i = 0; i < 50; i++)
         {
@@ -274,7 +274,7 @@ public sealed class RetentionCleanupTests
         node.Store.CleanupCalls.Should().Be(0, "a node without the worker runs no background duty");
         jobs.Values.Should().OnlyContain(id => Stored(store, id));
         node.Store.SampleRemovals.Should().Be(0, "nor does it prune node samples");
-        (await NodeSampleRetentionTests.SeededAsync(store)).Should().Equal([T.AddDays(-30)], "however old a sample is");
+        (await NodeSampleRetentionTests.SeededAsync(store)).Should().Equal([_.AddDays(-30)], "however old a sample is");
     }
 
     [Fact]
@@ -285,12 +285,12 @@ public sealed class RetentionCleanupTests
         var (store, storeClock) = NewStore();
         var expired = await DeadLetters.CreateAsync(store);
         await store.SetMaintenanceAsync(true, Ct);
-        await using var node = await JobNode.StartAsync(store, worker: true, clock: T, recordTimers: true);
+        await using var node = await JobNode.StartAsync(store, worker: true, clock: _, recordTimers: true);
         var waiting = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
 
         // A pass that sent its heartbeat before the jump and sweeps after it finds the node lost, and marks the job.
         await Eventually.Async(() => node.Timers!.StartsOf(node.HeartbeatInterval).Count > 0, "the node ended its first heartbeat pass");
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
         await RunCleanupAsync(node);
 
         Stored(store, expired).Should().BeFalse("maintenance stops claims, not cleanup");
@@ -309,7 +309,7 @@ public sealed class RetentionCleanupTests
         var ids = Enumerable.Range(0, RetentionCleanupDuty.BatchSize + 120)
             .Select(_ => store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.DeadLettered))
             .ToHashSet();
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
         var failure = new IOException("connection reset");
         var observed = new ObservedStore(store);
         var calls = 0;
@@ -322,7 +322,7 @@ public sealed class RetentionCleanupTests
         };
         await using var node = await StartAsync(observed);
 
-        await Eventually.Async(() => node.Logged("RetentionCleanupFailed").Count == 1, "the failure was logged", () => node.Clock.Advance(Second));
+        await Eventually.Async(() => node.Logged("RetentionCleanupFailed").Count == 1, "the failure was logged", () => node.Clock.Advance(_second));
         var warning = node.Logged("RetentionCleanupFailed")[0];
         (warning.EventId.Id, warning.Level, warning.Exception, warning.Value("Removed")).Should().Be((2143, LogLevel.Warning, failure, 500));
         warning.Message.Should().Contain("failed runs in a row: 1");
@@ -345,7 +345,7 @@ public sealed class RetentionCleanupTests
     {
         var (store, storeClock) = NewStore();
         var expired = await DeadLetters.CreateAsync(store);
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
         var failure = new IOException("connection reset");
         var observed = new ObservedStore(store) { BeforeCleanup = () => throw failure };
         await using var node = await StartAsync(observed);
@@ -371,7 +371,7 @@ public sealed class RetentionCleanupTests
     {
         var (store, storeClock) = NewStore();
         var expired = await DeadLetters.CreateAsync(store);
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
         var stray = new JobInfo
         {
             Id = new JobId("0000000000000000099"),
@@ -379,7 +379,7 @@ public sealed class RetentionCleanupTests
             Queue = "default",
             State = JobState.Enqueued,
             Payload = "{}",
-            CreatedAt = T,
+            CreatedAt = _,
             MaxAttempts = 1,
             RetryDelays = [],
             Timeout = TimeSpan.FromMinutes(5),
@@ -404,7 +404,7 @@ public sealed class RetentionCleanupTests
         var ids = Enumerable.Range(0, (2 * RetentionCleanupDuty.BatchSize) + 1)
             .Select(_ => store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.DeadLettered))
             .ToList();
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
         await using var node = await StartAsync(store, recordTimers: true);
         await Eventually.Async(() => node.Timers!.StartsOf(RetentionCleanupDuty.BatchPause).Count == 1, "the pause after the first batch started");
 
@@ -435,7 +435,7 @@ public sealed class RetentionCleanupTests
             ids.Add(await FinishedWithALineAsync(store, states[i % 3]));
         }
 
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
         var nodes = new List<JobNode>();
         try
         {
@@ -547,7 +547,7 @@ public sealed class RetentionCleanupTests
 
     internal static (InMemoryJobStore Store, ManualClock Clock) NewStore()
     {
-        var clock = new ManualClock(T);
+        var clock = new ManualClock(_);
         return (new InMemoryJobStore(clock), clock);
     }
 
@@ -565,7 +565,7 @@ public sealed class RetentionCleanupTests
                 configure?.Invoke(b);
             },
             configuration: configuration,
-            clock: T,
+            clock: _,
             claims: false,
             recordTimers: recordTimers);
 
@@ -590,17 +590,17 @@ public sealed class RetentionCleanupTests
     /// </summary>
     private static async Task<JobId> FinishedWithALineAsync(InMemoryJobStore store, JobState state)
     {
-        const string Token = "seeded-run";
-        var id = store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Processing, attempt: 1, leaseToken: Token);
-        await CapturedLog.AppendAsync(store, id, Token, "ran");
+        const string token = "seeded-run";
+        var id = store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Processing, attempt: 1, leaseToken: token);
+        await CapturedLog.AppendAsync(store, id, token, "ran");
         var ended = state switch
         {
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, Token, DeadLetters.Node, null, Ct),
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, DeadLetters.Node, null, Ct),
             JobState.DeadLettered => await store.MarkJobFailedAsync(
-                id, Token, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
+                id, token, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
             JobState.Cancelled => await store.CancelJobAsync(id, "operator", Ct) is null
                 ? null
-                : await store.MarkJobCancelledAsync(id, Token, DeadLetters.Node, null, null, Ct),
+                : await store.MarkJobCancelledAsync(id, token, DeadLetters.Node, null, null, Ct),
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Not a finished state."),
         };
         ended.Should().NotBeNull();

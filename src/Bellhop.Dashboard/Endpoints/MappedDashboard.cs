@@ -45,11 +45,11 @@ internal sealed class MappedDashboard : IMappedDashboard
     // says why.
     public const string ApiKeyNotValid = "The API key is not valid: it is unknown, revoked or expired.";
 
-    private const string ApiKeyPrincipalPrefix = "apikey:";
-    private const string AnonymousName = "anonymous";
-    private const string UnnamedName = "unnamed";
-    private const string SecFetchSite = "Sec-Fetch-Site";
-    private const string JsonMediaType = "application/json";
+    private const string _apiKeyPrincipalPrefix = "apikey:";
+    private const string _anonymousName = "anonymous";
+    private const string _unnamedName = "unnamed";
+    private const string _secFetchSite = "Sec-Fetch-Site";
+    private const string _jsonMediaType = "application/json";
 
     private readonly IServiceProvider _services;
     private readonly ILogger _logger;
@@ -500,7 +500,7 @@ internal sealed class MappedDashboard : IMappedDashboard
 
         var identity = context.User.Identities.FirstOrDefault(i => i.IsAuthenticated);
         var principal = identity is not null ? PrincipalName(identity)
-            : rules.AnonymousGrant == DashboardPermission.Operate ? AnonymousName
+            : rules.AnonymousGrant == DashboardPermission.Operate ? _anonymousName
             : null;
 
         context.Features.Set(new DashboardAccess(permission, principal, identity is not null, settings.ReadOnly, ByApiKey: false, ExpiresAt: null));
@@ -576,7 +576,7 @@ internal sealed class MappedDashboard : IMappedDashboard
         }
 
         context.Features.Set(new DashboardAccess(
-            permission, ApiKeyPrincipalPrefix + record.Name, Authenticated: true, settings.ReadOnly, ByApiKey: true, record.ExpiresAt));
+            permission, _apiKeyPrincipalPrefix + record.Name, Authenticated: true, settings.ReadOnly, ByApiKey: true, record.ExpiresAt));
         await next(context).ConfigureAwait(false);
     }
 
@@ -700,14 +700,14 @@ internal sealed class MappedDashboard : IMappedDashboard
     /// </summary>
     private static (int StatusCode, string Reason)? FindCrossSiteProblem(HttpRequest request)
     {
-        var site = request.Headers[SecFetchSite];
+        var site = request.Headers[_secFetchSite];
         if (site.Count > 0 && !(site.Count == 1 && site[0] is "same-origin" or "none"))
         {
             return (StatusCodes.Status403Forbidden, "The dashboard refuses operate actions sent from another site.");
         }
 
         return MediaTypeHeaderValue.TryParse(request.ContentType, out var contentType)
-            && contentType.MediaType.Equals(JsonMediaType, StringComparison.OrdinalIgnoreCase)
+            && contentType.MediaType.Equals(_jsonMediaType, StringComparison.OrdinalIgnoreCase)
                 ? null
                 : (StatusCodes.Status415UnsupportedMediaType, "The dashboard's actions take a JSON body: send it with Content-Type: application/json.");
     }
@@ -728,7 +728,7 @@ internal sealed class MappedDashboard : IMappedDashboard
         identity.Name
         ?? identity.FindFirst(ClaimTypes.NameIdentifier)?.Value
         ?? identity.FindFirst("sub")?.Value
-        ?? UnnamedName;
+        ?? _unnamedName;
 
     private static async Task<AuthorizationPolicy> RequirementAsync(Endpoint endpoint, DashboardAccessRules rules, IServiceProvider services)
     {

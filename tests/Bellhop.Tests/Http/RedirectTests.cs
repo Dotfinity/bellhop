@@ -11,7 +11,7 @@ namespace Bellhop.Tests.Http;
 /// </summary>
 public sealed class RedirectTests
 {
-    private static readonly string[] Allowed = ["api.example.com", "other.example.com"];
+    private static readonly string[] _allowed = ["api.example.com", "other.example.com"];
 
     public static TheoryData<HttpStatusCode> RedirectStatuses => new(
         HttpStatusCode.MovedPermanently, HttpStatusCode.Found, HttpStatusCode.SeeOther, HttpStatusCode.TemporaryRedirect, HttpStatusCode.PermanentRedirect);
@@ -31,7 +31,7 @@ public sealed class RedirectTests
     [MemberData(nameof(RedirectStatuses))]
     public async Task NothingConfigured_ASameHostRedirect_IsNotFollowed_AndFailsTheAttemptAsTheResponse(HttpStatusCode status)
     {
-        await using var harness = HttpJobHarness.Create(Allowed);
+        await using var harness = HttpJobHarness.Create(_allowed);
         Chain(harness, 1, status);
 
         var failure = await FluentActions.Awaiting(() => harness.RunAsync(Get())).Should().ThrowAsync<HttpRequestJobException>();
@@ -46,7 +46,7 @@ public sealed class RedirectTests
     [MemberData(nameof(RedirectStatuses))]
     public async Task NothingConfigured_ASameHostRedirectTheJobAccepts_IsTheResponseThatSucceedsIt(HttpStatusCode status)
     {
-        await using var harness = HttpJobHarness.Create(Allowed);
+        await using var harness = HttpJobHarness.Create(_allowed);
         Chain(harness, 1, status);
 
         var response = await harness.RunAsync(Get(accepted: [200, (int)status]));
@@ -61,7 +61,7 @@ public sealed class RedirectTests
     [Trait("Req", "REQ-416")]
     public async Task MaxRedirectsTwo_TwoSameHostRedirectsThen200_AreBothFollowed_AndThe200Decides()
     {
-        await using var harness = HttpJobHarness.Create(Allowed, maxRedirects: 2);
+        await using var harness = HttpJobHarness.Create(_allowed, maxRedirects: 2);
         Chain(harness, 2);
 
         var response = await harness.RunAsync(Get());
@@ -75,7 +75,7 @@ public sealed class RedirectTests
     [Trait("Req", "INV-403")]
     public async Task MaxRedirectsTwo_AChainOfThreeSameHostRedirects_FollowsTwo_AndTheThirdIsTheResponse()
     {
-        await using var harness = HttpJobHarness.Create(Allowed, maxRedirects: 2);
+        await using var harness = HttpJobHarness.Create(_allowed, maxRedirects: 2);
         Chain(harness, 3);
 
         var failure = await FluentActions.Awaiting(() => harness.RunAsync(Get())).Should().ThrowAsync<HttpRequestJobException>();
@@ -95,7 +95,7 @@ public sealed class RedirectTests
     [InlineData("//other.example.com/next", "a scheme-relative URL to another host")]
     public async Task MaxRedirectsThree_ARedirectAnywhereButTheSameSchemeHostAndPort_IsNotFollowed_AndIsTheResponse(string location, string what)
     {
-        await using var harness = HttpJobHarness.Create(Allowed, maxRedirects: 3);
+        await using var harness = HttpJobHarness.Create(_allowed, maxRedirects: 3);
         harness.Transport.Respond = (request, _) => request.Url.AbsolutePath == "/start"
             ? RecordingHttpHandler.Redirect(HttpStatusCode.Found, location)
             : RecordingHttpHandler.Answer(HttpStatusCode.OK);
@@ -118,7 +118,7 @@ public sealed class RedirectTests
     [InlineData("/next?x=1#frag")]
     public async Task ARedirectToTheSameHost_WrittenAnotherWay_IsFollowed(string location)
     {
-        await using var harness = HttpJobHarness.Create(Allowed, maxRedirects: 1);
+        await using var harness = HttpJobHarness.Create(_allowed, maxRedirects: 1);
         harness.Transport.Respond = (_, n) => n == 0 ? RecordingHttpHandler.Redirect(HttpStatusCode.Found, location) : RecordingHttpHandler.Answer(HttpStatusCode.OK);
 
         (await harness.RunAsync(Get())).StatusCode.Should().Be(200);
@@ -132,7 +132,7 @@ public sealed class RedirectTests
     [InlineData(HttpStatusCode.UseProxy)]
     public async Task AThreeHundredThatIsNotARedirect_IsNeverFollowed(HttpStatusCode status)
     {
-        await using var harness = HttpJobHarness.Create(Allowed, maxRedirects: 3);
+        await using var harness = HttpJobHarness.Create(_allowed, maxRedirects: 3);
         harness.Transport.Respond = (_, n) => n == 0 ? RecordingHttpHandler.Redirect(status, "/next") : RecordingHttpHandler.Answer(HttpStatusCode.OK);
 
         (await FluentActions.Awaiting(() => harness.RunAsync(Get())).Should().ThrowAsync<HttpRequestJobException>()).Which.StatusCode.Should().Be((int)status);
@@ -143,7 +143,7 @@ public sealed class RedirectTests
     [Trait("Req", "INV-403")]
     public async Task ARedirectWithoutALocation_IsTheResponse()
     {
-        await using var harness = HttpJobHarness.Create(Allowed, maxRedirects: 3);
+        await using var harness = HttpJobHarness.Create(_allowed, maxRedirects: 3);
         harness.Transport.Respond = (_, _) => RecordingHttpHandler.Answer(HttpStatusCode.Found);
 
         (await FluentActions.Awaiting(() => harness.RunAsync(Get())).Should().ThrowAsync<HttpRequestJobException>()).Which.StatusCode.Should().Be(302);
@@ -165,7 +165,7 @@ public sealed class RedirectTests
     [InlineData("PATCH", HttpStatusCode.MovedPermanently, "PATCH", true)]
     public async Task AFollowedRedirect_RewritesTheMethodAndDropsTheBody_AsHttpClientWould(string method, HttpStatusCode status, string next, bool keepsBody)
     {
-        await using var harness = HttpJobHarness.Create(Allowed, maxRedirects: 1);
+        await using var harness = HttpJobHarness.Create(_allowed, maxRedirects: 1);
         harness.Transport.Respond = (_, n) => n == 0 ? RecordingHttpHandler.Redirect(status, "/next") : RecordingHttpHandler.Answer(HttpStatusCode.OK);
         var hasBody = method != "HEAD";
         var job = new HttpRequestJob
@@ -196,7 +196,7 @@ public sealed class RedirectTests
     [Trait("Req", "INV-403")]
     public async Task AHeaderThatDescribesTheBody_IsLeftOut_OnceARedirectDropsTheBody()
     {
-        await using var harness = HttpJobHarness.Create(Allowed, maxRedirects: 1);
+        await using var harness = HttpJobHarness.Create(_allowed, maxRedirects: 1);
         harness.Transport.Respond = (_, n) => n == 0 ? RecordingHttpHandler.Redirect(HttpStatusCode.SeeOther, "/next") : RecordingHttpHandler.Answer(HttpStatusCode.OK);
 
         await harness.RunAsync(new HttpRequestJob
@@ -219,7 +219,7 @@ public sealed class RedirectTests
     public async Task AHandlerOfTheRegistration_SeesEveryHop()
     {
         var outer = new RecordingDelegatingHandler();
-        await using var harness = HttpJobHarness.Create(Allowed, maxRedirects: 2, services => services.AddHttpClient(HttpJobNode.Recorded).AddHttpMessageHandler(() => outer));
+        await using var harness = HttpJobHarness.Create(_allowed, maxRedirects: 2, services => services.AddHttpClient(HttpJobNode.Recorded).AddHttpMessageHandler(() => outer));
         Chain(harness, 2);
 
         await harness.RunAsync(Get());
@@ -241,7 +241,7 @@ public sealed class RedirectTests
             ];
             var maxRedirects = random.Next(5);
             var chain = Enumerable.Range(0, random.Next(7)).Select(_ => random.Next(4) == 0 ? random.Pick(elsewhere) : null).ToList();
-            await using var harness = HttpJobHarness.Create(Allowed, maxRedirects);
+            await using var harness = HttpJobHarness.Create(_allowed, maxRedirects);
             harness.Transport.Respond = (_, n) => n < chain.Count
                 ? RecordingHttpHandler.Redirect(
                     random.Pick([HttpStatusCode.MovedPermanently, HttpStatusCode.Found, HttpStatusCode.SeeOther, HttpStatusCode.TemporaryRedirect, HttpStatusCode.PermanentRedirect]),

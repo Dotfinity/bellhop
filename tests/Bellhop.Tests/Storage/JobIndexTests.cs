@@ -8,11 +8,11 @@ namespace Bellhop.Tests.Storage;
 
 public sealed class JobIndexTests
 {
-    private static readonly JobId J1 = new("j1");
-    private static readonly JobId J2 = new("j2");
-    private static readonly JobIndexPage FirstPage = new(JobIndexPage.MaxSize);
-    private static readonly string[] ChurnPrefixes = ["a", "s", "t"];
-    private static readonly Regex SurrogateToken = new(@"\{([0-9A-F]{4})\}", RegexOptions.CultureInvariant);
+    private static readonly JobId _j1 = new("j1");
+    private static readonly JobId _j2 = new("j2");
+    private static readonly JobIndexPage _firstPage = new(JobIndexPage.MaxSize);
+    private static readonly string[] _churnPrefixes = ["a", "s", "t"];
+    private static readonly Regex _surrogateToken = new(@"\{([0-9A-F]{4})\}", RegexOptions.CultureInvariant);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -22,10 +22,10 @@ public sealed class JobIndexTests
     {
         IJobIndex index = NewStore();
 
-        (await index.AddAsync(J1, "tag", "vip", Ct)).Should().BeTrue();
-        (await index.AddAsync(J2, "tag", "vip", Ct)).Should().BeTrue();
+        (await index.AddAsync(_j1, "tag", "vip", Ct)).Should().BeTrue();
+        (await index.AddAsync(_j2, "tag", "vip", Ct)).Should().BeTrue();
 
-        (await index.QueryAsync("tag", "vip", FirstPage, Ct)).Should().Equal(J1, J2);
+        (await index.QueryAsync("tag", "vip", _firstPage, Ct)).Should().Equal(_j1, _j2);
         (await index.CountAsync("tag", "vip", Ct)).Should().Be(2);
     }
 
@@ -34,11 +34,11 @@ public sealed class JobIndexTests
     public async Task JobAddedUnderAnIndexAndValue_IsNotReturnedForAnotherValueOrIndex()
     {
         IJobIndex index = NewStore();
-        await index.AddAsync(J1, "tag", "vip", Ct);
+        await index.AddAsync(_j1, "tag", "vip", Ct);
 
         foreach (var (name, value) in new[] { ("tag", "other"), ("correlation-id", "vip"), ("tag", "VIP"), ("Tag", "vip"), ("tag", "vip ") })
         {
-            (await index.QueryAsync(name, value, FirstPage, Ct)).Should().BeEmpty($"{name}={value} was never added");
+            (await index.QueryAsync(name, value, _firstPage, Ct)).Should().BeEmpty($"{name}={value} was never added");
             (await index.CountAsync(name, value, Ct)).Should().Be(0);
         }
     }
@@ -48,15 +48,15 @@ public sealed class JobIndexTests
     public async Task RemovedEntry_IsNoLongerReturnedOrCounted_AndTheJobsOtherEntriesStay()
     {
         IJobIndex index = NewStore();
-        await index.AddAsync(J1, "tag", "vip", Ct);
-        await index.AddAsync(J2, "tag", "vip", Ct);
-        await index.AddAsync(J1, "tag", "eu", Ct);
+        await index.AddAsync(_j1, "tag", "vip", Ct);
+        await index.AddAsync(_j2, "tag", "vip", Ct);
+        await index.AddAsync(_j1, "tag", "eu", Ct);
 
-        (await index.RemoveAsync(J1, "tag", "vip", Ct)).Should().BeTrue();
+        (await index.RemoveAsync(_j1, "tag", "vip", Ct)).Should().BeTrue();
 
-        (await index.QueryAsync("tag", "vip", FirstPage, Ct)).Should().Equal(J2);
+        (await index.QueryAsync("tag", "vip", _firstPage, Ct)).Should().Equal(_j2);
         (await index.CountAsync("tag", "vip", Ct)).Should().Be(1);
-        (await index.QueryAsync("tag", "eu", FirstPage, Ct)).Should().Equal(J1);
+        (await index.QueryAsync("tag", "eu", _firstPage, Ct)).Should().Equal(_j1);
     }
 
     [Fact]
@@ -65,16 +65,16 @@ public sealed class JobIndexTests
     {
         IJobIndex index = NewStore();
 
-        (await index.AddAsync(J1, "tag", "vip", Ct)).Should().BeTrue();
+        (await index.AddAsync(_j1, "tag", "vip", Ct)).Should().BeTrue();
         (await index.AddAsync(new JobId("j1"), "tag", "vip", Ct)).Should().BeFalse();
         (await index.CountAsync("tag", "vip", Ct)).Should().Be(1);
 
-        (await index.RemoveAsync(J2, "tag", "vip", Ct)).Should().BeFalse();
-        (await index.RemoveAsync(J1, "tag", "other", Ct)).Should().BeFalse();
-        (await index.RemoveAsync(J1, "tag", "vip", Ct)).Should().BeTrue();
-        (await index.RemoveAsync(J1, "tag", "vip", Ct)).Should().BeFalse();
+        (await index.RemoveAsync(_j2, "tag", "vip", Ct)).Should().BeFalse();
+        (await index.RemoveAsync(_j1, "tag", "other", Ct)).Should().BeFalse();
+        (await index.RemoveAsync(_j1, "tag", "vip", Ct)).Should().BeTrue();
+        (await index.RemoveAsync(_j1, "tag", "vip", Ct)).Should().BeFalse();
         (await index.CountAsync("tag", "vip", Ct)).Should().Be(0);
-        (await index.QueryAsync("tag", "vip", FirstPage, Ct)).Should().BeEmpty();
+        (await index.QueryAsync("tag", "vip", _firstPage, Ct)).Should().BeEmpty();
     }
 
     [Fact]
@@ -88,7 +88,7 @@ public sealed class JobIndexTests
             await index.AddAsync(new JobId(id), "tag", "vip", Ct);
         }
 
-        var page = await index.QueryAsync("tag", "vip", FirstPage, Ct);
+        var page = await index.QueryAsync("tag", "vip", _firstPage, Ct);
 
         page.Select(id => id.Value).Should().Equal(ids.Order(StringComparer.Ordinal));
     }
@@ -183,7 +183,7 @@ public sealed class JobIndexTests
                 }
 
                 after = page[^1];
-                var churn = new JobId($"{random.Pick(ChurnPrefixes)}{random.Next(30):D2}x");
+                var churn = new JobId($"{random.Pick(_churnPrefixes)}{random.Next(30):D2}x");
                 await (random.Chance()
                     ? index.AddAsync(churn, "tag", "vip", Ct)
                     : index.RemoveAsync(churn, "tag", "vip", Ct));
@@ -199,13 +199,13 @@ public sealed class JobIndexTests
     public async Task ReturnedPage_IsASnapshot_ThatLaterChangesDoNotAlter()
     {
         IJobIndex index = NewStore();
-        await index.AddAsync(J1, "tag", "vip", Ct);
+        await index.AddAsync(_j1, "tag", "vip", Ct);
 
-        var page = await index.QueryAsync("tag", "vip", FirstPage, Ct);
-        await index.AddAsync(J2, "tag", "vip", Ct);
-        await index.RemoveAsync(J1, "tag", "vip", Ct);
+        var page = await index.QueryAsync("tag", "vip", _firstPage, Ct);
+        await index.AddAsync(_j2, "tag", "vip", Ct);
+        await index.RemoveAsync(_j1, "tag", "vip", Ct);
 
-        page.Should().Equal(J1);
+        page.Should().Equal(_j1);
     }
 
     [Fact]
@@ -219,7 +219,7 @@ public sealed class JobIndexTests
             async () =>
             {
                 await start.Task;
-                return await index.AddAsync(J1, "tag", "vip", Ct);
+                return await index.AddAsync(_j1, "tag", "vip", Ct);
             },
             Ct)).ToList();
         start.SetResult();
@@ -255,14 +255,14 @@ public sealed class JobIndexTests
     {
         (name, value) = (WithSurrogates(name), WithSurrogates(value));
         IJobIndex index = NewStore();
-        await index.AddAsync(J1, "tag", "vip", Ct);
+        await index.AddAsync(_j1, "tag", "vip", Ct);
 
-        await Rejected(() => index.AddAsync(J2, name, value, Ct));
-        await Rejected(() => index.RemoveAsync(J1, name, value, Ct));
-        await Rejected(() => index.QueryAsync(name, value, FirstPage, Ct));
+        await Rejected(() => index.AddAsync(_j2, name, value, Ct));
+        await Rejected(() => index.RemoveAsync(_j1, name, value, Ct));
+        await Rejected(() => index.QueryAsync(name, value, _firstPage, Ct));
         await Rejected(() => index.CountAsync(name, value, Ct));
 
-        (await index.QueryAsync("tag", "vip", FirstPage, Ct)).Should().Equal(J1);
+        (await index.QueryAsync("tag", "vip", _firstPage, Ct)).Should().Equal(_j1);
     }
 
     [Fact]
@@ -273,12 +273,12 @@ public sealed class JobIndexTests
         var longestName = new string('i', IJobIndex.MaxIndexLength);
         var longestValue = new string('v', IJobIndex.MaxValueLength - 2) + "\U0001F600";
 
-        await Rejected(() => index.AddAsync(J1, longestName + "i", "vip", Ct));
-        await Rejected(() => index.AddAsync(J1, "tag", longestValue + "v", Ct));
+        await Rejected(() => index.AddAsync(_j1, longestName + "i", "vip", Ct));
+        await Rejected(() => index.AddAsync(_j1, "tag", longestValue + "v", Ct));
 
-        (await index.AddAsync(J1, longestName, longestValue, Ct)).Should().BeTrue();
-        (await index.AddAsync(J1, "tag", " ", Ct)).Should().BeTrue();
-        (await index.QueryAsync(longestName, longestValue, FirstPage, Ct)).Should().Equal(J1);
+        (await index.AddAsync(_j1, longestName, longestValue, Ct)).Should().BeTrue();
+        (await index.AddAsync(_j1, "tag", " ", Ct)).Should().BeTrue();
+        (await index.QueryAsync(longestName, longestValue, _firstPage, Ct)).Should().Equal(_j1);
     }
 
     [Fact]
@@ -289,8 +289,8 @@ public sealed class JobIndexTests
 
         await FluentActions.Awaiting(() => index.AddAsync(null!, "tag", "vip", Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => index.RemoveAsync(null!, "tag", "vip", Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => index.AddAsync(J1, null!, "vip", Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => index.AddAsync(J1, "tag", null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => index.AddAsync(_j1, null!, "vip", Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => index.AddAsync(_j1, "tag", null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => index.QueryAsync("tag", "vip", null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
     }
 
@@ -299,16 +299,16 @@ public sealed class JobIndexTests
     public async Task CancelledCall_ThrowsAndChangesNothing()
     {
         IJobIndex index = NewStore();
-        await index.AddAsync(J1, "tag", "vip", Ct);
+        await index.AddAsync(_j1, "tag", "vip", Ct);
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        await FluentActions.Awaiting(() => index.AddAsync(J2, "tag", "vip", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => index.RemoveAsync(J1, "tag", "vip", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => index.QueryAsync("tag", "vip", FirstPage, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => index.AddAsync(_j2, "tag", "vip", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => index.RemoveAsync(_j1, "tag", "vip", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => index.QueryAsync("tag", "vip", _firstPage, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => index.CountAsync("tag", "vip", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
-        (await index.QueryAsync("tag", "vip", FirstPage, Ct)).Should().Equal(J1);
+        (await index.QueryAsync("tag", "vip", _firstPage, Ct)).Should().Equal(_j1);
     }
 
     [Theory]
@@ -424,7 +424,7 @@ public sealed class JobIndexTests
 
     /// <summary>Attribute arguments are stored as UTF-8, which cannot carry a lone surrogate, so data writes {D800}.</summary>
     private static string WithSurrogates(string text) =>
-        SurrogateToken.Replace(
+        _surrogateToken.Replace(
             text,
             m => ((char)int.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString());
 

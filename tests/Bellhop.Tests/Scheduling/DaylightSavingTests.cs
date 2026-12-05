@@ -9,7 +9,7 @@ namespace Bellhop.Tests.Scheduling;
 // database version and in Windows' zone data.
 public sealed class DaylightSavingTests
 {
-    private static readonly string[] IntervalZones =
+    private static readonly string[] _intervalZones =
         ["Etc/UTC", "Europe/Berlin", "America/New_York", "Australia/Lord_Howe", "Asia/Kolkata"];
 
     [Fact]
@@ -118,7 +118,7 @@ public sealed class DaylightSavingTests
     {
         var schedule = Schedule.Every(TimeSpan.FromMinutes(90));
         var after = At(2026, 10, 24, 20, 17);
-        var zones = IntervalZones.Select(ScheduleTimeZone.FindIanaZone).Append(TimeZoneInfo.Utc);
+        var zones = _intervalZones.Select(ScheduleTimeZone.FindIanaZone).Append(TimeZoneInfo.Utc);
 
         var expected = Occurrences(schedule, after, 20);
 

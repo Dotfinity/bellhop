@@ -13,7 +13,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class ConfiguredRecurringStartupTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -43,7 +43,7 @@ public sealed class ConfiguredRecurringStartupTests
     [MemberData(nameof(InvalidEntries))]
     public async Task AnEntryThatIsNotValid_FailsTheStart_NamingTheJobAndTheProblem_AndStoresNothing(string entry, bool worker, string problem)
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
         var settings = Of(Plain("valid-job", "0 3 * * *"), entry switch
         {
             "an invalid schedule" => Plain("nightly-export", "0 3 * *"),
@@ -70,7 +70,7 @@ public sealed class ConfiguredRecurringStartupTests
     [Trait("Req", "REQ-210")]
     public async Task SeveralEntriesThatAreNotValid_AreAllNamedInTheOneFailure()
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
         await using var node = JobNode.Create(store, worker: true, claims: false, configuration: Of(Plain("first", "0 3 * *"), Entry("second", ("Job", "PlainJob"))));
 
         var failure = await StartFailsAsync(node);
@@ -85,8 +85,8 @@ public sealed class ConfiguredRecurringStartupTests
     [InlineData(RecurringJobState.Paused)]
     public async Task AnEntryWithTheNameOfAStoredRuntimeJob_FailsTheStart_SayingItIsAlreadyDefinedAtRuntime_AndLeavesTheJob(RecurringJobState state)
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
-        var runtime = await store.AddDirectlyAsync(Declared("nightly-export", StoreNow) with { Origin = RecurringJobOrigin.Runtime, State = state, DefinitionHash = null });
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
+        var runtime = await store.AddDirectlyAsync(Declared("nightly-export", _storeNow) with { Origin = RecurringJobOrigin.Runtime, State = state, DefinitionHash = null });
         await using var node = JobNode.Create(store, worker: true, claims: false, configuration: Plain("nightly-export", "0 3 * * *"));
 
         var failure = await StartFailsAsync(node);
@@ -102,7 +102,7 @@ public sealed class ConfiguredRecurringStartupTests
     [Trait("Req", "INV-209")]
     public async Task AnEntryWithTheNameOfAJobDeclaredInCode_FailsTheStart_SayingANameIsDeclaredInOnePlace()
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
         await using var node = JobNode.Create(
             store,
             worker: true,
@@ -123,7 +123,7 @@ public sealed class ConfiguredRecurringStartupTests
     [Trait("Req", "REQ-232")]
     public async Task ValidEntries_PassTheChecks_AndTheNodeRunsWithThemStored()
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
         await using var node = JobNode.Create(
             store,
             worker: true,

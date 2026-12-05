@@ -12,11 +12,11 @@ namespace Bellhop.Tests.Serialization;
 /// </summary>
 public sealed class PayloadMaskTryRemoveSensitiveTests
 {
-    private const string SourceGenerated = "a JsonSerializerContext";
-    private const string Reflection = "reflection-based metadata";
-    private const string Another = "another serializer, with reflection enabled";
+    private const string _sourceGenerated = "a JsonSerializerContext";
+    private const string _reflection = "reflection-based metadata";
+    private const string _another = "another serializer, with reflection enabled";
 
-    public static TheoryData<string> Serializers => new() { SourceGenerated, Reflection, Another };
+    public static TheoryData<string> Serializers => new() { _sourceGenerated, _reflection, _another };
 
     [Theory]
     [Trait("Req", "INV-124")]
@@ -167,8 +167,8 @@ public sealed class PayloadMaskTryRemoveSensitiveTests
 
     private static IJobSerializer Serializer(string how) => how switch
     {
-        SourceGenerated => new SystemTextJsonJobSerializer(PayloadMaskContext.Default),
-        Reflection => new SystemTextJsonJobSerializer(),
+        _sourceGenerated => new SystemTextJsonJobSerializer(PayloadMaskContext.Default),
+        _reflection => new SystemTextJsonJobSerializer(),
         _ => new ReflectionSerializer(),
     };
 

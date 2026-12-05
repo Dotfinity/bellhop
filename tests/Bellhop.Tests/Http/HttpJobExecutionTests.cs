@@ -17,9 +17,9 @@ public sealed class HttpJobExecutionTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly EnqueueOptions FiveAttempts = new() { Timeout = TimeSpan.FromDays(30), MaxAttempts = 5, RetryDelays = [TimeSpan.FromSeconds(1)] };
+    private static readonly EnqueueOptions _fiveAttempts = new() { Timeout = TimeSpan.FromDays(30), MaxAttempts = 5, RetryDelays = [TimeSpan.FromSeconds(1)] };
 
-    private static readonly EnqueueOptions TwoAttempts = new() { Timeout = TimeSpan.FromDays(30), MaxAttempts = 2, RetryDelays = [TimeSpan.FromHours(1)] };
+    private static readonly EnqueueOptions _twoAttempts = new() { Timeout = TimeSpan.FromDays(30), MaxAttempts = 2, RetryDelays = [TimeSpan.FromHours(1)] };
 
     private static Task<HttpJobNode> StartAsync(Action<BellhopBuilder>? configure = null) =>
         HttpJobNode.StartAsync(["127.0.0.1", "localhost"], recordDefaultClient: false, configure: configure);
@@ -36,7 +36,7 @@ public sealed class HttpJobExecutionTests
         await using var server = LocalHttpServer.Start(e => e.RespondAsync(200, """{"status": "ok"}""", ("Content-Type", "application/json"), ("X-Served-By", "local")));
         await using var node = await StartAsync();
 
-        var id = await node.RunAsync(For(server, "/orders?id=7"), JobState.Succeeded, FiveAttempts);
+        var id = await node.RunAsync(For(server, "/orders?id=7"), JobState.Succeeded, _fiveAttempts);
 
         var result = (await node.Client.GetResultAsync<HttpJobResponse>(id, Ct))!;
         (result.StatusCode, result.Body, result.BodyTruncated).Should().Be((200, """{"status": "ok"}""", false));
@@ -56,7 +56,7 @@ public sealed class HttpJobExecutionTests
         await using var node = await StartAsync();
         var predicate = kind == "equals" ? new HttpSuccessPredicate { Path = "$.status", EqualTo = "ok" } : new HttpSuccessPredicate { Path = "$.id", Exists = true };
 
-        var id = await node.RunAsync(For(server, predicate: predicate), JobState.Succeeded, FiveAttempts);
+        var id = await node.RunAsync(For(server, predicate: predicate), JobState.Succeeded, _fiveAttempts);
 
         (await node.Client.GetResultAsync<HttpJobResponse>(id, Ct))!.StatusCode.Should().Be(200);
     }
@@ -69,7 +69,7 @@ public sealed class HttpJobExecutionTests
         await using var server = LocalHttpServer.Start(e => e.Request.Target == "/start" ? e.RedirectAsync(302, "/next") : e.RespondAsync(200));
         await using var node = await StartAsync();
 
-        var id = await node.RunAsync(For(server, "/start", accepted: [200, 302]), JobState.Succeeded, FiveAttempts);
+        var id = await node.RunAsync(For(server, "/start", accepted: [200, 302]), JobState.Succeeded, _fiveAttempts);
 
         (await node.Client.GetResultAsync<HttpJobResponse>(id, Ct))!.StatusCode.Should().Be(302);
         server.Requests.Select(r => r.Target).Should().Equal("/start");
@@ -105,7 +105,7 @@ public sealed class HttpJobExecutionTests
         await using var server = LocalHttpServer.Start(e => e.RespondAsync(503, $"busy {e.Number + 1}"));
         await using var node = await StartAsync();
 
-        var id = await node.RunAsync(For(server, accepted: [200, 204]), JobState.DeadLettered, FiveAttempts);
+        var id = await node.RunAsync(For(server, accepted: [200, 204]), JobState.DeadLettered, _fiveAttempts);
 
         (node.Job(id).Attempt, node.LastTransition(id).Reason).Should().Be((5, JobTransitionReason.AttemptsExhausted));
         node.FailedResponse(id)!.Body.Should().Be("busy 5", "a later failed attempt's response replaces the earlier one");
@@ -120,7 +120,7 @@ public sealed class HttpJobExecutionTests
         await using var server = LocalHttpServer.Start(e => e.Number == 0 ? e.RespondAsync(500, "broken") : e.RespondAsync(200, "fine"));
         await using var node = await StartAsync();
 
-        var id = await node.RunAsync(For(server), JobState.Succeeded, FiveAttempts);
+        var id = await node.RunAsync(For(server), JobState.Succeeded, _fiveAttempts);
 
         (await node.Client.GetResultAsync<HttpJobResponse>(id, Ct))!.Body.Should().Be("fine");
         node.FailedResponse(id)!.Body.Should().Be("broken", "the success leaves the failed attempt's response, as documented");
@@ -138,7 +138,7 @@ public sealed class HttpJobExecutionTests
         await using var server = LocalHttpServer.Start(e => e.RespondAsync(200, body));
         await using var node = await StartAsync();
 
-        var id = await node.RunAsync(For(server, predicate: new HttpSuccessPredicate { Path = "$.status", EqualTo = "ok" }), JobState.Failed, TwoAttempts);
+        var id = await node.RunAsync(For(server, predicate: new HttpSuccessPredicate { Path = "$.status", EqualTo = "ok" }), JobState.Failed, _twoAttempts);
 
         node.LastTransition(id).Failure!.Message.Should().Be("The response body does not satisfy the job's success predicate.");
         (node.FailedResponse(id)!.StatusCode, node.FailedResponse(id)!.Body).Should().Be((200, body));
@@ -152,7 +152,7 @@ public sealed class HttpJobExecutionTests
         await using var server = LocalHttpServer.Start(e => e.RedirectAsync(307, "/elsewhere"));
         await using var node = await StartAsync();
 
-        var id = await node.RunAsync(For(server), JobState.Failed, TwoAttempts);
+        var id = await node.RunAsync(For(server), JobState.Failed, _twoAttempts);
 
         var kept = node.FailedResponse(id)!;
         (kept.StatusCode, kept.Headers["Location"]).Should().Be((307, "/elsewhere"));
@@ -167,7 +167,7 @@ public sealed class HttpJobExecutionTests
         using var closed = ClosedPort.Reserve();
         var url = new Uri($"http://127.0.0.1:{closed.Port}/");
 
-        var id = await node.RunAsync(new HttpRequestJob { Url = url, Timeout = TimeSpan.FromDays(1) }, JobState.Failed, TwoAttempts);
+        var id = await node.RunAsync(new HttpRequestJob { Url = url, Timeout = TimeSpan.FromDays(1) }, JobState.Failed, _twoAttempts);
 
         AssertTransportFailure(node, id);
     }
@@ -184,7 +184,7 @@ public sealed class HttpJobExecutionTests
         });
         await using var node = await StartAsync();
 
-        var id = await node.RunAsync(new HttpRequestJob { Url = server.Url(scheme: "https"), Timeout = TimeSpan.FromDays(1) }, JobState.Failed, TwoAttempts);
+        var id = await node.RunAsync(new HttpRequestJob { Url = server.Url(scheme: "https"), Timeout = TimeSpan.FromDays(1) }, JobState.Failed, _twoAttempts);
 
         AssertTransportFailure(node, id);
         node.LastTransition(id).Failure!.Message.Should().Contain("SSL connection could not be established", "the handshake is what failed");
@@ -204,7 +204,7 @@ public sealed class HttpJobExecutionTests
                 ConnectCallback = (_, _) => throw new SocketException((int)SocketError.HostNotFound),
             }));
 
-        var id = await node.RunAsync(new HttpRequestJob { Url = new Uri("https://no-such-host.example/"), Timeout = TimeSpan.FromDays(1) }, JobState.Failed, TwoAttempts);
+        var id = await node.RunAsync(new HttpRequestJob { Url = new Uri("https://no-such-host.example/"), Timeout = TimeSpan.FromDays(1) }, JobState.Failed, _twoAttempts);
 
         AssertTransportFailure(node, id);
     }
@@ -217,7 +217,7 @@ public sealed class HttpJobExecutionTests
         await using var node = await HttpJobNode.StartAsync(["*.example.com"]);
         node.Resolver.Fail("api.example.com");
 
-        var id = await node.RunAsync(new HttpRequestJob { Url = new Uri("https://api.example.com/") }, JobState.Failed, TwoAttempts);
+        var id = await node.RunAsync(new HttpRequestJob { Url = new Uri("https://api.example.com/") }, JobState.Failed, _twoAttempts);
 
         AssertTransportFailure(node, id);
         node.LastTransition(id).Failure!.Message.Should().Contain("could not be resolved");

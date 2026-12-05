@@ -11,7 +11,7 @@ namespace Bellhop.Tests.Throttling;
 public sealed class ConcurrencyKeyTests
 {
     // Long enough that no handler waiting for the test is abandoned while the fake clocks move on.
-    private static readonly TimeSpan NoTimeout = TimeSpan.FromDays(30);
+    private static readonly TimeSpan _noTimeout = TimeSpan.FromDays(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -214,7 +214,7 @@ public sealed class ConcurrencyKeyTests
                     ConcurrencyKey = i % 5 == 4 ? null : "k",
                     MaxAttempts = 3,
                     RetryDelays = [TimeSpan.Zero],
-                    Timeout = random.Next(4) == 0 ? TimeSpan.FromSeconds(3) : NoTimeout,
+                    Timeout = random.Next(4) == 0 ? TimeSpan.FromSeconds(3) : _noTimeout,
                 };
                 jobs.Add(await cluster.EnqueueAsync(new WaitJob(i, Throw: random.Next(4) == 0), options));
             }
@@ -249,5 +249,5 @@ public sealed class ConcurrencyKeyTests
         });
     }
 
-    private static EnqueueOptions Keyed(string? key) => new() { ConcurrencyKey = key, Timeout = NoTimeout };
+    private static EnqueueOptions Keyed(string? key) => new() { ConcurrencyKey = key, Timeout = _noTimeout };
 }

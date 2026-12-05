@@ -16,10 +16,10 @@ namespace Bellhop.Tests.Nodes;
 /// </summary>
 public sealed class BatchRetentionCleanupTests
 {
-    private const string MemberQueue = "members";
+    private const string _memberQueue = "members";
 
-    private static readonly DateTimeOffset T = JobNode.Start;
-    private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
+    private static readonly DateTimeOffset _ = JobNode.Start;
+    private static readonly TimeSpan _second = TimeSpan.FromSeconds(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -41,11 +41,11 @@ public sealed class BatchRetentionCleanupTests
         var events = new EventLog();
         await using var node = await StartAsync(store, configure: b => b.AddObserver<RecordingObserver>(events));
 
-        storeClock.Now = T.AddDays(7);
+        storeClock.Now = _.AddDays(7);
         await RunCleanupAsync(node);
         node.Logged("BatchRemoved").Should().BeEmpty("nothing has been finished for longer than 7 days yet");
 
-        storeClock.Now = T.AddDays(7) + Second;
+        storeClock.Now = _.AddDays(7) + _second;
         await RunCleanupAsync(node);
         succeeded.Members.Should().OnlyContain(id => !Stored(store, id), "a succeeded batch's members go one by one, as any job");
         (await store.GetBatchAsync(succeeded.Id, Ct)).Should().BeNull("the batch record goes with the last of them");
@@ -53,11 +53,11 @@ public sealed class BatchRetentionCleanupTests
         var first = node.Logged("BatchRemoved").Should().ContainSingle().Which;
         (first.Value("BatchId"), first.Value("State"), first.Value("MemberCount")).Should().Be((succeeded.Id, BatchState.Succeeded, 0));
 
-        storeClock.Now = T.AddDays(30);
+        storeClock.Now = _.AddDays(30);
         await RunCleanupAsync(node);
         (await store.GetBatchAsync(completed.Id, Ct)).Should().NotBeNull("a dead letter is kept 30 days");
 
-        storeClock.Now = T.AddDays(30) + Second;
+        storeClock.Now = _.AddDays(30) + _second;
         await RunCleanupAsync(node);
 
         (await store.GetBatchAsync(completed.Id, Ct)).Should().BeNull();
@@ -92,19 +92,19 @@ public sealed class BatchRetentionCleanupTests
         var requeued = batch.Members[1];
         await using var node = await StartAsync(store);
 
-        storeClock.Now = T.AddDays(29);
+        storeClock.Now = _.AddDays(29);
         (await node.Client.RequeueAsync(requeued, Ct)).Should().BeTrue();
         await EndAsync(store, requeued, JobState.DeadLettered);
-        storeClock.Now = T.AddDays(30) + Second;
+        storeClock.Now = _.AddDays(30) + _second;
         await RunCleanupAsync(node);
         Stored(store, requeued).Should().BeTrue("the requeued member finished again a day ago");
         (await store.GetBatchAsync(batch.Id, Ct)).Should().NotBeNull();
 
-        storeClock.Now = T.AddDays(29 + 30);
+        storeClock.Now = _.AddDays(29 + 30);
         await RunCleanupAsync(node);
         (await store.GetBatchAsync(batch.Id, Ct)).Should().NotBeNull();
 
-        storeClock.Now = T.AddDays(29 + 30) + Second;
+        storeClock.Now = _.AddDays(29 + 30) + _second;
         await RunCleanupAsync(node);
         (await store.GetBatchAsync(batch.Id, Ct)).Should().BeNull();
         batch.Members.Should().OnlyContain(id => !Stored(store, id));
@@ -117,14 +117,14 @@ public sealed class BatchRetentionCleanupTests
     {
         var (store, storeClock) = NewStore();
         var creation = await store.CreateBatchAsync(
-            new NewBatch("deleted", [new NewJob("PlainJob", "{}", MemberQueue, maxAttempts: 1), new NewJob("PlainJob", "{}", MemberQueue)], []), "client", Ct);
+            new NewBatch("deleted", [new NewJob("PlainJob", "{}", _memberQueue, maxAttempts: 1), new NewJob("PlainJob", "{}", _memberQueue)], []), "client", Ct);
         var (kept, deleted) = (creation.Members[0].JobId, creation.Members[1].JobId);
         await using var node = await StartAsync(store);
         await EndAsync(store, kept, JobState.DeadLettered);
         (await node.Client.DeleteAsync(deleted, Ct)).Should().BeTrue();
         (await store.GetBatchAsync(creation.BatchId!, Ct))!.State.Should().Be(BatchState.Completed, "a deleted member counts as finished");
 
-        storeClock.Now = T.AddDays(30) + Second;
+        storeClock.Now = _.AddDays(30) + _second;
         await RunCleanupAsync(node);
 
         (await store.GetBatchAsync(creation.BatchId!, Ct)).Should().BeNull();
@@ -142,7 +142,7 @@ public sealed class BatchRetentionCleanupTests
             .Concat(Enumerable.Range(0, 3).Select(_ => ("PlainJob", JobState.Succeeded)))
             .ToArray();
         var batch = await CreateAsync(store, "reports", members);
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
         await using var node = await StartAsync(store);
 
         await RunCleanupAsync(node);
@@ -169,10 +169,10 @@ public sealed class BatchRetentionCleanupTests
             ids.Add((await CreateAsync(store, $"b{i}", [("PlainJob", JobState.DeadLettered)])).Id);
         }
 
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
         var callStarts = new ConcurrentQueue<(DateTimeOffset At, int MaxCount)>();
         var observed = new ObservedStore(store);
-        await using var node = JobNode.Create(observed, worker: true, claims: false, clock: T, recordTimers: true, configure: OtherPollInterval);
+        await using var node = JobNode.Create(observed, worker: true, claims: false, clock: _, recordTimers: true, configure: OtherPollInterval);
         observed.BeforeBatchCleanup = maxCount => callStarts.Enqueue((node.Clock.GetUtcNow(), maxCount));
         await node.Host.StartAsync(Ct);
         var pause = RetentionCleanupDuty.BatchPause;
@@ -214,7 +214,7 @@ public sealed class BatchRetentionCleanupTests
             ids.Add((await CreateAsync(store, $"size-{size}", [.. Enumerable.Range(0, size).Select(_ => ("PlainJob", JobState.DeadLettered))])).Id);
         }
 
-        storeClock.Now = T.AddDays(31);
+        storeClock.Now = _.AddDays(31);
         var observed = new ObservedStore(store);
         await using var node = await StartAsync(observed);
 
@@ -236,7 +236,7 @@ public sealed class BatchRetentionCleanupTests
         var creation = await store.CreateBatchAsync(
             new NewBatch(
                 name,
-                [.. members.Select(m => new NewJob(m.Name, "{}", MemberQueue, maxAttempts: 1))],
+                [.. members.Select(m => new NewJob(m.Name, "{}", _memberQueue, maxAttempts: 1))],
                 [new NewBatchContinuation(new NewJob("PlainJob", "{}", "continuations"), ContinuationCondition.OnBatchSucceeded)]),
             "client",
             Ct);

@@ -17,7 +17,7 @@ namespace Bellhop.Tests.Nodes;
 /// </summary>
 public sealed class LeaseRecoveryTests
 {
-    private static readonly TimeSpan DefaultLease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _defaultLease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -34,7 +34,7 @@ public sealed class LeaseRecoveryTests
     [InlineData(10)]
     public async Task JobOfANodeCutOffFromTheStore_RunsAgainOnAnotherNode_NoEarlierThanItsLeaseEnd_AndTheFirstRunCannotEndIt(int? leaseSeconds)
     {
-        var lease = leaseSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : DefaultLease;
+        var lease = leaseSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : _defaultLease;
         var configuration = leaseSeconds is null ? null : new Dictionary<string, string?> { ["Bellhop:LeaseDuration"] = $"00:00:{leaseSeconds:D2}" };
         var storeClock = new ManualClock(JobNode.Start);
         var shared = new InMemoryJobStore(storeClock);
@@ -131,9 +131,9 @@ public sealed class LeaseRecoveryTests
 
             // Node A comes back: its run's token is still the job's last one, but the job is no longer processing.
             a.Store.CutOff(null);
-            await a.RunUntilAsync(() => a.Logged("LeaseRenewalRefused").Count == 1, "node A's renewal was refused", DefaultLease / 3);
+            await a.RunUntilAsync(() => a.Logged("LeaseRenewalRefused").Count == 1, "node A's renewal was refused", _defaultLease / 3);
             gateA.Release(1);
-            await a.RunUntilAsync(() => a.Logged("JobCompletionRefused").Count == 1, "node A's success was refused", DefaultLease / 3);
+            await a.RunUntilAsync(() => a.Logged("JobCompletionRefused").Count == 1, "node A's success was refused", _defaultLease / 3);
             await b.RunRecoveryAsync();
 
             shared.Job(id).State.Should().Be(JobState.DeadLettered, "a dead-lettered job does not run again");
@@ -166,15 +166,15 @@ public sealed class LeaseRecoveryTests
             a.Store.CutOff(new IOException("node A is cut off"));
             storeClock.Now = shared.Job(id).LeaseExpiresAt!.Value + TimeSpan.FromSeconds(1);
             await shared.RecoverExpiredLeasesAsync(10, "node-b", Ct);
-            var b = await shared.ClaimJobAsync(new JobClaim("node-b", ["default"], [shared.Job(id).Name], DefaultLease), Ct);
+            var b = await shared.ClaimJobAsync(new JobClaim("node-b", ["default"], [shared.Job(id).Name], _defaultLease), Ct);
             var claimedByB = shared.Job(id);
             a.Store.CutOff(null);
 
-            await a.RunUntilAsync(() => a.Logged("LeaseRenewalRefused").Count == 1, "node A's renewal was refused", DefaultLease / 3);
+            await a.RunUntilAsync(() => a.Logged("LeaseRenewalRefused").Count == 1, "node A's renewal was refused", _defaultLease / 3);
             await gate.Contexts[1].ReportProgressAsync(0.5, "after the renewal was refused");
             await gate.Contexts[1].ReportProgressAsync(0.75, "and again");
             gate.Release(1);
-            await a.RunUntilAsync(() => a.Logged("JobCompletionRefused").Count == 1, "node A's result was refused", DefaultLease / 3);
+            await a.RunUntilAsync(() => a.Logged("JobCompletionRefused").Count == 1, "node A's result was refused", _defaultLease / 3);
 
             b!.Job.Attempt.Should().Be(2);
             shared.Job(id).Should().BeEquivalentTo(claimedByB, "no write of the stale run changed the job");
@@ -205,10 +205,10 @@ public sealed class LeaseRecoveryTests
         var storeClock = new ManualClock(JobNode.Start);
         var shared = new InMemoryJobStore(storeClock);
         var (id, leaseEnd) = await ClaimedByAnotherNodeAsync(shared);
-        await using var b = await JobNode.StartAsync(shared, worker: true, claims: false, clock: JobNode.Start + DefaultLease * 120);
+        await using var b = await JobNode.StartAsync(shared, worker: true, claims: false, clock: JobNode.Start + _defaultLease * 120);
 
         await b.RunRecoveryAsync();
-        b.Clock.Advance(DefaultLease * 10);
+        b.Clock.Advance(_defaultLease * 10);
         await b.RunRecoveryAsync();
 
         shared.Job(id).State.Should().Be(JobState.Processing, "only the store's clock decides that a lease has passed");
@@ -243,11 +243,11 @@ public sealed class LeaseRecoveryTests
                 // A's clock, which the store follows, moves on only while the lease has more than half its length left,
                 // so a slow renewal is waited for rather than mistaken for a lost node.
                 await Eventually.Async(
-                    () => storeClock.GetUtcNow() >= firstLeaseEnd + DefaultLease * 10 && b.Store.RecoverCalls > passesAfterTheFirstLease + 10,
+                    () => storeClock.GetUtcNow() >= firstLeaseEnd + _defaultLease * 10 && b.Store.RecoverCalls > passesAfterTheFirstLease + 10,
                     "the job ran for ten more leases while node B kept looking",
                     () =>
                     {
-                        if (shared.Job(id).LeaseExpiresAt!.Value - storeClock.GetUtcNow() > DefaultLease / 2)
+                        if (shared.Job(id).LeaseExpiresAt!.Value - storeClock.GetUtcNow() > _defaultLease / 2)
                         {
                             a.Clock.Advance(TimeSpan.FromSeconds(1));
                         }
@@ -374,7 +374,7 @@ public sealed class LeaseRecoveryTests
             ids.Add((await ClaimedByAnotherNodeAsync(shared)).Id);
         }
 
-        storeClock.Now = JobNode.Start + DefaultLease + TimeSpan.FromSeconds(1);
+        storeClock.Now = JobNode.Start + _defaultLease + TimeSpan.FromSeconds(1);
         await using var node = await JobNode.StartAsync(shared, worker: true, claims: false);
 
         // Each pass logs its jobs after the store has moved them, so the store shows the second batch before its log does.
@@ -474,7 +474,7 @@ public sealed class LeaseRecoveryTests
     private static async Task<(JobId Id, DateTimeOffset LeaseEnd)> ClaimedByAnotherNodeAsync(IJobStore store, int maxAttempts = 5)
     {
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct)).JobId;
-        var claimed = await store.ClaimJobAsync(new JobClaim("crashed-node", ["default"], ["PlainJob"], DefaultLease), Ct);
+        var claimed = await store.ClaimJobAsync(new JobClaim("crashed-node", ["default"], ["PlainJob"], _defaultLease), Ct);
         claimed!.Job.Id.Should().Be(id);
         return (id, claimed.Job.LeaseExpiresAt!.Value);
     }

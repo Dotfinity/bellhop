@@ -11,10 +11,10 @@ namespace Bellhop.Tests.Health;
 /// </summary>
 public sealed class DegradedCheckTests
 {
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
 
     // Each wait for the worker moves its clock on by PollInterval; short polls keep that far inside the windows.
-    private const string FastPolls = "00:00:00.1";
+    private const string _fastPolls = "00:00:00.1";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,7 +33,7 @@ public sealed class DegradedCheckTests
 
         storeClock.Now = JobNode.Start + TimeSpan.FromSeconds(seconds);
         var atThreshold = await web.CheckHealthAsync();
-        storeClock.Now += Tick;
+        storeClock.Now += _tick;
         var overThreshold = await web.CheckHealthAsync();
 
         atThreshold.Status.Should().Be(HealthStatus.Healthy, "a wait of exactly the threshold does not exceed it");
@@ -119,7 +119,7 @@ public sealed class DegradedCheckTests
         var counter = new FailureCounter();
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var configuration = Configure(
-            ("FailureThreshold", threshold), ("FailureWindow", threshold is null ? null : $"00:{minutes:D2}:00"), ("PollInterval", FastPolls));
+            ("FailureThreshold", threshold), ("FailureWindow", threshold is null ? null : $"00:{minutes:D2}:00"), ("PollInterval", _fastPolls));
         await using var web = await JobNode.StartAsync(store, configure: b => b.AddWaitJobs(new WaitGate()));
         await using var worker = await JobNode.StartAsync(
             store, worker: true, configure: b => b.AddWaitJobs(new WaitGate()).AddFailureCounter(counter).AddHealthCheck(), configuration: configuration);
@@ -154,7 +154,7 @@ public sealed class DegradedCheckTests
             ("DeadLetterGrowthThreshold", threshold),
             ("DeadLetterGrowthWindow", threshold is null ? null : $"00:{minutes:D2}:00"),
             ("FailureThreshold", "100000"),
-            ("PollInterval", FastPolls));
+            ("PollInterval", _fastPolls));
         await using var web = await JobNode.StartAsync(store, configure: b => b.AddWaitJobs(new WaitGate()));
         await using var worker = await JobNode.StartAsync(
             store, worker: true, configure: b => b.AddWaitJobs(new WaitGate()).AddFailureCounter(counter).AddHealthCheck(), configuration: configuration);
@@ -183,7 +183,7 @@ public sealed class DegradedCheckTests
     {
         var counter = new FailureCounter();
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var configuration = Configure(("FailureThreshold", "0"), ("PollInterval", FastPolls));
+        var configuration = Configure(("FailureThreshold", "0"), ("PollInterval", _fastPolls));
         await using var worker = await JobNode.StartAsync(
             store, worker: true, configure: b => b.AddTimeoutJobs(new TimeoutLog()).AddFailureCounter(counter).AddHealthCheck(), configuration: configuration);
         await worker.FirstHeartbeatAsync();
@@ -206,7 +206,7 @@ public sealed class DegradedCheckTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        var configuration = Configure(("DeadLetterGrowthThreshold", "0"), ("PollInterval", FastPolls));
+        var configuration = Configure(("DeadLetterGrowthThreshold", "0"), ("PollInterval", _fastPolls));
         await using var worker = await JobNode.StartAsync(
             store, worker: true, claims: false, configure: b => b.AddHealthCheck(), configuration: configuration);
         await worker.FirstHeartbeatAsync();
@@ -229,7 +229,7 @@ public sealed class DegradedCheckTests
     {
         var counter = new FailureCounter();
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var zero = Configure(("FailureThreshold", "0"), ("DeadLetterGrowthThreshold", "0"), ("PollInterval", FastPolls));
+        var zero = Configure(("FailureThreshold", "0"), ("DeadLetterGrowthThreshold", "0"), ("PollInterval", _fastPolls));
         await using var web = await JobNode.StartAsync(store, configure: b => b.AddWaitJobs(new WaitGate()).AddHealthCheck(), configuration: zero);
         await using var worker = await JobNode.StartAsync(
             store, worker: true, configure: b => b.AddWaitJobs(new WaitGate()).AddFailureCounter(counter).AddHealthCheck(), configuration: zero);

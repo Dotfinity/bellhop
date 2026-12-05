@@ -12,7 +12,7 @@ namespace Bellhop.Tests.Throttling;
 /// <summary>Concurrency keys with placeholders, filled from the serialized job when it is enqueued.</summary>
 public sealed class ConcurrencyKeyTemplateTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -36,7 +36,7 @@ public sealed class ConcurrencyKeyTemplateTests
         var first = (await node.Client.EnqueueAsync(new TenantTemplateJob(7), ct: Ct)).JobId;
         var second = (await node.Client.EnqueueAsync(new TenantTemplateJob(7), ct: Ct)).JobId;
         var other = (await node.Client.EnqueueAsync(new TenantTemplateJob(8), ct: Ct)).JobId;
-        var claim = new JobClaim("worker", ["default"], [node.Store.Job(first).Name], Lease);
+        var claim = new JobClaim("worker", ["default"], [node.Store.Job(first).Name], _lease);
 
         (await node.Store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(first);
         (await node.Store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(other, "tenant:8 is a key of its own");

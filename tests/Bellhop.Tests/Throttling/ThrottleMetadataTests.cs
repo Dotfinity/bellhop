@@ -7,7 +7,7 @@ namespace Bellhop.Tests.Throttling;
 /// <summary>Where a job's throttles come from: its type's attributes, the fluent settings that beat them, and the enqueue.</summary>
 public sealed class ThrottleMetadataTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -83,7 +83,7 @@ public sealed class ThrottleMetadataTests
         var first = (await node.Client.EnqueueAsync(new PlainJob("a", 1), keyed, Ct)).JobId;
         var second = (await node.Client.EnqueueAsync(new PlainJob("b", 2), keyed, Ct)).JobId;
         var unkeyed = (await node.Client.EnqueueAsync(new PlainJob("c", 3), ct: Ct)).JobId;
-        var claim = new JobClaim("worker", ["default"], [store.Job(first).Name], Lease);
+        var claim = new JobClaim("worker", ["default"], [store.Job(first).Name], _lease);
 
         (await ((IJobStore)store).ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(first);
         (await ((IJobStore)store).ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(unkeyed);

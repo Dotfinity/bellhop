@@ -25,13 +25,13 @@ public sealed record EmptyQueueJob : IJob;
 /// </summary>
 public sealed class RecurringStartupTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
-    private static readonly Release Hourly = new(("weekly-report", Cron.Hourly(), new PlainJob("ops", 1), null));
+    private static readonly Release _hourly = new(("weekly-report", Cron.Hourly(), new PlainJob("ops", 1), null));
 
-    private static readonly Release HourlyWithAnotherPayload = new(("weekly-report", Cron.Hourly(), new PlainJob("ops", 2), null));
+    private static readonly Release _hourlyWithAnotherPayload = new(("weekly-report", Cron.Hourly(), new PlainJob("ops", 2), null));
 
-    private static readonly Release DailyAt8 = new(("weekly-report", Cron.Daily(8), new PlainJob("ops", 1), null));
+    private static readonly Release _dailyAt8 = new(("weekly-report", Cron.Daily(8), new PlainJob("ops", 1), null));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -41,7 +41,7 @@ public sealed class RecurringStartupTests
     [Trait("Req", "REQ-18")]
     public async Task WorkerNodeStart_OnAnEmptyStore_CreatesTheJobFromItsCode_WithNextRunAtByTheStoreClock()
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
         var release = new Release(
             ("nightly-cleanup", Cron.Daily(3), new PlainJob("ops", 1), new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Europe/Berlin" }),
             ("weekly-report", Cron.Hourly(), null, null));
@@ -78,7 +78,7 @@ public sealed class RecurringStartupTests
     [Trait("Req", "REQ-202")]
     public async Task JobsDeclaredWithTheAttributeOrAddRecurring_WithNoPolicies_AreStoredAsCodeWithRunOnceAndSkip()
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
 
         await using var node = await JobNode.StartAsync(store, worker: true, claims: false, configure: b => b.AddRecurring<PlainJob>("digest", Cron.Daily(6)));
 
@@ -96,7 +96,7 @@ public sealed class RecurringStartupTests
     [Trait("Req", "REQ-233")]
     public async Task JobsDeclaredWithMisfireSkipAndOverlapQueue_InEitherForm_AreStoredWithThosePolicies()
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
 
         await using var node = await JobNode.StartAsync(store, worker: true, claims: false, configure: b => b
             .AddJob<AuditJob, NoopHandler<AuditJob>>()
@@ -137,10 +137,10 @@ public sealed class RecurringStartupTests
     [Trait("Req", "REQ-40")]
     public async Task NodeWithoutTheWorker_ThatDeclaresJobs_CreatesNothing_AtItsStartOrLater()
     {
-        var storeClock = new ManualClock(StoreNow);
+        var storeClock = new ManualClock(_storeNow);
         var store = new InMemoryJobStore(storeClock);
 
-        await using var web = await JobNode.StartAsync(store, configure: Hourly.Configure);
+        await using var web = await JobNode.StartAsync(store, configure: _hourly.Configure);
         for (var i = 0; i < 20; i++)
         {
             storeClock.Now += TimeSpan.FromMinutes(10);
@@ -156,16 +156,16 @@ public sealed class RecurringStartupTests
     [Trait("Req", "REQ-204")]
     public async Task WorkerNodeStart_WithChangedCodeButTheSameSchedule_UpdatesTheDefinition_KeepsActiveAndNextRunAt()
     {
-        var storeClock = new ManualClock(StoreNow);
+        var storeClock = new ManualClock(_storeNow);
         var store = new InMemoryJobStore(storeClock);
-        await (await StartWorkerAsync(store, Hourly)).DisposeAsync();
+        await (await StartWorkerAsync(store, _hourly)).DisposeAsync();
         var before = (await store.RecurringAsync("weekly-report"))!;
         storeClock.Now += TimeSpan.FromMinutes(10);
 
-        await using var node = await StartWorkerAsync(store, HourlyWithAnotherPayload);
+        await using var node = await StartWorkerAsync(store, _hourlyWithAnotherPayload);
 
         var after = (await store.RecurringAsync("weekly-report"))!;
-        after.Should().BeEquivalentTo(HourlyWithAnotherPayload["weekly-report"].Definition, o => o.Excluding(j => j.NextRunAt).Excluding(j => j.Version));
+        after.Should().BeEquivalentTo(_hourlyWithAnotherPayload["weekly-report"].Definition, o => o.Excluding(j => j.NextRunAt).Excluding(j => j.Version));
         after.State.Should().Be(RecurringJobState.Active);
         after.NextRunAt.Should().Be(before.NextRunAt, "the schedule did not change");
         var updated = node.Logged("RecurringJobUpdated").Should().ContainSingle().Subject;
@@ -183,15 +183,15 @@ public sealed class RecurringStartupTests
     {
         var storeClock = new ManualClock(At(2026, 11, 10, 9));
         var store = new InMemoryJobStore(storeClock);
-        await (await StartWorkerAsync(store, Hourly)).DisposeAsync();
+        await (await StartWorkerAsync(store, _hourly)).DisposeAsync();
         await store.EditDirectlyAsync("weekly-report", j => j with { State = state });
         storeClock.Now = At(2026, 11, 10, 9, 30);
 
-        await using var node = await StartWorkerAsync(store, DailyAt8);
+        await using var node = await StartWorkerAsync(store, _dailyAt8);
 
         var job = (await store.RecurringAsync("weekly-report"))!;
         (job.Schedule, job.State, job.NextRunAt).Should().Be(("0 8 * * *", state, (DateTimeOffset?)At(2026, 11, 11, 8)));
-        job.DefinitionHash.Should().Be(DailyAt8.HashOf("weekly-report"));
+        job.DefinitionHash.Should().Be(_dailyAt8.HashOf("weekly-report"));
         store.FindDueRecurringJobs(At(2026, 11, 11, 8).AddTicks(-1)).Should().NotContain("weekly-report", "nothing is due for 10:00 or for 08:00 today");
     }
 
@@ -201,7 +201,7 @@ public sealed class RecurringStartupTests
     public async Task WorkerNodeStart_WithCodeThatHashesToTheStoredHash_WritesNothing_AndARuntimeEditSurvives()
     {
         var release = new Release(("weekly-report", Cron.Hourly(), new PlainJob("ops", 1), new RecurringJobOptions { AllowRuntimeOverride = true }));
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
         JobNode first = await StartWorkerAsync(store, release);
         var firstHashes = first.Host.Services.GetRequiredService<DeclaredRecurringJobs>().Hashes();
         await first.DisposeAsync();
@@ -224,8 +224,8 @@ public sealed class RecurringStartupTests
     [InlineData(RecurringJobOrigin.Configuration, RecurringJobState.Active)]
     public async Task NodeStart_LeavesAStoredJobOfAnotherOriginOrOrphaned_AsItIs(RecurringJobOrigin origin, RecurringJobState state)
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
-        var stored = await store.AddDirectlyAsync(Hourly["weekly-report"].Create(StoreNow) with
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
+        var stored = await store.AddDirectlyAsync(_hourly["weekly-report"].Create(_storeNow) with
         {
             Origin = origin,
             State = state,
@@ -233,7 +233,7 @@ public sealed class RecurringStartupTests
             DefinitionHash = origin == RecurringJobOrigin.Runtime ? null : "an-older-release",
         });
 
-        await DailyAt8.Reconciler().ReconcileAtStartAsync(store, Ct);
+        await _dailyAt8.Reconciler().ReconcileAtStartAsync(store, Ct);
 
         (await store.RecurringAsync("weekly-report")).Should().Be(stored);
     }
@@ -242,9 +242,9 @@ public sealed class RecurringStartupTests
     [Trait("Req", "REQ-204")]
     public async Task NodesOnTwoReleases_StartingOneAfterTheOther_LeaveTheCodeOfTheLastToStart()
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
 
-        foreach (var release in new[] { Hourly, HourlyWithAnotherPayload, Hourly, DailyAt8 })
+        foreach (var release in new[] { _hourly, _hourlyWithAnotherPayload, _hourly, _dailyAt8 })
         {
             await (await StartWorkerAsync(store, release)).DisposeAsync();
 
@@ -261,12 +261,12 @@ public sealed class RecurringStartupTests
     [InlineData(RecurringJobOrigin.Runtime)]
     public async Task NodeStart_WhoseCreateLosesToAnotherCreateOfTheName_StoresNothingTwice_AndCarriesOn(RecurringJobOrigin winner)
     {
-        var memory = new InMemoryJobStore(new ManualClock(StoreNow));
+        var memory = new InMemoryJobStore(new ManualClock(_storeNow));
         var store = new ObservedStore(memory);
-        var other = HourlyWithAnotherPayload["weekly-report"].Create(StoreNow) with
+        var other = _hourlyWithAnotherPayload["weekly-report"].Create(_storeNow) with
         {
             Origin = winner,
-            DefinitionHash = winner == RecurringJobOrigin.Code ? HourlyWithAnotherPayload.HashOf("weekly-report") : null,
+            DefinitionHash = winner == RecurringJobOrigin.Code ? _hourlyWithAnotherPayload.HashOf("weekly-report") : null,
         };
         store.BeforeRecurringWrite = async name =>
         {
@@ -276,12 +276,12 @@ public sealed class RecurringStartupTests
         var logs = new CapturingLoggerProvider();
         using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
 
-        await Hourly.Reconciler(factory).ReconcileAtStartAsync(store, Ct);
+        await _hourly.Reconciler(factory).ReconcileAtStartAsync(store, Ct);
 
         var stored = (await ((IJobStore)memory).GetRecurringJobsAsync(Ct)).Should().ContainSingle().Subject;
         if (winner == RecurringJobOrigin.Code)
         {
-            stored.DefinitionHash.Should().Be(Hourly.HashOf("weekly-report"), "the node reads again and applies its own code to the job the other node created");
+            stored.DefinitionHash.Should().Be(_hourly.HashOf("weekly-report"), "the node reads again and applies its own code to the job the other node created");
         }
         else
         {
@@ -297,28 +297,28 @@ public sealed class RecurringStartupTests
     [Trait("Req", "INV-200")]
     public async Task NodeStart_WhoseUpdateLosesToAnotherWrite_ReadsAgain_AndAppliesItsCode()
     {
-        var memory = new InMemoryJobStore(new ManualClock(StoreNow));
+        var memory = new InMemoryJobStore(new ManualClock(_storeNow));
         var store = new ObservedStore(memory);
-        await memory.AddDirectlyAsync(Hourly["weekly-report"].Create(StoreNow));
+        await memory.AddDirectlyAsync(_hourly["weekly-report"].Create(_storeNow));
         store.BeforeRecurringWrite = async name =>
         {
             store.BeforeRecurringWrite = null;
             await memory.EditDirectlyAsync(name, j => j with { State = RecurringJobState.Paused });
         };
 
-        await DailyAt8.Reconciler().ReconcileAtStartAsync(store, Ct);
+        await _dailyAt8.Reconciler().ReconcileAtStartAsync(store, Ct);
 
         var job = (await memory.RecurringAsync("weekly-report"))!;
-        (job.DefinitionHash, job.State).Should().Be((DailyAt8.HashOf("weekly-report"), RecurringJobState.Paused), "the update was decided anew on the job as it then was");
+        (job.DefinitionHash, job.State).Should().Be((_dailyAt8.HashOf("weekly-report"), RecurringJobState.Paused), "the update was decided anew on the job as it then was");
     }
 
     [Fact]
     [Trait("Req", "INV-200")]
     public async Task NodeStart_OnAStoreWhereEveryWriteLoses_FailsAfterTheAttemptLimit_NamingTheJobAndTheStore()
     {
-        var memory = new InMemoryJobStore(new ManualClock(StoreNow));
+        var memory = new InMemoryJobStore(new ManualClock(_storeNow));
         var store = new ObservedStore(memory);
-        await memory.AddDirectlyAsync(Hourly["weekly-report"].Create(StoreNow));
+        await memory.AddDirectlyAsync(_hourly["weekly-report"].Create(_storeNow));
         var writes = 0;
         store.BeforeRecurringWrite = async name =>
         {
@@ -326,7 +326,7 @@ public sealed class RecurringStartupTests
             await memory.EditDirectlyAsync(name, j => j with { NextRunAt = j.NextRunAt!.Value.AddMinutes(1) });
         };
 
-        var act = () => DailyAt8.Reconciler().ReconcileAtStartAsync(store, Ct);
+        var act = () => _dailyAt8.Reconciler().ReconcileAtStartAsync(store, Ct);
 
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message
             .Should().Contain("\"weekly-report\"").And.Contain(nameof(ObservedStore)).And.Contain($"{RecurringReconciler.MaxStartAttempts} writes");
@@ -337,11 +337,11 @@ public sealed class RecurringStartupTests
     [Trait("Req", "REQ-203")]
     public async Task NodeStart_WithACancelledToken_WritesNothing()
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        await FluentActions.Awaiting(() => Hourly.Reconciler().ReconcileAtStartAsync(store, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => _hourly.Reconciler().ReconcileAtStartAsync(store, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         (await ((IJobStore)store).GetRecurringJobsAsync(Ct)).Should().BeEmpty();
     }
@@ -460,7 +460,7 @@ public sealed class RecurringStartupTests
     [InlineData(TimeMode.Local, "Europe/Berlin")]
     public async Task ValidDeclarations_PassTheCheck_AndTheNodeRuns(TimeMode mode, string? zone)
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
 
         await using var node = await JobNode.StartAsync(store, worker: true, claims: false, configure: b =>
             b.AddRecurring<PlainJob>("nightly-cleanup", "0 3 * * *", options: new RecurringJobOptions { TimeMode = mode, TimeZone = zone }));

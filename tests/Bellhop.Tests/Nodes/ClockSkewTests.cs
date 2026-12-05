@@ -15,7 +15,7 @@ namespace Bellhop.Tests.Nodes;
 /// </summary>
 public sealed class ClockSkewTests
 {
-    private static readonly DateTimeOffset T = JobNode.Start;
+    private static readonly DateTimeOffset _ = JobNode.Start;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -81,7 +81,7 @@ public sealed class ClockSkewTests
     [InlineData(0, 0, 4, 2)]
     [InlineData(0, 2, 4, 0)]
     public void Measure_IsTheNodesTimeAtTheMiddleOfTheCall_MinusTheStoresTime(int before, int store, int after, int expectedSeconds) =>
-        ClockSkewMonitor.Measure(T.AddSeconds(before), T.AddSeconds(store), T.AddSeconds(after))
+        ClockSkewMonitor.Measure(_.AddSeconds(before), _.AddSeconds(store), _.AddSeconds(after))
             .Should().Be(TimeSpan.FromSeconds(expectedSeconds), "positive means the node is ahead, and the round trip is not skew");
 
     public static TheoryData<double?, double, bool> SkewAgainstThreshold() => new()
@@ -112,9 +112,9 @@ public sealed class ClockSkewTests
     {
         var skew = TimeSpan.FromTicks((long)Math.Round(aheadSeconds * TimeSpan.TicksPerSecond));
         var threshold = thresholdSeconds is { } s ? TimeSpan.FromSeconds(s) : (TimeSpan?)null;
-        var (monitor, logs) = Monitor(new FakeTimeProvider(T), threshold);
+        var (monitor, logs) = Monitor(new FakeTimeProvider(_), threshold);
 
-        await monitor.CheckAsync(new InMemoryJobStore(new ManualClock(T - skew)), Ct);
+        await monitor.CheckAsync(new InMemoryJobStore(new ManualClock(_ - skew)), Ct);
 
         var warnings = Warnings(logs);
         if (!warns)
@@ -138,10 +138,10 @@ public sealed class ClockSkewTests
     [InlineData(60, true)]
     public async Task SlowStoreCall_WarnsOnlyWhenTheSkewIsAboveTheThresholdWhereverInTheCallTheStoreReadItsClock(int storeBehindSeconds, bool warns)
     {
-        var nodeClock = new FakeTimeProvider(T);
+        var nodeClock = new FakeTimeProvider(_);
         var (monitor, logs) = Monitor(nodeClock);
         var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(T.AddSeconds(-storeBehindSeconds)))) { HoldClock = answer.Task };
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(_.AddSeconds(-storeBehindSeconds)))) { HoldClock = answer.Task };
 
         // The call takes 12 seconds, and the store reads its clock as the call ends, so the middle of the call is 6
         // seconds off the store's reading even when the clocks agree.
@@ -165,7 +165,7 @@ public sealed class ClockSkewTests
     [Trait("Req", "REQ-26")]
     public void LastingSkew_WarnsAtFirst_ThenAtDebug_ThenWarnsAgainAfterAMinute()
     {
-        var clock = new FakeTimeProvider(T);
+        var clock = new FakeTimeProvider(_);
         var (monitor, logs) = Monitor(clock);
         var skew = TimeSpan.FromSeconds(-30);
 
@@ -189,7 +189,7 @@ public sealed class ClockSkewTests
     [Trait("Req", "REQ-26")]
     public void SkewBackWithinTheThreshold_IsLoggedOnce_AndANewSkewWarnsAtOnce()
     {
-        var clock = new FakeTimeProvider(T);
+        var clock = new FakeTimeProvider(_);
         var (monitor, logs) = Monitor(clock);
 
         monitor.Record(TimeSpan.FromSeconds(10));
@@ -209,8 +209,8 @@ public sealed class ClockSkewTests
     [Trait("Req", "NFR-51")]
     public async Task StoreClockCannotBeRead_IsLoggedAtDebug_AndMeasuredAgainNextTime()
     {
-        var (monitor, logs) = Monitor(new FakeTimeProvider(T));
-        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(T.AddMinutes(1)))) { ClockFailure = new IOException("connection reset") };
+        var (monitor, logs) = Monitor(new FakeTimeProvider(_));
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(_.AddMinutes(1)))) { ClockFailure = new IOException("connection reset") };
 
         await monitor.CheckAsync(store, Ct);
         store.ClockFailure = null;
@@ -224,11 +224,11 @@ public sealed class ClockSkewTests
     [Trait("Req", "REQ-26")]
     public async Task CheckAsync_WithACancelledToken_Throws_AndLogsNothing()
     {
-        var (monitor, logs) = Monitor(new FakeTimeProvider(T));
+        var (monitor, logs) = Monitor(new FakeTimeProvider(_));
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        await FluentActions.Awaiting(() => monitor.CheckAsync(new InMemoryJobStore(new ManualClock(T.AddHours(1))), cancelled.Token))
+        await FluentActions.Awaiting(() => monitor.CheckAsync(new InMemoryJobStore(new ManualClock(_.AddHours(1))), cancelled.Token))
             .Should().ThrowAsync<OperationCanceledException>();
 
         logs.Entries.Should().BeEmpty();
@@ -243,8 +243,8 @@ public sealed class ClockSkewTests
     [InlineData(-5, false)]
     public async Task RunningWorkerNode_MeasuresTheSkewAfterItsHeartbeat(int aheadSeconds, bool warns)
     {
-        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(T.AddSeconds(-aheadSeconds))));
-        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, clock: T);
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(_.AddSeconds(-aheadSeconds))));
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, clock: _);
 
         // The heartbeat pass returns Unroutable jobs after it has measured the skew.
         await Eventually.Async(() => store.ReturnCalls > 0, "the first heartbeat pass measured the skew");
@@ -263,8 +263,8 @@ public sealed class ClockSkewTests
     [Trait("Req", "REQ-26")]
     public async Task ClientOnlyNode_MeasuresTheSkewAtEachHealthCheckRun_AndTheSkewDoesNotChangeTheHealth()
     {
-        var store = new InMemoryJobStore(new ManualClock(T.AddHours(1)));
-        await using var node = await JobNode.StartAsync(store, configure: b => b.AddHealthCheck(), clock: T);
+        var store = new InMemoryJobStore(new ManualClock(_.AddHours(1)));
+        await using var node = await JobNode.StartAsync(store, configure: b => b.AddHealthCheck(), clock: _);
         node.Logged("ClockSkewDetected").Should().BeEmpty("a client-only node keeps no timer that measures it");
 
         var health = await node.CheckHealthAsync();
@@ -280,14 +280,14 @@ public sealed class ClockSkewTests
     [Trait("Req", "INV-105")]
     public async Task NodeClockFarAhead_IsWarnedAbout_AndScheduledJobsStillFollowTheStoresClock()
     {
-        var storeClock = new ManualClock(T);
-        await using var node = await JobNode.StartAsync(new InMemoryJobStore(storeClock), worker: true, clock: T.AddHours(2), claims: false);
-        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(5), ct: Ct)).JobId;
+        var storeClock = new ManualClock(_);
+        await using var node = await JobNode.StartAsync(new InMemoryJobStore(storeClock), worker: true, clock: _.AddHours(2), claims: false);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), _.AddMinutes(5), ct: Ct)).JobId;
 
         await node.RunPromotionAsync();
         await Eventually.Async(() => node.Logged("ClockSkewDetected").Count > 0, "the node warned about its clock");
         var whileOnlyTheNodeIsPast = (await node.Client.GetAsync(id, Ct))!.State;
-        storeClock.Now = T.AddMinutes(5);
+        storeClock.Now = _.AddMinutes(5);
         await node.RunPromotionAsync();
 
         whileOnlyTheNodeIsPast.Should().Be(JobState.Scheduled, "due times follow the store's clock, not the skewed node's");

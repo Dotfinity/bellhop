@@ -6,7 +6,7 @@ namespace Bellhop.Tests.Scheduling;
 /// <summary>A recurring job as code declares it: the definition it stores, its hash, and nextRunAt when it is applied.</summary>
 public sealed class DeclaredRecurringJobTests
 {
-    private static readonly DateTimeOffset NineThirty = At(2026, 11, 10, 9, 30);
+    private static readonly DateTimeOffset _nineThirty = At(2026, 11, 10, 9, 30);
 
     [Fact]
     [Trait("Req", "REQ-201")]
@@ -15,7 +15,7 @@ public sealed class DeclaredRecurringJobTests
     {
         var job = Code(options: new RecurringJobOptions());
 
-        var created = job.Create(NineThirty);
+        var created = job.Create(_nineThirty);
 
         created.Origin.Should().Be(RecurringJobOrigin.Code);
         created.State.Should().Be(RecurringJobState.Active);
@@ -41,7 +41,7 @@ public sealed class DeclaredRecurringJobTests
         };
         var job = Code(schedule: Cron.Daily(3), options: options, payload: "{\"To\":\"ops\"}");
 
-        var created = job.Create(NineThirty);
+        var created = job.Create(_nineThirty);
 
         created.Should().BeEquivalentTo(new
         {
@@ -71,7 +71,7 @@ public sealed class DeclaredRecurringJobTests
         second.DefinitionHash.Should().Be(first.DefinitionHash, "two nodes with identical code compute the same hash");
     }
 
-    private static readonly Dictionary<string, Func<DeclaredRecurringJob>> ChangedCode = new()
+    private static readonly Dictionary<string, Func<DeclaredRecurringJob>> _changedCode = new()
     {
         ["job type"] = () => new DeclaredRecurringJob("nightly-cleanup", "other-job", Cron.Hourly(), TimeZoneInfo.Utc, new RecurringJobOptions(), null),
         ["schedule"] = () => Code(schedule: Cron.Hourly(30)),
@@ -83,7 +83,7 @@ public sealed class DeclaredRecurringJobTests
         ["payload"] = () => Code(payload: "{}"),
     };
 
-    public static TheoryData<string> ChangedParts() => [.. ChangedCode.Keys];
+    public static TheoryData<string> ChangedParts() => [.. _changedCode.Keys];
 
     [Theory]
     [Trait("Req", "REQ-204")]
@@ -92,7 +92,7 @@ public sealed class DeclaredRecurringJobTests
     {
         var original = Code();
 
-        var changed = ChangedCode[part]();
+        var changed = _changedCode[part]();
 
         changed.DefinitionHash.Should().NotBe(original.DefinitionHash, $"the {part} is part of the code definition");
     }
@@ -114,7 +114,7 @@ public sealed class DeclaredRecurringJobTests
         var plain = Code(options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue });
         var three = Code(options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 3 });
 
-        (plain.Create(NineThirty).MaxQueuedOccurrences, three.Create(NineThirty).MaxQueuedOccurrences).Should().Be((1, 3));
+        (plain.Create(_nineThirty).MaxQueuedOccurrences, three.Create(_nineThirty).MaxQueuedOccurrences).Should().Be((1, 3));
         three.DefinitionHash.Should().NotBe(plain.DefinitionHash, "the maximum is part of the code definition");
     }
 
@@ -128,7 +128,7 @@ public sealed class DeclaredRecurringJobTests
         var stored = Code(payload: "{\"Count\":1}").Create(At(2026, 11, 10, 9)) with { State = state, Version = 7 };
         var changed = Code(payload: "{\"Count\":2}");
 
-        var applied = changed.ApplyTo(stored, NineThirty);
+        var applied = changed.ApplyTo(stored, _nineThirty);
 
         applied.Payload.Should().Be("{\"Count\":2}");
         applied.DefinitionHash.Should().Be(changed.DefinitionHash);
@@ -147,7 +147,7 @@ public sealed class DeclaredRecurringJobTests
         var stored = Code(schedule: Cron.Hourly()).Create(At(2026, 11, 10, 9)) with { State = state };
         stored.NextRunAt.Should().Be(At(2026, 11, 10, 10));
 
-        var applied = Code(schedule: Cron.Daily(8)).ApplyTo(stored, NineThirty);
+        var applied = Code(schedule: Cron.Daily(8)).ApplyTo(stored, _nineThirty);
 
         applied.NextRunAt.Should().Be(At(2026, 11, 11, 8), "nextRunAt is computed from now: neither 08:00 today nor 10:00");
         applied.State.Should().Be(state);
@@ -159,10 +159,10 @@ public sealed class DeclaredRecurringJobTests
     {
         var stored = Code(schedule: Cron.Weekly(DayOfWeek.Monday, 6)).Create(At(2026, 1, 1));
 
-        var applied = Code(schedule: Schedule.Every(TimeSpan.FromDays(10))).ApplyTo(stored, NineThirty);
+        var applied = Code(schedule: Schedule.Every(TimeSpan.FromDays(10))).ApplyTo(stored, _nineThirty);
 
-        applied.NextRunAt.Should().BeAfter(NineThirty);
-        applied.NextRunAt.Should().Be(Schedule.NextOccurrence(Schedule.Every(TimeSpan.FromDays(10)), NineThirty, TimeZoneInfo.Utc));
+        applied.NextRunAt.Should().BeAfter(_nineThirty);
+        applied.NextRunAt.Should().Be(Schedule.NextOccurrence(Schedule.Every(TimeSpan.FromDays(10)), _nineThirty, TimeZoneInfo.Utc));
     }
 
     [Fact]
@@ -172,7 +172,7 @@ public sealed class DeclaredRecurringJobTests
         var stored = Code(schedule: Cron.Daily(3)).Create(At(2026, 11, 10, 1)) with { NextRunAt = At(2026, 11, 10, 3) };
 
         var applied = Code(schedule: Cron.Daily(3), options: new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Europe/Berlin" })
-            .ApplyTo(stored, NineThirty);
+            .ApplyTo(stored, _nineThirty);
 
         applied.NextRunAt.Should().Be(At(2026, 11, 11, 2), "03:00 in Berlin, never left at an instant of the old zone");
     }
@@ -200,9 +200,9 @@ public sealed class DeclaredRecurringJobTests
 
     public static TheoryData<string, DateTimeOffset?, DateTimeOffset?> Windows => new()
     {
-        { "a start", NineThirty, null },
-        { "an end", null, NineThirty },
-        { "both bounds", NineThirty, NineThirty.AddDays(1) },
+        { "a start", _nineThirty, null },
+        { "an end", null, _nineThirty },
+        { "both bounds", _nineThirty, _nineThirty.AddDays(1) },
     };
 
     [Theory]
@@ -239,7 +239,7 @@ public sealed class DeclaredRecurringJobTests
         var until = untilHour is { } u ? At(2026, 11, 10, u) : (DateTimeOffset?)null;
         var job = Code(options: new RecurringJobOptions { ActiveFrom = from, ActiveUntil = until });
 
-        var created = job.Create(NineThirty);
+        var created = job.Create(_nineThirty);
 
         (created.ActiveFrom, created.ActiveUntil).Should().Be((from, until));
         created.NextRunAt.Should().Be(nextHour is { } n ? At(2026, 11, 10, n) : null, "nothing before the window, or after it, is an occurrence");
@@ -256,9 +256,9 @@ public sealed class DeclaredRecurringJobTests
         var stored = Code().Create(At(2026, 11, 10, 9)) with { State = state };
         stored.NextRunAt.Should().Be(At(2026, 11, 10, 10));
 
-        var later = Code(options: new RecurringJobOptions { ActiveFrom = At(2026, 11, 12, 6) }).ApplyTo(stored, NineThirty);
-        var ended = Code(options: new RecurringJobOptions { ActiveUntil = At(2026, 11, 10, 9) }).ApplyTo(stored, NineThirty);
-        var same = Code(options: new RecurringJobOptions { ActiveFrom = At(2026, 11, 12, 6) }).ApplyTo(later with { NextRunAt = At(2026, 11, 20) }, NineThirty);
+        var later = Code(options: new RecurringJobOptions { ActiveFrom = At(2026, 11, 12, 6) }).ApplyTo(stored, _nineThirty);
+        var ended = Code(options: new RecurringJobOptions { ActiveUntil = At(2026, 11, 10, 9) }).ApplyTo(stored, _nineThirty);
+        var same = Code(options: new RecurringJobOptions { ActiveFrom = At(2026, 11, 12, 6) }).ApplyTo(later with { NextRunAt = At(2026, 11, 20) }, _nineThirty);
 
         (later.NextRunAt, later.ActiveFrom, later.State).Should().Be((At(2026, 11, 12, 6), At(2026, 11, 12, 6), state));
         ended.NextRunAt.Should().BeNull("the new window ended before now");

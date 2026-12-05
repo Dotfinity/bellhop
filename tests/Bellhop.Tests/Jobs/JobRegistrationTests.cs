@@ -10,9 +10,9 @@ namespace Bellhop.Tests.Jobs;
 
 public sealed class JobRegistrationTests
 {
-    private static readonly Type[] AlphaJobs = [typeof(AlphaJob), typeof(AlphaReportJob), typeof(AttributedAlphaJob)];
+    private static readonly Type[] _alphaJobs = [typeof(AlphaJob), typeof(AlphaReportJob), typeof(AttributedAlphaJob)];
 
-    private static readonly Type[] BetaJobs = [typeof(BetaJob), typeof(CrossAssemblyJob), typeof(BetaPing), typeof(BetaPong)];
+    private static readonly Type[] _betaJobs = [typeof(BetaJob), typeof(CrossAssemblyJob), typeof(BetaPing), typeof(BetaPong)];
 
     [Fact]
     [Trait("Req", "TECH-22")]
@@ -21,7 +21,7 @@ public sealed class JobRegistrationTests
         using var host = HostingTesting.Build(bellhop => bellhop.AddJobsFromAssemblyContaining<AlphaJob>());
         var registry = host.Services.GetRequiredService<JobRegistry>();
 
-        registry.Registrations.Select(r => r.JobType).Should().BeEquivalentTo(AlphaJobs);
+        registry.Registrations.Select(r => r.JobType).Should().BeEquivalentTo(_alphaJobs);
         registry.TryResolve("alpha-report", out var report).Should().BeTrue();
         report!.HandlerType.Should().Be<AlphaReportHandler>();
         registry.TryGet(typeof(CrossAssemblyJob), out _).Should().BeFalse("its handler is in another assembly");
@@ -51,7 +51,7 @@ public sealed class JobRegistrationTests
         });
         var registry = host.Services.GetRequiredService<JobRegistry>();
 
-        registry.Registrations.Select(r => r.JobType).Should().BeEquivalentTo(AlphaJobs.Concat(BetaJobs));
+        registry.Registrations.Select(r => r.JobType).Should().BeEquivalentTo(_alphaJobs.Concat(_betaJobs));
         registry.TryGet(typeof(CrossAssemblyJob), out var cross).Should().BeTrue();
         cross!.HandlerType.Should().Be<CrossAssemblyJobHandler>();
 
@@ -71,7 +71,7 @@ public sealed class JobRegistrationTests
             .AddJobsFromAssemblyContaining<AlphaJob>());
 
         using var provider = services.BuildServiceProvider();
-        provider.GetRequiredService<JobRegistry>().Registrations.Should().HaveCount(AlphaJobs.Length);
+        provider.GetRequiredService<JobRegistry>().Registrations.Should().HaveCount(_alphaJobs.Length);
         services.Count(d => d.ServiceType == typeof(IJobHandler<AlphaJob>)).Should().Be(1);
     }
 

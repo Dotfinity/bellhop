@@ -22,8 +22,8 @@ public sealed record RoutedBeta : IJob;
 /// </summary>
 public sealed class UnroutableTests
 {
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
-    private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
+    private static readonly TimeSpan _fiveMinutes = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -60,11 +60,11 @@ public sealed class UnroutableTests
                 await b.RunHeartbeatsOrFailuresAsync();
             }
 
-            storeClock.Now = lastHeartbeat + FiveMinutes - Tick;
+            storeClock.Now = lastHeartbeat + _fiveMinutes - _tick;
             await a.RunHeartbeatsAsync();
             store.Job(j).State.Should().Be(JobState.Enqueued, "b still counts before NodeLostAfter has passed");
 
-            storeClock.Now = lastHeartbeat + FiveMinutes;
+            storeClock.Now = lastHeartbeat + _fiveMinutes;
             await a.RunHeartbeatsAsync();
             store.Job(j).State.Should().Be(JobState.Unroutable, "b is lost, so no live node lists old-report");
             store.History(j)[^1].Node.Should().Be(a.Id);
@@ -98,11 +98,11 @@ public sealed class UnroutableTests
         var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("sned-welcome-email", "{\"Email\":\"a@example.com\"}", "default"), web.Id, Ct)).JobId;
         var before = (await web.Client.GetAsync(j, Ct))!;
 
-        storeClock.Now += FiveMinutes;
+        storeClock.Now += _fiveMinutes;
         await a.RunHeartbeatsAsync();
         store.Job(j).State.Should().Be(JobState.Enqueued, "it has been enqueued for UnroutableAfter, not longer");
 
-        storeClock.Now += Tick;
+        storeClock.Now += _tick;
         await a.RunHeartbeatsAsync();
 
         var after = (await web.Client.GetAsync(j, Ct))!;
@@ -134,7 +134,7 @@ public sealed class UnroutableTests
 
         var other = (await ((IJobStore)store).CreateJobAsync(new NewJob("old-reprot", "{}", "reports"), "web", Ct)).JobId;
         await using var a = await JobNode.StartAsync(store, worker: true);
-        storeClock.Now += FiveMinutes + Tick;
+        storeClock.Now += _fiveMinutes + _tick;
         await a.RunHeartbeatsAsync();
 
         a.Logged("JobsUnroutable").Should().SatisfyRespectively(
@@ -292,7 +292,7 @@ public sealed class UnroutableTests
         var store = new InMemoryJobStore(storeClock);
         var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct)).JobId;
         await using var a = await JobNode.StartAsync(store, worker: true);
-        storeClock.Now += FiveMinutes + Tick;
+        storeClock.Now += _fiveMinutes + _tick;
         await a.RunHeartbeatsAsync();
         store.Job(j).State.Should().Be(JobState.Unroutable);
 
@@ -328,7 +328,7 @@ public sealed class UnroutableTests
         }
 
         await using var a = await JobNode.StartAsync(store, worker: true);
-        storeClock.Now += FiveMinutes + Tick;
+        storeClock.Now += _fiveMinutes + _tick;
         await Eventually.Async(() => ids.All(id => store.Job(id).State == JobState.Unroutable), "a parked every job", () => a.Clock.Advance(a.HeartbeatInterval));
 
         await using var c = await JobNode.StartAsync(store, worker: true, claims: false, configure: b => b.AddJob<MonthlyReport, NoopHandler<MonthlyReport>>());
@@ -349,7 +349,7 @@ public sealed class UnroutableTests
         var store = new InMemoryJobStore(storeClock);
         var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct)).JobId;
         await using var a = await JobNode.StartAsync(store, worker: true);
-        storeClock.Now += FiveMinutes + Tick;
+        storeClock.Now += _fiveMinutes + _tick;
         await a.RunHeartbeatsAsync();
         store.Job(j).State.Should().Be(JobState.Unroutable);
 
@@ -411,7 +411,7 @@ public sealed class UnroutableTests
         await using var a = await JobNode.StartAsync(store, worker: true);
 
         // UnroutableAfter passes and no live node lists old-report: j becomes Unroutable.
-        storeClock.Now += FiveMinutes + Tick;
+        storeClock.Now += _fiveMinutes + _tick;
         await a.RunHeartbeatsAsync();
         store.Job(j).State.Should().Be(JobState.Unroutable);
 
@@ -476,7 +476,7 @@ public sealed class UnroutableTests
         await a.RunHeartbeatsAsync();
         a.Store.SweepAnswerLost = new IOException("connection reset");
 
-        storeClock.Now += FiveMinutes + Tick;
+        storeClock.Now += _fiveMinutes + _tick;
         await Eventually.Async(() => a.Logged("UnroutableSweepFailed").Count > 0, "the sweep failure was warned about", () => a.Clock.Advance(a.HeartbeatInterval));
 
         store.Job(j).State.Should().Be(JobState.Unroutable, "the store marked it before the answer was lost");

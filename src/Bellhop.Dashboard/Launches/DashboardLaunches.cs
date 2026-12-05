@@ -82,13 +82,13 @@ internal sealed class DashboardLaunches(
 
     public const string NotValid = "The node refused to create the job from this launch, so nothing was created.";
 
-    private const string Action = "launch job";
+    private const string _action = "launch job";
 
-    private const string ReadingStep = "reading the payload with the node's serializer";
+    private const string _readingStep = "reading the payload with the node's serializer";
 
-    private const string CheckingStep = "checking the payload against its validation rules";
+    private const string _checkingStep = "checking the payload against its validation rules";
 
-    private const string CreatingStep = "creating the job or recurring job";
+    private const string _creatingStep = "creating the job or recurring job";
 
     private readonly string _display = DashboardPath.Display(dashboard.Path);
 
@@ -166,7 +166,7 @@ internal sealed class DashboardLaunches(
         var launchedBy = DashboardActions.Access(context).Principal ?? DashboardActions.Unnamed;
         var limit = options.Value.PayloadHardLimit;
         var maxBytes = limit > long.MaxValue - BodyAllowance ? long.MaxValue : limit + BodyAllowance;
-        return actions.RunAsync(context, Action, maxBytes, TooLarge, body => Prepare(body, launchedBy));
+        return actions.RunAsync(context, _action, maxBytes, TooLarge, body => Prepare(body, launchedBy));
     }
 
     private DashboardAction Prepare(byte[] body, string launchedBy)
@@ -243,7 +243,7 @@ internal sealed class DashboardLaunches(
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return PayloadFailed(registration, ReadingStep, SerializerFailed, exception);
+            return PayloadFailed(registration, _readingStep, SerializerFailed, exception);
         }
 
         if (!registration.JobType.IsInstanceOfType(job))
@@ -259,7 +259,7 @@ internal sealed class DashboardLaunches(
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // An attribute's constructor, a [Display]'s resource or a collection's enumerator is the application's code.
-            return PayloadFailed(registration, CheckingStep, PayloadUncheckable, exception);
+            return PayloadFailed(registration, _checkingStep, PayloadUncheckable, exception);
         }
 
         if (errors.Count > 0)
@@ -384,8 +384,8 @@ internal sealed class DashboardLaunches(
     {
         if (exception is ArgumentException)
         {
-            DashboardLog.LaunchPayloadFailed(logger, _display, registration.Name, CreatingStep, exception.GetType().FullName ?? exception.GetType().Name);
-            DashboardLog.LaunchPayloadFailedDetail(logger, _display, registration.Name, CreatingStep, exception);
+            DashboardLog.LaunchPayloadFailed(logger, _display, registration.Name, _creatingStep, exception.GetType().FullName ?? exception.GetType().Name);
+            DashboardLog.LaunchPayloadFailedDetail(logger, _display, registration.Name, _creatingStep, exception);
         }
     }
 

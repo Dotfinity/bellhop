@@ -9,7 +9,7 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class QueueDepthStoreTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -35,7 +35,7 @@ public sealed class QueueDepthStoreTests
 
         await store.CreateJobAsync(new NewJob("a", "{}", "later", delay: TimeSpan.FromHours(1)), "client", Ct);
         await store.SetQueuePausedAsync("paused", true, Ct);
-        await store.ClaimJobAsync(new JobClaim("node", ["reports"], ["a"], Lease), Ct);
+        await store.ClaimJobAsync(new JobClaim("node", ["reports"], ["a"], _lease), Ct);
 
         (await store.GetQueueDepthsAsync(Ct)).Should().BeEquivalentTo(new Dictionary<string, long> { ["mail"] = 2, ["paused"] = 1 });
     }
@@ -49,12 +49,12 @@ public sealed class QueueDepthStoreTests
         var id = (await store.CreateJobAsync(new NewJob("a", "{}", "default", maxAttempts: 2), "client", Ct)).JobId;
         clock.Now += TimeSpan.FromSeconds(12);
 
-        var first = (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], Lease), Ct))!;
+        var first = (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], _lease), Ct))!;
         first.Waited.Should().Be(TimeSpan.FromSeconds(12));
 
         (await store.ReleaseJobAsync(id, first.LeaseToken, "node", Ct)).Should().BeTrue();
         clock.Now += TimeSpan.FromSeconds(3);
-        (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], Lease), Ct))!.Waited.Should().Be(
+        (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], _lease), Ct))!.Waited.Should().Be(
             TimeSpan.FromSeconds(3), "the wait counts from when the job was enqueued again");
     }
 }

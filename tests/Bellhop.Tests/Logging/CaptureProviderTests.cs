@@ -14,9 +14,9 @@ namespace Bellhop.Tests.Logging;
 /// </summary>
 public sealed class CaptureProviderTests
 {
-    private const string Alias = "BellhopJobLogs";
+    private const string _alias = "BellhopJobLogs";
 
-    private static readonly EnqueueOptions NoTimeout = new() { Timeout = TimeSpan.FromDays(30) };
+    private static readonly EnqueueOptions _noTimeout = new() { Timeout = TimeSpan.FromDays(30) };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,7 +33,7 @@ public sealed class CaptureProviderTests
         providers.OfType<JobLogCaptureProvider>().Should().ContainSingle("AddBellhop registers the capture with the logger factory's providers");
         providers.Should().HaveCountGreaterThan(1, "the capture sits beside the application's own providers");
         typeof(JobLogCaptureProvider).Should().Implement<ISupportExternalScope>("it files lines by the job scope the factory keeps");
-        typeof(JobLogCaptureProvider).GetCustomAttribute<ProviderAliasAttribute>()!.Alias.Should().Be(Alias);
+        typeof(JobLogCaptureProvider).GetCustomAttribute<ProviderAliasAttribute>()!.Alias.Should().Be(_alias);
         typeof(JobContext).GetProperty(nameof(JobContext.Logger))!.PropertyType.Should().Be<ILogger>();
 
         var exported = typeof(BellhopOptions).Assembly.GetExportedTypes();
@@ -64,7 +64,7 @@ public sealed class CaptureProviderTests
         });
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddLogJobs(script));
 
-        var id = (await node.Client.EnqueueAsync(new LogJob("beside"), NoTimeout, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(new LogJob("beside"), _noTimeout, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var written = levels.SelectMany(l => new[] { $"beside line {1000 + (int)l} via context", $"beside line {1100 + (int)l} via injected" }).ToList();
@@ -92,17 +92,17 @@ public sealed class CaptureProviderTests
             if (source == "configuration")
             {
                 var configuration = new ConfigurationBuilder()
-                    .AddInMemoryCollection(new Dictionary<string, string?> { [$"Logging:{Alias}:LogLevel:Default"] = "Warning" })
+                    .AddInMemoryCollection(new Dictionary<string, string?> { [$"Logging:{_alias}:LogLevel:Default"] = "Warning" })
                     .Build();
                 b.Services.AddLogging(logging => logging.AddConfiguration(configuration.GetSection("Logging")));
             }
             else
             {
-                b.Services.Configure<LoggerFilterOptions>(o => o.Rules.Add(new LoggerFilterRule(Alias, null, LogLevel.Warning, null)));
+                b.Services.Configure<LoggerFilterOptions>(o => o.Rules.Add(new LoggerFilterRule(_alias, null, LogLevel.Warning, null)));
             }
         });
 
-        var id = (await node.Client.EnqueueAsync(new LogJob("filtered"), NoTimeout, Ct)).JobId;
+        var id = (await node.Client.EnqueueAsync(new LogJob("filtered"), _noTimeout, Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         (await store.GetJobLogAsync(id, Ct))!.Lines.Select(l => l.Message).Should().Equal("filtered line 1002 via context");

@@ -18,9 +18,9 @@ internal static class DashboardAssets
     public const string PagePath = "index.html";
 
     // The page and its scripts come only from the dashboard itself. The host's own policy, if any, applies as well.
-    private const string PagePolicy = "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'";
+    private const string _pagePolicy = "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'";
 
-    private static readonly FrozenDictionary<string, string> ContentTypes = new Dictionary<string, string>
+    private static readonly FrozenDictionary<string, string> _contentTypes = new Dictionary<string, string>
     {
         [".html"] = "text/html; charset=utf-8",
         [".js"] = "text/javascript; charset=utf-8",
@@ -59,7 +59,7 @@ internal static class DashboardAssets
         }
 
         var headers = context.Response.Headers;
-        headers[HeaderNames.ContentSecurityPolicy] = PagePolicy;
+        headers[HeaderNames.ContentSecurityPolicy] = _pagePolicy;
         headers[HeaderNames.XFrameOptions] = "SAMEORIGIN";
         headers["Referrer-Policy"] = "no-referrer";
         return ServeAsync(context, page);
@@ -93,7 +93,7 @@ internal static class DashboardAssets
         foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(ResourcePrefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal))
         {
             var path = name[ResourcePrefix.Length..];
-            if (!ContentTypes.TryGetValue(System.IO.Path.GetExtension(path), out var contentType))
+            if (!_contentTypes.TryGetValue(System.IO.Path.GetExtension(path), out var contentType))
             {
                 throw new InvalidOperationException($"The dashboard package embeds {path}, a kind of file it does not serve; the build is broken.");
             }

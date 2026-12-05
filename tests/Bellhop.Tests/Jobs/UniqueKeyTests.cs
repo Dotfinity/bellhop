@@ -10,7 +10,7 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class UniqueKeyTests
 {
-    private const string Key = KeyTest.Key;
+    private const string _key = KeyTest.Key;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -40,7 +40,7 @@ public sealed class UniqueKeyTests
         var holder = await test.HolderAsync(state);
         var before = test.Snapshot(holder);
 
-        var result = await test.Node.Client.EnqueueAsync(new PlainJob("p2", 2), new EnqueueOptions { UniqueKey = Key }, Ct);
+        var result = await test.Node.Client.EnqueueAsync(new PlainJob("p2", 2), new EnqueueOptions { UniqueKey = _key }, Ct);
 
         result.Should().Be(new EnqueueResult(holder, WasDuplicate: true), "Ignore is the default policy");
         (await test.JobCountAsync()).Should().Be(1, "no job was created");
@@ -60,12 +60,12 @@ public sealed class UniqueKeyTests
         var finished = await test.HolderAsync(state);
         var before = test.Snapshot(finished);
 
-        var result = await test.Node.Client.EnqueueAsync(new PlainJob("p2", 2), new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = policy }, Ct);
+        var result = await test.Node.Client.EnqueueAsync(new PlainJob("p2", 2), new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = policy }, Ct);
 
         result.WasDuplicate.Should().BeFalse($"a {state} job no longer holds its key");
         result.JobId.Should().NotBe(finished);
         var created = test.Store.Job(result.JobId);
-        (created.State, created.UniqueKey, created.Name, created.Queue).Should().Be((JobState.Enqueued, Key, "PlainJob", "default"));
+        (created.State, created.UniqueKey, created.Name, created.Queue).Should().Be((JobState.Enqueued, _key, "PlainJob", "default"));
         test.Snapshot(finished).Should().BeEquivalentTo(before);
         var enqueued = test.Events.All.Should().ContainSingle().Which;
         (enqueued.Event, enqueued.Job.JobId).Should().Be(("OnEnqueued", result.JobId));
@@ -78,11 +78,11 @@ public sealed class UniqueKeyTests
     public async Task KeyTakenAgainAfterItsHolderFinished_IsHeldByTheNewJob(JobState newHoldersState)
     {
         await using var test = await KeyTest.StartAsync();
-        var first = (await test.Node.Client.EnqueueAsync(new PlainJob("p1", 1), new EnqueueOptions { UniqueKey = Key }, Ct)).JobId;
+        var first = (await test.Node.Client.EnqueueAsync(new PlainJob("p1", 1), new EnqueueOptions { UniqueKey = _key }, Ct)).JobId;
         await test.Store.CancelJobAsync(first, "operator", Ct);
         var second = await test.HolderAsync(newHoldersState);
 
-        var third = await test.Node.Client.EnqueueAsync(new PlainJob("p3", 3), new EnqueueOptions { UniqueKey = Key }, Ct);
+        var third = await test.Node.Client.EnqueueAsync(new PlainJob("p3", 3), new EnqueueOptions { UniqueKey = _key }, Ct);
 
         third.Should().Be(new EnqueueResult(second, WasDuplicate: true), "the key's holder is now the job that took it last");
     }
@@ -97,7 +97,7 @@ public sealed class UniqueKeyTests
         var before = test.Snapshot(holder);
 
         var results = new List<EnqueueResult>();
-        foreach (var call in EnqueueTests.CreatingCalls(test.Node.Client, new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.Ignore }))
+        foreach (var call in EnqueueTests.CreatingCalls(test.Node.Client, new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = DuplicatePolicy.Ignore }))
         {
             results.Add(await call());
         }
@@ -113,7 +113,7 @@ public sealed class UniqueKeyTests
             (entry.EventId.Id, entry.Level).Should().Be((2004, LogLevel.Debug));
             (entry.Value("JobName"), entry.Value("ExistingJobId"), entry.Value("Policy"))
                 .Should().Be(((object?)"PlainJob", (object?)holder, (object?)DuplicatePolicy.Ignore));
-            entry.Message.Should().NotContain(Key, "a key can carry application data");
+            entry.Message.Should().NotContain(_key, "a key can carry application data");
         });
     }
 
@@ -127,7 +127,7 @@ public sealed class UniqueKeyTests
         var before = test.Snapshot(holder);
 
         var result = await test.Node.Client.EnqueueAsync(
-            new PlainJob("p2", 2), new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.ReplaceSchedule }, Ct);
+            new PlainJob("p2", 2), new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = DuplicatePolicy.ReplaceSchedule }, Ct);
 
         result.Should().Be(new EnqueueResult(holder, WasDuplicate: true));
         (await test.JobCountAsync()).Should().Be(1);
@@ -145,7 +145,7 @@ public sealed class UniqueKeyTests
         var holder = await test.HolderAsync(JobState.Enqueued);
 
         var result = await test.Node.Client.EnqueueAsync(
-            new SendWelcomeEmail("ada@example.com"), new EnqueueOptions { UniqueKey = Key, Queue = "mail" }, Ct);
+            new SendWelcomeEmail("ada@example.com"), new EnqueueOptions { UniqueKey = _key, Queue = "mail" }, Ct);
 
         result.Should().Be(new EnqueueResult(holder, WasDuplicate: true), "a key's scope is the namespace, not the job name or queue");
         (await test.JobCountAsync()).Should().Be(1);
@@ -200,7 +200,7 @@ public sealed class UniqueKeyTests
     public async Task CallWithAFreeKey_CreatesTheJobAsWithoutAKey_HoldingTheKey(string kind, DuplicatePolicy policy)
     {
         await using var test = await KeyTest.StartAsync();
-        var options = new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = policy };
+        var options = new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = policy };
         var now = KeyTest.StoreStart;
         var client = test.Node.Client;
         var job = new PlainJob("p1", 1);
@@ -218,7 +218,7 @@ public sealed class UniqueKeyTests
 
         result.Should().Be(new EnqueueResult(Payloads.NthId(1), WasDuplicate: false));
         var stored = test.Store.Job(result.JobId);
-        (stored.State, stored.ScheduledAt, stored.UniqueKey).Should().Be((state, scheduledAt, Key));
+        (stored.State, stored.ScheduledAt, stored.UniqueKey).Should().Be((state, scheduledAt, _key));
         test.Events.All.Should().ContainSingle().Which.Event.Should().Be("OnEnqueued");
         test.Node.Logs.Entries.Select(e => e.EventId.Id).Should().NotContain([2004, 2005, 2006]);
     }
@@ -282,10 +282,10 @@ public sealed class UniqueKeyTests
         object job = attributed ? new AttributedJob() : new BareJob();
         var t1 = KeyTest.StoreStart.AddHours(1);
         var t2 = KeyTest.StoreStart.AddHours(2);
-        var holder = (await test.Node.Client.ScheduleAsync(job, t1, new EnqueueOptions { UniqueKey = Key }, Ct)).JobId;
+        var holder = (await test.Node.Client.ScheduleAsync(job, t1, new EnqueueOptions { UniqueKey = _key }, Ct)).JobId;
 
         var second = FluentActions.Awaiting(() => test.Node.Client.ScheduleAsync(
-            job, t2, new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = perCall }, Ct));
+            job, t2, new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = perCall }, Ct));
 
         if (expected == DuplicatePolicy.Error)
         {
@@ -335,7 +335,7 @@ public sealed class UniqueKeyTests
     }
 
     // Keyed by name, so test discovery never has to serialize a NUL or a lone surrogate.
-    private static readonly Dictionary<string, (string Value, string Problem)> InvalidKeys = new()
+    private static readonly Dictionary<string, (string Value, string Problem)> _invalidKeys = new()
     {
         ["empty"] = ("", "*empty or white space*"),
         ["blank"] = ("   ", "*empty or white space*"),
@@ -360,7 +360,7 @@ public sealed class UniqueKeyTests
     [InlineData("too long")]
     public async Task InvalidKey_IsRejected_WithoutQuotingIt_AndNothingIsStoredOrLogged(string invalid)
     {
-        var (key, problem) = InvalidKeys[invalid];
+        var (key, problem) = _invalidKeys[invalid];
         await using var test = await KeyTest.StartAsync();
 
         foreach (var call in EnqueueTests.CreatingCalls(test.Node.Client, new EnqueueOptions { UniqueKey = key }))
@@ -389,7 +389,7 @@ public sealed class UniqueKeyTests
     [InlineData("too long")]
     public void NewJob_RejectsAKeyThatNoStoreCanKeep_WithoutQuotingIt(string invalid)
     {
-        var (key, problem) = InvalidKeys[invalid];
+        var (key, problem) = _invalidKeys[invalid];
 
         var thrown = FluentActions.Invoking(() => new NewJob("PlainJob", "{}", "default", uniqueKey: key))
             .Should().Throw<ArgumentException>().WithMessage($"The uniqueKey is not valid. {problem}").Which;
@@ -422,7 +422,7 @@ public sealed class UniqueKeyTests
     public async Task UndefinedPolicy_IsRejected_AndNothingIsStoredOrLogged(bool withKey)
     {
         await using var test = await KeyTest.StartAsync();
-        var options = new EnqueueOptions { UniqueKey = withKey ? Key : null, DuplicatePolicy = (DuplicatePolicy)42 };
+        var options = new EnqueueOptions { UniqueKey = withKey ? _key : null, DuplicatePolicy = (DuplicatePolicy)42 };
 
         foreach (var call in EnqueueTests.CreatingCalls(test.Node.Client, options))
         {
@@ -438,7 +438,7 @@ public sealed class UniqueKeyTests
     [Trait("Req", "TECH-20")]
     public void NewJob_RejectsAnUndefinedPolicy()
     {
-        FluentActions.Invoking(() => new NewJob("PlainJob", "{}", "default", uniqueKey: Key, duplicatePolicy: (DuplicatePolicy)42))
+        FluentActions.Invoking(() => new NewJob("PlainJob", "{}", "default", uniqueKey: _key, duplicatePolicy: (DuplicatePolicy)42))
             .Should().Throw<ArgumentOutOfRangeException>().Which.ParamName.Should().Be("duplicatePolicy");
     }
 
@@ -451,7 +451,7 @@ public sealed class UniqueKeyTests
         var store = new ObservedStore(new InMemoryJobStore(new ManualClock(KeyTest.StoreStart))) { CreateFailure = refusal };
         await using var node = await JobNode.StartAsync(store);
 
-        foreach (var call in EnqueueTests.CreatingCalls(node.Client, new EnqueueOptions { UniqueKey = Key }))
+        foreach (var call in EnqueueTests.CreatingCalls(node.Client, new EnqueueOptions { UniqueKey = _key }))
         {
             (await FluentActions.Awaiting(call).Should().ThrowAsync<NotSupportedException>()).Which.Should().BeSameAs(refusal);
         }
@@ -495,10 +495,10 @@ public sealed class UniqueKeyTests
         Func<Task<EnqueueResult>> create = call switch
         {
             "schedule under Error" => () => client.ScheduleAsync(
-                job, KeyTest.StoreStart.AddHours(1), new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.Error }, Ct),
+                job, KeyTest.StoreStart.AddHours(1), new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = DuplicatePolicy.Error }, Ct),
             "schedule after a delay under Ignore" => () => client.ScheduleAsync(
-                job, TimeSpan.FromHours(1), new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.Ignore }, Ct),
-            _ => () => client.EnqueueAsync(job, new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.ReplaceSchedule }, Ct),
+                job, TimeSpan.FromHours(1), new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = DuplicatePolicy.Ignore }, Ct),
+            _ => () => client.EnqueueAsync(job, new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = DuplicatePolicy.ReplaceSchedule }, Ct),
         };
 
         await FluentActions.Awaiting(create).Should().ThrowAsync<InvalidOperationException>()
@@ -518,7 +518,7 @@ public sealed class UniqueKeyTests
         await cancelled.CancelAsync();
 
         await FluentActions.Awaiting(() => test.Node.Client.ScheduleAsync(
-                new PlainJob("p2", 2), KeyTest.StoreStart.AddHours(3), new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.ReplaceSchedule }, cancelled.Token))
+                new PlainJob("p2", 2), KeyTest.StoreStart.AddHours(3), new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = DuplicatePolicy.ReplaceSchedule }, cancelled.Token))
             .Should().ThrowAsync<OperationCanceledException>();
 
         test.Snapshot(holder).Should().BeEquivalentTo(before);

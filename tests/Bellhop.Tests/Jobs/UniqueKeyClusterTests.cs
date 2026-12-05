@@ -7,7 +7,7 @@ namespace Bellhop.Tests.Jobs;
 /// <summary>Creating calls with one unique key, arriving at once from clients on two nodes that share one store.</summary>
 public sealed class UniqueKeyClusterTests
 {
-    private const int CallsPerRound = 40;
+    private const int _callsPerRound = 40;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -43,15 +43,15 @@ public sealed class UniqueKeyClusterTests
         {
             var key = $"order-{round}";
             var random = new Random(round);
-            var policies = Enumerable.Range(0, CallsPerRound)
+            var policies = Enumerable.Range(0, _callsPerRound)
                 .Select(_ => random.Pick<DuplicatePolicy?>([null, DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule]))
                 .ToList();
-            var kinds = Enumerable.Range(0, CallsPerRound).Select(_ => random.Next(4)).ToList();
+            var kinds = Enumerable.Range(0, _callsPerRound).Select(_ => random.Next(4)).ToList();
 
             var outcomes = await Cluster.RaceAsync(call => cluster.Create(call, kinds[call], new EnqueueOptions { UniqueKey = key, DuplicatePolicy = policies[call] }));
 
             var created = outcomes.Where(o => o.Result is { WasDuplicate: false }).Should().ContainSingle($"round {round}").Which.Result!.JobId;
-            for (var call = 0; call < CallsPerRound; call++)
+            for (var call = 0; call < _callsPerRound; call++)
             {
                 if (outcomes[call].Result is { WasDuplicate: false })
                 {
@@ -89,7 +89,7 @@ public sealed class UniqueKeyClusterTests
 
             var created = outcomes.Where(o => o.Result is not null).Should().ContainSingle($"round {round}").Which.Result!;
             created.WasDuplicate.Should().BeFalse();
-            outcomes.Where(o => o.Result is null).Should().HaveCount(CallsPerRound - 1)
+            outcomes.Where(o => o.Result is null).Should().HaveCount(_callsPerRound - 1)
                 .And.AllSatisfy(o => o.Failure.Should().BeOfType<DuplicateJobException>().Which.ExistingJobId.Should().Be(created.JobId));
             (await cluster.JobsWithKeyAsync(key)).Should().ContainSingle().Which.Id.Should().Be(created.JobId);
         }
@@ -136,7 +136,7 @@ public sealed class UniqueKeyClusterTests
         {
             var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var outcomes = new ConcurrentDictionary<int, (EnqueueResult?, Exception?)>();
-            var calls = Enumerable.Range(0, CallsPerRound).Select(call => Task.Run(
+            var calls = Enumerable.Range(0, _callsPerRound).Select(call => Task.Run(
                 async () =>
                 {
                     await start.Task;
@@ -152,7 +152,7 @@ public sealed class UniqueKeyClusterTests
                 Ct)).ToList();
             start.SetResult();
             await Task.WhenAll(calls);
-            return [.. Enumerable.Range(0, CallsPerRound).Select(call => outcomes[call])];
+            return [.. Enumerable.Range(0, _callsPerRound).Select(call => outcomes[call])];
         }
 
         public async Task<IReadOnlyList<JobInfo>> JobsWithKeyAsync(string key) =>

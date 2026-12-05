@@ -20,11 +20,11 @@ namespace Bellhop.Tests.Http;
 /// </summary>
 public sealed class HttpJobCreationTests
 {
-    private const string Secret = "sekret-9a41";
+    private const string _secret = "sekret-9a41";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly HttpRequestJob Good = new() { Url = new Uri("https://api.example.com/ok"), Headers = new Dictionary<string, string> { ["X-Api-Key"] = "k" } };
+    private static readonly HttpRequestJob _good = new() { Url = new Uri("https://api.example.com/ok"), Headers = new Dictionary<string, string> { ["X-Api-Key"] = "k" } };
 
     public static IEnumerable<string> Credentials => ["Authorization", "authorization", "PROXY-AUTHORIZATION", "Proxy-Authorization", "Cookie", "cOOKIE", "user information"];
 
@@ -49,8 +49,8 @@ public sealed class HttpJobCreationTests
     }
 
     private static HttpRequestJob WithCredential(string credential) => credential == "user information"
-        ? new HttpRequestJob { Url = new Uri($"https://ops:{Secret}@api.example.com/x") }
-        : new HttpRequestJob { Url = new Uri("https://api.example.com/x"), Headers = new Dictionary<string, string> { ["X-Other"] = "1", [credential] = Secret } };
+        ? new HttpRequestJob { Url = new Uri($"https://ops:{_secret}@api.example.com/x") }
+        : new HttpRequestJob { Url = new Uri("https://api.example.com/x"), Headers = new Dictionary<string, string> { ["X-Other"] = "1", [credential] = _secret } };
 
     [Theory]
     [Trait("Req", "INV-408")]
@@ -61,7 +61,7 @@ public sealed class HttpJobCreationTests
         await using var node = await HttpJobNode.StartAsync(["api.example.com"], worker: false);
         var manager = node.Node.Host.Services.GetRequiredService<IRecurringJobManager>();
         var parent = (await node.Client.EnqueueAsync(new PlainJob("parent", 1), ct: Ct)).JobId;
-        await manager.AddAsync("existing", "0 * * * *", Good, ct: Ct);
+        await manager.AddAsync("existing", "0 * * * *", _good, ct: Ct);
         var jobsBefore = await KeyHolders.AllJobsAsync(node.Store);
         var recurringBefore = await node.Store.GetRecurringJobsAsync(Ct);
         var bad = WithCredential(credential);
@@ -71,9 +71,9 @@ public sealed class HttpJobCreationTests
             "enqueue" => () => node.Client.EnqueueAsync(bad, ct: Ct),
             "schedule at" => () => node.Client.ScheduleAsync(bad, JobNode.Start.AddHours(1), ct: Ct),
             "schedule after" => () => node.Client.ScheduleAsync(bad, TimeSpan.FromHours(1), ct: Ct),
-            "enqueue many" => () => node.Client.EnqueueManyAsync([Good, bad, Good], ct: Ct),
+            "enqueue many" => () => node.Client.EnqueueManyAsync([_good, bad, _good], ct: Ct),
             "continue with" => () => node.Client.ContinueWithAsync(parent, bad, ContinuationCondition.OnCompletion, ct: Ct),
-            "chain" => () => node.Client.ChainAsync([new ChainStep(Good), new ChainStep(bad)], Ct),
+            "chain" => () => node.Client.ChainAsync([new ChainStep(_good), new ChainStep(bad)], Ct),
             "recurring add" => () => manager.AddAsync("new-one", "0 * * * *", bad, ct: Ct),
             "recurring add or update" => () => manager.AddOrUpdateAsync("existing", "0 * * * *", bad, ct: Ct),
             _ => () => manager.TriggerAsync("existing", bad, Ct),
@@ -81,7 +81,7 @@ public sealed class HttpJobCreationTests
 
         var failure = (await FluentActions.Awaiting(create).Should().ThrowAsync<ArgumentException>(path)).Which;
 
-        failure.Message.Should().Contain("named HttpClient registration").And.Contain("UseForBellhopHttpJobs()").And.NotContain(Secret);
+        failure.Message.Should().Contain("named HttpClient registration").And.Contain("UseForBellhopHttpJobs()").And.NotContain(_secret);
         (await KeyHolders.AllJobsAsync(node.Store)).Should().BeEquivalentTo(jobsBefore, $"{path} stored no job");
         (await node.Store.GetRecurringJobsAsync(Ct)).Should().BeEquivalentTo(recurringBefore, $"{path} stored no definition");
         node.Transport.Count.Should().Be(0);
@@ -150,7 +150,7 @@ public sealed class HttpJobCreationTests
 
         var failure = await StartFailsAsync(node);
 
-        failure.ToString().Should().Contain("named HttpClient registration").And.NotContain(Secret);
+        failure.ToString().Should().Contain("named HttpClient registration").And.NotContain(_secret);
         node.Host.Node().State.Should().Be(NodeState.StartupFailed);
         (await ((IJobStore)store).GetRecurringJobsAsync(Ct)).Should().BeEmpty();
     }
@@ -173,7 +173,7 @@ public sealed class HttpJobCreationTests
         var failure = await StartFailsAsync(node);
 
         failure.Message.Should().StartWith("Bellhop's recurring jobs are not declared correctly: ")
-            .And.Contain("\"ping\"").And.Contain("named HttpClient registration").And.NotContain(Secret);
+            .And.Contain("\"ping\"").And.Contain("named HttpClient registration").And.NotContain(_secret);
         (await ((IJobStore)store).GetRecurringJobsAsync(Ct)).Should().BeEmpty();
     }
 
@@ -189,15 +189,15 @@ public sealed class HttpJobCreationTests
         var before = await store.RecurringAsync("ping");
         before.Should().NotBeNull();
 
-        configuration.Reload(HttpEntry("ping", payload.Replace("SECRET", Secret, StringComparison.Ordinal)));
+        configuration.Reload(HttpEntry("ping", payload.Replace("SECRET", _secret, StringComparison.Ordinal)));
         await node.RunHeartbeatsAsync();
         await node.RunHeartbeatsAsync();
 
         (await store.RecurringAsync("ping")).Should().BeEquivalentTo(before, "the reload is refused");
         var refused = node.Logged("RecurringConfigurationRefused").Should().ContainSingle().Subject;
         (refused.EventId.Id, refused.Level).Should().Be((2173, LogLevel.Warning));
-        refused.Message.Should().Contain("\"ping\"").And.Contain("named HttpClient registration").And.NotContain(Secret);
-        node.Logs.Entries.Should().NotContain(e => e.Message.Contains(Secret, StringComparison.Ordinal));
+        refused.Message.Should().Contain("\"ping\"").And.Contain("named HttpClient registration").And.NotContain(_secret);
+        node.Logs.Entries.Should().NotContain(e => e.Message.Contains(_secret, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -206,7 +206,7 @@ public sealed class HttpJobCreationTests
     public async Task AConfiguredPayloadThatNamesItsHeadersInAnotherCase_IsStoredWithoutTheCredential_OrNotAtAll()
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var payload = $$$"""{"url": "https://api.example.com/", "Headers": {"Authorization": "Bearer {{{Secret}}}"}, "HEADERS": {"Cookie": "{{{Secret}}}"}}""";
+        var payload = $$$"""{"url": "https://api.example.com/", "Headers": {"Authorization": "Bearer {{{_secret}}}"}, "HEADERS": {"Cookie": "{{{_secret}}}"}}""";
         await using var node = JobNode.Create(store, worker: true, claims: false, configure: b => b.AddHttpJobs(), configuration: HttpEntry("ping", payload));
 
         try
@@ -219,7 +219,7 @@ public sealed class HttpJobCreationTests
             return;
         }
 
-        (await store.RecurringAsync("ping"))!.Payload.Should().NotContain(Secret, "a property the serializer does not read is not stored");
+        (await store.RecurringAsync("ping"))!.Payload.Should().NotContain(_secret, "a property the serializer does not read is not stored");
     }
 
     [Fact]
@@ -235,7 +235,7 @@ public sealed class HttpJobCreationTests
         await RandomCases.ForAllAsync(200, async random =>
         {
             var headers = names.Where(_ => random.Next(5) == 0)
-                .ToDictionary(n => string.Concat(n.Select(c => random.Chance() ? char.ToUpperInvariant(c) : char.ToLowerInvariant(c))), _ => Secret);
+                .ToDictionary(n => string.Concat(n.Select(c => random.Chance() ? char.ToUpperInvariant(c) : char.ToLowerInvariant(c))), _ => _secret);
             var userInfo = random.Next(6) switch
             {
                 0 => "ops:pw@",
@@ -277,18 +277,18 @@ public sealed class HttpJobCreationTests
     [InlineData("configuration")]
     public async Task TheSamePayload_PredicateIncluded_IsAcceptedFromCodeAndFromConfiguration_AndRuns(string from)
     {
-        const string Payload = """{"url": "https://status.example.com/ping", "successPredicate": {"path": "$.status", "equals": "ok"}}""";
+        const string payload = """{"url": "https://status.example.com/ping", "successPredicate": {"path": "$.status", "equals": "ok"}}""";
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await HttpJobNode.StartAsync(
             ["status.example.com"],
             store: store,
-            configuration: from == "configuration" ? HttpEntry("status-ping", Payload) : null);
+            configuration: from == "configuration" ? HttpEntry("status-ping", payload) : null);
         node.Transport.Respond = (_, _) => RecordingHttpHandler.Answer(HttpStatusCode.OK, """{"status": "ok"}""");
 
         JobId id;
         if (from == "code")
         {
-            id = await node.EnqueueAsync(JsonSerializer.Deserialize<HttpRequestJob>(Payload)!);
+            id = await node.EnqueueAsync(JsonSerializer.Deserialize<HttpRequestJob>(payload)!);
         }
         else
         {
@@ -342,11 +342,11 @@ public sealed class HttpJobCreationTests
     {
         await using var node = await JobNode.StartAsync(new InMemoryJobStore(new ManualClock(JobNode.Start)));
 
-        await FluentActions.Awaiting(() => node.Client.EnqueueAsync(Good, ct: Ct)).Should().ThrowAsync<InvalidOperationException>();
+        await FluentActions.Awaiting(() => node.Client.EnqueueAsync(_good, ct: Ct)).Should().ThrowAsync<InvalidOperationException>();
     }
 
     private static Dictionary<string, string?> HttpEntry(string name, string payload) =>
-        RecurringConfiguration.Entry(name, ("Job", HttpRequestJob.JobName), ("Schedule", "*/5 * * * *"), ("Payload", payload.Replace("SECRET", Secret, StringComparison.Ordinal)));
+        RecurringConfiguration.Entry(name, ("Job", HttpRequestJob.JobName), ("Schedule", "*/5 * * * *"), ("Payload", payload.Replace("SECRET", _secret, StringComparison.Ordinal)));
 
     private static async Task<Exception> StartFailsAsync(JobNode node)
     {

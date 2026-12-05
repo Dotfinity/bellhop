@@ -10,7 +10,7 @@ namespace Bellhop.Tests.Health;
 /// </summary>
 public sealed class ServerStoreHealthTests
 {
-    private const string NearMaxMemory = "the server uses 900 of its maxmemory of 1000 bytes";
+    private const string _nearMaxMemory = "the server uses 900 of its maxmemory of 1000 bytes";
 
     [Fact]
     [Trait("Req", "REQ-506")]
@@ -37,13 +37,13 @@ public sealed class ServerStoreHealthTests
         await using var node = await StartAsync(store);
         await node.BecomeHealthyAsync();
 
-        store.Reading = Reading(NearMaxMemory, ("redis.used_memory", 900L));
+        store.Reading = Reading(_nearMaxMemory, ("redis.used_memory", 900L));
         var degraded = await node.CheckHealthAsync();
         store.Reading = Reading(degraded: null);
         var after = await node.CheckHealthAsync(3);
 
         degraded.Status.Should().Be(HealthStatus.Degraded);
-        degraded.Description.Should().Contain(NearMaxMemory);
+        degraded.Description.Should().Contain(_nearMaxMemory);
         degraded.Data.Should().ContainKey("redis.used_memory", "a Degraded result still carries the reading");
         after.Should().Equal([HealthStatus.Degraded, HealthStatus.Degraded, HealthStatus.Healthy], "the node needs HealthyAfterPasses passing runs in a row");
     }
@@ -58,11 +58,11 @@ public sealed class ServerStoreHealthTests
         (await node.CheckHealthAsync()).Status.Should().Be(HealthStatus.Unhealthy);
 
         store.Observed.ClockFailure = null;
-        store.Reading = Reading(NearMaxMemory);
+        store.Reading = Reading(_nearMaxMemory);
         var recovering = await node.CheckHealthAsync();
 
         recovering.Status.Should().Be(HealthStatus.Degraded, "a node recovering from Unhealthy drops to Degraded while the reason holds");
-        recovering.Description.Should().Contain(NearMaxMemory);
+        recovering.Description.Should().Contain(_nearMaxMemory);
     }
 
     [Theory]
@@ -75,7 +75,7 @@ public sealed class ServerStoreHealthTests
         var store = Store();
         await using var node = await StartAsync(store);
         await node.BecomeHealthyAsync();
-        store.Reading = Reading(NearMaxMemory);
+        store.Reading = Reading(_nearMaxMemory);
         if (failing == "store unreachable")
         {
             store.Observed.ClockFailure = new IOException("The server did not answer.");
@@ -88,7 +88,7 @@ public sealed class ServerStoreHealthTests
         var result = await node.CheckHealthAsync();
 
         result.Status.Should().Be(HealthStatus.Unhealthy, "Unhealthy takes precedence over Degraded on the same run");
-        result.Description.Should().NotContain(NearMaxMemory, "the description gives the reasons of the status it reports");
+        result.Description.Should().NotContain(_nearMaxMemory, "the description gives the reasons of the status it reports");
     }
 
     [Theory]

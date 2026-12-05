@@ -27,7 +27,7 @@ internal sealed class ChannelHarness : IAsyncDisposable
     public const string DashboardNode = "dashboard-node";
 
     // Sent, retrying, failed, unrecorded and write failed: every attempt ends in exactly one of them.
-    private static readonly int[] OutcomeEvents = [1066, 1067, 1068, 1069, 1073];
+    private static readonly int[] _outcomeEvents = [1066, 1067, 1068, 1069, 1073];
 
     private ChannelHarness(JobNode node, InMemoryJobStore store, ManualClock storeClock, FakeHostResolver resolver, RecordingMeterListener metrics)
     {
@@ -143,7 +143,7 @@ internal sealed class ChannelHarness : IAsyncDisposable
 
     /// <summary>The entries that ended an attempt of the delivery: sent, retrying, failed, unrecorded or a failed write.</summary>
     public IReadOnlyList<LogEntry> Outcomes(long id) =>
-        [.. Node.Logs.Entries.Where(e => OutcomeEvents.Contains(e.EventId.Id) && Equals(e.Value("DeliveryId"), id))];
+        [.. Node.Logs.Entries.Where(e => _outcomeEvents.Contains(e.EventId.Id) && Equals(e.Value("DeliveryId"), id))];
 
     /// <summary>Lets the sender make one attempt at the delivery, and waits for its outcome.</summary>
     public async Task<NotificationDelivery> AttemptAsync(long id)

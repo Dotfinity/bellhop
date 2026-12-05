@@ -7,10 +7,10 @@ namespace Bellhop.Tests.Storage;
 
 public sealed class InMemoryJobStoreTests
 {
-    private static readonly DateTimeOffset Start = new(2026, 11, 10, 9, 30, 0, TimeSpan.Zero);
-    private static readonly string[] Ids = ["j1", "j2", "j3", "j10", "j_1", "a"];
-    private static readonly string[] Names = ["tag", "Tag", "correlation-id"];
-    private static readonly string[] Values = ["vip", "VIP", "eu"];
+    private static readonly DateTimeOffset _start = new(2026, 11, 10, 9, 30, 0, TimeSpan.Zero);
+    private static readonly string[] _ids = ["j1", "j2", "j3", "j10", "j_1", "a"];
+    private static readonly string[] _names = ["tag", "Tag", "correlation-id"];
+    private static readonly string[] _values = ["vip", "VIP", "eu"];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -18,16 +18,16 @@ public sealed class InMemoryJobStoreTests
     [Trait("Req", "TECH-12")]
     public async Task StoreClock_IsTheFakeTime_AndMovesOnlyWhenTheFakeTimeIsAdvanced()
     {
-        var time = new FakeTimeProvider(Start);
+        var time = new FakeTimeProvider(_start);
         IJobStore store = new InMemoryJobStore(time);
 
-        (await store.GetUtcNowAsync(Ct)).Should().Be(Start);
+        (await store.GetUtcNowAsync(Ct)).Should().Be(_start);
 
         await Task.Delay(TimeSpan.FromMilliseconds(200), Ct);
-        (await store.GetUtcNowAsync(Ct)).Should().Be(Start, "real time passing does not move the store's clock");
+        (await store.GetUtcNowAsync(Ct)).Should().Be(_start, "real time passing does not move the store's clock");
 
         time.Advance(TimeSpan.FromHours(3));
-        (await store.GetUtcNowAsync(Ct)).Should().Be(Start.AddHours(3));
+        (await store.GetUtcNowAsync(Ct)).Should().Be(_start.AddHours(3));
     }
 
     [Fact]
@@ -52,7 +52,7 @@ public sealed class InMemoryJobStoreTests
     [Trait("Req", "TECH-12")]
     public async Task CancelledClockRead_Throws()
     {
-        IJobStore store = new InMemoryJobStore(new FakeTimeProvider(Start));
+        IJobStore store = new InMemoryJobStore(new FakeTimeProvider(_start));
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
@@ -64,12 +64,12 @@ public sealed class InMemoryJobStoreTests
     [Trait("Req", "TECH-12")]
     public async Task WithoutCalls_NothingInTheStoreChanges_HoweverFarTimeAdvances()
     {
-        var time = new FakeTimeProvider(Start);
+        var time = new FakeTimeProvider(_start);
         IJobStore store = new InMemoryJobStore(time);
         var random = new Random(7);
         for (var i = 0; i < 40; i++)
         {
-            await store.AddAsync(new JobId(random.Pick(Ids)), random.Pick(Names), random.Pick(Values), Ct);
+            await store.AddAsync(new JobId(random.Pick(_ids)), random.Pick(_names), random.Pick(_values), Ct);
         }
 
         var before = await Snapshot(store);
@@ -100,14 +100,14 @@ public sealed class InMemoryJobStoreTests
     [Trait("Req", "TECH-43")]
     public async Task TwoStores_ShareNothing()
     {
-        IJobStore a = new InMemoryJobStore(new FakeTimeProvider(Start));
-        IJobStore b = new InMemoryJobStore(new FakeTimeProvider(Start.AddDays(1)));
+        IJobStore a = new InMemoryJobStore(new FakeTimeProvider(_start));
+        IJobStore b = new InMemoryJobStore(new FakeTimeProvider(_start.AddDays(1)));
 
         await a.AddAsync(new JobId("j1"), "tag", "vip", Ct);
 
         (await b.CountAsync("tag", "vip", Ct)).Should().Be(0);
-        (await b.GetUtcNowAsync(Ct)).Should().Be(Start.AddDays(1));
-        (await a.GetUtcNowAsync(Ct)).Should().Be(Start);
+        (await b.GetUtcNowAsync(Ct)).Should().Be(_start.AddDays(1));
+        (await a.GetUtcNowAsync(Ct)).Should().Be(_start);
     }
 
     // The store orders equal due times by job id, so the seek for the next due time must take in every id at each end.
@@ -116,16 +116,16 @@ public sealed class InMemoryJobStoreTests
     [Trait("Req", "REQ-122")]
     public async Task NextDueTime_PassesEveryIdDueNow_AndReachesEveryIdATickLater_AndAtTheLookAheadsEnd()
     {
-        var clock = new ManualClock(Start);
+        var clock = new ManualClock(_start);
         var store = new InMemoryJobStore(clock);
         var lookAhead = TimeSpan.FromSeconds(10);
-        var dueNow = Enumerable.Range(0, 3).Select(_ => store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Scheduled, scheduledAt: Start)).ToList();
+        var dueNow = Enumerable.Range(0, 3).Select(_ => store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Scheduled, scheduledAt: _start)).ToList();
         var tickLater = new[]
         {
-            store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Scheduled, scheduledAt: Start.AddTicks(1)),
-            store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Failed, retryAt: Start.AddTicks(1)),
+            store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Scheduled, scheduledAt: _start.AddTicks(1)),
+            store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Failed, retryAt: _start.AddTicks(1)),
         };
-        var atTheEnd = Start.AddTicks(1) + lookAhead;
+        var atTheEnd = _start.AddTicks(1) + lookAhead;
         store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Failed, retryAt: atTheEnd);
         store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Scheduled, scheduledAt: atTheEnd);
 
@@ -137,7 +137,7 @@ public sealed class InMemoryJobStoreTests
         rest.Promoted.Should().Equal(dueNow.Skip(1));
         rest.NextDueIn.Should().Be(TimeSpan.FromTicks(1));
 
-        clock.Now = Start.AddTicks(1);
+        clock.Now = _start.AddTicks(1);
         var later = await store.PromoteDueJobsAsync(100, lookAhead, "test-node", Ct);
         later.Promoted.Should().Equal(tickLater);
         later.NextDueIn.Should().Be(lookAhead, "both jobs due at the look-ahead's end are within it");
@@ -155,11 +155,11 @@ public sealed class InMemoryJobStoreTests
         var calls = new List<Func<IJobStore, FakeTimeProvider, Task<string>>>();
         for (var step = random.Next(80); step > 0; step--)
         {
-            var id = new JobId(random.Pick(Ids));
-            var name = random.Pick(Names);
-            var value = random.Pick(Values);
+            var id = new JobId(random.Pick(_ids));
+            var name = random.Pick(_names);
+            var value = random.Pick(_values);
             var size = random.Next(1, 4);
-            JobId? after = random.Chance() ? null : new JobId(random.Pick(Ids));
+            JobId? after = random.Chance() ? null : new JobId(random.Pick(_ids));
             var advance = TimeSpan.FromMilliseconds(random.Next(1, 100_000));
 
             calls.Add(random.Next(6) switch
@@ -183,7 +183,7 @@ public sealed class InMemoryJobStoreTests
 
     private static async Task<List<string>> Run(List<Func<IJobStore, FakeTimeProvider, Task<string>>> calls)
     {
-        var time = new FakeTimeProvider(Start);
+        var time = new FakeTimeProvider(_start);
         IJobStore store = new InMemoryJobStore(time);
         var trace = new List<string>();
         foreach (var call in calls)
@@ -198,9 +198,9 @@ public sealed class InMemoryJobStoreTests
     private static async Task<List<string>> Snapshot(IJobIndex index)
     {
         var lines = new List<string>();
-        foreach (var name in Names)
+        foreach (var name in _names)
         {
-            foreach (var value in Values)
+            foreach (var value in _values)
             {
                 var page = await index.QueryAsync(name, value, new JobIndexPage(JobIndexPage.MaxSize), Ct);
                 lines.Add($"{name}={value} [{await index.CountAsync(name, value, Ct)}]: {string.Join(',', page)}");

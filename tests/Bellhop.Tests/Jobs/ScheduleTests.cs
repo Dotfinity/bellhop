@@ -5,7 +5,7 @@ namespace Bellhop.Tests.Jobs;
 
 public sealed class ScheduleTests
 {
-    private static readonly DateTimeOffset T = new(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _ = new(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -14,12 +14,12 @@ public sealed class ScheduleTests
     [Trait("Req", "TECH-19")]
     public async Task ScheduledForAFutureTime_IsStoredScheduled_AtThatTime()
     {
-        await using var node = await ClientNode(storeTime: T, nodeTime: T);
+        await using var node = await ClientNode(storeTime: _, nodeTime: _);
 
-        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddHours(1), ct: Ct)).JobId;
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), _.AddHours(1), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
-        (job!.State, job.ScheduledAt).Should().Be((JobState.Scheduled, T.AddHours(1)));
+        (job!.State, job.ScheduledAt).Should().Be((JobState.Scheduled, _.AddHours(1)));
         job.Name.Should().Be("PlainJob");
         job.Queue.Should().Be("default");
     }
@@ -29,12 +29,12 @@ public sealed class ScheduleTests
     [Trait("Req", "INV-105")]
     public async Task ScheduledAfterADelay_IsDueAtTheStoresTimePlusTheDelay_WhateverTheNodesClockSays()
     {
-        await using var node = await ClientNode(storeTime: T, nodeTime: T.AddHours(-5));
+        await using var node = await ClientNode(storeTime: _, nodeTime: _.AddHours(-5));
 
         var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), TimeSpan.FromMinutes(10), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
-        (job!.State, job.ScheduledAt).Should().Be((JobState.Scheduled, T.AddMinutes(10)));
+        (job!.State, job.ScheduledAt).Should().Be((JobState.Scheduled, _.AddMinutes(10)));
     }
 
     [Fact]
@@ -44,12 +44,12 @@ public sealed class ScheduleTests
     public async Task TimeInTheFutureByTheNodesClockOnly_IsEnqueuedAtOnce()
     {
         // The node's clock is behind the store's: 11:30 is ahead of the node, and behind the store.
-        await using var node = await ClientNode(storeTime: T, nodeTime: T.AddHours(-1));
+        await using var node = await ClientNode(storeTime: _, nodeTime: _.AddHours(-1));
 
-        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(-30), ct: Ct)).JobId;
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), _.AddMinutes(-30), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
-        (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, T.AddMinutes(-30)));
+        (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, _.AddMinutes(-30)));
     }
 
     [Theory]
@@ -59,13 +59,13 @@ public sealed class ScheduleTests
     [InlineData(0)]
     public async Task ScheduledForATimeThatIsNotInTheFuture_IsEnqueuedAtOnce_RecordingTheRequestedTime(int minutes)
     {
-        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(T)));
-        await using var node = await ClientNode(store, T);
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(_)));
+        await using var node = await ClientNode(store, _);
 
-        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(minutes), ct: Ct)).JobId;
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), _.AddMinutes(minutes), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
-        (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, T.AddMinutes(minutes)));
+        (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, _.AddMinutes(minutes)));
         store.PromoteCalls.Should().Be(0, "it is enqueued by the call itself, with no promotion pass");
     }
 
@@ -73,24 +73,24 @@ public sealed class ScheduleTests
     [Trait("Req", "REQ-182")]
     public async Task ZeroDelay_IsEnqueuedAtOnce_WithScheduledAtAtTheStoresTime()
     {
-        await using var node = await ClientNode(storeTime: T, nodeTime: T.AddDays(3));
+        await using var node = await ClientNode(storeTime: _, nodeTime: _.AddDays(3));
 
         var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), TimeSpan.Zero, ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
-        (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, T));
+        (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, _));
     }
 
     [Fact]
     [Trait("Req", "REQ-182")]
     public async Task NegativeDelay_IsEnqueuedAtOnce_WithScheduledAtAtTheStoresTimePlusTheDelay()
     {
-        await using var node = await ClientNode(storeTime: T, nodeTime: T);
+        await using var node = await ClientNode(storeTime: _, nodeTime: _);
 
         var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), TimeSpan.FromMinutes(-5), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
-        (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, T.AddMinutes(-5)), "scheduledAt records the requested time");
+        (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, _.AddMinutes(-5)), "scheduledAt records the requested time");
     }
 
     [Fact]
@@ -100,19 +100,19 @@ public sealed class ScheduleTests
     public async Task TimeInThePastByTheNodesClockOnly_IsStoredScheduled()
     {
         // The node's clock is ahead of the store's: 12:30 is behind the node, and ahead of the store.
-        await using var node = await ClientNode(storeTime: T, nodeTime: T.AddHours(1));
+        await using var node = await ClientNode(storeTime: _, nodeTime: _.AddHours(1));
 
-        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(30), ct: Ct)).JobId;
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), _.AddMinutes(30), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
-        (job!.State, job.ScheduledAt).Should().Be((JobState.Scheduled, T.AddMinutes(30)));
+        (job!.State, job.ScheduledAt).Should().Be((JobState.Scheduled, _.AddMinutes(30)));
     }
 
     [Fact]
     [Trait("Req", "REQ-121")]
     public async Task TimeWithAnOffset_IsStoredAsTheSameInstantInUtc()
     {
-        await using var node = await ClientNode(storeTime: T, nodeTime: T);
+        await using var node = await ClientNode(storeTime: _, nodeTime: _);
         var at = new DateTimeOffset(2026, 11, 10, 15, 0, 0, TimeSpan.FromHours(2));
 
         var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), at, ct: Ct)).JobId;
@@ -129,8 +129,8 @@ public sealed class ScheduleTests
     [InlineData(false)]
     public async Task DelayPastTheLastRepresentableTime_IsRejected_AndNothingIsStored(bool positive)
     {
-        var store = new InMemoryJobStore(new ManualClock(T));
-        await using var node = await ClientNode(store, T);
+        var store = new InMemoryJobStore(new ManualClock(_));
+        await using var node = await ClientNode(store, _);
 
         await FluentActions.Awaiting(() => node.Client.ScheduleAsync(new PlainJob("a", 1), positive ? TimeSpan.MaxValue : TimeSpan.MinValue, ct: Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithMessage("*not a representable time*");
@@ -145,8 +145,8 @@ public sealed class ScheduleTests
     [Trait("Req", "REQ-182")]
     public async Task EveryScheduleDecision_FollowsTheStoresClock_NeverTheNodes_ForRandomClockOffsets()
     {
-        var storeClock = new ManualClock(T);
-        await using var node = await ClientNode(new InMemoryJobStore(storeClock), T);
+        var storeClock = new ManualClock(_);
+        await using var node = await ClientNode(new InMemoryJobStore(storeClock), _);
         var disagreements = 0;
 
         await RandomCases.ForAllAsync(300, async random =>

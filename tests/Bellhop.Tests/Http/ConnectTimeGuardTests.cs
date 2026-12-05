@@ -21,7 +21,7 @@ namespace Bellhop.Tests.Http;
 /// </remarks>
 public sealed class ConnectTimeGuardTests
 {
-    private const string Public = "93.184.216.34";
+    private const string _public = "93.184.216.34";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -43,7 +43,7 @@ public sealed class ConnectTimeGuardTests
     {
         await using var server = LocalHttpServer.Start(e => e.RespondAsync(200));
         await using var node = await HttpJobNode.StartAsync(["*.bellhop.test"], recordDefaultClient: false);
-        node.Resolver.AnswerInTurn(canonical, [Public], ["127.0.0.1"]);
+        node.Resolver.AnswerInTurn(canonical, [_public], ["127.0.0.1"]);
 
         var id = await node.RunAsync(new HttpRequestJob { Url = At(server, host), Timeout = TimeSpan.FromDays(1) }, JobState.DeadLettered, HttpJobNode.Patient);
 
@@ -92,7 +92,7 @@ public sealed class ConnectTimeGuardTests
             configure: b => b.Services.AddHttpClient(HttpRequestJob.DefaultClientName).AddHttpMessageHandler(() => firstHop));
 
         // Before the first hop, before the second, and when the second's connection is made.
-        node.Resolver.AnswerInTurn("app.bellhop.test", [Public], [Public], ["127.0.0.1"]);
+        node.Resolver.AnswerInTurn("app.bellhop.test", [_public], [_public], ["127.0.0.1"]);
 
         var id = await node.RunAsync(new HttpRequestJob { Url = At(server, "app.bellhop.test", "/start"), Timeout = TimeSpan.FromDays(1) }, JobState.DeadLettered, HttpJobNode.Patient);
 
@@ -114,7 +114,7 @@ public sealed class ConnectTimeGuardTests
             s.AddHttpClient("first").ConfigurePrimaryHttpMessageHandler(() => shared).UseForBellhopHttpJobs();
             s.AddHttpClient("second").ConfigurePrimaryHttpMessageHandler(() => shared).UseForBellhopHttpJobs();
         });
-        harness.Resolver.AnswerInTurn("app.bellhop.test", [Public], ["127.0.0.1"]);
+        harness.Resolver.AnswerInTurn("app.bellhop.test", [_public], ["127.0.0.1"]);
 
         (await harness.RunAsync(new HttpRequestJob { Url = server.Url(), ClientName = "first" })).StatusCode.Should().Be(200);
         var refused = await FluentActions.Awaiting(() => harness.RunAsync(new HttpRequestJob { Url = At(server, "app.bellhop.test"), ClientName = "second" }))
@@ -158,7 +158,7 @@ public sealed class ConnectTimeGuardTests
         };
         await using var harness = HttpJobHarness.Create(["*.bellhop.test"], configure: s =>
             s.AddHttpClient("own").ConfigurePrimaryHttpMessageHandler(() => own).UseForBellhopHttpJobs());
-        harness.Resolver.AnswerInTurn("app.bellhop.test", [Public], ["127.0.0.1"]);
+        harness.Resolver.AnswerInTurn("app.bellhop.test", [_public], ["127.0.0.1"]);
 
         var response = await harness.RunAsync(new HttpRequestJob { Url = At(server, "app.bellhop.test"), ClientName = "own" });
 
@@ -176,7 +176,7 @@ public sealed class ConnectTimeGuardTests
             .AddHttpClient("proxied")
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { Proxy = new WebProxy(proxy.Url()), UseProxy = true })
             .UseForBellhopHttpJobs());
-        harness.Resolver.AnswerInTurn("app.bellhop.test", [Public], ["127.0.0.1"]);
+        harness.Resolver.AnswerInTurn("app.bellhop.test", [_public], ["127.0.0.1"]);
 
         var response = await harness.RunAsync(new HttpRequestJob { Url = new Uri("http://app.bellhop.test/orders"), ClientName = "proxied" });
 
@@ -191,7 +191,7 @@ public sealed class ConnectTimeGuardTests
     {
         await using var harness = HttpJobHarness.Create(["*.bellhop.test"], configure: s =>
             s.AddHttpClient("legacy").ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler()).UseForBellhopHttpJobs());
-        harness.Resolver.AnswerInTurn("app.bellhop.test", [Public], ["127.0.0.1"]);
+        harness.Resolver.AnswerInTurn("app.bellhop.test", [_public], ["127.0.0.1"]);
 
         // The handler resolves the name itself, through the machine's DNS, which knows nothing of it.
         await FluentActions.Awaiting(() => harness.RunAsync(new HttpRequestJob { Url = new Uri("http://app.bellhop.test/"), ClientName = "legacy" }))

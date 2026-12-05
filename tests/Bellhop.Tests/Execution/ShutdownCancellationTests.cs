@@ -15,8 +15,8 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class ShutdownCancellationTests
 {
-    private static readonly TimeSpan FiveSeconds = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan TenSeconds = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _fiveSeconds = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _tenSeconds = TimeSpan.FromSeconds(10);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -46,7 +46,7 @@ public sealed class ShutdownCancellationTests
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = ShutdownTesting.CreateWorker(
             store, log, storeClock, b => b.AddObserver<RecordingObserver>(events), ShutdownTesting.ShutdownTimeout(5));
-        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, timedOut ? TenSeconds : null, maxAttempts: 5, attempt: attempt);
+        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, timedOut ? _tenSeconds : null, maxAttempts: 5, attempt: attempt);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
@@ -56,13 +56,13 @@ public sealed class ShutdownCancellationTests
             await node.RunUntilAsync(() => node.Logged("JobCancellationSignalled").Count == 1, "the node signalled the handler");
             if (timedOut)
             {
-                await node.AdvanceToAsync(JobNode.Start + TenSeconds);
+                await node.AdvanceToAsync(JobNode.Start + _tenSeconds);
                 await Eventually.Async(() => node.Logged("JobTimeoutSignalled").Count == 1, "the run timed out");
             }
 
             store.HoldOutcome = hold.Task;
             var (stop, stoppedAt) = await node.BeginStopAsync();
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await Eventually.Async(() => store.HeldOutcomes == 1, "the node began to cancel the job");
             await TimeoutTesting.SettleAsync();
 
@@ -117,7 +117,7 @@ public sealed class ShutdownCancellationTests
             await node.Client.CancelAsync(id, Ct);
             var (stop, stoppedAt) = await node.BeginStopAsync();
 
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             if (!stillRunning)
             {
                 // The handler has thrown for the shutdown before the node checks its run.
@@ -155,21 +155,21 @@ public sealed class ShutdownCancellationTests
         var configuration = ShutdownTesting.ShutdownTimeout(5);
         configuration["Bellhop:TimeoutGracePeriod"] = TimeSpan.FromSeconds(30).ToString("c", CultureInfo.InvariantCulture);
         await using var node = ShutdownTesting.CreateWorker(store, log, storeClock, configuration: configuration);
-        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, TenSeconds);
+        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, _tenSeconds);
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
-            await node.AdvanceToAsync(JobNode.Start + TenSeconds);
+            await node.AdvanceToAsync(JobNode.Start + _tenSeconds);
             await Eventually.Async(() => node.Timers!.StartsOf(TimeSpan.FromSeconds(30)).Count > 0, "the grace period started");
             var (stop, stoppedAt) = await node.BeginStopAsync();
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await stop.StoppedAsync();
             node.Logged("TimedOutJobLeftAtShutdown").Should().ContainSingle("the check found a timed-out run with no request");
-            node.Clock.GetUtcNow().Should().BeBefore(JobNode.Start + TenSeconds + TimeSpan.FromSeconds(30), "the node did not wait for it");
+            node.Clock.GetUtcNow().Should().BeBefore(JobNode.Start + _tenSeconds + TimeSpan.FromSeconds(30), "the node did not wait for it");
 
             (await store.Inner.CancelJobAsync(id, "operator", Ct))!.Job.State.Should().Be(JobState.Processing);
-            await node.AdvanceToAsync(JobNode.Start + TenSeconds + TimeSpan.FromSeconds(30));
+            await node.AdvanceToAsync(JobNode.Start + _tenSeconds + TimeSpan.FromSeconds(30));
             await Eventually.Async(() => store.Inner.Job(id).State != JobState.Processing, "the abandoned run wrote its outcome");
 
             var job = store.Inner.Job(id);
@@ -215,7 +215,7 @@ public sealed class ShutdownCancellationTests
                 await store.Inner.CancelJobAsync(id, "operator", Ct);
             }
 
-            await a.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await a.AdvanceToAsync(stoppedAt + _fiveSeconds);
             if (cancelAt == CancelAt.BetweenTheCheckAndTheRelease)
             {
                 await Eventually.Async(() => store.HeldReleases == 1, "node A began to hand the job back");
@@ -279,7 +279,7 @@ public sealed class ShutdownCancellationTests
             await Eventually.Async(() => log.HasStarted(1, attempt), "the handler started");
             store.HoldRelease = hold.Task;
             var (stop, stoppedAt) = await node.BeginStopAsync();
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await Eventually.Async(() => store.HeldReleases == 1, "the check found no request and began to hand the job back");
             await store.Inner.CancelJobAsync(id, "operator", Ct);
             hold.SetResult();

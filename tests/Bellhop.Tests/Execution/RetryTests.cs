@@ -15,7 +15,7 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class RetryTests
 {
-    private static readonly TimeSpan[] Defaults = [TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(30)];
+    private static readonly TimeSpan[] _defaults = [TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(30)];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -82,7 +82,7 @@ public sealed class RetryTests
         measured.Should().HaveCount(4);
         for (var i = 0; i < 4; i++)
         {
-            measured[i].Should().BeGreaterThanOrEqualTo(Defaults[i] * 0.8).And.BeLessThanOrEqualTo(Defaults[i] * 1.2, $"wait {i + 1} is roughly {Defaults[i]}");
+            measured[i].Should().BeGreaterThanOrEqualTo(_defaults[i] * 0.8).And.BeLessThanOrEqualTo(_defaults[i] * 1.2, $"wait {i + 1} is roughly {_defaults[i]}");
         }
 
         var job = store.Inner.Job(id);

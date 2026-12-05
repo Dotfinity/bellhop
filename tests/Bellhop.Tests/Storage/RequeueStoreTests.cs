@@ -10,7 +10,7 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class RequeueStoreTests
 {
-    private const string Key = KeyTest.Key;
+    private const string _key = KeyTest.Key;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -118,7 +118,7 @@ public sealed class RequeueStoreTests
     public async Task Requeue_OfAJobThatIsNotFinished_IsRefused_AndLeavesEveryAttributeUnchanged(JobState state)
     {
         var (store, clock) = NewStore();
-        var id = await KeyHolders.CreateAsync(store, clock, state, Key);
+        var id = await KeyHolders.CreateAsync(store, clock, state, _key);
         var before = store.Job(id);
         var history = store.History(id);
 
@@ -156,8 +156,8 @@ public sealed class RequeueStoreTests
     public async Task Requeue_OfAFinishedJobWhoseKeyAnotherActiveJobHolds_IsRefused_NamingTheHolder(JobState state, JobState holderState)
     {
         var (store, clock) = NewStore();
-        var finished = await DeadLetters.FinishedAsync(store, state, DeadLetters.Plain(Key));
-        var holder = await KeyHolders.CreateAsync(store, clock, holderState, Key);
+        var finished = await DeadLetters.FinishedAsync(store, state, DeadLetters.Plain(_key));
+        var holder = await KeyHolders.CreateAsync(store, clock, holderState, _key);
         var (before, holderBefore) = (store.Job(finished), store.Job(holder));
         var transitions = store.History(finished).Count;
 
@@ -178,12 +178,12 @@ public sealed class RequeueStoreTests
     public async Task RequeuedJobWithAKey_HoldsItAgain(JobState state)
     {
         var (store, _) = NewStore();
-        var first = await DeadLetters.FinishedAsync(store, state, DeadLetters.Plain(Key));
-        var second = await DeadLetters.FinishedAsync(store, state, DeadLetters.Plain(Key));
+        var first = await DeadLetters.FinishedAsync(store, state, DeadLetters.Plain(_key));
+        var second = await DeadLetters.FinishedAsync(store, state, DeadLetters.Plain(_key));
 
         (await store.RequeueJobAsync(first, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
 
-        var created = await store.CreateJobAsync(DeadLetters.Plain(Key), "client", Ct);
+        var created = await store.CreateJobAsync(DeadLetters.Plain(_key), "client", Ct);
         (created.Outcome, created.JobId).Should().Be((JobCreationOutcome.Duplicate, first), "the requeued job holds its key again");
         var refused = await store.RequeueJobAsync(second, "operator", null, Ct);
         (refused!.Outcome, refused.KeyHolderId).Should().Be((JobRequeueOutcome.KeyHeld, first));
@@ -257,7 +257,7 @@ public sealed class RequeueStoreTests
         for (var round = 0; round < 100; round++)
         {
             var (store, _) = NewStore();
-            JobId[] ids = [await DeadLetters.CreateAsync(store, key: Key), await DeadLetters.SucceededAsync(store, DeadLetters.Plain(Key))];
+            JobId[] ids = [await DeadLetters.CreateAsync(store, key: _key), await DeadLetters.SucceededAsync(store, DeadLetters.Plain(_key))];
             var before = ids.Select(store.Job).ToList();
             var random = new Random(round);
             var spins = ids.Select(_ => random.Next(2000)).ToList();
@@ -288,7 +288,7 @@ public sealed class RequeueStoreTests
         for (var round = 0; round < 200; round++)
         {
             var (store, _) = NewStore();
-            var finished = await DeadLetters.CreateAsync(store, key: Key);
+            var finished = await DeadLetters.CreateAsync(store, key: _key);
             var before = store.Job(finished);
             var random = new Random(round);
             var (requeueSpin, createSpin) = (random.Next(2000), random.Next(2000));
@@ -307,7 +307,7 @@ public sealed class RequeueStoreTests
                 {
                     start.SignalAndWait(Ct);
                     Thread.SpinWait(createSpin);
-                    return store.CreateJobAsync(DeadLetters.Plain(Key), "client", Ct);
+                    return store.CreateJobAsync(DeadLetters.Plain(_key), "client", Ct);
                 },
                 Ct);
             var (requeued, created) = (await requeue, await create);

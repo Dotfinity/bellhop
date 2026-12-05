@@ -170,8 +170,8 @@ internal static class PagedReadStoreChecks
     {
         // Dashboards that a case-insensitive or space-padding comparison would take for this one, and another; their keys'
         // names fall between this dashboard's.
-        const string Mine = ApiKeyStoreChecks.Dashboard;
-        string[] others = ["/JOBS", Mine + " ", "/other", "/"];
+        const string mineDashboard = ApiKeyStoreChecks.Dashboard;
+        string[] others = ["/JOBS", mineDashboard + " ", "/other", "/"];
         string[] mine = ["a", "c", "e", "g", "i"];
         string[] theirs = ["b", "d", "f", "h", "j", "0"];
         foreach (var name in mine)
@@ -186,7 +186,7 @@ internal static class PagedReadStoreChecks
 
         var unpaged = (await store.GetApiKeysAsync(Ct)).ToDictionary(k => k.Name, StringComparer.Ordinal);
         await ShouldPageAsync(
-            (after, count) => store.GetApiKeyPageAsync(Mine, after, count, Ct),
+            (after, count) => store.GetApiKeyPageAsync(mineDashboard, after, count, Ct),
             k => k.Name,
             mine,
             "b",

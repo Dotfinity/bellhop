@@ -13,9 +13,9 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class DeadLetterCooldownTests
 {
-    private const string Rule = DeadLetterAlerts.Rule;
+    private const string _rule = DeadLetterAlerts.Rule;
 
-    private static readonly TimeSpan TenMinutes = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan _tenMinutes = TimeSpan.FromMinutes(10);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -30,7 +30,7 @@ public sealed class DeadLetterCooldownTests
     {
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
-        var node = await lifecycle.StartCombinedAsync(DeadLetterAlerts.Alerts(webhook, DeadLetterAlerts.DeadLetterRule(cooldown: TenMinutes)), observed: true);
+        var node = await lifecycle.StartCombinedAsync(DeadLetterAlerts.Alerts(webhook, DeadLetterAlerts.DeadLetterRule(cooldown: _tenMinutes)), observed: true);
         var id = await node.EnqueueSyncCrmAsync();
 
         await lifecycle.DeadLetterAsync(node, id);
@@ -47,10 +47,10 @@ public sealed class DeadLetterCooldownTests
 
         var second = node.Created()[1];
         (second.Subject, second.State, second.IsCapped).Should().Be((id.Value, NotificationDeliveryState.Suppressed, false), "step 3: suppressed as a duplicate");
-        (second.CreatedAt - first.CreatedAt).Should().BeGreaterThanOrEqualTo(TimeSpan.FromMinutes(2)).And.BeLessThan(TenMinutes);
+        (second.CreatedAt - first.CreatedAt).Should().BeGreaterThanOrEqualTo(TimeSpan.FromMinutes(2)).And.BeLessThan(_tenMinutes);
         lifecycle.DeliveriesFor(id).Select(d => d.State).Should().Equal(NotificationDeliveryState.Sent, NotificationDeliveryState.Suppressed);
         var call = webhook.Calls.Should().ContainSingle("exactly one delivery was sent").Subject;
-        (call.DeliveryId, call.Rule, call.Subject, call.IsTest, call.IsDigest).Should().Be((first.Id, Rule, id.Value, false, false));
+        (call.DeliveryId, call.Rule, call.Subject, call.IsTest, call.IsDigest).Should().Be((first.Id, _rule, id.Value, false, false));
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public sealed class DeadLetterCooldownTests
     {
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
-        var node = await lifecycle.StartCombinedAsync(DeadLetterAlerts.Alerts(webhook, DeadLetterAlerts.DeadLetterRule(cooldown: TenMinutes)), observed: true);
+        var node = await lifecycle.StartCombinedAsync(DeadLetterAlerts.Alerts(webhook, DeadLetterAlerts.DeadLetterRule(cooldown: _tenMinutes)), observed: true);
         var firstJob = await node.EnqueueSyncCrmAsync();
         await lifecycle.DeadLetterAsync(node, firstJob);
         await lifecycle.RunUntilFiredAsync(firstJob);
@@ -152,7 +152,7 @@ public sealed class DeadLetterCooldownTests
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock).AnswerWith(500);
         var node = await lifecycle.StartCombinedAsync(
-            DeadLetterAlerts.Alerts(webhook, DeadLetterAlerts.DeadLetterRule(cooldown: TenMinutes)),
+            DeadLetterAlerts.Alerts(webhook, DeadLetterAlerts.DeadLetterRule(cooldown: _tenMinutes)),
             o => o.NotificationMaxAttempts = 2,
             new Dictionary<string, string?> { ["Bellhop:NotificationMaxDeliveriesPerCooldown"] = "2" },
             observed: true);
@@ -170,7 +170,7 @@ public sealed class DeadLetterCooldownTests
         await lifecycle.RunUntilFiredAsync(other);
 
         var (again, capped) = (node.Created()[1], node.Created()[2]);
-        (again.CreatedAt - failed.CreatedAt).Should().BeLessThan(TenMinutes, "the repeat came within the subject cooldown's length");
+        (again.CreatedAt - failed.CreatedAt).Should().BeLessThan(_tenMinutes, "the repeat came within the subject cooldown's length");
         (again.Subject, again.State).Should().Be((id.Value, NotificationDeliveryState.Pending), "a failed delivery closes its subject cooldown");
         (capped.Subject, capped.State, capped.IsCapped).Should().Be(
             (other.Value, NotificationDeliveryState.Suppressed, true), "the failed delivery still counts towards the cap of 2 in its rule cooldown");
@@ -223,7 +223,7 @@ public sealed class DeadLetterCooldownTests
         await lifecycle.RunAsync(TimeSpan.FromMinutes(1));
 
         digest.CreatedAt.Should().BeOnOrAfter(opened + NotificationRule.DefaultCooldown, "the digest comes when the rule cooldown ends");
-        (digest.Rule, digest.Subject, digest.Digest!.SuppressedDeliveries, digest.Digest.SuppressedSubjects).Should().Be((Rule, NotificationDelivery.DigestSubject, 2, 2));
+        (digest.Rule, digest.Subject, digest.Digest!.SuppressedDeliveries, digest.Digest.SuppressedSubjects).Should().Be((_rule, NotificationDelivery.DigestSubject, 2, 2));
         digest.Digest.Subjects.Should().Equal(capped.Select(d => d.Subject));
         var logged = node.Logged("NotificationDigestCreated").Should().ContainSingle().Subject;
         (logged.EventId.Id, logged.Level, logged.Value("DeliveryId"), logged.Value("SuppressedDeliveries"), logged.Value("SuppressedSubjects"))
@@ -233,14 +233,14 @@ public sealed class DeadLetterCooldownTests
         calls.Where(c => !c.IsTest && !c.IsDigest).Select(c => c.DeliveryId).Should().BeEquivalentTo(pending.Select(d => d.Id), "the cap's worth was sent");
         calls.Where(c => c.IsTest).Select(c => c.DeliveryId).Should().Equal([before.Id, during.Id], "test deliveries are sent whatever the cap");
         var sentDigest = calls.Should().ContainSingle(c => c.IsDigest).Subject;
-        (sentDigest.DeliveryId, sentDigest.Rule, sentDigest.Subject).Should().Be((digest.Id, Rule, NotificationDelivery.DigestSubject));
+        (sentDigest.DeliveryId, sentDigest.Rule, sentDigest.Subject).Should().Be((digest.Id, _rule, NotificationDelivery.DigestSubject));
         sentDigest.Message.Should().StartWith("Bellhop alert digest").And.ContainAll(capped.Select(d => d.Subject));
     }
 
     /// <summary>Presses 'send test' for the rule, and waits until the test delivery was sent.</summary>
     private static async Task<NotificationDelivery> TestDeliveryAsync(AlertsLifecycle lifecycle)
     {
-        var requested = (await lifecycle.Store.RequestNotificationTestAsync(Rule, "dashboard-node", Ct))!;
+        var requested = (await lifecycle.Store.RequestNotificationTestAsync(_rule, "dashboard-node", Ct))!;
         await lifecycle.RunUntilAsync(() => lifecycle.Delivery(requested.Id).State == NotificationDeliveryState.Sent, "the test delivery was sent", TimeSpan.FromMinutes(1));
         return requested;
     }

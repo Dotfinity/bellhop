@@ -11,7 +11,7 @@ namespace Bellhop.Tests.Execution;
 public sealed class ConcurrencyLimitTests
 {
     /// <summary>Set by <see cref="DefaultLimit_InAProcessThatSeesOneProcessor_IsTwo"/> for the child process it starts.</summary>
-    private const string ExpectedProcessorsVariable = "BELLHOP_TEST_EXPECTED_PROCESSORS";
+    private const string _expectedProcessorsVariable = "BELLHOP_TEST_EXPECTED_PROCESSORS";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -21,7 +21,7 @@ public sealed class ConcurrencyLimitTests
     [Trait("Req", "REQ-19")]
     public async Task DefaultLimit_IsTwiceTheProcessorsThisProcessSees_AndTheSummaryShowsIt()
     {
-        if (Environment.GetEnvironmentVariable(ExpectedProcessorsVariable) is { } expected)
+        if (Environment.GetEnvironmentVariable(_expectedProcessorsVariable) is { } expected)
         {
             Environment.ProcessorCount.Should().Be(int.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
         }
@@ -76,7 +76,7 @@ public sealed class ConcurrencyLimitTests
 
         // The runtime reads DOTNET_PROCESSOR_COUNT in place of the processors it sees, as a CPU-limited container does.
         start.Environment["DOTNET_PROCESSOR_COUNT"] = "1";
-        start.Environment[ExpectedProcessorsVariable] = "1";
+        start.Environment[_expectedProcessorsVariable] = "1";
 
         using var child = Process.Start(start)!;
         var output = child.StandardOutput.ReadToEndAsync(Ct);
@@ -192,23 +192,23 @@ public sealed class ConcurrencyLimitTests
     [Trait("Req", "INV-106")]
     public async Task HundredsOfAwaitingHandlers_RunAtOnce_OnFarFewerThreads()
     {
-        const int Limit = 400;
+        const int limit = 400;
         var gate = new WaitGate();
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = Limit));
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = limit));
         try
         {
             var ids = new List<JobId>();
-            for (var i = 0; i < Limit + 20; i++)
+            for (var i = 0; i < limit + 20; i++)
             {
                 ids.Add((await node.Client.EnqueueAsync(new WaitJob(i), ct: Ct)).JobId);
             }
 
-            await node.RunUntilAsync(() => gate.Running == Limit, $"{Limit} handlers run at once");
+            await node.RunUntilAsync(() => gate.Running == limit, $"{limit} handlers run at once");
 
-            store.ClaimsHeldBy(node.Id, ids).Should().Be(Limit);
+            store.ClaimsHeldBy(node.Id, ids).Should().Be(limit);
             var threads = Process.GetCurrentProcess().Threads.Count;
-            threads.Should().BeLessThan(Limit / 2, "each job is an async task, not a thread of its own");
+            threads.Should().BeLessThan(limit / 2, "each job is an async task, not a thread of its own");
         }
         finally
         {

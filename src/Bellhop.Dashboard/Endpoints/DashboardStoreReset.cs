@@ -22,7 +22,7 @@ internal sealed class DashboardStoreReset(DashboardStoreReads reads, DashboardAc
     public const string AnotherRecorded =
         "The store records another reset, not the one named, so nothing was acknowledged; review that reset and acknowledge it.";
 
-    private static readonly ImmutableArray<string> ResetAtOnly = ["resetAt"];
+    private static readonly ImmutableArray<string> _resetAtOnly = ["resetAt"];
 
     /// <summary><c>GET {path}/api/store/reset</c>: the recorded reset; null for none, or for a store that records none.</summary>
     public Task WriteAsync(HttpContext context) =>
@@ -39,7 +39,7 @@ internal sealed class DashboardStoreReset(DashboardStoreReads reads, DashboardAc
     /// a reset detected after they looked is not acknowledged unseen. Acknowledging it again changes nothing.
     /// </summary>
     public Task AcknowledgeAsync(HttpContext context) =>
-        actions.RunAsync(context, "acknowledge store reset", ResetAtOnly, values =>
+        actions.RunAsync(context, "acknowledge store reset", _resetAtOnly, values =>
             FindResetAtProblem(values, out var resetAt) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(resetAt), async (store, ct) =>

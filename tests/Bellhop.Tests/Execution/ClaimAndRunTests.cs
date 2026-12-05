@@ -9,7 +9,7 @@ namespace Bellhop.Tests.Execution;
 /// <summary>A worker node claiming, renewing and completing jobs on the in-memory store, with fake clocks.</summary>
 public sealed class ClaimAndRunTests
 {
-    private static readonly TimeSpan DefaultLease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _defaultLease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -63,7 +63,7 @@ public sealed class ClaimAndRunTests
             claimed.LeaseToken.Should().NotBeNullOrEmpty();
             var job = observed.Job(id);
             (job.State, job.LeaseOwner, job.Attempt).Should().Be((JobState.Processing, node.Id, 1));
-            job.LeaseExpiresAt.Should().Be(storeTime + DefaultLease, "the store's time plus LeaseDuration; the node's clock is 5 hours behind");
+            job.LeaseExpiresAt.Should().Be(storeTime + _defaultLease, "the store's time plus LeaseDuration; the node's clock is 5 hours behind");
             node.Logged("JobClaimed").Should().ContainSingle().Which.Message.Should().Contain(id.Value).And.Contain("attempt 1");
         }
         finally
@@ -79,7 +79,7 @@ public sealed class ClaimAndRunTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var id = store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Enqueued, attempt: 2, leaseToken: "earlier-token");
 
-        var claimed = await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], DefaultLease), Ct);
+        var claimed = await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _defaultLease), Ct);
 
         claimed!.Job.Id.Should().Be(id);
         claimed.LeaseToken.Should().NotBe("earlier-token");
@@ -196,7 +196,7 @@ public sealed class ClaimAndRunTests
 
             await node.RunUntilAsync(() => gate.Running == 1, "the next job was claimed");
             (node.Clock.GetUtcNow() - failedAt).Should().BeLessThan(
-                DefaultLease / 2, "the slot comes back once the store no longer shows the job processing under this node");
+                _defaultLease / 2, "the slot comes back once the store no longer shows the job processing under this node");
             store.Job(next).State.Should().Be(JobState.Processing);
         }
         finally
@@ -289,7 +289,7 @@ public sealed class ClaimAndRunTests
     [InlineData(30)]
     public async Task LongRunningHandler_HasItsLeaseRenewedEveryThirdOfTheLease_AndItNeverExpires(int? leaseSeconds)
     {
-        var lease = leaseSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : DefaultLease;
+        var lease = leaseSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : _defaultLease;
         var gate = new WaitGate();
         var storeClock = new FollowingClock { Offset = TimeSpan.FromMinutes(-7) };
         var observed = new ObservedStore(new InMemoryJobStore(storeClock));
@@ -346,7 +346,7 @@ public sealed class ClaimAndRunTests
 
                 var job = observed.Job(id);
                 (job.State, job.LeaseOwner, job.Attempt).Should().Be((JobState.Processing, node.Id, 1));
-                store_HasOneClaim(observed, id);
+                StoreHasOneClaim(observed, id);
                 (node.Clock.GetUtcNow() - claimedAtNode).Should().BeGreaterThanOrEqualTo(lease * 9);
             }
             finally
@@ -355,7 +355,7 @@ public sealed class ClaimAndRunTests
             }
         }
 
-        static void store_HasOneClaim(IJobStore store, JobId id) =>
+        static void StoreHasOneClaim(IJobStore store, JobId id) =>
             store.History(id).Count(t => t.Reason == JobTransitionReason.Claimed).Should().Be(1, "the job stayed under the same claim");
     }
 
@@ -419,17 +419,17 @@ public sealed class ClaimAndRunTests
         var storeClock = new ManualClock(JobNode.Start);
         IJobStore store = new InMemoryJobStore(storeClock);
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "node-a", Ct)).JobId;
-        var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], DefaultLease), Ct))!;
+        var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _defaultLease), Ct))!;
 
         storeClock.Now = JobNode.Start.AddMinutes(5);
-        (await store.RenewLeaseAsync(id, "another-token", DefaultLease, Ct)).Should().BeNull();
+        (await store.RenewLeaseAsync(id, "another-token", _defaultLease, Ct)).Should().BeNull();
         (await store.MarkJobSucceededAsync(id, "another-token", "node-a", null, Ct)).Should().BeNull();
-        store.Job(id).LeaseExpiresAt.Should().Be(JobNode.Start + DefaultLease, "a refused write changes nothing");
+        store.Job(id).LeaseExpiresAt.Should().Be(JobNode.Start + _defaultLease, "a refused write changes nothing");
 
-        (await store.RenewLeaseAsync(id, claimed.LeaseToken, DefaultLease, Ct)).Should().Be(storeClock.Now + DefaultLease);
-        store.Job(id).LeaseExpiresAt.Should().Be(storeClock.Now + DefaultLease);
+        (await store.RenewLeaseAsync(id, claimed.LeaseToken, _defaultLease, Ct)).Should().Be(storeClock.Now + _defaultLease);
+        store.Job(id).LeaseExpiresAt.Should().Be(storeClock.Now + _defaultLease);
         (await store.RenewLeaseAsync(id, claimed.LeaseToken, TimeSpan.FromSeconds(1), Ct)).Should().Be(
-            storeClock.Now + DefaultLease, "a renewal never brings the lease's end forward");
+            storeClock.Now + _defaultLease, "a renewal never brings the lease's end forward");
     }
 
     [Fact]

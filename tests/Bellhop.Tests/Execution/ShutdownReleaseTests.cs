@@ -17,8 +17,8 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class ShutdownReleaseTests
 {
-    private static readonly TimeSpan FiveSeconds = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan OneMillisecond = TimeSpan.FromMilliseconds(1);
+    private static readonly TimeSpan _fiveSeconds = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _oneMillisecond = TimeSpan.FromMilliseconds(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -42,7 +42,7 @@ public sealed class ShutdownReleaseTests
             });
             var (stop, stoppedAt) = await node.BeginStopAsync();
 
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await stop.StoppedAsync();
 
             atTheSignal.Should().Equal([(JobState.Processing, 1, 0)], "the token is signalled first, and the job's outcome follows");
@@ -88,7 +88,7 @@ public sealed class ShutdownReleaseTests
                 "the handler started");
             var (stop, stoppedAt) = await node.BeginStopAsync();
 
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             if (behaviour == TimeoutBehaviour.ThrowsBeforeItsTokenCallbackEnds)
             {
                 // The handler has thrown before the node checks its run.
@@ -139,7 +139,7 @@ public sealed class ShutdownReleaseTests
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
             var (stop, stoppedAt) = await node.BeginStopAsync();
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await stop.StoppedAsync();
             var released = store.Inner.Job(id);
             var history = store.Inner.History(id).Count;
@@ -182,7 +182,7 @@ public sealed class ShutdownReleaseTests
             await Eventually.Async(() => log.HasStarted(1, attempt) && log.Run(1, attempt).IsHoldingTheSignal, "the handler started");
             var (stop, stoppedAt) = await node.BeginStopAsync();
 
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await Eventually.Async(() => store.Inner.Job(id).State == state, $"the run wrote {state} before the node checked it");
             log.Run(1, attempt).Release();
             await stop.StoppedAsync();
@@ -223,7 +223,7 @@ public sealed class ShutdownReleaseTests
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1) && log.Run(1).IsHoldingTheSignal, "the handler started");
             var (stop, stoppedAt) = await node.BeginStopAsync();
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await Eventually.Async(() => store.HeldOutcomes == 1, "the run began to write its own outcome");
 
             // Lets the token's callback end, so the node checks the run while its write is still unanswered.
@@ -263,7 +263,7 @@ public sealed class ShutdownReleaseTests
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
             var (stop, stoppedAt) = await node.BeginStopAsync();
 
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await stop.StoppedAsync();
             await Eventually.Async(() => log.Run(1).HasEnded, "the handler ended");
             await TimeoutTesting.SettleAsync();
@@ -307,7 +307,7 @@ public sealed class ShutdownReleaseTests
 
             // 1. A is draining, ShutdownTimeout passes, and j's token is cancelled.
             var (stop, stoppedAt) = await a.BeginStopAsync();
-            await a.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await a.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await stop.StoppedAsync();
             logA.Run(1).Token.IsCancellationRequested.Should().BeTrue();
 
@@ -366,7 +366,7 @@ public sealed class ShutdownReleaseTests
             var history = shared.History(id).Count;
 
             var (stop, stoppedAt) = await a.BeginStopAsync();
-            await a.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await a.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await stop.StoppedAsync();
 
             shared.Job(id).Should().BeEquivalentTo(onB, "node A's run no longer holds j's lease");
@@ -404,7 +404,7 @@ public sealed class ShutdownReleaseTests
             await a.Host.StartAsync(Ct);
             await Eventually.Async(() => logA.HasStarted(1), "node A started the job");
             var (stop, stoppedAt) = await a.BeginStopAsync();
-            await a.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await a.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await stop.StoppedAsync();
             await b.Host.StartAsync(Ct);
             await b.RunUntilAsync(() => logB.HasStarted(1), "node B claimed the job");
@@ -455,7 +455,7 @@ public sealed class ShutdownReleaseTests
 
             // 2. n1 is draining, and ShutdownTimeout passes.
             var (stop, stoppedAt) = await node.BeginStopAsync();
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await stop.StoppedAsync();
 
             // 3. n1 does not release j.
@@ -506,7 +506,7 @@ public sealed class ShutdownReleaseTests
             await node.AdvanceToAsync(JobNode.Start + TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
             log.Run(1).Token.IsCancellationRequested.Should().BeTrue("j timed out");
             var (stop, stoppedAt) = await node.BeginStopAsync();
-            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await node.AdvanceToAsync(stoppedAt + _fiveSeconds);
             await stop.StoppedAsync();
 
             storeClock.Now = shared.Job(id).LeaseExpiresAt!.Value + TimeSpan.FromSeconds(1);

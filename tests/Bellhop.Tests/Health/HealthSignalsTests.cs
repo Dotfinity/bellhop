@@ -10,7 +10,7 @@ namespace Bellhop.Tests.Health;
 /// </summary>
 public sealed class HealthSignalsTests
 {
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
 
     [Theory]
     [Trait("Req", "REQ-47")]
@@ -65,10 +65,10 @@ public sealed class HealthSignalsTests
             signals.JobDeadLettered();
         }
 
-        clock.Advance(TimeSpan.FromMinutes(4) - Tick);
+        clock.Advance(TimeSpan.FromMinutes(4) - _tick);
         signals.DeadLettersExceeded().Should().BeTrue("11 jobs were dead-lettered within the last 5 minutes");
 
-        clock.Advance(Tick);
+        clock.Advance(_tick);
         signals.DeadLettersExceeded().Should().BeFalse("5 minutes have passed since the first, so 10 remain in the window");
     }
 
@@ -83,10 +83,10 @@ public sealed class HealthSignalsTests
             signals.AttemptFailed();
         }
 
-        clock.Advance(TimeSpan.FromMinutes(1) - Tick);
+        clock.Advance(TimeSpan.FromMinutes(1) - _tick);
         signals.FailuresExceeded().Should().BeTrue("6 attempts failed within the last minute");
 
-        clock.Advance(Tick);
+        clock.Advance(_tick);
         signals.FailuresExceeded().Should().BeFalse("a minute has passed since all of them");
 
         signals.AttemptFailed();

@@ -38,7 +38,7 @@ internal sealed class LaunchSchemas(JsonSerializerOptions? options, string path,
 {
     public const string Draft = "https://json-schema.org/draft/2020-12/schema";
 
-    private static readonly JsonSchemaExporterOptions ExporterOptions = new()
+    private static readonly JsonSchemaExporterOptions _exporterOptions = new()
     {
         // A reference type the code does not annotate, such as a collection's element, is not offered as null.
         TreatNullObliviousAsNonNullable = true,
@@ -61,7 +61,7 @@ internal sealed class LaunchSchemas(JsonSerializerOptions? options, string path,
     {
         ArgumentNullException.ThrowIfNull(metadata);
         ArgumentNullException.ThrowIfNull(type);
-        var schema = metadata.GetTypeInfo(type).GetJsonSchemaAsNode(ExporterOptions);
+        var schema = metadata.GetTypeInfo(type).GetJsonSchemaAsNode(_exporterOptions);
         if (schema is JsonObject root)
         {
             root.Insert(0, "$schema", Draft);

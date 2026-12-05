@@ -10,7 +10,7 @@ namespace Bellhop.Tests.Http;
 /// </summary>
 public sealed class HttpJobMaskingTests
 {
-    private const string Secret = "sekret-1b6f";
+    private const string _secret = "sekret-1b6f";
 
     private static string Serialized(HttpRequestJob job) => JsonSerializer.Serialize(job);
 
@@ -21,14 +21,14 @@ public sealed class HttpJobMaskingTests
         var job = new HttpRequestJob
         {
             Url = new Uri("https://api.example.com/orders?page=2"),
-            Headers = new Dictionary<string, string> { ["X-Api-Key"] = Secret, ["X-Trace"] = "visible-trace" },
+            Headers = new Dictionary<string, string> { ["X-Api-Key"] = _secret, ["X-Trace"] = "visible-trace" },
             SensitiveHeaders = ["x-api-key"],
             Body = "the body",
         };
 
         var masked = HttpJobMasking.MaskPayload(Serialized(job));
 
-        masked.Should().NotContain(Secret);
+        masked.Should().NotContain(_secret);
         using var document = JsonDocument.Parse(masked);
         var headers = document.RootElement.GetProperty("headers");
         (headers.GetProperty("X-Api-Key").GetString(), headers.GetProperty("X-Trace").GetString()).Should().Be(("***", "visible-trace"));
@@ -45,11 +45,11 @@ public sealed class HttpJobMaskingTests
     [InlineData("Set-Cookie")]
     public void ACredentialHeader_StoredPastTheCreationCheck_IsMaskedThoughNotNamedSensitive(string header)
     {
-        var payload = $$$"""{"url": "https://api.example.com/", "headers": {"{{{header}}}": "{{{Secret}}}", "X-Other": "shown"}}""";
+        var payload = $$$"""{"url": "https://api.example.com/", "headers": {"{{{header}}}": "{{{_secret}}}", "X-Other": "shown"}}""";
 
         var masked = HttpJobMasking.MaskPayload(payload);
 
-        masked.Should().NotContain(Secret).And.Contain("shown");
+        masked.Should().NotContain(_secret).And.Contain("shown");
     }
 
     [Theory]
@@ -65,9 +65,9 @@ public sealed class HttpJobMaskingTests
     [InlineData("""{"url": "https://a.example/", "headers": {"X-Api-Key": 12345}, "sensitiveHeaders": ["X-Api-Key"]}""")]
     public void TheNames_AreMatchedInAnyCase_RepeatedOrEscaped_SoNoReadingOfThePayloadFindsTheValue(string payload)
     {
-        var masked = HttpJobMasking.MaskPayload(payload.Replace("SECRET", Secret, StringComparison.Ordinal));
+        var masked = HttpJobMasking.MaskPayload(payload.Replace("SECRET", _secret, StringComparison.Ordinal));
 
-        masked.Should().NotBe(HttpJobMasking.UnreadablePayload).And.NotContain(Secret).And.NotContain("12345");
+        masked.Should().NotBe(HttpJobMasking.UnreadablePayload).And.NotContain(_secret).And.NotContain("12345");
         masked.Should().Contain("***");
     }
 
@@ -85,7 +85,7 @@ public sealed class HttpJobMaskingTests
     [InlineData("""{"headers": {"X-Api-Key": "SECRET"}, "sensitiveHeaders": ["X-Api-Key"]""")]
     [InlineData("""{"headers": {"X-Api-Key": "SECRET"}} {"more": 1}""")]
     public void APayloadThatCannotBeReadToMaskIt_IsReplacedByThePlaceholder(string payload) =>
-        HttpJobMasking.MaskPayload(payload.Replace("SECRET", Secret, StringComparison.Ordinal)).Should().Be(HttpJobMasking.UnreadablePayload);
+        HttpJobMasking.MaskPayload(payload.Replace("SECRET", _secret, StringComparison.Ordinal)).Should().Be(HttpJobMasking.UnreadablePayload);
 
     [Fact]
     [Trait("Req", "INV-405")]
@@ -106,7 +106,7 @@ public sealed class HttpJobMaskingTests
             foreach (var name in names.Where(_ => random.Chance()))
             {
                 var hidden = sensitive.Contains(name) || name is "Authorization" or "Cookie" or "Proxy-Authorization";
-                headers.Add((Recase(random, name), hidden ? $"{Secret}-{headers.Count}" : $"shown-{headers.Count}", hidden));
+                headers.Add((Recase(random, name), hidden ? $"{_secret}-{headers.Count}" : $"shown-{headers.Count}", hidden));
             }
 
             var headersJson = string.Join(", ", headers.Select(h => $"\"{h.Name}\": \"{h.Value}\""));
@@ -121,7 +121,7 @@ public sealed class HttpJobMaskingTests
 
             var masked = HttpJobMasking.MaskPayload(payload);
 
-            masked.Should().NotContain(Secret, payload);
+            masked.Should().NotContain(_secret, payload);
             foreach (var header in headers.Where(h => !h.Hidden))
             {
                 masked.Should().Contain(header.Value, payload);

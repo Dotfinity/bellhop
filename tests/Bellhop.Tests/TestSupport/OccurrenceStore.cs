@@ -22,7 +22,7 @@ internal sealed class OccurrenceStore
     /// <summary>Long enough that no lease ends unless a test moves the clock past it on purpose.</summary>
     public static readonly TimeSpan Lease = TimeSpan.FromHours(1);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private readonly Dictionary<JobId, string> _tokens = [];
 
@@ -115,12 +115,12 @@ internal sealed class OccurrenceStore
                 break;
             case JobState.Failed:
                 await RunningAsync(id);
-                (await Store.MarkJobFailedAsync(id, _tokens[id], Worker, Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct))
+                (await Store.MarkJobFailedAsync(id, _tokens[id], Worker, _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct))
                     .Should().NotBeNull();
                 break;
             case JobState.DeadLettered:
                 await RunningAsync(id);
-                (await Store.MarkJobFailedAsync(id, _tokens[id], Worker, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+                (await Store.MarkJobFailedAsync(id, _tokens[id], Worker, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
                     .Should().NotBeNull();
                 break;
             case JobState.Cancelled when job.State == JobState.Processing:

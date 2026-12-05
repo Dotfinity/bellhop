@@ -10,7 +10,7 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class ThrottleStoreTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private readonly ManualClock _clock = new(JobNode.Start);
     private readonly InMemoryJobStore _memory;
@@ -88,7 +88,7 @@ public sealed class ThrottleStoreTests
     {
         await CreateAsync(queue: "other", concurrencyKey: "k", name: "other-job");
         var waiting = await CreateAsync(concurrencyKey: "k");
-        (await Store.ClaimJobAsync(new JobClaim("node-a", ["other"], ["other-job"], Lease), Ct)).Should().NotBeNull();
+        (await Store.ClaimJobAsync(new JobClaim("node-a", ["other"], ["other-job"], _lease), Ct)).Should().NotBeNull();
 
         (await ClaimAsync("node-b")).Should().BeNull("the key is held by a job of another queue and name");
         AssertUntouched(waiting);
@@ -152,7 +152,7 @@ public sealed class ThrottleStoreTests
         var j2 = await CreateAsync(concurrencyKey: "k");
         (await ClaimAsync("node-a"))!.Job.Id.Should().Be(j1);
 
-        _clock.Now = JobNode.Start + Lease + TimeSpan.FromSeconds(1);
+        _clock.Now = JobNode.Start + _lease + TimeSpan.FromSeconds(1);
         (await ClaimAsync("node-b")).Should().BeNull("an expired lease still holds until recovery moves the job");
 
         (await Store.RecoverExpiredLeasesAsync(10, "node-b", Ct)).Select(j => j.Id).Should().Equal(j1);
@@ -205,7 +205,7 @@ public sealed class ThrottleStoreTests
             var job = Store.Job(holder.Job.Id);
             (job.State, job.LeaseOwner, job.LeaseExpiresAt, Store.History(job.Id).Count)
                 .Should().Be((JobState.Processing, holder.Job.LeaseOwner, holder.Job.LeaseExpiresAt, 2), "a lowered Max touches no running job");
-            (await Store.RenewLeaseAsync(job.Id, holder.LeaseToken, Lease, Ct)).Should().NotBeNull("its lease is still the holder's");
+            (await Store.RenewLeaseAsync(job.Id, holder.LeaseToken, _lease, Ct)).Should().NotBeNull("its lease is still the holder's");
         }
 
         for (var i = 0; i < 3; i++)
@@ -362,7 +362,7 @@ public sealed class ThrottleStoreTests
         var other = await CreateAsync(rateLimitKey: "api");
         (await ClaimAsync("node-a"))!.Job.Id.Should().Be(recovered);
 
-        _clock.Now = JobNode.Start + Lease + TimeSpan.FromSeconds(1);
+        _clock.Now = JobNode.Start + _lease + TimeSpan.FromSeconds(1);
         (await Store.RecoverExpiredLeasesAsync(10, "node-b", Ct)).Select(j => j.Id).Should().Equal(recovered);
         (await ClaimAsync("node-b"))!.Job.Id.Should().Be(other);
         (await ClaimAsync("node-b")).Should().BeNull("the first start and other's used up the window");
@@ -513,7 +513,7 @@ public sealed class ThrottleStoreTests
         var lr2 = await CreateAsync(longRunning: true);
         await ClaimAsync("node-a", longRunningLimit: 1);
 
-        _clock.Now = JobNode.Start + Lease + TimeSpan.FromSeconds(1);
+        _clock.Now = JobNode.Start + _lease + TimeSpan.FromSeconds(1);
         (await ClaimAsync("node-a", longRunningLimit: 1)).Should().BeNull();
         await Store.RecoverExpiredLeasesAsync(10, "node-b", Ct);
         (await ClaimAsync("node-a", longRunningLimit: 1))!.Job.Id.Should().Be(lr2);
@@ -533,11 +533,11 @@ public sealed class ThrottleStoreTests
         var rated2 = await CreateAsync(rateLimitKey: "api");
         await ClaimAsync("node-a");
 
-        (await Store.ClaimJobByIdAsync(keyed, "node-b", Lease, Ct)).Outcome.Should().Be(
+        (await Store.ClaimJobByIdAsync(keyed, "node-b", _lease, Ct)).Outcome.Should().Be(
             JobClaimByIdOutcome.ConcurrencyKeyHeld, "the first job holds k, whose Max is 1 when none is set");
         AssertUntouched(keyed);
-        (await Store.ClaimJobByIdAsync(rated, "node-b", Lease, Ct)).Claimed!.Job.Id.Should().Be(rated, "the first start of api");
-        (await Store.ClaimJobByIdAsync(rated2, "node-b", Lease, Ct)).Outcome.Should().Be(
+        (await Store.ClaimJobByIdAsync(rated, "node-b", _lease, Ct)).Claimed!.Job.Id.Should().Be(rated, "the first start of api");
+        (await Store.ClaimJobByIdAsync(rated2, "node-b", _lease, Ct)).Outcome.Should().Be(
             JobClaimByIdOutcome.RateLimitReached, "the claim by id recorded api's one start in the window");
         AssertUntouched(rated2);
         (await ClaimAsync("node-a")).Should().BeNull("a worker's claim sees the same key holder and the same start");
@@ -545,7 +545,7 @@ public sealed class ThrottleStoreTests
         await CreateAsync(longRunning: true);
         var longRunning = await CreateAsync(longRunning: true);
         (await ClaimAsync("node-b", longRunningLimit: 1)).Should().NotBeNull();
-        (await Store.ClaimJobByIdAsync(longRunning, "node-b", Lease, Ct)).Claimed!.Job.Id.Should().Be(
+        (await Store.ClaimJobByIdAsync(longRunning, "node-b", _lease, Ct)).Claimed!.Job.Id.Should().Be(
             longRunning, "the LongRunning limit is a worker's, and a claim by id is no worker's");
     }
 
@@ -635,7 +635,7 @@ public sealed class ThrottleStoreTests
         new NewJob("PlainJob", "{}", "default", concurrencyKey: longest, rateLimitKey: longest).ConcurrencyKey.Should().Be(longest);
         await FluentActions.Awaiting(() => Store.SetConcurrencyKeyMaxAsync("k", 0, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => Store.SetConcurrencyKeyMaxAsync("k", -1, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        FluentActions.Invoking(() => new JobClaim("node", ["q"], ["n"], Lease, longRunningLimit: 0)).Should().Throw<ArgumentOutOfRangeException>();
+        FluentActions.Invoking(() => new JobClaim("node", ["q"], ["n"], _lease, longRunningLimit: 0)).Should().Throw<ArgumentOutOfRangeException>();
 
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
@@ -647,7 +647,7 @@ public sealed class ThrottleStoreTests
     }
 
     private Task<ClaimedJob?> ClaimAsync(string node, IReadOnlyList<string>? queues = null, int? longRunningLimit = null) =>
-        Store.ClaimJobAsync(new JobClaim(node, queues ?? ["default"], ["PlainJob"], Lease, longRunningLimit), Ct);
+        Store.ClaimJobAsync(new JobClaim(node, queues ?? ["default"], ["PlainJob"], _lease, longRunningLimit), Ct);
 
     private async Task ClaimAndSucceedAsync(JobId expected)
     {

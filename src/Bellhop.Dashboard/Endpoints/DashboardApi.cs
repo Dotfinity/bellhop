@@ -26,7 +26,7 @@ internal static class DashboardApi
 {
     public const string Prefix = "/api";
     public const string DocumentRoute = Prefix + "/openapi.json";
-    private const string DocumentResource = "Bellhop.Dashboard.openapi.json";
+    private const string _documentResource = "Bellhop.Dashboard.openapi.json";
 
     public static void Map(MappedDashboard dashboard)
     {
@@ -119,9 +119,9 @@ internal static class DashboardApi
     /// <summary>The embedded OpenAPI document, as written in the package.</summary>
     public static JsonNode ReadDocument()
     {
-        using var stream = typeof(DashboardApi).Assembly.GetManifestResourceStream(DocumentResource)
-            ?? throw new InvalidOperationException($"The dashboard package has no {DocumentResource} resource; the build is broken.");
-        return JsonNode.Parse(stream) ?? throw new InvalidOperationException($"{DocumentResource} is empty.");
+        using var stream = typeof(DashboardApi).Assembly.GetManifestResourceStream(_documentResource)
+            ?? throw new InvalidOperationException($"The dashboard package has no {_documentResource} resource; the build is broken.");
+        return JsonNode.Parse(stream) ?? throw new InvalidOperationException($"{_documentResource} is empty.");
     }
 
     private static Task WriteAccessAsync(HttpContext context, MappedDashboard dashboard)

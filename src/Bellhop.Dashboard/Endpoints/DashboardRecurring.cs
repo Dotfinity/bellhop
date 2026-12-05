@@ -65,8 +65,8 @@ internal sealed class DashboardRecurring(
     /// <summary>Every query parameter the recurring history takes, as the OpenAPI document names them.</summary>
     public static readonly ImmutableArray<string> HistoryParameters = ["name"];
 
-    private static readonly ImmutableArray<string> NameOnly = ["name"];
-    private static readonly ImmutableArray<string> EditProperties = ["name", "schedule", "timeMode", "timeZone"];
+    private static readonly ImmutableArray<string> _nameOnly = ["name"];
+    private static readonly ImmutableArray<string> _editProperties = ["name", "schedule", "timeMode", "timeZone"];
 
     private readonly string _display = DashboardPath.Display(path);
 
@@ -198,7 +198,7 @@ internal sealed class DashboardRecurring(
 
     /// <summary><c>POST {path}/api/recurring/trigger</c>.</summary>
     public Task TriggerAsync(HttpContext context) =>
-        actions.RunAsync(context, "trigger recurring job", NameOnly, values =>
+        actions.RunAsync(context, "trigger recurring job", _nameOnly, values =>
             FindNameProblem(values, out var name) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(name), async (store, ct) =>
@@ -218,7 +218,7 @@ internal sealed class DashboardRecurring(
 
     /// <summary><c>POST {path}/api/recurring/pause</c>.</summary>
     public Task PauseAsync(HttpContext context) =>
-        actions.RunAsync(context, "pause recurring job", NameOnly, values =>
+        actions.RunAsync(context, "pause recurring job", _nameOnly, values =>
             FindNameProblem(values, out var name) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(name), async (_, ct) => DashboardActionResult.Changed(
@@ -226,7 +226,7 @@ internal sealed class DashboardRecurring(
 
     /// <summary><c>POST {path}/api/recurring/resume</c>.</summary>
     public Task ResumeAsync(HttpContext context) =>
-        actions.RunAsync(context, "resume recurring job", NameOnly, values =>
+        actions.RunAsync(context, "resume recurring job", _nameOnly, values =>
             FindNameProblem(values, out var name) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(name), async (_, ct) => DashboardActionResult.Changed(
@@ -234,7 +234,7 @@ internal sealed class DashboardRecurring(
 
     /// <summary><c>POST {path}/api/recurring/edit</c>: a new schedule, time mode and zone; payload and policies stay as stored.</summary>
     public Task EditAsync(HttpContext context) =>
-        actions.RunAsync(context, "edit recurring job schedule", EditProperties, values =>
+        actions.RunAsync(context, "edit recurring job schedule", _editProperties, values =>
             FindScheduleProblem(values, out var name, out var schedule, out var timeMode, out var timeZone) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(name), async (_, ct) =>

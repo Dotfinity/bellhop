@@ -28,8 +28,8 @@ internal sealed class DashboardNodes(DashboardStoreReads reads, DashboardEventSt
     /// <summary>Every query parameter the list read and the stream take, as the OpenAPI document names them.</summary>
     public static readonly ImmutableArray<string> ListParameters = ["after"];
 
-    private static readonly ImmutableArray<byte> NodesEvent = DashboardEventStream.EventHeader("nodes");
-    private static readonly TimeSpan MaxSlack = TimeSpan.FromSeconds(1);
+    private static readonly ImmutableArray<byte> _nodesEvent = DashboardEventStream.EventHeader("nodes");
+    private static readonly TimeSpan _maxSlack = TimeSpan.FromSeconds(1);
 
     /// <summary><c>GET {path}/api/nodes</c>: the page of nodes after the query's <c>after</c>.</summary>
     public async Task WriteListAsync(HttpContext context)
@@ -101,13 +101,13 @@ internal sealed class DashboardNodes(DashboardStoreReads reads, DashboardEventSt
                     return false;
                 }
 
-                await writer.WriteEventAsync(NodesEvent, nodes).ConfigureAwait(false);
+                await writer.WriteEventAsync(_nodesEvent, nodes).ConfigureAwait(false);
                 return true;
             }).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
 
-    private static TimeSpan Slack(TimeSpan interval) => interval / 10 < MaxSlack ? interval / 10 : MaxSlack;
+    private static TimeSpan Slack(TimeSpan interval) => interval / 10 < _maxSlack ? interval / 10 : _maxSlack;
 
     /// <summary>The page of nodes as JSON; null, logged, when the dashboard cannot write what the store returned.</summary>
     /// <exception cref="StoreUnavailableException">The store could not be read; the failure is logged.</exception>

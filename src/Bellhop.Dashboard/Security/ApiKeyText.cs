@@ -18,15 +18,15 @@ internal static class ApiKeyText
 
     // 256 bits from a CSPRNG, all of them in the text: keys are never locked out, so guessing one must be infeasible on
     // entropy alone.
-    private const int RandomByteCount = 32;
+    private const int _randomByteCount = 32;
 
     // The prefix's 8 characters and two hexadecimal digits per random byte.
-    private const int KeyLength = 8 + (2 * RandomByteCount);
+    private const int _keyLength = 8 + (2 * _randomByteCount);
 
-    /// <summary>A new key: <see cref="RandomByteCount"/> bytes from <see cref="RandomNumberGenerator"/>, as hexadecimal digits.</summary>
+    /// <summary>A new key: <see cref="_randomByteCount"/> bytes from <see cref="RandomNumberGenerator"/>, as hexadecimal digits.</summary>
     public static string Generate()
     {
-        Span<byte> random = stackalloc byte[RandomByteCount];
+        Span<byte> random = stackalloc byte[_randomByteCount];
         try
         {
             RandomNumberGenerator.Fill(random);
@@ -41,7 +41,7 @@ internal static class ApiKeyText
     /// <summary>Whether <paramref name="text"/> has the form of a key; anything else is refused without reading the store.</summary>
     public static bool IsKeyForm(string text)
     {
-        if (text.Length != KeyLength || !text.StartsWith(Prefix, StringComparison.Ordinal))
+        if (text.Length != _keyLength || !text.StartsWith(Prefix, StringComparison.Ordinal))
         {
             return false;
         }
@@ -69,7 +69,7 @@ internal static class ApiKeyText
             throw new ArgumentException("The text is not in the form of a dashboard API key.", nameof(key));
         }
 
-        Span<byte> text = stackalloc byte[KeyLength];
+        Span<byte> text = stackalloc byte[_keyLength];
         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
         try
         {

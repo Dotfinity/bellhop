@@ -12,7 +12,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringAddTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,7 +25,7 @@ public sealed class RecurringAddTests
     [InlineData(false)]
     public async Task AddingANewName_StoresAnActiveRuntimeJob_WithItsPayloadDefaultPolicies_AndNextRunAtByTheStoreClock(bool strict)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         if (strict)
         {
@@ -67,7 +67,7 @@ public sealed class RecurringAddTests
     [Trait("Req", "REQ-201")]
     public async Task AddingWithLocalTimeAZoneAndPolicies_StoresThem_AndComputesNextRunAtInThatZone()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var options = new RecurringJobOptions
         {
             TimeMode = TimeMode.Local,
@@ -89,7 +89,7 @@ public sealed class RecurringAddTests
     [Trait("Req", "REQ-233")]
     public async Task AddingUnderQueue_StoresItsMaximum_AndOneWhenNoneIsGiven()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         await op.Manager.AddAsync<PlainJob>("queue-3", "0 * * * *", options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 3 }, ct: Ct);
         await op.Manager.AddAsync<PlainJob>("plain-queue", "0 * * * *", options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue }, ct: Ct);
@@ -108,7 +108,7 @@ public sealed class RecurringAddTests
     [InlineData(OverlapPolicy.CancelPrevious, 2, "the OverlapPolicy is CancelPrevious")]
     public async Task AddingWithAQueueMaximumThatDoesNotFitThePolicy_IsRejectedSayingWhy_AndStoresNothing(OverlapPolicy policy, int max, string problem)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var options = new RecurringJobOptions { OverlapPolicy = policy, MaxQueuedOccurrences = max };
 
         foreach (var add in new Func<Task>[]
@@ -129,7 +129,7 @@ public sealed class RecurringAddTests
     [Trait("Req", "REQ-208")]
     public async Task AddingWithOrphanPolicyOrAllowRuntimeOverride_StoresTheDefaults_WhichOnlyCodeDefinedJobsUse()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         await op.Manager.AddAsync<PlainJob>(
             "tenant-7-export", "0 * * * *", options: new RecurringJobOptions { OrphanPolicy = OrphanPolicy.Delete, AllowRuntimeOverride = true }, ct: Ct);
@@ -142,7 +142,7 @@ public sealed class RecurringAddTests
     [Trait("Req", "REQ-208")]
     public async Task TwoJobsOfOneJobType_WithDifferentNamesAndPayloads_AreBothStored_EachWithItsOwnPayload()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         await op.Manager.AddAsync("tenant-7-export", "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
         await op.Manager.AddAsync("tenant-8-export", "0 * * * *", new PlainJob("tenant-8", 8), ct: Ct);
@@ -171,8 +171,8 @@ public sealed class RecurringAddTests
     public async Task AddingAStoredName_OfAnyOrigin_IsRejectedNamingTheJobAndItsOrigin_AndChangesNothing(
         RecurringJobOrigin origin, RecurringJobState state, bool allowRuntimeOverride)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Memory.AddDirectlyAsync(Declared("nightly-export", StoreNow, "0 2 * * *", options: new RecurringJobOptions { AllowRuntimeOverride = allowRuntimeOverride }) with
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Memory.AddDirectlyAsync(Declared("nightly-export", _storeNow, "0 2 * * *", options: new RecurringJobOptions { AllowRuntimeOverride = allowRuntimeOverride }) with
         {
             Origin = origin,
             State = state,
@@ -206,7 +206,7 @@ public sealed class RecurringAddTests
     [MemberData(nameof(InvalidSchedules))]
     public async Task AddingAnInvalidScheduleOrZone_IsRejectedSayingWhatIsWrong_AndStoresNothing(string schedule, TimeMode mode, string? zone, string problem)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var options = new RecurringJobOptions { TimeMode = mode, TimeZone = zone };
 
         foreach (var add in new Func<Task>[]
@@ -227,7 +227,7 @@ public sealed class RecurringAddTests
     [Trait("Req", "REQ-208")]
     public async Task AnAddThatLosesToAnotherAddOfTheName_IsRejectedNamingTheRuntimeOrigin_AndTheWinnerStays()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         op.Store.BeforeRecurringWrite = async _ =>
         {
             op.Store.BeforeRecurringWrite = null;
@@ -251,7 +251,7 @@ public sealed class RecurringAddTests
     [Trait("Req", "REQ-208")]
     public async Task SeveralAddsOfOneNewNameAtOnce_StoreExactlyOneDefinition_AndEveryOtherAddGetsTheNameTakenError()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         const int adds = 8;
 
         var outcomes = await Task.WhenAll(Enumerable.Range(1, adds).Select(i => Task.Run(
@@ -282,7 +282,7 @@ public sealed class RecurringAddTests
     public async Task AnAddThatLosesToANodeStartCreatingTheName_IsRejectedNamingTheCodeOrigin_AndStoresNothing()
     {
         var release = new Release(("nightly-export", Cron.Daily(2), new PlainJob("ops", 1), null));
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         op.Store.BeforeRecurringWrite = async _ =>
         {
             op.Store.BeforeRecurringWrite = null;
@@ -298,7 +298,7 @@ public sealed class RecurringAddTests
             Origin = (RecurringJobOrigin?)RecurringJobOrigin.Code,
         });
         var stored = (await op.StoredAsync()).Should().ContainSingle().Subject;
-        stored.Should().BeEquivalentTo(release["nightly-export"].Create(StoreNow), o => o.Excluding(j => j.Version));
+        stored.Should().BeEquivalentTo(release["nightly-export"].Create(_storeNow), o => o.Excluding(j => j.Version));
     }
 
     [Fact]
@@ -308,7 +308,7 @@ public sealed class RecurringAddTests
     public async Task ANodeStartWhoseCreateLosesToAnAdd_StoresNothing_AndTheRuntimeJobStays()
     {
         var release = new Release(("nightly-export", Cron.Daily(2), new PlainJob("ops", 1), null));
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var starting = new ObservedStore(op.Memory);
         starting.BeforeRecurringWrite = async _ =>
         {

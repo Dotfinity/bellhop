@@ -13,7 +13,7 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class CorrelationPropertyTests
 {
-    private const int Seeds = 16;
+    private const int _seeds = 16;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,7 +33,7 @@ public sealed class CorrelationPropertyTests
     public async Task OverRandomTreesOfJobs_EveryJobWithAParentCarriesItsParentsCorrelationId()
     {
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-        await RandomCases.ForAllAsync(Seeds, random => RunAsync(random, seen));
+        await RandomCases.ForAllAsync(_seeds, random => RunAsync(random, seen));
 
         foreach (var kind in Enum.GetNames<Creation>().Append("outside continuation").Append("outside chain"))
         {
@@ -104,7 +104,7 @@ public sealed class CorrelationPropertyTests
     /// </summary>
     private sealed class Plan(Random random, Dictionary<string, int> seen)
     {
-        private const int MaxDepth = 2;
+        private const int _maxDepth = 2;
 
         private readonly Dictionary<string, List<(Creation Kind, string[] Labels)>> _steps = new(StringComparer.Ordinal);
         private int _labels;
@@ -118,7 +118,7 @@ public sealed class CorrelationPropertyTests
             var label = $"job-{++_labels}";
             Expected++;
             var steps = new List<(Creation, string[])>();
-            if (runs && depth < MaxDepth)
+            if (runs && depth < _maxDepth)
             {
                 for (var i = random.Next(0, 3); i > 0; i--)
                 {

@@ -11,11 +11,11 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class NotificationMessageTests
 {
-    private const char Backslash = (char)92;
+    private const char _backslash = (char)92;
 
-    private const string DigestOpening = "Bellhop alert digest: notification rule dead-letters (deadLettered) suppressed ";
+    private const string _digestOpening = "Bellhop alert digest: notification rule dead-letters (deadLettered) suppressed ";
 
-    private static readonly DateTimeOffset Created = new(2026, 11, 10, 9, 30, 5, TimeSpan.Zero);
+    private static readonly DateTimeOffset _created = new(2026, 11, 10, 9, 30, 5, TimeSpan.Zero);
 
     public static TheoryData<NotificationTrigger> Triggers => [.. Enum.GetValues<NotificationTrigger>()];
 
@@ -26,8 +26,8 @@ public sealed class NotificationMessageTests
         Subject = subject,
         State = NotificationDeliveryState.Pending,
         IsTest = isTest,
-        CreatedAt = createdAt ?? Created,
-        UpdatedAt = createdAt ?? Created,
+        CreatedAt = createdAt ?? _created,
+        UpdatedAt = createdAt ?? _created,
         Node = "node-1",
     };
 
@@ -165,7 +165,7 @@ public sealed class NotificationMessageTests
     public void ADigestsMessage_SaysHowManyDeliveriesForHowManySubjects_AndListsThemInOrder(int deliveries, int subjectCount, string subjects, string expectedEnd)
     {
         Render(Rule(null), Digest(new() { SuppressedDeliveries = deliveries, SuppressedSubjects = subjectCount, Subjects = subjects.Split(',') }))
-            .Should().Be(DigestOpening + expectedEnd);
+            .Should().Be(_digestOpening + expectedEnd);
     }
 
     [Fact]
@@ -182,7 +182,7 @@ public sealed class NotificationMessageTests
     [Trait("Req", "REQ-414")]
     public void ADigestWithoutCounts_SaysOnlyThatTheCapSuppressedDeliveries()
     {
-        Render(Rule("{subject}"), Digest(null)).Should().Be(DigestOpening + "deliveries over its cap during its cooldown.");
+        Render(Rule("{subject}"), Digest(null)).Should().Be(_digestOpening + "deliveries over its cap during its cooldown.");
     }
 
     [Fact]
@@ -196,7 +196,7 @@ public sealed class NotificationMessageTests
 
         var rendered = Render(Rule(null), Digest(Said(40, subjects.Count, [.. subjects])));
 
-        rendered.Should().Be(DigestOpening + $"40 deliveries over its cap during its cooldown, for 32 subjects: {string.Join(", ", listed)} and 2 more.");
+        rendered.Should().Be(_digestOpening + $"40 deliveries over its cap during its cooldown, for 32 subjects: {string.Join(", ", listed)} and 2 more.");
     }
 
     [Fact]
@@ -206,7 +206,7 @@ public sealed class NotificationMessageTests
         var longest = new string('j', NotificationMessage.MaxDigestSubjectsLength + 500);
 
         Render(Rule(null), Digest(Said(3, 3, longest, "b", "c"))).Should().Be(
-            DigestOpening + $"3 deliveries over its cap during its cooldown, for 3 subjects: {longest} and 2 more.");
+            _digestOpening + $"3 deliveries over its cap during its cooldown, for 3 subjects: {longest} and 2 more.");
     }
 
     [Fact]
@@ -221,8 +221,8 @@ public sealed class NotificationMessageTests
             return $"<{v}>";
         });
 
-        rendered.Should().Be($"Bellhop alert digest: notification rule <dead-letters> (<deadLettered>) suppressed 2 deliveries over its cap during its cooldown, for 2 subjects: <line{Backslash}u000abreak>, <a.b>.");
-        seen.Should().Equal("dead-letters", "deadLettered", $"line{Backslash}u000abreak", "a.b");
+        rendered.Should().Be($"Bellhop alert digest: notification rule <dead-letters> (<deadLettered>) suppressed 2 deliveries over its cap during its cooldown, for 2 subjects: <line{_backslash}u000abreak>, <a.b>.");
+        seen.Should().Equal("dead-letters", "deadLettered", $"line{_backslash}u000abreak", "a.b");
 
         // 49 dots in each 100-character subject: defanged, each places 149 characters, so fewer fit the budget.
         var dotted = Enumerable.Range(0, 40).Select(i => $"{i:D2}" + string.Concat(Enumerable.Repeat("x.", 49))).ToList();
@@ -245,8 +245,8 @@ public sealed class NotificationMessageTests
         State = NotificationDeliveryState.Pending,
         IsDigest = true,
         Digest = digest,
-        CreatedAt = Created,
-        UpdatedAt = Created,
+        CreatedAt = _created,
+        UpdatedAt = _created,
         Node = "node-1",
     };
 }

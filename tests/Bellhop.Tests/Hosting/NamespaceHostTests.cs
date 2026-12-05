@@ -24,7 +24,7 @@ namespace Bellhop.Tests.Hosting;
 /// </summary>
 public sealed class NamespaceHostTests
 {
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -298,7 +298,7 @@ public sealed class NamespaceHostTests
             ChangeNodes = nodes => [.. nodes, OldNode("old-node-2", heartbeat), OldNode("old-node-1", heartbeat)],
         };
 
-        foreach (var at in new[] { heartbeat, heartbeat + TimeSpan.FromMinutes(5) - Tick })
+        foreach (var at in new[] { heartbeat, heartbeat + TimeSpan.FromMinutes(5) - _tick })
         {
             clock.Now = at;
             var refused = JobNode.Create(observed, worker: true, configuration: Namespace("orders"), attributedJob: false);

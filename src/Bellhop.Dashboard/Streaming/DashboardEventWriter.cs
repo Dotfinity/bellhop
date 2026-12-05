@@ -9,7 +9,7 @@ namespace Bellhop.Dashboard.Streaming;
 /// </summary>
 internal sealed class DashboardEventWriter
 {
-    private static readonly ImmutableArray<byte> EventEnd = ImmutableArray.Create("\n\n"u8);
+    private static readonly ImmutableArray<byte> _eventEnd = ImmutableArray.Create("\n\n"u8);
 
     private readonly HttpResponse _response;
     private readonly TimeProvider _time;
@@ -31,7 +31,7 @@ internal sealed class DashboardEventWriter
     /// <paramref name="data"/>, which must hold no line break, as a JSON document written without indenting does not.
     /// </summary>
     public Task WriteEventAsync(ImmutableArray<byte> header, ReadOnlyMemory<byte> data) =>
-        WriteAsync([header.AsMemory(), data, EventEnd.AsMemory()]);
+        WriteAsync([header.AsMemory(), data, _eventEnd.AsMemory()]);
 
     internal async Task WriteAsync(ReadOnlyMemory<byte>[] parts)
     {

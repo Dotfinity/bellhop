@@ -11,19 +11,19 @@ namespace Bellhop.Tests.Serialization;
 /// </summary>
 public sealed class PayloadMaskTryGetMaskerTests
 {
-    private const string Key = "tg-key-35d1";
-    private const string Password = "tg-pw-e807";
+    private const string _key = "tg-key-35d1";
+    private const string _password = "tg-pw-e807";
 
-    private static readonly PayloadMask Sensitive = new PayloadMasks(new SystemTextJsonJobSerializer()).For(typeof(SensitiveJob));
+    private static readonly PayloadMask _sensitive = new PayloadMasks(new SystemTextJsonJobSerializer()).For(typeof(SensitiveJob));
 
-    private static string Payload => JsonSerializer.Serialize(new SensitiveJob("label", "visible-name", Key, 4321, new SensitiveLogin("visible-user", Password)));
+    private static string Payload => JsonSerializer.Serialize(new SensitiveJob("label", "visible-name", _key, 4321, new SensitiveLogin("visible-user", _password)));
 
     public static TheoryData<string, bool, string> Unreadable => new()
     {
         { "a type whose metadata could not be read", true, Payload },
         { "a type whose metadata could not be read, with an empty object", true, "{}" },
-        { "a payload that is not JSON", false, $"ApiKey={Key}" },
-        { "a payload cut short", false, $"{{\"ApiKey\":\"{Key}\"" },
+        { "a payload that is not JSON", false, $"ApiKey={_key}" },
+        { "a payload cut short", false, $"{{\"ApiKey\":\"{_key}\"" },
         { "an empty payload", false, "" },
     };
 
@@ -32,7 +32,7 @@ public sealed class PayloadMaskTryGetMaskerTests
     [MemberData(nameof(Unreadable))]
     public void APayloadWhoseValuesCannotBeToldApart_GivesFalse_AndNoMasker(string what, bool unreadableType, string payload)
     {
-        var mask = unreadableType ? PayloadMask.Unreadable : Sensitive;
+        var mask = unreadableType ? PayloadMask.Unreadable : _sensitive;
 
         var maskable = mask.TryGetMasker(payload, out var masker);
 
@@ -51,7 +51,7 @@ public sealed class PayloadMaskTryGetMaskerTests
     [MemberData(nameof(NothingToMask))]
     public void APayloadWithNoValueToMask_GivesTrue_AndNoMasker(string what, bool nothingMarked, string payload)
     {
-        var mask = nothingMarked ? PayloadMask.None : Sensitive;
+        var mask = nothingMarked ? PayloadMask.None : _sensitive;
 
         var maskable = mask.TryGetMasker(payload, out var masker);
 
@@ -63,11 +63,11 @@ public sealed class PayloadMaskTryGetMaskerTests
     [Trait("Req", "INV-124")]
     public void APayloadHoldingValues_GivesTrue_AndTheMaskerOfThoseValues()
     {
-        var maskable = Sensitive.TryGetMasker(Payload, out var masker);
+        var maskable = _sensitive.TryGetMasker(Payload, out var masker);
 
         maskable.Should().BeTrue();
         masker.Should().NotBeNull();
-        masker!.Mask($"key {Key}, password {Password}, account 4321, user visible-user").Should().Be(
+        masker!.Mask($"key {_key}, password {_password}, account 4321, user visible-user").Should().Be(
             "key ***, password ***, account ***, user visible-user", "the masker masks the payload's values and nothing else");
     }
 
@@ -75,7 +75,7 @@ public sealed class PayloadMaskTryGetMaskerTests
     [Trait("Req", "INV-124")]
     public void ANullPayload_Throws()
     {
-        var act = () => Sensitive.TryGetMasker(null!, out _);
+        var act = () => _sensitive.TryGetMasker(null!, out _);
 
         act.Should().Throw<ArgumentNullException>();
     }

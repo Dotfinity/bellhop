@@ -12,11 +12,11 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class NotificationSenderLeaseTests
 {
-    private const string Rule = "dead-letters";
-    private const string Channel = "ops-hook";
+    private const string _rule = "dead-letters";
+    private const string _channel = "ops-hook";
 
-    private static readonly TimeSpan Poll = NotificationSender.PollInterval;
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _poll = NotificationSender.PollInterval;
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,8 +33,8 @@ public sealed class NotificationSenderLeaseTests
         node.Store.HoldDeliveryUpdate = u => u.State == NotificationDeliveryState.Sent ? Hold(writing, answer) : Task.CompletedTask;
         try
         {
-            var delivery = await lifecycle.CreateDeliveryAsync(Rule);
-            await lifecycle.RunUntilHeldAsync(() => writing.Task.IsCompleted, "the delivery was sent and its outcome is being written", Poll);
+            var delivery = await lifecycle.CreateDeliveryAsync(_rule);
+            await lifecycle.RunUntilHeldAsync(() => writing.Task.IsCompleted, "the delivery was sent and its outcome is being written", _poll);
             var renewalsBefore = node.Waits.WaitsOf(node.Interval).Count;
 
             await lifecycle.RunAsync(TimeSpan.FromMinutes(1), senders: false);
@@ -42,7 +42,7 @@ public sealed class NotificationSenderLeaseTests
             var renewals = node.Waits.WaitsOf(node.Interval).Skip(renewalsBefore - 1).ToList();
             renewals.Should().HaveCount(4, "three passes ran in the minute the write hung");
             renewals.Zip(renewals.Skip(1), (earlier, later) => later - earlier).Should().AllBeEquivalentTo(node.Interval);
-            (await lifecycle.LeaseAsync()).ExpiresAt.Should().Be(renewals[^1] + Lease, "the last pass renewed the lease");
+            (await lifecycle.LeaseAsync()).ExpiresAt.Should().Be(renewals[^1] + _lease, "the last pass renewed the lease");
             node.Logged("NotificationCheckFailed").Should().BeEmpty();
 
             answer.SetResult();
@@ -70,8 +70,8 @@ public sealed class NotificationSenderLeaseTests
         node.Store.DeliveryHoldsHonourCancellation = true;
         node.Store.HoldDeliveryUpdate = u =>
             u.State == NotificationDeliveryState.Sent && Interlocked.Exchange(ref held, 1) == 0 ? Hold(writing, never) : Task.CompletedTask;
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
-        await lifecycle.RunUntilHeldAsync(() => writing.Task.IsCompleted, "the delivery was sent and its outcome is being written", Poll);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
+        await lifecycle.RunUntilHeldAsync(() => writing.Task.IsCompleted, "the delivery was sent and its outcome is being written", _poll);
         var claimedAt = lifecycle.Now;
 
         node.SenderHeld = true;
@@ -88,9 +88,9 @@ public sealed class NotificationSenderLeaseTests
         (left.State, left.Attempts, left.LastError, left.UpdatedAt).Should().Be((NotificationDeliveryState.Pending, 1, (string?)null, claimedAt), "only the claim landed");
         left.NextAttemptAt.Should().Be(claimedAt + NotificationBackoff.After(1), "the claim set the backoff");
 
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Sent, "the delivery was sent again", NotificationBackoff.After(1) + Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Sent, "the delivery was sent again", NotificationBackoff.After(1) + _poll);
         webhook.Calls.Select(c => (c.DeliveryId, c.Attempt)).Should().Equal((delivery.Id, 1), (delivery.Id, 2));
-        webhook.Calls.Last().At.Should().BeOnOrAfter(claimedAt + NotificationBackoff.After(1)).And.BeBefore(claimedAt + NotificationBackoff.After(1) + Poll);
+        webhook.Calls.Last().At.Should().BeOnOrAfter(claimedAt + NotificationBackoff.After(1)).And.BeBefore(claimedAt + NotificationBackoff.After(1) + _poll);
         node.Logged("NotificationDeliverySent").Should().ContainSingle().Which.Value("Attempt").Should().Be(2);
     }
 
@@ -104,8 +104,8 @@ public sealed class NotificationSenderLeaseTests
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
         webhook.Answer = (_, e) => e.HoldAsync();
         var node = await lifecycle.StartNodeAsync(Hook(webhook));
-        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
-        await lifecycle.RunUntilHeldAsync(() => webhook.Calls.Count == 1, "the request arrived", Poll);
+        var delivery = await lifecycle.CreateDeliveryAsync(_rule);
+        await lifecycle.RunUntilHeldAsync(() => webhook.Calls.Count == 1, "the request arrived", _poll);
         var claimedAt = lifecycle.Now;
 
         var watch = Stopwatch.StartNew();
@@ -137,8 +137,8 @@ public sealed class NotificationSenderLeaseTests
         a1.Store.HoldDeliveryUpdate = u => u.State == NotificationDeliveryState.Sent ? Hold(writing, written) : Task.CompletedTask;
         try
         {
-            var delivery = await lifecycle.CreateDeliveryAsync(Rule);
-            await lifecycle.RunUntilHeldAsync(() => writing.Task.IsCompleted, "a1 sent the delivery and is writing its outcome", Poll);
+            var delivery = await lifecycle.CreateDeliveryAsync(_rule);
+            await lifecycle.RunUntilHeldAsync(() => writing.Task.IsCompleted, "a1 sent the delivery and is writing its outcome", _poll);
             var first = webhook.Calls.Single();
 
             // a1 can no longer renew, so its lease expires and a2 takes it, while a1's outcome write is still on its way.
@@ -147,7 +147,7 @@ public sealed class NotificationSenderLeaseTests
             await lifecycle.RunUntilAsync(
                 () => lifecycle.Store.GetNotificationLeaseAsync(Ct).Result?.Node == a2.Id && lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Sent,
                 "a2 took the lease and sent the delivery",
-                Lease + TimeSpan.FromMinutes(1));
+                _lease + TimeSpan.FromMinutes(1));
 
             written.SetResult();
             await Eventually.Async(() => a1.Logged("NotificationOutcomeUnrecorded").Count == 1, "a1 found its outcome write changed nothing");
@@ -197,8 +197,8 @@ public sealed class NotificationSenderLeaseTests
 
         try
         {
-            var delivery = await lifecycle.SetAttemptsAsync((await lifecycle.CreateDeliveryAsync(Rule)).Id, 2);
-            await lifecycle.RunUntilHeldAsync(() => reached.Task.IsCompleted, "a1 reached the crash", Poll);
+            var delivery = await lifecycle.SetAttemptsAsync((await lifecycle.CreateDeliveryAsync(_rule)).Id, 2);
+            await lifecycle.RunUntilHeldAsync(() => reached.Task.IsCompleted, "a1 reached the crash", _poll);
             a1.Store.NotificationFailure = new IOException("a1 crashed");
             crash.SetResult();
 
@@ -216,7 +216,7 @@ public sealed class NotificationSenderLeaseTests
             var resent = webhook.Calls.Last();
             (resent.DeliveryId, resent.Attempt).Should().Be((delivery.Id, 4));
             resent.At.Should().BeOnOrAfter(claimed.NextAttemptAt, "a2 waited out the backoff a1's claim set")
-                .And.BeBefore(claimed.NextAttemptAt + Poll);
+                .And.BeBefore(claimed.NextAttemptAt + _poll);
             (await lifecycle.LeaseAsync()).Node.Should().Be(a2.Id);
             var sent = lifecycle.Delivery(delivery.Id);
             (sent.State, sent.Attempts, sent.Node).Should().Be((NotificationDeliveryState.Sent, 4, a2.Id));
@@ -237,9 +237,9 @@ public sealed class NotificationSenderLeaseTests
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
         var node = await lifecycle.StartNodeAsync(Hook(webhook), o => o.NotificationMaxAttempts = 3);
-        var delivery = await lifecycle.SetAttemptsAsync((await lifecycle.CreateDeliveryAsync(Rule)).Id, 3);
+        var delivery = await lifecycle.SetAttemptsAsync((await lifecycle.CreateDeliveryAsync(_rule)).Id, 3);
 
-        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Failed, "the delivery failed", Poll);
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Failed, "the delivery failed", _poll);
         await lifecycle.RunAsync(TimeSpan.FromMinutes(15));
 
         webhook.Calls.Should().BeEmpty();
@@ -258,7 +258,7 @@ public sealed class NotificationSenderLeaseTests
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
         var lease = (await lifecycle.Store.TakeNotificationLeaseAsync("elsewhere", TimeSpan.FromDays(1), Ct))!;
-        var delivery = (await lifecycle.Store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = Rule, Subject = "job-1" }, Ct))!;
+        var delivery = (await lifecycle.Store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = _rule, Subject = "job-1" }, Ct))!;
         await using var plain = await JobNode.StartAsync(
             lifecycle.Store,
             worker: true,
@@ -285,6 +285,6 @@ public sealed class NotificationSenderLeaseTests
     }
 
     private static Action<BellhopAlertsBuilder> Hook(LifecycleWebhook webhook) => alerts => alerts
-        .AddRule(new NotificationRule { Name = Rule, Trigger = NotificationTrigger.DeadLettered, Channel = Channel })
-        .AddChannel(new NotificationChannel { Name = Channel, Type = NotificationChannelType.Webhook, Url = webhook.Url });
+        .AddRule(new NotificationRule { Name = _rule, Trigger = NotificationTrigger.DeadLettered, Channel = _channel })
+        .AddChannel(new NotificationChannel { Name = _channel, Type = NotificationChannelType.Webhook, Url = webhook.Url });
 }

@@ -14,9 +14,9 @@ namespace Bellhop.Tests.Execution;
 /// </summary>
 public sealed class TimeoutTests
 {
-    private static readonly TimeSpan OneMinute = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _oneMinute = TimeSpan.FromMinutes(1);
     // Timers count in whole milliseconds, so a millisecond is the smallest step that tells two moments apart.
-    private static readonly TimeSpan OneMillisecond = TimeSpan.FromMilliseconds(1);
+    private static readonly TimeSpan _oneMillisecond = TimeSpan.FromMilliseconds(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -41,11 +41,11 @@ public sealed class TimeoutTests
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
             var run = log.Run(1);
 
-            await node.AdvanceToAsync(JobNode.Start + TimeSpan.FromMinutes(5) - OneMillisecond);
+            await node.AdvanceToAsync(JobNode.Start + TimeSpan.FromMinutes(5) - _oneMillisecond);
             run.Token.IsCancellationRequested.Should().BeFalse("the run has not yet lasted 5 minutes");
             store.Inner.Job(id).State.Should().Be(JobState.Processing);
 
-            node.Clock.Advance(OneMillisecond);
+            node.Clock.Advance(_oneMillisecond);
             run.Token.IsCancellationRequested.Should().BeTrue("the run has now lasted its 5-minute default");
             await Eventually.Async(() => node.Logged("JobTimeoutSignalled").Count == 1, "the signal was logged");
             var signalled = node.Logged("JobTimeoutSignalled").Single();
@@ -86,9 +86,9 @@ public sealed class TimeoutTests
         var run = log.Run(1);
         var claimedAt = node.Timers!.StartsOf(expected).Single();
 
-        await node.AdvanceToAsync(claimedAt + expected - OneMillisecond);
+        await node.AdvanceToAsync(claimedAt + expected - _oneMillisecond);
         run.Token.IsCancellationRequested.Should().BeFalse();
-        node.Clock.Advance(OneMillisecond);
+        node.Clock.Advance(_oneMillisecond);
         run.Token.IsCancellationRequested.Should().BeTrue($"the run has lasted the {expected} that wins");
     }
 
@@ -103,22 +103,22 @@ public sealed class TimeoutTests
         var log = new TimeoutLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = Create(store, storeClock, log, configuration: graceSeconds is null ? null : Grace(graceSeconds.Value));
-        var id = Insert(store, 1, TimeoutBehaviour.IgnoresToken, OneMinute);
+        var id = Insert(store, 1, TimeoutBehaviour.IgnoresToken, _oneMinute);
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
-            var signal = JobNode.Start + OneMinute;
+            var signal = JobNode.Start + _oneMinute;
 
             await node.AdvanceToAsync(signal);
             log.Run(1).Token.IsCancellationRequested.Should().BeTrue();
             await Eventually.Async(() => node.Timers!.StartsOf(grace).Contains(signal), "the grace period started at the signal");
-            await node.AdvanceToAsync(signal + grace - OneMillisecond);
+            await node.AdvanceToAsync(signal + grace - _oneMillisecond);
             await TimeoutTesting.SettleAsync();
             store.Inner.Job(id).State.Should().Be(JobState.Processing, $"the handler still has its {grace} grace period");
             node.Logged("HandlerAbandoned").Should().BeEmpty();
 
-            node.Clock.Advance(OneMillisecond);
+            node.Clock.Advance(_oneMillisecond);
             await Eventually.Async(() => store.Inner.Job(id).State == JobState.Failed, "the handler was abandoned");
 
             store.Inner.History(id)[^1].Reason.Should().Be(JobTransitionReason.Timeout);
@@ -140,12 +140,12 @@ public sealed class TimeoutTests
         var log = new TimeoutLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = Create(store, storeClock, log, configuration: Grace(5));
-        var id = Insert(store, 1, TimeoutBehaviour.BlocksInItsTokenCallback, OneMinute);
+        var id = Insert(store, 1, TimeoutBehaviour.BlocksInItsTokenCallback, _oneMinute);
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
-            var signal = JobNode.Start + OneMinute;
+            var signal = JobNode.Start + _oneMinute;
 
             // Off the test's thread, because the clock runs due timer callbacks on the thread that moves it.
             await Task.Run(() => node.AdvanceToAsync(signal), Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
@@ -173,16 +173,16 @@ public sealed class TimeoutTests
         var log = new TimeoutLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = Create(store, storeClock, log);
-        var id = Insert(store, 1, TimeoutBehaviour.IgnoresToken, OneMinute);
+        var id = Insert(store, 1, TimeoutBehaviour.IgnoresToken, _oneMinute);
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
 
-            await node.AdvanceToAsync(JobNode.Start + OneMinute);
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute);
             log.Run(1).Token.IsCancellationRequested.Should().BeTrue();
             var renewals = store.RenewCalls;
-            await node.AdvanceToAsync(JobNode.Start + OneMinute + TimeSpan.FromSeconds(25));
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute + TimeSpan.FromSeconds(25));
             await Eventually.Async(() => store.RenewCalls > renewals, "the lease was renewed after the signal");
 
             var job = store.Inner.Job(id);
@@ -216,9 +216,9 @@ public sealed class TimeoutTests
 
         secondClaim.Should().BeAfter(JobNode.Start + timeout, "attempt 2 was claimed after attempt 1 timed out");
         second.Token.IsCancellationRequested.Should().BeFalse("attempt 2's run starts with a fresh timeout");
-        await node.AdvanceToAsync(secondClaim + timeout - OneMillisecond);
+        await node.AdvanceToAsync(secondClaim + timeout - _oneMillisecond);
         second.Token.IsCancellationRequested.Should().BeFalse();
-        node.Clock.Advance(OneMillisecond);
+        node.Clock.Advance(_oneMillisecond);
         second.Token.IsCancellationRequested.Should().BeTrue();
         await Eventually.Async(() => store.Inner.Job(id).State == JobState.DeadLettered, "attempt 2 timed out too");
     }
@@ -239,15 +239,15 @@ public sealed class TimeoutTests
             log,
             b => b.AddObserver<FailureObserver>(events).Services.AddSingleton<IRetryPolicy>(policy),
             Grace(5));
-        var id = Insert(store, 1, TimeoutBehaviour.IgnoresToken, OneMinute);
+        var id = Insert(store, 1, TimeoutBehaviour.IgnoresToken, _oneMinute);
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
 
-            await node.AdvanceToAsync(JobNode.Start + OneMinute);
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute);
             await Eventually.Async(() => node.Timers!.StartsOf(TimeSpan.FromSeconds(5)).Count > 0, "the grace period started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute + TimeSpan.FromSeconds(5));
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute + TimeSpan.FromSeconds(5));
             await Eventually.Async(() => events.Of(id).Count == 1, "OnFailed was raised");
 
             var job = store.Inner.Job(id);
@@ -292,14 +292,14 @@ public sealed class TimeoutTests
         var log = new TimeoutLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = Create(store, storeClock, log, b => b.AddWorker(o => o.Concurrency = 1), Grace(5));
-        var id = Insert(store, 1, behaviour, OneMinute, maxAttempts: 2, retryDelays: [TimeSpan.Zero]);
+        var id = Insert(store, 1, behaviour, _oneMinute, maxAttempts: 2, retryDelays: [TimeSpan.Zero]);
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "attempt 1 started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute);
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute);
             await Eventually.Async(() => node.Timers!.StartsOf(TimeSpan.FromSeconds(5)).Count > 0, "the grace period started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute + TimeSpan.FromSeconds(5));
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute + TimeSpan.FromSeconds(5));
 
             await node.RunUntilAsync(() => log.HasStarted(1, attempt: 2), "the node's one slot ran attempt 2");
 
@@ -343,14 +343,14 @@ public sealed class TimeoutTests
         var log = new TimeoutLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = Create(store, storeClock, log, b => b.AddWorker(o => o.Concurrency = 1), Grace(5));
-        Insert(store, 1, TimeoutBehaviour.IgnoresToken, OneMinute, maxAttempts: 2, retryDelays: [TimeSpan.Zero]);
+        Insert(store, 1, TimeoutBehaviour.IgnoresToken, _oneMinute, maxAttempts: 2, retryDelays: [TimeSpan.Zero]);
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "attempt 1 started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute);
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute);
             await Eventually.Async(() => node.Timers!.StartsOf(TimeSpan.FromSeconds(5)).Count > 0, "the grace period started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute + TimeSpan.FromSeconds(5));
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute + TimeSpan.FromSeconds(5));
             // The node's one slot comes back only once attempt 1's run has ended on the node's side.
             await node.RunUntilAsync(() => log.HasStarted(1, attempt: 2), "the node's one slot ran attempt 2");
 
@@ -375,14 +375,14 @@ public sealed class TimeoutTests
         var log = new TimeoutLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = Create(store, storeClock, log, configuration: Grace(5));
-        var id = Insert(store, 1, TimeoutBehaviour.IgnoresToken, OneMinute);
+        var id = Insert(store, 1, TimeoutBehaviour.IgnoresToken, _oneMinute);
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute);
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute);
             await Eventually.Async(() => node.Timers!.StartsOf(TimeSpan.FromSeconds(5)).Count > 0, "the grace period started");
-            await node.AdvanceToAsync(JobNode.Start + OneMinute + TimeSpan.FromSeconds(5));
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute + TimeSpan.FromSeconds(5));
             await Eventually.Async(() => store.Inner.Job(id).State == JobState.Failed, "the handler was abandoned");
 
             var stop = node.Host.StopAsync(Ct);
@@ -408,11 +408,11 @@ public sealed class TimeoutTests
         var policy = new ScriptedRetryPolicy(_ => true);
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = Create(store, storeClock, log, b => b.Services.AddSingleton<IRetryPolicy>(policy));
-        var id = Insert(store, 1, TimeoutBehaviour.ThrowsWhenSignalled, OneMinute);
+        var id = Insert(store, 1, TimeoutBehaviour.ThrowsWhenSignalled, _oneMinute);
         await node.Host.StartAsync(Ct);
         await Eventually.Async(() => log.HasStarted(1), "the handler started");
 
-        await node.AdvanceToAsync(JobNode.Start + OneMinute);
+        await node.AdvanceToAsync(JobNode.Start + _oneMinute);
         await Eventually.Async(() => store.Inner.Job(id).State == JobState.Failed, "the attempt failed within the grace period");
 
         var job = store.Inner.Job(id);
@@ -447,11 +447,11 @@ public sealed class TimeoutTests
         var log = new TimeoutLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = Create(store, storeClock, log);
-        var id = Insert(store, 1, behaviour, OneMinute, attempt: attempt);
+        var id = Insert(store, 1, behaviour, _oneMinute, attempt: attempt);
         await node.Host.StartAsync(Ct);
         await Eventually.Async(() => log.HasStarted(1, attempt), "the handler started");
 
-        await node.AdvanceToAsync(JobNode.Start + OneMinute);
+        await node.AdvanceToAsync(JobNode.Start + _oneMinute);
         await Eventually.Async(() => store.Inner.Job(id).State == state, $"the job is {state}");
 
         var ended = store.Inner.History(id)[^1];
@@ -486,17 +486,17 @@ public sealed class TimeoutTests
             b => b.AddObserver<FailureObserver>(events).Services.AddSingleton<IRetryPolicy>(policy),
             Grace(5));
         var attempt = lastAttempt ? 5 : 2;
-        var id = Insert(store, 1, behaviour, OneMinute, attempt: attempt);
+        var id = Insert(store, 1, behaviour, _oneMinute, attempt: attempt);
         try
         {
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1, attempt), "the handler started");
 
-            await node.AdvanceToAsync(JobNode.Start + OneMinute);
+            await node.AdvanceToAsync(JobNode.Start + _oneMinute);
             if (behaviour == TimeoutBehaviour.IgnoresToken)
             {
                 await Eventually.Async(() => node.Timers!.StartsOf(TimeSpan.FromSeconds(5)).Count > 0, "the grace period started");
-                await node.AdvanceToAsync(JobNode.Start + OneMinute + TimeSpan.FromSeconds(5));
+                await node.AdvanceToAsync(JobNode.Start + _oneMinute + TimeSpan.FromSeconds(5));
             }
 
             await Eventually.Async(() => events.Of(id).Count == 1, "OnDeadLettered was raised");
@@ -618,16 +618,16 @@ public sealed class TimeoutTests
         var storeClock = new FollowingClock();
         var store = new ObservedStore(new InMemoryJobStore(storeClock)) { CorruptTimeout = TimeSpan.FromTicks(storedTicks) };
         await using var node = Create(store, storeClock, log, b => b.Configure(o => o.DefaultJobTimeout = TimeSpan.FromMinutes(2)));
-        var id = Insert(store, 1, TimeoutBehaviour.ReturnsWhenSignalled, OneMinute);
+        var id = Insert(store, 1, TimeoutBehaviour.ReturnsWhenSignalled, _oneMinute);
         await node.Host.StartAsync(Ct);
         await Eventually.Async(() => log.HasStarted(1), "the handler started");
 
         var entry = node.Logged("StoredTimeoutInvalid").Should().ContainSingle().Subject;
         (entry.EventId.Id, entry.Level).Should().Be((2093, LogLevel.Warning));
         entry.Message.Should().Contain(id.Value).And.Contain("00:02:00");
-        await node.AdvanceToAsync(JobNode.Start + TimeSpan.FromMinutes(2) - OneMillisecond);
+        await node.AdvanceToAsync(JobNode.Start + TimeSpan.FromMinutes(2) - _oneMillisecond);
         log.Run(1).Token.IsCancellationRequested.Should().BeFalse();
-        node.Clock.Advance(OneMillisecond);
+        node.Clock.Advance(_oneMillisecond);
         log.Run(1).Token.IsCancellationRequested.Should().BeTrue();
     }
 

@@ -13,7 +13,7 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class ContinuationTests
 {
-    private const string TraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    private const string _traceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -306,8 +306,8 @@ public sealed class ContinuationTests
         await using var client = await JobNode.StartAsync(store, configure: b => b.AddStepJobs(log, created));
         var other = (await client.Client.EnqueueAsync(new StepJob("other"), InElsewhere, Ct)).JobId;
         var ofAnother = (await store.CreateJobAsync(
-            Job(new ContinuingJob("r", ContinueHow.OfAnother, other.Value), TraceParent, "vendor=a"), "test", Ct)).JobId;
-        var ofItself = (await store.CreateJobAsync(Job(new ContinuingJob("s", ContinueHow.OfItself), TraceParent, null), "test", Ct)).JobId;
+            Job(new ContinuingJob("r", ContinueHow.OfAnother, other.Value), _traceParent, "vendor=a"), "test", Ct)).JobId;
+        var ofItself = (await store.CreateJobAsync(Job(new ContinuingJob("s", ContinueHow.OfItself), _traceParent, null), "test", Ct)).JobId;
 
         await using var runner = await JobNode.StartAsync(store, worker: true, configure: b => b.AddStepJobs(log, created));
         await runner.RunUntilAsync(
@@ -317,10 +317,10 @@ public sealed class ContinuationTests
         var continuesAnother = store.Job(created.Of("r")[0]);
         (continuesAnother.ParentId, continuesAnother.State, continuesAnother.ContinuationCondition)
             .Should().Be(((JobId?)other, JobState.Awaiting, (ContinuationCondition?)ContinuationCondition.OnSuccess), "its parent is the job it continues, still enqueued");
-        (continuesAnother.TraceParent, continuesAnother.TraceState).Should().Be((TraceParent, "vendor=a"), "it carries the running job's trace context");
+        (continuesAnother.TraceParent, continuesAnother.TraceState).Should().Be((_traceParent, "vendor=a"), "it carries the running job's trace context");
         store.Job(ofAnother).State.Should().Be(JobState.Succeeded);
         var continuesItself = store.Job(created.Of("s")[0]);
-        (continuesItself.ParentId, continuesItself.TraceParent).Should().Be(((JobId?)ofItself, TraceParent));
+        (continuesItself.ParentId, continuesItself.TraceParent).Should().Be(((JobId?)ofItself, _traceParent));
         log.Of("s-next").Should().ContainSingle().Which.ParentId.Should().Be(ofItself, "the running job's success released it");
     }
 

@@ -18,9 +18,9 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringTriggerTests
 {
-    private const string Name = "tenant-7-export";
+    private const string _name = "tenant-7-export";
 
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -31,47 +31,47 @@ public sealed class RecurringTriggerTests
     [Trait("Req", "REQ-221")]
     public async Task TriggeringAnActiveJobNow_StartsAnOccurrenceWithTheStoredPayload_AndLeavesTheDefinitionAsItWas()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Manager.AddAsync(Name, "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
-        var before = (await op.Memory.RecurringAsync(Name))!;
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Manager.AddAsync(_name, "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
+        var before = (await op.Memory.RecurringAsync(_name))!;
         op.StoreClock.Now = At(2026, 11, 10, 12, 45);
 
-        var occurrence = await op.Manager.TriggerAsync(Name, ct: Ct);
+        var occurrence = await op.Manager.TriggerAsync(_name, ct: Ct);
 
         (occurrence.RecurringJobName, occurrence.State, occurrence.ScheduledFor, occurrence.SkipReason).Should().Be(
-            (Name, RecurringOccurrenceState.Started, op.StoreClock.Now, (RecurringOccurrenceSkipReason?)null), "the occurrence is for now, by the store's clock");
+            (_name, RecurringOccurrenceState.Started, op.StoreClock.Now, (RecurringOccurrenceSkipReason?)null), "the occurrence is for now, by the store's clock");
         var job = op.Memory.Job(occurrence.JobId!);
         (job.Name, job.Payload, job.Queue, job.State).Should().Be((PlainJobName, PayloadOf(new PlainJob("tenant-7", 7))!, "default", JobState.Enqueued));
         op.Memory.History(job.Id).Should().ContainSingle().Which.Node.Should().Be(op.Node.Id);
-        (await op.Memory.RecurringAsync(Name)).Should().Be(before, "a trigger now writes neither the state nor nextRunAt");
-        (await op.Store.GetOccurrencesAsync(Name, Ct)).Should().Equal(occurrence);
+        (await op.Memory.RecurringAsync(_name)).Should().Be(before, "a trigger now writes neither the state nor nextRunAt");
+        (await op.Store.GetOccurrencesAsync(_name, Ct)).Should().Equal(occurrence);
         var started = op.Node.Logged("RecurringOccurrenceStarted").Should().ContainSingle().Subject;
         (started.Level, started.EventId.Id, started.Value("RecurringJobName"), started.Value("JobId"), started.Value("OccurrenceId"))
-            .Should().Be((LogLevel.Information, 2117, (object?)Name, (object?)job.Id, (object?)occurrence.Id));
+            .Should().Be((LogLevel.Information, 2117, (object?)_name, (object?)job.Id, (object?)occurrence.Id));
     }
 
     [Fact]
     [Trait("Req", "REQ-226")]
     public async Task TriggeringWithAnOverriddenPayload_GivesTheJobThatPayload_AndKeepsTheStoredOne()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Manager.AddAsync(Name, "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
-        var before = (await op.Memory.RecurringAsync(Name))!;
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Manager.AddAsync(_name, "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
+        var before = (await op.Memory.RecurringAsync(_name))!;
 
-        var occurrence = await op.Manager.TriggerAsync(Name, new PlainJob("backfill", 30), Ct);
+        var occurrence = await op.Manager.TriggerAsync(_name, new PlainJob("backfill", 30), Ct);
 
         op.Memory.Job(occurrence.JobId!).Payload.Should().Be(PayloadOf(new PlainJob("backfill", 30)));
-        (await op.Memory.RecurringAsync(Name)).Should().Be(before);
+        (await op.Memory.RecurringAsync(_name)).Should().Be(before);
     }
 
     [Fact]
     [Trait("Req", "REQ-226")]
     public async Task TriggeringAJobWithNoPayload_GivesItsJobAnEmptyObject()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Manager.AddAsync<PlainJob>(Name, "0 * * * *", ct: Ct);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Manager.AddAsync<PlainJob>(_name, "0 * * * *", ct: Ct);
 
-        var occurrence = await op.Manager.TriggerAsync(Name, ct: Ct);
+        var occurrence = await op.Manager.TriggerAsync(_name, ct: Ct);
 
         op.Memory.Job(occurrence.JobId!).Payload.Should().Be("{}");
     }
@@ -82,17 +82,17 @@ public sealed class RecurringTriggerTests
     [InlineData(RecurringJobState.Orphaned)]
     public async Task TriggeringAPausedOrOrphanedJob_StillCreatesTheOccurrence_AndTheJobStaysAsItWas(RecurringJobState state)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        var stored = await op.Memory.AddDirectlyAsync(Declared(Name, StoreNow) with
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        var stored = await op.Memory.AddDirectlyAsync(Declared(_name, _storeNow) with
         {
             State = state,
             StateBeforeOrphan = state == RecurringJobState.Orphaned ? RecurringJobState.Active : null,
         });
 
-        var occurrence = await op.Manager.TriggerAsync(Name, ct: Ct);
+        var occurrence = await op.Manager.TriggerAsync(_name, ct: Ct);
 
         occurrence.State.Should().Be(RecurringOccurrenceState.Started, "a trigger now is an explicit operator action");
-        (await op.Memory.RecurringAsync(Name)).Should().Be(stored);
+        (await op.Memory.RecurringAsync(_name)).Should().Be(stored);
     }
 
     [Fact]
@@ -100,14 +100,14 @@ public sealed class RecurringTriggerTests
     [Trait("Req", "REQ-211")]
     public async Task TriggeringACodeDefinedJobWithoutAllowRuntimeOverride_IsAllowed()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        var stored = await op.Memory.AddDirectlyAsync(Declared(Name, StoreNow, job: new PlainJob("code", 1)));
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        var stored = await op.Memory.AddDirectlyAsync(Declared(_name, _storeNow, job: new PlainJob("code", 1)));
         (stored.Origin, stored.AllowRuntimeOverride).Should().Be((RecurringJobOrigin.Code, false));
 
-        var occurrence = await op.Manager.TriggerAsync(Name, new PlainJob("now", 2), Ct);
+        var occurrence = await op.Manager.TriggerAsync(_name, new PlainJob("now", 2), Ct);
 
         op.Memory.Job(occurrence.JobId!).Payload.Should().Be(PayloadOf(new PlainJob("now", 2)));
-        (await op.Memory.RecurringAsync(Name)).Should().Be(stored);
+        (await op.Memory.RecurringAsync(_name)).Should().Be(stored);
     }
 
     [Fact]
@@ -115,13 +115,13 @@ public sealed class RecurringTriggerTests
     [Trait("Req", "INV-114")]
     public async Task TriggeringUnderTheMaintenancePause_CreatesTheOccurrence_WhoseJobIsClaimedOnlyOnceMaintenanceEnds()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Manager.AddAsync<PlainJob>(Name, "0 * * * *", ct: Ct);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Manager.AddAsync<PlainJob>(_name, "0 * * * *", ct: Ct);
         var queues = op.Node.Host.Services.GetRequiredService<IQueueManager>();
         await queues.StartMaintenanceAsync(Ct);
         var claim = new JobClaim("node-a", ["default"], [PlainJobName], TimeSpan.FromMinutes(1));
 
-        var occurrence = await op.Manager.TriggerAsync(Name, ct: Ct);
+        var occurrence = await op.Manager.TriggerAsync(_name, ct: Ct);
 
         occurrence.State.Should().Be(RecurringOccurrenceState.Started);
         (await op.Store.ClaimJobAsync(claim, Ct)).Should().BeNull("no job is claimed while maintenance is on");
@@ -140,12 +140,12 @@ public sealed class RecurringTriggerTests
     public async Task ATriggerWhileTheEarlierJobIsUnfinished_ReturnsTheDecision_RatherThanThrowing_AndLogsIt(
         OverlapPolicy policy, RecurringOccurrenceState expected, string eventName, int eventId)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Manager.AddAsync<PlainJob>(Name, "0 * * * *", options: Policy(policy), ct: Ct);
-        var first = await op.Manager.TriggerAsync(Name, ct: Ct);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Manager.AddAsync<PlainJob>(_name, "0 * * * *", options: Policy(policy), ct: Ct);
+        var first = await op.Manager.TriggerAsync(_name, ct: Ct);
 
-        var second = await op.Manager.TriggerAsync(Name, ct: Ct);
-        var third = await op.Manager.TriggerAsync(Name, ct: Ct);
+        var second = await op.Manager.TriggerAsync(_name, ct: Ct);
+        var third = await op.Manager.TriggerAsync(_name, ct: Ct);
 
         (second.State, second.JobId).Should().Be((expected, (JobId?)null));
         (third.State, third.SkipReason).Should().Be(
@@ -153,7 +153,7 @@ public sealed class RecurringTriggerTests
         op.Memory.Job(first.JobId!).State.Should().Be(JobState.Enqueued, "no decision fails or changes the earlier job");
         (await KeyHolders.AllJobsAsync(op.Memory)).Should().ContainSingle();
         var logged = op.Node.Logged(eventName).Should().ContainSingle(e => (long)e.Value("OccurrenceId")! == second.Id).Subject;
-        (logged.Level, logged.EventId.Id, logged.Value("RecurringJobName")).Should().Be((LogLevel.Information, eventId, (object?)Name));
+        (logged.Level, logged.EventId.Id, logged.Value("RecurringJobName")).Should().Be((LogLevel.Information, eventId, (object?)_name));
         op.Node.Logged("RecurringManagementFailed").Should().BeEmpty();
     }
 
@@ -161,7 +161,7 @@ public sealed class RecurringTriggerTests
     [Trait("Req", "REQ-226")]
     public async Task TriggeringANameNotStored_IsRejectedAsNotFound_AndCreatesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         var rejection = (await FluentActions.Awaiting(() => op.Manager.TriggerAsync("never-stored", ct: Ct))
             .Should().ThrowAsync<RecurringJobRejectedException>()).Which;
@@ -175,68 +175,68 @@ public sealed class RecurringTriggerTests
     [Trait("Req", "REQ-226")]
     public async Task TriggeringWithAPayloadOfAnotherType_IsRejected_AndCreatesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Manager.AddAsync<PlainJob>(Name, "0 * * * *", ct: Ct);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Manager.AddAsync<PlainJob>(_name, "0 * * * *", ct: Ct);
 
-        var rejection = (await FluentActions.Awaiting(() => op.Manager.TriggerAsync(Name, new BareJob(), Ct))
+        var rejection = (await FluentActions.Awaiting(() => op.Manager.TriggerAsync(_name, new BareJob(), Ct))
             .Should().ThrowAsync<ArgumentException>()).Which;
 
         rejection.ParamName.Should().Be("job");
-        rejection.Message.Should().Contain($"\"{Name}\"").And.Contain(nameof(BareJob));
-        (await op.Store.GetOccurrencesAsync(Name, Ct)).Should().BeEmpty();
+        rejection.Message.Should().Contain($"\"{_name}\"").And.Contain(nameof(BareJob));
+        (await op.Store.GetOccurrencesAsync(_name, Ct)).Should().BeEmpty();
     }
 
     [Fact]
     [Trait("Req", "REQ-226")]
     public async Task TriggeringWithAnOverriddenPayloadLargerThanTheHardLimit_IsRejected_AndCreatesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Manager.AddAsync(Name, "0 * * * *", new BlobJob("small"), ct: Ct);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Manager.AddAsync(_name, "0 * * * *", new BlobJob("small"), ct: Ct);
         var tooLarge = new BlobJob(new string('x', (int)new BellhopOptions().PayloadHardLimit));
 
-        await FluentActions.Awaiting(() => op.Manager.TriggerAsync(Name, tooLarge, Ct)).Should().ThrowAsync<JobPayloadTooLargeException>();
+        await FluentActions.Awaiting(() => op.Manager.TriggerAsync(_name, tooLarge, Ct)).Should().ThrowAsync<JobPayloadTooLargeException>();
 
-        (await op.Store.GetOccurrencesAsync(Name, Ct)).Should().BeEmpty();
+        (await op.Store.GetOccurrencesAsync(_name, Ct)).Should().BeEmpty();
     }
 
     [Fact]
     [Trait("Req", "REQ-226")]
     public async Task TriggeringAJobWhoseTypeThisNodeDoesNotRegister_FailsNamingIt_AndCreatesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Memory.AddDirectlyAsync(Declared(Name, StoreNow) with { JobName = "registered-elsewhere" });
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Memory.AddDirectlyAsync(Declared(_name, _storeNow) with { JobName = "registered-elsewhere" });
 
-        (await FluentActions.Awaiting(() => op.Manager.TriggerAsync(Name, ct: Ct)).Should().ThrowAsync<InvalidOperationException>())
-            .Which.Message.Should().Contain($"\"{Name}\"").And.Contain("\"registered-elsewhere\"");
+        (await FluentActions.Awaiting(() => op.Manager.TriggerAsync(_name, ct: Ct)).Should().ThrowAsync<InvalidOperationException>())
+            .Which.Message.Should().Contain($"\"{_name}\"").And.Contain("\"registered-elsewhere\"");
 
-        (await op.Store.GetOccurrencesAsync(Name, Ct)).Should().BeEmpty();
+        (await op.Store.GetOccurrencesAsync(_name, Ct)).Should().BeEmpty();
     }
 
     [Fact]
     [Trait("Req", "REQ-226")]
     public async Task AStoreThatCannotKeepOccurrences_RefusesTheTrigger_WithoutLoggingAFailure_AndAStoreFailureIsLogged()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Manager.AddAsync<PlainJob>(Name, "0 * * * *", ct: Ct);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Manager.AddAsync<PlainJob>(_name, "0 * * * *", ct: Ct);
         op.Store.OccurrenceFailure = new NotSupportedException("This store keeps no occurrences.");
 
-        await FluentActions.Awaiting(() => op.Manager.TriggerAsync(Name, ct: Ct)).Should().ThrowAsync<NotSupportedException>();
+        await FluentActions.Awaiting(() => op.Manager.TriggerAsync(_name, ct: Ct)).Should().ThrowAsync<NotSupportedException>();
         op.Node.Logged("RecurringManagementFailed").Should().BeEmpty("the store refused before it changed anything");
 
         var failure = new TimeoutException("The store did not answer.");
         op.Store.OccurrenceFailure = failure;
-        (await FluentActions.Awaiting(() => op.Manager.TriggerAsync(Name, ct: Ct)).Should().ThrowAsync<TimeoutException>()).Which.Should().BeSameAs(failure);
+        (await FluentActions.Awaiting(() => op.Manager.TriggerAsync(_name, ct: Ct)).Should().ThrowAsync<TimeoutException>()).Which.Should().BeSameAs(failure);
 
         var logged = op.Node.Logged("RecurringManagementFailed").Should().ContainSingle().Subject;
         (logged.Level, logged.EventId.Id, logged.Exception).Should().Be((LogLevel.Error, 2116, (Exception?)failure));
-        logged.Message.Should().StartWith($"Bellhop could not trigger the recurring job \"{Name}\".");
+        logged.Message.Should().StartWith($"Bellhop could not trigger the recurring job \"{_name}\".");
     }
 
     [Fact]
     [Trait("Req", "REQ-221")]
     public async Task TwoRecurringJobsOfOneJobType_WithTheirOwnPayloads_AreDecidedApart()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync("tenant-1-export", "0 * * * *", new PlainJob("tenant-1", 1), ct: Ct);
         await op.Manager.AddAsync("tenant-2-export", "0 * * * *", new PlainJob("tenant-2", 2), ct: Ct);
 
@@ -254,15 +254,15 @@ public sealed class RecurringTriggerTests
     [Trait("Req", "REQ-221")]
     public async Task AJobRemovedAndAddedAgainUnderItsName_IsDecidedAgainstTheOldJobsOccurrences()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Manager.AddAsync<PlainJob>(Name, "0 * * * *", ct: Ct);
-        var old = await op.Manager.TriggerAsync(Name, ct: Ct);
-        (await op.Manager.RemoveAsync(Name, Ct)).Should().BeTrue();
-        await op.Manager.AddAsync<PlainJob>(Name, "30 * * * *", ct: Ct);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Manager.AddAsync<PlainJob>(_name, "0 * * * *", ct: Ct);
+        var old = await op.Manager.TriggerAsync(_name, ct: Ct);
+        (await op.Manager.RemoveAsync(_name, Ct)).Should().BeTrue();
+        await op.Manager.AddAsync<PlainJob>(_name, "30 * * * *", ct: Ct);
 
-        var blocked = await op.Manager.TriggerAsync(Name, ct: Ct);
+        var blocked = await op.Manager.TriggerAsync(_name, ct: Ct);
         await op.Store.CancelJobAsync(old.JobId!, "operator", Ct);
-        var free = await op.Manager.TriggerAsync(Name, ct: Ct);
+        var free = await op.Manager.TriggerAsync(_name, ct: Ct);
 
         blocked.State.Should().Be(RecurringOccurrenceState.Skipped, "the old job's occurrence is still unfinished");
         free.State.Should().Be(RecurringOccurrenceState.Started);
@@ -275,11 +275,11 @@ public sealed class RecurringTriggerTests
     public async Task UnderCancelPrevious_ATriggerCancelsTheEnqueuedEarlierJob_RaisingOnCancelledOnceAfterTheWrite()
     {
         var events = new EventLog();
-        await using var op = await RecurringOperator.StartAsync(StoreNow, b => b.AddObserver<RecordingObserver>(events));
-        await op.Manager.AddAsync<PlainJob>(Name, "0 * * * *", options: Policy(OverlapPolicy.CancelPrevious), ct: Ct);
-        var first = await op.Manager.TriggerAsync(Name, ct: Ct);
+        await using var op = await RecurringOperator.StartAsync(_storeNow, b => b.AddObserver<RecordingObserver>(events));
+        await op.Manager.AddAsync<PlainJob>(_name, "0 * * * *", options: Policy(OverlapPolicy.CancelPrevious), ct: Ct);
+        var first = await op.Manager.TriggerAsync(_name, ct: Ct);
 
-        var second = await op.Manager.TriggerAsync(Name, ct: Ct);
+        var second = await op.Manager.TriggerAsync(_name, ct: Ct);
 
         second.State.Should().Be(RecurringOccurrenceState.Started);
         var cancelled = op.Memory.History(first.JobId!)[^1];
@@ -297,13 +297,13 @@ public sealed class RecurringTriggerTests
     public async Task AnEarlierTriggerNowsUnroutableJob_WithAnOverriddenPayload_IsSupersededByTheNextStart_LoggedAsAWarning()
     {
         var events = new EventLog();
-        await using var op = await RecurringOperator.StartAsync(StoreNow, b => b.AddObserver<RecordingObserver>(events));
-        await op.Manager.AddAsync<PlainJob>(Name, "0 * * * *", ct: Ct);
-        var first = await op.Manager.TriggerAsync(Name, new PlainJob("override", 1), Ct);
+        await using var op = await RecurringOperator.StartAsync(_storeNow, b => b.AddObserver<RecordingObserver>(events));
+        await op.Manager.AddAsync<PlainJob>(_name, "0 * * * *", ct: Ct);
+        var first = await op.Manager.TriggerAsync(_name, new PlainJob("override", 1), Ct);
         op.StoreClock.Now += TimeSpan.FromMinutes(6);
         (await op.Store.MarkUnroutableJobsAsync(TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5), 10, "sweeper", Ct)).Should().ContainSingle();
 
-        var second = await op.Manager.TriggerAsync(Name, ct: Ct);
+        var second = await op.Manager.TriggerAsync(_name, ct: Ct);
 
         second.State.Should().Be(RecurringOccurrenceState.Started);
         var superseded = op.Memory.History(first.JobId!)[^1];
@@ -312,7 +312,7 @@ public sealed class RecurringTriggerTests
         events.Of(first.JobId!).Select(e => e.Event).Should().Equal("OnEnqueued", "OnCancelled");
         var logged = op.Node.Logged("RecurringJobSuperseded").Should().ContainSingle().Subject;
         (logged.Level, logged.EventId.Id, logged.Value("JobId"), logged.Value("RecurringJobName"), logged.Value("OccurrenceId"))
-            .Should().Be((LogLevel.Warning, 2120, (object?)first.JobId, (object?)Name, (object?)second.Id));
+            .Should().Be((LogLevel.Warning, 2120, (object?)first.JobId, (object?)_name, (object?)second.Id));
         op.Node.Logged("RecurringPreviousCancelled").Should().BeEmpty();
     }
 
@@ -320,7 +320,7 @@ public sealed class RecurringTriggerTests
     [Trait("Req", "REQ-226")]
     public async Task ATriggerAndAPauseOfTheSameJobAtOnce_BothLand_InEitherOrder()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         for (var round = 0; round < 40; round++)
         {
             var name = $"race-{round}";
@@ -357,16 +357,16 @@ public sealed class RecurringTriggerTests
     [MemberData(nameof(ConcurrentPolicies))]
     public async Task ManyTriggersOfOneJobAtOnce_FromSeveralNodes_EachComplete_AndAreDecidedOneAfterAnother(OverlapPolicy policy, int max)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await using var second = await JobNode.StartAsync(op.Memory);
         await using var third = await JobNode.StartAsync(op.Memory);
-        await op.Manager.AddAsync<PlainJob>(Name, "0 * * * *", options: Policy(policy, max), ct: Ct);
+        await op.Manager.AddAsync<PlainJob>(_name, "0 * * * *", options: Policy(policy, max), ct: Ct);
         var managers = new[] { op.Node, second, third }.Select(n => n.Host.Services.GetRequiredService<IRecurringJobManager>()).ToList();
-        const int Calls = 30;
-        using var barrier = new Barrier(Calls);
+        const int calls = 30;
+        using var barrier = new Barrier(calls);
 
-        var triggers = Enumerable.Range(0, Calls)
-            .Select(i => Task.Run(() => { barrier.SignalAndWait(Ct); return managers[i % managers.Count].TriggerAsync(Name, ct: Ct); }, Ct))
+        var triggers = Enumerable.Range(0, calls)
+            .Select(i => Task.Run(() => { barrier.SignalAndWait(Ct); return managers[i % managers.Count].TriggerAsync(_name, ct: Ct); }, Ct))
             .ToList();
         var occurrences = await Task.WhenAll(triggers);
 
@@ -376,18 +376,18 @@ public sealed class RecurringTriggerTests
             OverlapPolicy.Skip => new Dictionary<(RecurringOccurrenceState, RecurringOccurrenceSkipReason?), int>
             {
                 [(RecurringOccurrenceState.Started, null)] = 1,
-                [(RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Overlap)] = Calls - 1,
+                [(RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Overlap)] = calls - 1,
             },
             OverlapPolicy.Queue => new()
             {
                 [(RecurringOccurrenceState.Started, null)] = 1,
                 [(RecurringOccurrenceState.Waiting, null)] = max,
-                [(RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.QueueFull)] = Calls - 1 - max,
+                [(RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.QueueFull)] = calls - 1 - max,
             },
-            _ => new() { [(RecurringOccurrenceState.Started, null)] = Calls },
+            _ => new() { [(RecurringOccurrenceState.Started, null)] = calls },
         };
         states.Should().BeEquivalentTo(expected, "the store decides concurrent triggers one after another");
-        (await op.Store.GetOccurrencesAsync(Name, Ct)).Select(o => o.Id).Should().BeEquivalentTo(occurrences.Select(o => o.Id));
+        (await op.Store.GetOccurrencesAsync(_name, Ct)).Select(o => o.Id).Should().BeEquivalentTo(occurrences.Select(o => o.Id));
         var jobs = await KeyHolders.AllJobsAsync(op.Memory);
         jobs.Should().HaveCount(occurrences.Count(o => o.State == RecurringOccurrenceState.Started)).And.NotContain(j => j.State == JobState.Failed);
         if (policy == OverlapPolicy.CancelPrevious)

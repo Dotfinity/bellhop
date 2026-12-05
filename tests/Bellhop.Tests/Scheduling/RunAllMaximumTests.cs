@@ -18,7 +18,7 @@ public sealed record NoCatchUpJob : IJob;
 /// </summary>
 public sealed class RunAllMaximumTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -27,7 +27,7 @@ public sealed class RunAllMaximumTests
     [Trait("Req", "REQ-208")]
     public async Task AddingUnderRunAll_StoresItsMaximum_AndOneWhenNoneIsGiven()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         await op.Manager.AddAsync<PlainJob>("run-all-5", "0 * * * *", options: new RecurringJobOptions { MisfirePolicy = MisfirePolicy.RunAll, MaxRunAllOccurrences = 5 }, ct: Ct);
         await op.Manager.AddAsync<PlainJob>("run-all", "0 * * * *", options: new RecurringJobOptions { MisfirePolicy = MisfirePolicy.RunAll }, ct: Ct);
@@ -45,7 +45,7 @@ public sealed class RunAllMaximumTests
     [InlineData(MisfirePolicy.Skip, 3, "the MisfirePolicy is Skip")]
     public async Task AddingWithAMaximumThatDoesNotFitThePolicy_IsRejectedSayingWhy_AndStoresNothing(MisfirePolicy policy, int max, string problem)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var options = new RecurringJobOptions { MisfirePolicy = policy, MaxRunAllOccurrences = max };
 
         foreach (var add in new Func<Task>[]
@@ -67,7 +67,7 @@ public sealed class RunAllMaximumTests
     [Trait("Req", "REQ-219")]
     public async Task EditingOnlyTheMaximum_StoresIt_AsAChange()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", options: new RecurringJobOptions { MisfirePolicy = MisfirePolicy.RunAll }, ct: Ct);
         var before = (await op.Memory.RecurringAsync("tenant-7-export"))!;
 
@@ -84,7 +84,7 @@ public sealed class RunAllMaximumTests
     [Trait("Req", "REQ-219")]
     public async Task DeclaringIt_InEitherForm_StoresIt()
     {
-        var store = new InMemoryJobStore(new ManualClock(StoreNow));
+        var store = new InMemoryJobStore(new ManualClock(_storeNow));
 
         await using var node = await JobNode.StartAsync(store, worker: true, claims: false, configure: b => b
             .AddJob<CatchUpJob, NoopHandler<CatchUpJob>>()
@@ -117,7 +117,7 @@ public sealed class RunAllMaximumTests
         var three = new Release(("catch-up", Cron.Daily(4), null, new RecurringJobOptions { MisfirePolicy = MisfirePolicy.RunAll, MaxRunAllOccurrences = 3 }));
 
         three.HashOf("catch-up").Should().NotBe(plain.HashOf("catch-up"));
-        three["catch-up"].Create(StoreNow).MaxRunAllOccurrences.Should().Be(3);
+        three["catch-up"].Create(_storeNow).MaxRunAllOccurrences.Should().Be(3);
     }
 
     [Theory]
@@ -126,7 +126,7 @@ public sealed class RunAllMaximumTests
     [InlineData(1001)]
     public async Task AStore_RefusesARecordWithAMaximumOutOfRange(int max)
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(StoreNow));
+        IJobStore store = new InMemoryJobStore(new ManualClock(_storeNow));
         var job = new RecurringJobRecord
         {
             Name = "catch-up", Origin = RecurringJobOrigin.Runtime, JobName = "PlainJob", Schedule = "0 * * * *",

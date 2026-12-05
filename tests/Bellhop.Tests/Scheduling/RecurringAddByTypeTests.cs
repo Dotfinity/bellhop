@@ -11,7 +11,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringAddByTypeTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -20,7 +20,7 @@ public sealed class RecurringAddByTypeTests
     [Trait("Req", "REQ-208")]
     public async Task AddingByType_StoresTheActiveRuntimeJobTheGenericAddStores_WithNextRunAtFromNow()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var options = new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Europe/Berlin" };
 
         await Manager(op).AddAsync("by-type", "0 3 * * *", typeof(PlainJob), new PlainJob("tenant-7", 7), options, Ct);
@@ -38,7 +38,7 @@ public sealed class RecurringAddByTypeTests
     [Trait("Req", "REQ-208")]
     public async Task AddingByTypeWithoutAPayload_StoresNone()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         await Manager(op).AddAsync("no-payload", "0 * * * *", typeof(PlainJob), job: null, options: null, Ct);
 
@@ -51,8 +51,8 @@ public sealed class RecurringAddByTypeTests
     [Trait("Req", "REQ-208")]
     public async Task AddingByTypeATakenName_IsRejectedAsNameTaken_AndChangesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Memory.AddDirectlyAsync(Declared("nightly-export", StoreNow, "0 2 * * *"));
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
+        await op.Memory.AddDirectlyAsync(Declared("nightly-export", _storeNow, "0 2 * * *"));
         var before = await op.StoredAsync();
 
         var act = () => Manager(op).AddAsync("nightly-export", "0 * * * *", typeof(PlainJob), new PlainJob("tenant-7", 7), null, Ct);
@@ -66,7 +66,7 @@ public sealed class RecurringAddByTypeTests
     [Trait("Req", "REQ-322")]
     public async Task AddingByType_AnUnregisteredTypeOrAPayloadOfAnotherType_IsRefused_AndStoresNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         var unregistered = () => Manager(op).AddAsync("unregistered", "0 * * * *", typeof(string), "text", null, Ct);
         var mismatched = () => Manager(op).AddAsync("mismatched", "0 * * * *", typeof(PlainJob), new BlobJob("data"), null, Ct);

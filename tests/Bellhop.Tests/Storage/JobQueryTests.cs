@@ -7,7 +7,7 @@ namespace Bellhop.Tests.Storage;
 public sealed class JobQueryTests
 {
     // A value a rejection must not quote: names, queues, tags and correlation ids can carry business data.
-    private const string Secret = "s3cr3t-value";
+    private const string _secret = "s3cr3t-value";
 
     [Fact]
     [Trait("Req", "REQ-308")]
@@ -112,7 +112,7 @@ public sealed class JobQueryTests
         var refused = FluentActions.Invoking(() => new JobQuery(names: ["PlainJob", name]))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("names").Which;
 
-        refused.Message.Should().NotContain(Secret);
+        refused.Message.Should().NotContain(_secret);
     }
 
     [Theory]
@@ -125,7 +125,7 @@ public sealed class JobQueryTests
         var refused = FluentActions.Invoking(() => new JobQuery(queue: queue))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("queue").Which;
 
-        refused.Message.Should().NotContain(Secret);
+        refused.Message.Should().NotContain(_secret);
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public sealed class JobQueryTests
         var refused = FluentActions.Invoking(() => new JobQuery(tag: IndexValue(which)))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("tag").Which;
 
-        refused.Message.Should().NotContain(Secret);
+        refused.Message.Should().NotContain(_secret);
     }
 
     [Theory]
@@ -169,7 +169,7 @@ public sealed class JobQueryTests
         var refused = FluentActions.Invoking(() => new JobQuery(correlationId: IndexValue(which)))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("correlationId").Which;
 
-        refused.Message.Should().NotContain(Secret);
+        refused.Message.Should().NotContain(_secret);
     }
 
     [Theory]
@@ -230,18 +230,18 @@ public sealed class JobQueryTests
     private static string Identifier(string which, int maxLength) => which switch
     {
         "blank" => "   ",
-        "padded" => $" {Secret}",
-        "control" => $"{Secret}\u0001",
-        "unpaired surrogate" => $"{Secret}\uD800",
-        _ => Secret + new string('x', maxLength + 1 - Secret.Length),
+        "padded" => $" {_secret}",
+        "control" => $"{_secret}\u0001",
+        "unpaired surrogate" => $"{_secret}\uD800",
+        _ => _secret + new string('x', maxLength + 1 - _secret.Length),
     };
 
     private static string IndexValue(string which) => which switch
     {
         "empty" => string.Empty,
-        "NUL" => $"{Secret}\0",
-        "unpaired high surrogate" => $"{Secret}\uD800",
-        "unpaired low surrogate" => $"\uDC00{Secret}",
-        _ => Secret + new string('x', IJobIndex.MaxValueLength + 1 - Secret.Length),
+        "NUL" => $"{_secret}\0",
+        "unpaired high surrogate" => $"{_secret}\uD800",
+        "unpaired low surrogate" => $"\uDC00{_secret}",
+        _ => _secret + new string('x', IJobIndex.MaxValueLength + 1 - _secret.Length),
     };
 }

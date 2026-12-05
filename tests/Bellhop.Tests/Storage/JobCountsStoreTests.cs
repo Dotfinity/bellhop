@@ -10,10 +10,10 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class JobCountsStoreTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
-    private static readonly JobFailure Failure = MemoryJobs.Failure;
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _window = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
+    private static readonly JobFailure _failure = MemoryJobs.Failure;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -24,12 +24,12 @@ public sealed class JobCountsStoreTests
         var clock = new ManualClock(JobNode.Start);
         IJobStore store = new InMemoryJobStore(clock);
 
-        var counts = await store.GetJobCountsAsync(Window, Ct);
+        var counts = await store.GetJobCountsAsync(_window, Ct);
 
         counts.ByState.Keys.Should().BeEquivalentTo(Enum.GetValues<JobState>(), "a missing state never stands for none");
         counts.ByState.Values.Should().AllSatisfy(count => count.Should().Be(0));
         (counts.Succeeded, counts.FailedAttempts).Should().Be((0L, 0L));
-        (counts.At, counts.Window).Should().Be((JobNode.Start, Window));
+        (counts.At, counts.Window).Should().Be((JobNode.Start, _window));
     }
 
     [Fact]
@@ -49,7 +49,7 @@ public sealed class JobCountsStoreTests
             }
         }
 
-        var counts = await ((IJobStore)store).GetJobCountsAsync(Window, Ct);
+        var counts = await ((IJobStore)store).GetJobCountsAsync(_window, Ct);
 
         foreach (var (state, i) in states.Select((s, i) => (s, i)))
         {
@@ -67,14 +67,14 @@ public sealed class JobCountsStoreTests
         var succeededAt = clock.Now;
 
         (await CountsAtAsync(succeededAt)).Should().Be(1, "the store's time itself is in the window");
-        (await CountsAtAsync(succeededAt + Window - Tick)).Should().Be(1, "still later than the window's start");
-        (await CountsAtAsync(succeededAt + Window)).Should().Be(0, "exactly at the window's start is out");
-        (await CountsAtAsync(succeededAt - Tick)).Should().Be(0, "a transition later than the store's time is out");
+        (await CountsAtAsync(succeededAt + _window - _tick)).Should().Be(1, "still later than the window's start");
+        (await CountsAtAsync(succeededAt + _window)).Should().Be(0, "exactly at the window's start is out");
+        (await CountsAtAsync(succeededAt - _tick)).Should().Be(0, "a transition later than the store's time is out");
 
         async Task<long> CountsAtAsync(DateTimeOffset at)
         {
             clock.Now = at;
-            return (await ((IJobStore)store).GetJobCountsAsync(Window, Ct)).Succeeded;
+            return (await ((IJobStore)store).GetJobCountsAsync(_window, Ct)).Succeeded;
         }
     }
 
@@ -86,11 +86,11 @@ public sealed class JobCountsStoreTests
         IJobStore store = new InMemoryJobStore(clock);
         var id = await InStateAsync((InMemoryJobStore)store, clock, JobState.Succeeded);
         (await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
-        var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", [store.Job(id).Queue], ["PlainJob"], Lease), Ct))!;
+        var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", [store.Job(id).Queue], ["PlainJob"], _lease), Ct))!;
         (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
         (await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
 
-        var counts = await store.GetJobCountsAsync(Window, Ct);
+        var counts = await store.GetJobCountsAsync(_window, Ct);
 
         counts.Succeeded.Should().Be(2);
         counts.ByState[JobState.Enqueued].Should().Be(1);
@@ -116,21 +116,21 @@ public sealed class JobCountsStoreTests
         var clock = new ManualClock(JobNode.Start);
         IJobStore store = new InMemoryJobStore(clock);
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 5), "client", Ct)).JobId;
-        var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct))!;
+        var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct))!;
         if (reason == JobTransitionReason.Interrupted)
         {
-            clock.Now += Lease + Tick;
+            clock.Now += _lease + _tick;
             (await store.RecoverExpiredLeasesAsync(10, "sweeper", Ct)).Should().ContainSingle();
         }
         else
         {
             var retryDelay = reason is JobTransitionReason.Failed or JobTransitionReason.Timeout ? TimeSpan.FromHours(1) : (TimeSpan?)null;
-            (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure, retryDelay, reason, null, Ct)).Should().NotBeNull();
+            (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", _failure, retryDelay, reason, null, Ct)).Should().NotBeNull();
         }
 
         store.History(id)[^1].Reason.Should().Be(reason, "the attempt ended for that reason");
 
-        var counts = await store.GetJobCountsAsync(Window, Ct);
+        var counts = await store.GetJobCountsAsync(_window, Ct);
 
         (counts.FailedAttempts, counts.Succeeded).Should().Be((1L, 0L));
     }
@@ -145,9 +145,9 @@ public sealed class JobCountsStoreTests
 
         // Created, claimed, given back at shutdown, claimed again and cancelled while it ran.
         var shutdown = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "a"), "client", Ct)).JobId;
-        var first = (await store.ClaimJobAsync(new JobClaim("node-a", ["a"], ["PlainJob"], Lease), Ct))!;
+        var first = (await store.ClaimJobAsync(new JobClaim("node-a", ["a"], ["PlainJob"], _lease), Ct))!;
         (await store.ReleaseJobAsync(shutdown, first.LeaseToken, "node-a", Ct)).Should().BeTrue();
-        var second = (await store.ClaimJobAsync(new JobClaim("node-a", ["a"], ["PlainJob"], Lease), Ct))!;
+        var second = (await store.ClaimJobAsync(new JobClaim("node-a", ["a"], ["PlainJob"], _lease), Ct))!;
         (await store.CancelJobAsync(shutdown, "operator", Ct))!.Changed.Should().BeTrue();
         (await store.MarkJobCancelledAsync(shutdown, second.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
 
@@ -179,11 +179,11 @@ public sealed class JobCountsStoreTests
         await InStateAsync(store, clock, JobState.DeadLettered);
         var failedAt = clock.Now;
 
-        clock.Now = failedAt + Window - Tick;
-        (await ((IJobStore)store).GetJobCountsAsync(Window, Ct)).FailedAttempts.Should().Be(1);
-        clock.Now = failedAt + Window;
-        (await ((IJobStore)store).GetJobCountsAsync(Window, Ct)).FailedAttempts.Should().Be(0, "exactly at the window's start is out");
-        (await ((IJobStore)store).GetJobCountsAsync(Window + Tick, Ct)).FailedAttempts.Should().Be(1, "a longer window reaches it");
+        clock.Now = failedAt + _window - _tick;
+        (await ((IJobStore)store).GetJobCountsAsync(_window, Ct)).FailedAttempts.Should().Be(1);
+        clock.Now = failedAt + _window;
+        (await ((IJobStore)store).GetJobCountsAsync(_window, Ct)).FailedAttempts.Should().Be(0, "exactly at the window's start is out");
+        (await ((IJobStore)store).GetJobCountsAsync(_window + _tick, Ct)).FailedAttempts.Should().Be(1, "a longer window reaches it");
     }
 
     [Fact]
@@ -209,7 +209,7 @@ public sealed class JobCountsStoreTests
         var id = await InStateAsync((InMemoryJobStore)store, clock, JobState.Succeeded);
 
         (await store.DeleteJobAsync(id, "operator", Ct)).Should().NotBeNull();
-        var counts = await store.GetJobCountsAsync(Window, Ct);
+        var counts = await store.GetJobCountsAsync(_window, Ct);
 
         (counts.ByState[JobState.Succeeded], counts.Succeeded).Should().Be((0L, 0L));
     }
@@ -227,7 +227,7 @@ public sealed class JobCountsStoreTests
 
         var before = store.ListJobs().Select(j => (j.Id, j.State, store.History(j.Id).Count)).ToList();
 
-        await ((IJobStore)store).GetJobCountsAsync(Window, Ct);
+        await ((IJobStore)store).GetJobCountsAsync(_window, Ct);
 
         store.ListJobs().Select(j => (j.Id, j.State, store.History(j.Id).Count)).Should().Equal(before);
     }
@@ -254,7 +254,7 @@ public sealed class JobCountsStoreTests
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        var count = () => store.GetJobCountsAsync(Window, cancelled.Token);
+        var count = () => store.GetJobCountsAsync(_window, cancelled.Token);
 
         await count.Should().ThrowAsync<OperationCanceledException>();
     }

@@ -20,11 +20,11 @@ internal sealed class DashboardDeadLetters(DashboardActions actions)
     /// </summary>
     public const int MaxJobsPerRequest = 1000;
 
-    private static readonly ImmutableArray<string> Properties = ["name", "queue", "tag", "deadLetteredFrom", "deadLetteredBefore", "after"];
+    private static readonly ImmutableArray<string> _properties = ["name", "queue", "tag", "deadLetteredFrom", "deadLetteredBefore", "after"];
 
     /// <summary><c>POST {path}/api/dead-letters/requeue</c>.</summary>
     public Task RequeueAsync(HttpContext context) =>
-        actions.RunAsync(context, "requeue dead-lettered jobs", Properties, values =>
+        actions.RunAsync(context, "requeue dead-lettered jobs", _properties, values =>
             FindFilterProblem(values, out var filter, out var after) is { } problem
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(filter, after), async (_, ct) =>

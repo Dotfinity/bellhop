@@ -14,12 +14,12 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class NotificationCooldownPropertyTests
 {
-    private static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan _cooldown = TimeSpan.FromMinutes(10);
 
-    private static readonly TimeSpan[] Moves =
+    private static readonly TimeSpan[] _moves =
     [
         TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(5),
-        TimeSpan.FromMinutes(9), Cooldown - TimeSpan.FromTicks(1), Cooldown, TimeSpan.FromMinutes(11), TimeSpan.FromMinutes(25),
+        TimeSpan.FromMinutes(9), _cooldown - TimeSpan.FromTicks(1), _cooldown, TimeSpan.FromMinutes(11), TimeSpan.FromMinutes(25),
     ];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -79,7 +79,7 @@ public sealed class NotificationCooldownPropertyTests
         var subjects = Enumerable.Range(0, bounds.Subjects).Select(s => $"s{s}").ToList();
         (await store.PublishNotificationRulesAsync(
             lease.Token, [.. rules.Select(r => new PublishedNotificationRule(NotificationStoreChecks.Rule(r), NotificationRuleOrigin.Code, false))], Ct)).Should().BeTrue();
-        var model = new CooldownModel(bounds.Cap, Cooldown);
+        var model = new CooldownModel(bounds.Cap, _cooldown);
         var sentAt = new Dictionary<long, DateTimeOffset>();
         var failedOpener = new HashSet<(string Rule, string Subject)>();
 
@@ -154,7 +154,7 @@ public sealed class NotificationCooldownPropertyTests
                 await WriteAsync(delivery, NotificationDeliveryState.Sent, attempt, TimeSpan.Zero);
                 sentAt[delivery.Id] = now;
                 Count(delivery.IsTest ? "test delivery sent" : delivery.IsDigest ? "digest sent" : "counted delivery sent");
-                if (delivery.Counted && now >= delivery.CreatedAt + Cooldown)
+                if (delivery.Counted && now >= delivery.CreatedAt + _cooldown)
                 {
                     Count("sent after the length");
                 }
@@ -249,7 +249,7 @@ public sealed class NotificationCooldownPropertyTests
                     await DigestPassAsync();
                     break;
                 default:
-                    time.Advance(random.Pick(Moves));
+                    time.Advance(random.Pick(_moves));
                     break;
             }
         }
@@ -275,7 +275,7 @@ public sealed class NotificationCooldownPropertyTests
             for (var i = 1; i < sent.Count; i++)
             {
                 var (earlier, later) = (sent[i - 1], sent[i]);
-                later.CreatedAt.Should().BeOnOrAfter(earlier.CreatedAt + Cooldown, "delivery {0} for {1} was sent within the subject cooldown of {2}", later.Id, group.Key, earlier.Id);
+                later.CreatedAt.Should().BeOnOrAfter(earlier.CreatedAt + _cooldown, "delivery {0} for {1} was sent within the subject cooldown of {2}", later.Id, group.Key, earlier.Id);
                 later.CreatedAt.Should().BeOnOrAfter(sentAt[earlier.Id], "delivery {0} for {1} was created while {2} was still pending", later.Id, group.Key, earlier.Id);
             }
         }

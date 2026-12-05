@@ -12,9 +12,9 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class LastOutcomeStoreTests
 {
-    private const string Name = "sync-crm";
+    private const string _name = "sync-crm";
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -41,7 +41,7 @@ public sealed class LastOutcomeStoreTests
         var store = new OccurrenceStore();
         var policy = ending.Contains("CancelPrevious", StringComparison.Ordinal) ? OverlapPolicy.CancelPrevious : OverlapPolicy.Skip;
         var decision = await store.Store.CreateOccurrenceAsync(
-            new NewOccurrence(Name, new NewJob("PlainJob", "{}", Name, maxAttempts: ending.Contains("no attempt left", StringComparison.Ordinal) ? 1 : 3), policy),
+            new NewOccurrence(_name, new NewJob("PlainJob", "{}", _name, maxAttempts: ending.Contains("no attempt left", StringComparison.Ordinal) ? 1 : 3), policy),
             Trigger,
             Ct);
         var id = decision.Job!.Id;
@@ -50,7 +50,7 @@ public sealed class LastOutcomeStoreTests
         await EndAsync(store, id, ending, policy);
 
         var at = store.Memory.History(id).Last(t => t.To is JobState.Succeeded or JobState.DeadLettered or JobState.Cancelled).At;
-        (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().Be(new RecurringJobOutcome
+        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().Be(new RecurringJobOutcome
         {
             Kind = kind,
             OccurrenceId = decision.Occurrence.Id,
@@ -67,16 +67,16 @@ public sealed class LastOutcomeStoreTests
     public async Task AnOccurrenceSkippedByItsOverlapPolicy_RecordsTheSkip_WithItsReason(OverlapPolicy policy, RecurringOccurrenceSkipReason reason)
     {
         var store = new OccurrenceStore();
-        await store.StartedAsync(Name, policy, JobState.Processing);
+        await store.StartedAsync(_name, policy, JobState.Processing);
         if (policy == OverlapPolicy.Queue)
         {
-            await store.CreateAsync(Name, policy);
+            await store.CreateAsync(_name, policy);
         }
 
         store.Clock.Now += TimeSpan.FromMinutes(2);
-        var skipped = await store.CreateAsync(Name, policy);
+        var skipped = await store.CreateAsync(_name, policy);
 
-        (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().Be(new RecurringJobOutcome
+        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().Be(new RecurringJobOutcome
         {
             Kind = RecurringJobOutcomeKind.Skipped,
             OccurrenceId = skipped.Occurrence.Id,
@@ -95,14 +95,14 @@ public sealed class LastOutcomeStoreTests
     public async Task AJobThatRunsFailsAndWaitsForItsRetryOrBecomesUnroutable_LeavesTheLastOutcomeAsItWas(JobState state)
     {
         var store = new OccurrenceStore();
-        var earlier = await store.StartedAsync(Name, OverlapPolicy.Allow, JobState.Succeeded);
-        var before = await store.Store.GetLastOutcomeAsync(Name, Ct);
-        var later = await store.StartedAsync(Name, OverlapPolicy.Allow);
+        var earlier = await store.StartedAsync(_name, OverlapPolicy.Allow, JobState.Succeeded);
+        var before = await store.Store.GetLastOutcomeAsync(_name, Ct);
+        var later = await store.StartedAsync(_name, OverlapPolicy.Allow);
 
         await store.MoveAsync(later, state);
 
         before!.JobId.Should().Be(earlier);
-        (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().Be(before, $"a job {state} has no outcome");
+        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().Be(before, $"a job {state} has no outcome");
     }
 
     [Fact]
@@ -110,15 +110,15 @@ public sealed class LastOutcomeStoreTests
     public async Task ALaterOutcome_ReplacesTheEarlierOne()
     {
         var store = new OccurrenceStore();
-        var first = await store.StartedAsync(Name, OverlapPolicy.Skip, JobState.Succeeded);
-        var succeeded = await store.Store.GetLastOutcomeAsync(Name, Ct);
+        var first = await store.StartedAsync(_name, OverlapPolicy.Skip, JobState.Succeeded);
+        var succeeded = await store.Store.GetLastOutcomeAsync(_name, Ct);
         store.Clock.Now += TimeSpan.FromHours(1);
 
-        var second = await store.StartedAsync(Name, OverlapPolicy.Skip, JobState.DeadLettered);
+        var second = await store.StartedAsync(_name, OverlapPolicy.Skip, JobState.DeadLettered);
 
         succeeded!.Kind.Should().Be(RecurringJobOutcomeKind.Succeeded);
         succeeded.JobId.Should().Be(first);
-        var last = await store.Store.GetLastOutcomeAsync(Name, Ct);
+        var last = await store.Store.GetLastOutcomeAsync(_name, Ct);
         (last!.Kind, last.JobId, last.At).Should().Be((RecurringJobOutcomeKind.DeadLettered, (JobId?)second, store.Clock.Now));
     }
 
@@ -127,16 +127,16 @@ public sealed class LastOutcomeStoreTests
     public async Task UnderAllow_TheLastOutcome_IsTheOneRecordedLast_EvenWhenAnEarlierOccurrencesJobEndsAfterALaterOnes()
     {
         var store = new OccurrenceStore();
-        var earlier = await store.StartedAsync(Name, OverlapPolicy.Allow, JobState.Processing);
-        var later = await store.StartedAsync(Name, OverlapPolicy.Allow);
-        var occurrences = await store.OccurrencesAsync(Name);
+        var earlier = await store.StartedAsync(_name, OverlapPolicy.Allow, JobState.Processing);
+        var later = await store.StartedAsync(_name, OverlapPolicy.Allow);
+        var occurrences = await store.OccurrencesAsync(_name);
 
         await store.MoveAsync(later, JobState.Succeeded);
-        (await store.Store.GetLastOutcomeAsync(Name, Ct))!.OccurrenceId.Should().Be(occurrences[1].Id);
+        (await store.Store.GetLastOutcomeAsync(_name, Ct))!.OccurrenceId.Should().Be(occurrences[1].Id);
         store.Clock.Now += TimeSpan.FromMinutes(5);
         await store.MoveAsync(earlier, JobState.DeadLettered);
 
-        var last = await store.Store.GetLastOutcomeAsync(Name, Ct);
+        var last = await store.Store.GetLastOutcomeAsync(_name, Ct);
         (last!.Kind, last.OccurrenceId, last.JobId, last.At).Should().Be(
             (RecurringJobOutcomeKind.DeadLettered, occurrences[0].Id, (JobId?)earlier, store.Clock.Now),
             "the earlier occurrence's outcome came last, and says which occurrence it was");
@@ -150,15 +150,15 @@ public sealed class LastOutcomeStoreTests
     public async Task ARequeuedJob_LeavesTheOutcomeUntilItEndsAgain_ThenRecordsTheNewOne(JobState ended)
     {
         var store = new OccurrenceStore();
-        var id = await store.StartedAsync(Name, OverlapPolicy.Skip, ended);
-        var before = await store.Store.GetLastOutcomeAsync(Name, Ct);
+        var id = await store.StartedAsync(_name, OverlapPolicy.Skip, ended);
+        var before = await store.Store.GetLastOutcomeAsync(_name, Ct);
 
         (await store.Store.RequeueJobAsync(id, "operator", null, Ct)).Should().NotBeNull();
 
-        (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().Be(before, "a requeue is not an outcome");
+        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().Be(before, "a requeue is not an outcome");
         store.Clock.Now += TimeSpan.FromMinutes(1);
         await store.MoveAsync(id, JobState.Succeeded);
-        var last = await store.Store.GetLastOutcomeAsync(Name, Ct);
+        var last = await store.Store.GetLastOutcomeAsync(_name, Ct);
         (last!.Kind, last.JobId, last.At).Should().Be((RecurringJobOutcomeKind.Succeeded, (JobId?)id, store.Clock.Now));
     }
 
@@ -167,12 +167,12 @@ public sealed class LastOutcomeStoreTests
     public async Task ADeletedJob_KeepsTheOutcomeItRecorded()
     {
         var store = new OccurrenceStore();
-        var id = await store.StartedAsync(Name, OverlapPolicy.Skip, JobState.DeadLettered);
-        var before = await store.Store.GetLastOutcomeAsync(Name, Ct);
+        var id = await store.StartedAsync(_name, OverlapPolicy.Skip, JobState.DeadLettered);
+        var before = await store.Store.GetLastOutcomeAsync(_name, Ct);
 
         (await store.Store.DeleteJobAsync(id, "operator", Ct)).Should().NotBeNull();
 
-        (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().Be(before);
+        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().Be(before);
     }
 
     [Fact]
@@ -180,12 +180,12 @@ public sealed class LastOutcomeStoreTests
     public async Task AJobThatNoOccurrenceEnqueued_RecordsNoOutcome_EvenInAQueueNamedAfterTheRecurringJob()
     {
         var store = new OccurrenceStore();
-        var created = await store.Store.CreateJobAsync(new NewJob("PlainJob", "{}", Name), "client", Ct);
-        var claimed = await store.Store.ClaimJobAsync(new JobClaim(Worker, [Name], ["PlainJob"], Lease), Ct);
+        var created = await store.Store.CreateJobAsync(new NewJob("PlainJob", "{}", _name), "client", Ct);
+        var claimed = await store.Store.ClaimJobAsync(new JobClaim(Worker, [_name], ["PlainJob"], Lease), Ct);
 
         await store.Store.MarkJobSucceededAsync(created.JobId, claimed!.LeaseToken, Worker, null, Ct);
 
-        (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().BeNull();
+        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().BeNull();
     }
 
     [Fact]
@@ -193,13 +193,13 @@ public sealed class LastOutcomeStoreTests
     public async Task TheLastOutcome_BelongsToTheName_SoItOutlivesARemovalUntilTheJobAddedAgainRecordsItsOwn()
     {
         var store = new OccurrenceStore();
-        await store.StartedAsync(Name, OverlapPolicy.Skip, JobState.Succeeded);
-        var before = await store.Store.GetLastOutcomeAsync(Name, Ct);
-        var read = (await store.RecurringAsync(Name))!;
+        await store.StartedAsync(_name, OverlapPolicy.Skip, JobState.Succeeded);
+        var before = await store.Store.GetLastOutcomeAsync(_name, Ct);
+        var read = (await store.RecurringAsync(_name))!;
         (await store.Store.ReplaceRecurringAsync(read, null, Ct)).Should().BeTrue();
-        await store.StoreRecurringAsync(Name);
+        await store.StoreRecurringAsync(_name);
 
-        (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().Be(before);
+        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().Be(before);
     }
 
     [Fact]
@@ -212,7 +212,7 @@ public sealed class LastOutcomeStoreTests
 
         (await store.Store.GetLastOutcomeAsync("never-triggered", Ct)).Should().BeNull();
         await FluentActions.Awaiting(() => store.Store.GetLastOutcomeAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.Store.GetLastOutcomeAsync(Name, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.Store.GetLastOutcomeAsync(_name, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
     }
 
     /// <summary>Ends job <paramref name="id"/>, which is enqueued, the way <paramref name="ending"/> says.</summary>
@@ -228,7 +228,7 @@ public sealed class LastOutcomeStoreTests
                 break;
             case "times out with no attempt left":
                 var timedOut = await ClaimAsync(store);
-                (await store.Store.MarkJobFailedAsync(id, timedOut, Worker, Failure, null, JobTransitionReason.Timeout, null, Ct)).Should().NotBeNull();
+                (await store.Store.MarkJobFailedAsync(id, timedOut, Worker, _failure, null, JobTransitionReason.Timeout, null, Ct)).Should().NotBeNull();
                 break;
             case "loses its lease with no attempt left":
                 await ClaimAsync(store);
@@ -251,11 +251,11 @@ public sealed class LastOutcomeStoreTests
                 await RecoverAsync(store, id, JobState.Cancelled);
                 break;
             case "is cancelled by a later occurrence under CancelPrevious":
-                (await store.Store.CreateOccurrenceAsync(Occurrence(Name, policy), Trigger, Ct)).Cancellations.Should().ContainSingle();
+                (await store.Store.CreateOccurrenceAsync(Occurrence(_name, policy), Trigger, Ct)).Cancellations.Should().ContainSingle();
                 break;
             case "is superseded by a later occurrence":
                 await store.MoveAsync(id, JobState.Unroutable);
-                (await store.Store.CreateOccurrenceAsync(Occurrence(Name, policy), Trigger, Ct)).Cancellations.Should().ContainSingle();
+                (await store.Store.CreateOccurrenceAsync(Occurrence(_name, policy), Trigger, Ct)).Cancellations.Should().ContainSingle();
                 break;
         }
 
@@ -263,7 +263,7 @@ public sealed class LastOutcomeStoreTests
     }
 
     private static async Task<string> ClaimAsync(OccurrenceStore store) =>
-        (await store.Store.ClaimJobAsync(new JobClaim(Worker, [Name], ["PlainJob"], Lease), Ct))!.LeaseToken;
+        (await store.Store.ClaimJobAsync(new JobClaim(Worker, [_name], ["PlainJob"], Lease), Ct))!.LeaseToken;
 
     private static async Task RecoverAsync(OccurrenceStore store, JobId id, JobState state)
     {

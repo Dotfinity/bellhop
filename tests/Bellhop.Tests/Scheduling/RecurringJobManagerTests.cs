@@ -15,7 +15,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringJobManagerTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -54,7 +54,7 @@ public sealed class RecurringJobManagerTests
     [Trait("Req", "TECH-21")]
     public async Task TheLastOutcome_OfAJobWithNoOccurrenceYet_IsNull_AndOfANameNotStored_IsRejectedAsNotFound()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
 
         (await op.Manager.GetLastOutcomeAsync("tenant-7-export", Ct)).Should().BeNull();
@@ -131,7 +131,7 @@ public sealed class RecurringJobManagerTests
     [Trait("Req", "TECH-21")]
     public async Task BeforeTheNodeRuns_EveryCallFails_AndStoresNothing()
     {
-        var memory = new InMemoryJobStore(new ManualClock(StoreNow));
+        var memory = new InMemoryJobStore(new ManualClock(_storeNow));
         await using var node = JobNode.Create(memory);
         var manager = node.Host.Services.GetRequiredService<IRecurringJobManager>();
 
@@ -155,7 +155,7 @@ public sealed class RecurringJobManagerTests
     [MemberData(nameof(Writes))]
     public async Task AWriteThatLosesToAnotherWrite_ReadsTheJobAgain_AndDecidesAnewOnWhatLanded(string write)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync("tenant-7-export", "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
         if (write == "resume")
         {
@@ -207,7 +207,7 @@ public sealed class RecurringJobManagerTests
     [MemberData(nameof(Writes))]
     public async Task AWriteThatKeepsLosing_GivesUpAfterItsLastAttempt_AsChanged_AndChangesNothing(string write)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync("tenant-7-export", "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
         if (write == "resume")
         {
@@ -243,7 +243,7 @@ public sealed class RecurringJobManagerTests
     [Trait("Req", "REQ-208")]
     public async Task AnAddOrUpdateThatReadNoJob_AndLosesToAnAddOfTheName_IsRejectedAsChanged_AndLeavesTheOtherAdd()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         op.Store.BeforeRecurringWrite = async _ =>
         {
             op.Store.BeforeRecurringWrite = null;
@@ -260,7 +260,7 @@ public sealed class RecurringJobManagerTests
     [Trait("Req", "TECH-21")]
     public async Task AStoreFailure_IsLoggedAndThrown_AndCallingAgainOnceTheStoreAnswersWorks()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var failure = new TimeoutException("The store did not answer.");
         op.Store.RecurringReadFailure = failure;
         op.Store.ClockFailure = failure;
@@ -287,7 +287,7 @@ public sealed class RecurringJobManagerTests
     [Trait("Req", "TECH-25")]
     public async Task WhenTheStoresClockCannotBeRead_AResumeFails_AndChangesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
         await op.Manager.PauseAsync("tenant-7-export", Ct);
         var stored = (await op.Memory.RecurringAsync("tenant-7-export"))!;
@@ -303,7 +303,7 @@ public sealed class RecurringJobManagerTests
     [Trait("Req", "TECH-21")]
     public async Task ACancelledCall_Throws_ChangesNothing_AndIsNotLoggedAsAFailure()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await op.Manager.AddAsync<PlainJob>("tenant-8-export", "0 * * * *", ct: Ct);
         var before = await op.StoredAsync();
         using var cancelled = new CancellationTokenSource();
@@ -332,7 +332,7 @@ public sealed class RecurringJobManagerTests
     [MemberData(nameof(InvalidNames))]
     public async Task AnInvalidName_IsRejectedByEveryCall_BeforeTheStoreIsTouched(string? name)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var reads = op.Store.RecurringReads;
 
         foreach (var call in Calls(op.Manager, name!))
@@ -348,7 +348,7 @@ public sealed class RecurringJobManagerTests
     [Trait("Req", "TECH-21")]
     public async Task ANullNameOrSchedule_IsRejected()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         foreach (var call in Calls(op.Manager, null!))
         {
@@ -363,7 +363,7 @@ public sealed class RecurringJobManagerTests
     [Trait("Req", "REQ-208")]
     public async Task AddingAJobTypeThatIsNotRegistered_FailsNamingTheType_AndStoresNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
 
         (await FluentActions.Awaiting(() => op.Manager.AddAsync("tenant-7-export", "0 * * * *", new SumJob(1, 2), ct: Ct))
             .Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain(nameof(SumJob)).And.Contain("\"tenant-7-export\"");
@@ -375,7 +375,7 @@ public sealed class RecurringJobManagerTests
     [Trait("Req", "REQ-208")]
     public async Task AddingAPayloadLargerThanTheHardLimit_FailsAndStoresNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var tooLarge = new BlobJob(new string('x', (int)new BellhopOptions().PayloadHardLimit));
 
         await FluentActions.Awaiting(() => op.Manager.AddAsync("tenant-7-export", "0 * * * *", tooLarge, ct: Ct))

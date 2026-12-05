@@ -10,18 +10,18 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class RecurringManagementProperties
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
-    private static readonly string[] ValidSchedules =
+    private static readonly string[] _validSchedules =
         ["0 3 * * *", "*/15 * * * *", "30 0 3 * * *", "0 0 1 * *", "0 9 * * 1-5", "@every 00:15:00", "@every 1.00:00:00"];
 
-    private static readonly string[] InvalidSchedules =
+    private static readonly string[] _invalidSchedules =
         ["0 3 * *", "61 * * * *", "0 3 * * * * *", "@every 15", "@every 00:00:00", "@hourly", "", "not a schedule"];
 
-    private static readonly (TimeMode Mode, string? Zone)[] ValidZones =
+    private static readonly (TimeMode Mode, string? Zone)[] _validZones =
         [(TimeMode.Utc, null), (TimeMode.Local, "Europe/Berlin"), (TimeMode.Local, "America/New_York"), (TimeMode.Local, "Asia/Kolkata")];
 
-    private static readonly (TimeMode Mode, string? Zone)[] InvalidZones =
+    private static readonly (TimeMode Mode, string? Zone)[] _invalidZones =
         [(TimeMode.Local, null), (TimeMode.Local, " "), (TimeMode.Local, "Mars/Olympus_Mons"), (TimeMode.Utc, "Europe/Berlin")];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -44,18 +44,18 @@ public sealed class RecurringManagementProperties
     [Trait("Req", "REQ-215")]
     public async Task OverRandomCalls_AJobIsRemovedOnlyWhenRuntimeDefinedOrOrphaned_AndACodeDefinedOneIsEditedOnlyWhenMarkedAllowRuntimeOverride()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         string[] names = ["runtime", "code", "code-override", "configuration"];
         var calls = Enum.GetValues<Call>();
 
         await RandomCases.ForAllAsync(40, async random =>
         {
             await ClearAsync(op);
-            op.StoreClock.Now = StoreNow;
+            op.StoreClock.Now = _storeNow;
             await op.Manager.AddAsync<PlainJob>("runtime", "0 * * * *", ct: Ct);
-            await op.Memory.AddDirectlyAsync(Declared("code", StoreNow));
-            await op.Memory.AddDirectlyAsync(Declared("code-override", StoreNow, options: new RecurringJobOptions { AllowRuntimeOverride = true }));
-            await op.Memory.AddDirectlyAsync(Declared("configuration", StoreNow) with { Origin = RecurringJobOrigin.Configuration });
+            await op.Memory.AddDirectlyAsync(Declared("code", _storeNow));
+            await op.Memory.AddDirectlyAsync(Declared("code-override", _storeNow, options: new RecurringJobOptions { AllowRuntimeOverride = true }));
+            await op.Memory.AddDirectlyAsync(Declared("configuration", _storeNow) with { Origin = RecurringJobOrigin.Configuration });
 
             for (var step = 0; step < 30; step++)
             {
@@ -92,7 +92,7 @@ public sealed class RecurringManagementProperties
     [Trait("Req", "REQ-208")]
     public async Task OverRandomAddsRemovalsAndNodeStarts_NoAddEverReplacesOrChangesAStoredJob()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         string[] names = ["nightly-export", "weekly-report", "tenant-7-export"];
 
         await RandomCases.ForAllAsync(40, async random =>
@@ -100,7 +100,7 @@ public sealed class RecurringManagementProperties
             await ClearAsync(op);
             for (var step = 0; step < 30; step++)
             {
-                op.StoreClock.Now = StoreNow + TimeSpan.FromMinutes(step);
+                op.StoreClock.Now = _storeNow + TimeSpan.FromMinutes(step);
                 var name = random.Pick(names);
                 var before = await op.StoredAsync();
                 var stored = before.SingleOrDefault(j => j.Name == name);
@@ -108,7 +108,7 @@ public sealed class RecurringManagementProperties
                 {
                     case 0:
                         var payload = new PlainJob("tenant", random.Next(1000));
-                        var act = () => op.Manager.AddAsync(name, random.Pick(ValidSchedules), payload, ct: Ct);
+                        var act = () => op.Manager.AddAsync(name, random.Pick(_validSchedules), payload, ct: Ct);
                         if (stored is null)
                         {
                             await act();
@@ -149,7 +149,7 @@ public sealed class RecurringManagementProperties
     [Trait("Req", "REQ-212")]
     public async Task OverRandomAddsAndEdits_EveryAcceptedCallLeavesAnEvaluableSchedule_AndEveryRejectedCallLeavesTheStoreUnchanged()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         string[] names = ["a", "b", "c"];
 
         await RandomCases.ForAllAsync(40, async random =>
@@ -159,8 +159,8 @@ public sealed class RecurringManagementProperties
             {
                 var scheduleValid = random.Chance();
                 var zoneValid = random.Next(3) > 0;
-                var schedule = random.Pick(scheduleValid ? ValidSchedules : InvalidSchedules);
-                var (mode, zone) = random.Pick(zoneValid ? ValidZones : InvalidZones);
+                var schedule = random.Pick(scheduleValid ? _validSchedules : _invalidSchedules);
+                var (mode, zone) = random.Pick(zoneValid ? _validZones : _invalidZones);
                 var name = random.Pick(names);
                 var options = new RecurringJobOptions { TimeMode = mode, TimeZone = zone };
                 var strict = random.Chance();
@@ -217,14 +217,14 @@ public sealed class RecurringManagementProperties
     [Trait("Req", "TECH-25")]
     public async Task ForRandomSchedulesZonesAndCounts_TheNextOccurrencesAreThatManyStrictlyIncreasingInstants_EachTheNextAfterTheOneBefore()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         string[] zones = ["UTC", .. DaylightSavingZones];
 
         await RandomCases.ForAllAsync(60, async random =>
         {
             await ClearAsync(op);
             op.StoreClock.Now = At(random.Next(2000, 2038), random.Next(1, 13), random.Next(1, 29), random.Next(24), random.Next(60), random.Next(60));
-            var schedule = random.Pick(ValidSchedules);
+            var schedule = random.Pick(_validSchedules);
             var zoneId = random.Pick(zones);
             var options = zoneId == "UTC" ? null : new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = zoneId };
             var count = random.Next(1, 60);
@@ -289,7 +289,7 @@ public sealed class RecurringManagementProperties
 
     private static async Task CheckEditAsync(RecurringOperator op, Random random, string name, RecurringJobRecord? before, string because)
     {
-        var schedule = random.Pick(ValidSchedules);
+        var schedule = random.Pick(_validSchedules);
         var payload = new PlainJob("ops", random.Next(1000));
         var act = () => op.Manager.AddOrUpdateAsync(name, schedule, payload, ct: Ct);
         var refusal = before switch

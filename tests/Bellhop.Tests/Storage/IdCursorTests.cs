@@ -16,7 +16,7 @@ public sealed class IdCursorTests
     /// holds no non-ASCII character; '-' sorts below the digits and '_' and the letters above them, which the cursors
     /// below cover.
     /// </summary>
-    private static readonly long[] FixedIds =
+    private static readonly long[] _fixedIds =
     [
         0, 1, 9, 10, 99, 100, 123, 999_999, 1_000_000, 1_234_567_890_123_456_788, 1_234_567_890_123_456_789,
         1_234_567_890_123_456_790, 999_999_999_999_999_999, 1_000_000_000_000_000_000, 9_223_372_036_854_775_806,
@@ -80,7 +80,7 @@ public sealed class IdCursorTests
     private static IEnumerable<long> CandidateIds(string cursor)
     {
         var digits = new string(cursor.TakeWhile(char.IsAsciiDigit).Take(19).ToArray());
-        var candidates = new HashSet<long>(FixedIds);
+        var candidates = new HashSet<long>(_fixedIds);
         foreach (var padded in new[] { digits.PadRight(19, '0'), digits.PadRight(19, '9') })
         {
             if (long.TryParse(padded, NumberStyles.None, CultureInfo.InvariantCulture, out var id))

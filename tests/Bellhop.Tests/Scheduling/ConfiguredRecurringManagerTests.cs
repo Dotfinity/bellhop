@@ -11,7 +11,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class ConfiguredRecurringManagerTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -21,7 +21,7 @@ public sealed class ConfiguredRecurringManagerTests
     [Trait("Req", "REQ-212")]
     public async Task AnEditOfAJobMarkedAllowRuntimeOverride_IsStored_KeepingItsOriginHashAndPoliciesOfConfiguration()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var stored = await StoreAsync(op, Plain("r1", "0 3 * * *", ("AllowRuntimeOverride", "true"), ("OrphanPolicy", "Delete"), Payload(new PlainJob("ops", 1))));
         op.StoreClock.Now = At(2026, 11, 10, 12, 40);
 
@@ -41,7 +41,7 @@ public sealed class ConfiguredRecurringManagerTests
     [Trait("Req", "INV-209")]
     public async Task AnEditOfAJobNotMarkedAllowRuntimeOverride_IsRejectedAsDefinedInConfiguration_AndChangesNothing()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var stored = await StoreAsync(op, Plain("r1", "0 3 * * *"));
 
         var act = () => op.Manager.AddOrUpdateAsync<PlainJob>("r1", "*/15 * * * *", ct: Ct);
@@ -62,7 +62,7 @@ public sealed class ConfiguredRecurringManagerTests
     [Trait("Req", "REQ-226")]
     public async Task AJobNotMarkedAllowRuntimeOverride_CanStillBePausedResumedAndTriggeredNow()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await StoreAsync(op, Plain("r1", "0 * * * *"));
 
         (await op.Manager.PauseAsync("r1", Ct)).Should().BeTrue();
@@ -85,7 +85,7 @@ public sealed class ConfiguredRecurringManagerTests
     [InlineData(RecurringJobState.Active, true)]
     public async Task RemovingAJobThatIsNotOrphaned_IsRefusedAsItWouldBeRecreated_AndChangesNothing(RecurringJobState state, bool allowOverride)
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         var stored = await StoreAsync(op, Plain("r1", "0 3 * * *", ("AllowRuntimeOverride", allowOverride ? "true" : null)));
         if (state == RecurringJobState.Paused)
         {
@@ -106,7 +106,7 @@ public sealed class ConfiguredRecurringManagerTests
     [Trait("Req", "INV-209")]
     public async Task RemovingAnOrphanedJob_DeletesIt_ButEditingItIsRejectedAsOrphaned()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await using var op = await RecurringOperator.StartAsync(_storeNow);
         await StoreAsync(op, Plain("r1", "0 3 * * *", ("AllowRuntimeOverride", "true")));
         await op.Memory.EditDirectlyAsync("r1", j => j with { State = RecurringJobState.Orphaned, StateBeforeOrphan = RecurringJobState.Active });
 

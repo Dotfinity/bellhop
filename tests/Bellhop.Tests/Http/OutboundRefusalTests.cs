@@ -13,9 +13,9 @@ namespace Bellhop.Tests.Http;
 /// </summary>
 public sealed class OutboundRefusalTests
 {
-    private const string Secret = "sekret-c0ffee";
+    private const string _secret = "sekret-c0ffee";
 
-    private static readonly EnqueueOptions FiveAttempts = new() { MaxAttempts = 5, RetryDelays = [TimeSpan.FromSeconds(1)] };
+    private static readonly EnqueueOptions _fiveAttempts = new() { MaxAttempts = 5, RetryDelays = [TimeSpan.FromSeconds(1)] };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,7 +33,7 @@ public sealed class OutboundRefusalTests
         var ids = new List<JobId>();
         foreach (var url in urls)
         {
-            ids.Add(await node.EnqueueAsync(To(url), FiveAttempts));
+            ids.Add(await node.EnqueueAsync(To(url), _fiveAttempts));
         }
 
         await node.RunUntilAsync(ids, () => ids.All(id => node.Job(id).State == JobState.DeadLettered), "every job is dead-lettered");
@@ -53,7 +53,7 @@ public sealed class OutboundRefusalTests
     {
         await using var node = await HttpJobNode.StartAsync(["api.example.com"]);
 
-        var id = await node.RunAsync(To("https://other.example.com/orders"), JobState.DeadLettered, FiveAttempts);
+        var id = await node.RunAsync(To("https://other.example.com/orders"), JobState.DeadLettered, _fiveAttempts);
 
         AssertRefused(node, id, OutboundRule.DestinationAllowlist, "The destination host other.example.com is not on the destination allowlist");
         node.Transport.Count.Should().Be(0);
@@ -74,7 +74,7 @@ public sealed class OutboundRefusalTests
         await using var node = await HttpJobNode.StartAsync(["*.example.com"]);
         node.Resolver.Answer("api.example.com", address);
 
-        var id = await node.RunAsync(To("https://api.example.com/"), JobState.DeadLettered, FiveAttempts);
+        var id = await node.RunAsync(To("https://api.example.com/"), JobState.DeadLettered, _fiveAttempts);
 
         AssertRefused(node, id, OutboundRule.PrivateAddress, "private-address rule");
         node.Transport.Count.Should().Be(0);
@@ -92,7 +92,7 @@ public sealed class OutboundRefusalTests
         await using var node = await HttpJobNode.StartAsync([entry]);
         node.Resolver.Answer("api.example.com", address);
 
-        var id = await node.RunAsync(To("https://api.example.com/"), JobState.Succeeded, FiveAttempts);
+        var id = await node.RunAsync(To("https://api.example.com/"), JobState.Succeeded, _fiveAttempts);
 
         node.Transport.Requests.Single().Url.Should().Be(new Uri("https://api.example.com/"));
         node.Job(id).Attempt.Should().Be(1);
@@ -105,7 +105,7 @@ public sealed class OutboundRefusalTests
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var client = await HttpJobNode.StartAsync(["api.example.com"], store: store, worker: false);
-        var id = await client.EnqueueAsync(To("https://api.example.com/"), FiveAttempts);
+        var id = await client.EnqueueAsync(To("https://api.example.com/"), _fiveAttempts);
 
         await using var worker = await HttpJobNode.StartAsync(["other.example.com"], store: store);
         await worker.RunUntilAsync(id, JobState.DeadLettered);
@@ -121,7 +121,7 @@ public sealed class OutboundRefusalTests
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var client = await HttpJobNode.StartAsync(store: store, worker: false);
-        var id = await client.EnqueueAsync(To("https://api.example.com/"), FiveAttempts);
+        var id = await client.EnqueueAsync(To("https://api.example.com/"), _fiveAttempts);
 
         await using var worker = await HttpJobNode.StartAsync(["api.example.com"], store: store);
         await worker.RunUntilAsync(id, JobState.Succeeded);
@@ -141,7 +141,7 @@ public sealed class OutboundRefusalTests
         // Both are stored before a worker exists, so the continuation awaits its parent when the parent is refused.
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var client = await HttpJobNode.StartAsync(["api.example.com"], store: store, worker: false);
-        var parent = await client.EnqueueAsync(To("https://forbidden.example.com/"), FiveAttempts);
+        var parent = await client.EnqueueAsync(To("https://forbidden.example.com/"), _fiveAttempts);
         var child = (await client.Client.ContinueWithAsync(parent, new PlainJob("after", 1), condition, ct: Ct)).JobId;
         await using var node = await HttpJobNode.StartAsync(["api.example.com"], store: store);
 
@@ -173,15 +173,15 @@ public sealed class OutboundRefusalTests
     public async Task AStoredPayloadThatCarriesCredentials_IsNeverSent_ButDeadLetteredByTheCredentialRule(string payload)
     {
         await using var node = await HttpJobNode.StartAsync(["api.example.com"]);
-        var id = await CreateDirectlyAsync(node, payload.Replace("SECRET", Secret, StringComparison.Ordinal));
+        var id = await CreateDirectlyAsync(node, payload.Replace("SECRET", _secret, StringComparison.Ordinal));
 
         await node.RunUntilAsync(id, JobState.DeadLettered);
 
         AssertRefused(node, id, OutboundRule.PayloadCredentials, "Credentials are never taken from a job's payload");
         node.Transport.Count.Should().Be(0);
-        node.Store.History(id)[^1].Failure!.Message.Should().NotContain(Secret);
-        node.Node.Logs.Entries.Should().NotContain(e => e.Message.Contains(Secret, StringComparison.Ordinal)
-            || (e.Exception != null && e.Exception.ToString().Contains(Secret, StringComparison.Ordinal)));
+        node.Store.History(id)[^1].Failure!.Message.Should().NotContain(_secret);
+        node.Node.Logs.Entries.Should().NotContain(e => e.Message.Contains(_secret, StringComparison.Ordinal)
+            || (e.Exception != null && e.Exception.ToString().Contains(_secret, StringComparison.Ordinal)));
         node.Node.Logged("OutboundRequestRefused").Should().ContainSingle().Which.Value("Rule").Should().Be(OutboundRule.PayloadCredentials);
     }
 
@@ -221,9 +221,9 @@ public sealed class OutboundRefusalTests
         for (var i = 0; i < 60; i++)
         {
             var headers = names.Where(_ => random.Next(4) == 0)
-                .ToDictionary(n => string.Concat(n.Select(c => random.Chance() ? char.ToUpperInvariant(c) : char.ToLowerInvariant(c))), n => $"{Secret}-{i}");
+                .ToDictionary(n => string.Concat(n.Select(c => random.Chance() ? char.ToUpperInvariant(c) : char.ToLowerInvariant(c))), n => $"{_secret}-{i}");
             var userInfo = random.Next(5) == 0;
-            var url = userInfo ? $"https://u{i}:{Secret}@api.example.com/{i}" : $"https://api.example.com/{i}";
+            var url = userInfo ? $"https://u{i}:{_secret}@api.example.com/{i}" : $"https://api.example.com/{i}";
             var payload = JsonSerializer.Serialize(new { url, headers });
             var credential = userInfo || headers.Keys.Any(k => k.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
                 || k.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase) || k.Equals("Cookie", StringComparison.OrdinalIgnoreCase));

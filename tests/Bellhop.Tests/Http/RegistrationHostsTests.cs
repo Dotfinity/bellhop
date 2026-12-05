@@ -14,7 +14,7 @@ namespace Bellhop.Tests.Http;
 /// </summary>
 public sealed class RegistrationHostsTests
 {
-    private const string Public = "93.184.216.34";
+    private const string _public = "93.184.216.34";
 
     private static HttpRequestJob To(string url, string clientName = "partner") => new() { Url = new Uri(url), ClientName = clientName };
 
@@ -23,7 +23,7 @@ public sealed class RegistrationHostsTests
         var harness = HttpJobHarness.Create(
             allowlist ?? ["api.partner.example", "*.hooks.example.com"],
             configure: s => s.AddHttpClient("partner").ConfigurePrimaryHttpMessageHandler(() => partner).UseForBellhopHttpJobs(hosts));
-        harness.Resolver.Answer("attacker.hooks.example.com", Public);
+        harness.Resolver.Answer("attacker.hooks.example.com", _public);
         return harness;
     }
 
@@ -83,7 +83,7 @@ public sealed class RegistrationHostsTests
     {
         var partner = new RecordingHttpHandler();
         await using var harness = Partner(partner, ["*.partner.example"], ["partner.example", "*.partner.example", "*.evil.example"]);
-        harness.Resolver.Answer("eu.partner.example", Public).Answer("a.b.partner.example", Public).Answer("partner.example.evil.example", Public);
+        harness.Resolver.Answer("eu.partner.example", _public).Answer("a.b.partner.example", _public).Answer("partner.example.evil.example", _public);
 
         var run = FluentActions.Awaiting(() => harness.RunAsync(To(url)));
 
@@ -158,7 +158,7 @@ public sealed class RegistrationHostsTests
         await using var node = await HttpJobNode.StartAsync(
             ["api.partner.example", "*.hooks.example.com"],
             configure: b => b.Services.AddHttpClient("partner").ConfigurePrimaryHttpMessageHandler(() => partner).UseForBellhopHttpJobs("api.partner.example"));
-        node.Resolver.Answer("attacker.hooks.example.com", Public);
+        node.Resolver.Answer("attacker.hooks.example.com", _public);
 
         var id = await node.RunAsync(To("https://attacker.hooks.example.com/x"), JobState.DeadLettered, new EnqueueOptions { MaxAttempts = 5 });
 

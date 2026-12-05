@@ -16,7 +16,7 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class ConfiguredRecurringJobTests
 {
-    private static readonly DateTimeOffset StoreNow = At(2026, 11, 10, 12, 30);
+    private static readonly DateTimeOffset _storeNow = At(2026, 11, 10, 12, 30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -594,7 +594,7 @@ public sealed class ConfiguredRecurringJobTests
 
     private static (ManualClock Clock, InMemoryJobStore Store) Store()
     {
-        var clock = new ManualClock(StoreNow);
+        var clock = new ManualClock(_storeNow);
         return (clock, new InMemoryJobStore(clock));
     }
 

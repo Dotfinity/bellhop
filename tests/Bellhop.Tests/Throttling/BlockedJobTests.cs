@@ -8,7 +8,7 @@ namespace Bellhop.Tests.Throttling;
 /// <summary>A job a throttle holds back waits enqueued without penalty, and never holds back the admitted jobs behind it.</summary>
 public sealed class BlockedJobTests
 {
-    private static readonly TimeSpan NoTimeout = TimeSpan.FromDays(30);
+    private static readonly TimeSpan _noTimeout = TimeSpan.FromDays(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -19,11 +19,11 @@ public sealed class BlockedJobTests
     public async Task AJobWaitingOnItsKey_StaysEnqueuedUntouchedAsTheClocksRunOn_WhileLowerPriorityJobsRun_AndRunsAtAttemptOneOnceTheHolderEnds()
     {
         await using var cluster = await Cluster.StartAsync([3], ["default"], released: false);
-        await cluster.EnqueueAsync(new WaitJob(1), new EnqueueOptions { ConcurrencyKey = "k", Priority = 9, Timeout = NoTimeout });
+        await cluster.EnqueueAsync(new WaitJob(1), new EnqueueOptions { ConcurrencyKey = "k", Priority = 9, Timeout = _noTimeout });
         await cluster.RunUntilAsync(() => cluster.Started.Count >= 1, "the holder started");
-        var blocked = await cluster.EnqueueAsync(new WaitJob(2), new EnqueueOptions { ConcurrencyKey = "k", Priority = 9, MaxAttempts = 1, Timeout = NoTimeout });
-        await cluster.EnqueueAsync(new WaitJob(3), new EnqueueOptions { Priority = -5, Timeout = NoTimeout });
-        await cluster.EnqueueAsync(new WaitJob(4), new EnqueueOptions { Priority = -5, Timeout = NoTimeout });
+        var blocked = await cluster.EnqueueAsync(new WaitJob(2), new EnqueueOptions { ConcurrencyKey = "k", Priority = 9, MaxAttempts = 1, Timeout = _noTimeout });
+        await cluster.EnqueueAsync(new WaitJob(3), new EnqueueOptions { Priority = -5, Timeout = _noTimeout });
+        await cluster.EnqueueAsync(new WaitJob(4), new EnqueueOptions { Priority = -5, Timeout = _noTimeout });
 
         await cluster.RunUntilAsync(() => cluster.Started.Count >= 3, "the lower-priority jobs behind the blocked one started");
         cluster.Started.Order().Should().Equal(1, 3, 4);

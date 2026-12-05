@@ -713,8 +713,8 @@ internal static class NotificationCooldownStoreChecks
         const int Rules = 4;
         for (var round = 0; round < rounds; round++)
         {
-            var rules = Enumerable.Range(0, Rules).Select(r => $"round-{round}-rule-{r}").ToList();
-            foreach (var rule in rules)
+            var rulesList = Enumerable.Range(0, Rules).Select(r => $"round-{round}-rule-{r}").ToList();
+            foreach (var rule in rulesList)
             {
                 await SendAsync(stores[0], lease, (await FireAsync(stores[0], lease, "a", 1, rule)).Id);
                 Kind(await FireAsync(stores[0], lease, "b", 1, rule)).Should().Be(Capped);
@@ -724,13 +724,13 @@ internal static class NotificationCooldownStoreChecks
             var calls = await RaceGate.RunAsync(
                 (Rules * 3) + 3,
                 async n => n < Rules * 3
-                    ? (Fired: await stores[n % stores.Count].CreateRuleNotificationDeliveryAsync(lease.Token, Firing($"c{n / Rules}", 1, rules[n % Rules]), Ct), Digests: (IReadOnlyList<NotificationDelivery>?)null)
+                    ? (Fired: await stores[n % stores.Count].CreateRuleNotificationDeliveryAsync(lease.Token, Firing($"c{n / Rules}", 1, rulesList[n % Rules]), Ct), Digests: (IReadOnlyList<NotificationDelivery>?)null)
                     : (Fired: null, Digests: await stores[n % stores.Count].CreateNotificationDigestsAsync(lease.Token, Ct)));
 
             var digests = calls.SelectMany(c => c.Digests ?? []).ToList();
-            digests.Select(d => d.Rule).Should().BeEquivalentTo(rules, "round {0}: every pass at once created each ended rule cooldown's digest once", round);
+            digests.Select(d => d.Rule).Should().BeEquivalentTo(rulesList, "round {0}: every pass at once created each ended rule cooldown's digest once", round);
             digests.Should().OnlyContain(d => d.Digest!.Subjects.Count == 1 && d.Digest.Subjects[0] == "b");
-            foreach (var rule in rules)
+            foreach (var rule in rulesList)
             {
                 calls.Where(c => c.Fired?.Rule == rule).Select(c => Kind(c.Fired!)).Should().BeEquivalentTo(
                     [Pending, Capped, Capped], "round {0}: the firings for {1} opened one new rule cooldown with a cap of 1", round, rule);
@@ -743,9 +743,9 @@ internal static class NotificationCooldownStoreChecks
 
             await passTime(Cooldown);
             var next = await DigestsAsync(stores[0], lease);
-            next.Select(d => d.Rule).Should().BeEquivalentTo(rules, "round {0}: the new rule cooldowns ended with their own digests", round);
+            next.Select(d => d.Rule).Should().BeEquivalentTo(rulesList, "round {0}: the new rule cooldowns ended with their own digests", round);
             next.Should().OnlyContain(d => d.Digest!.SuppressedDeliveries == 2);
-            (await AllAsync(stores[0])).Where(d => d.IsDigest && rules.Contains(d.Rule)).Should().HaveCount(2 * Rules, "round {0}", round);
+            (await AllAsync(stores[0])).Where(d => d.IsDigest && rulesList.Contains(d.Rule)).Should().HaveCount(2 * Rules, "round {0}", round);
         }
     }
 

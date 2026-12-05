@@ -13,8 +13,8 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class NotificationDutyTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _interval = TimeSpan.FromSeconds(20);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -63,15 +63,15 @@ public sealed class NotificationDutyTests
 
             await RunChecksAsync(nodes, 1);
             var holder = (await store.GetNotificationLeaseAsync(Ct))!;
-            holder.ExpiresAt.Should().Be(clock.Now + Lease, "the lease lasts LeaseDuration from its take, by the store's clock");
+            holder.ExpiresAt.Should().Be(clock.Now + _lease, "the lease lasts LeaseDuration from its take, by the store's clock");
 
             for (var step = 1; step <= 6; step++)
             {
-                clock.Now += Interval;
+                clock.Now += _interval;
                 await RunChecksAsync(nodes, 1);
                 var lease = (await store.GetNotificationLeaseAsync(Ct))!;
                 lease.Token.Should().Be(holder.Token, "step {0}: the holder keeps the lease by renewing it", step);
-                lease.ExpiresAt.Should().Be(clock.Now + Lease, "step {0}: renewed every HeartbeatInterval", step);
+                lease.ExpiresAt.Should().Be(clock.Now + _lease, "step {0}: renewed every HeartbeatInterval", step);
             }
 
             nodes.Single(n => n.Id == holder.Node).Logged("NotificationRulesEvaluated").Should().HaveCount(8);
@@ -106,7 +106,7 @@ public sealed class NotificationDutyTests
         // A long pause: a1's checks no longer reach the store, and it has a write ready from before.
         a1.Store.NotificationFailure = new TimeoutException("a1 is paused");
         var prepared = NotificationStoreChecks.Delivery("job-1");
-        clock.Now += Lease;
+        clock.Now += _lease;
         await RunChecksAsync([a1, a2], 1);
         (await store.GetNotificationLeaseAsync(Ct))!.Token.Should().Be(held.Token, "at exactly LeaseDuration after the last renewal the lease still holds");
         a2.Logged("NotificationLeaseTaken").Should().BeEmpty();
@@ -146,7 +146,7 @@ public sealed class NotificationDutyTests
         restarted.Id.Should().NotBe(crashedId, "a restarted process is a new instance");
         (await store.GetNotificationLeaseAsync(Ct))!.Token.Should().Be(held.Token, "the crashed node's lease has not expired");
 
-        clock.Now += Lease + TimeSpan.FromTicks(1);
+        clock.Now += _lease + TimeSpan.FromTicks(1);
         await RunChecksAsync(restarted, 1);
 
         var taken = (await store.GetNotificationLeaseAsync(Ct))!;
@@ -221,8 +221,8 @@ public sealed class NotificationDutyTests
         await using var plain = await JobNode.StartAsync(store, worker: worker, client: client, configuration: configured, claims: false);
         for (var i = 0; i < 3; i++)
         {
-            clock.Now += Interval;
-            plain.Clock.Advance(Interval);
+            clock.Now += _interval;
+            plain.Clock.Advance(_interval);
             if (worker)
             {
                 await plain.RunHeartbeatsAsync();
@@ -328,7 +328,7 @@ public sealed class NotificationDutyTests
         await using (node)
         {
             await node.Host.StartAsync(Ct);
-            await Eventually.Async(() => Checks(node, Interval) >= 1, "the node's first notification check was done");
+            await Eventually.Async(() => Checks(node, _interval) >= 1, "the node's first notification check was done");
 
             configuration.Reload(new Dictionary<string, string?>
             {
@@ -477,7 +477,7 @@ public sealed class NotificationDutyTests
         var node = JobNode.Create(store, client: false, configure: b => Alerts(b), recordTimers: true);
         node.Store.LoseNotificationTakeAnswers = true;
         await node.Host.StartAsync(Ct);
-        await Eventually.Async(() => Checks(node, Interval) >= 1, "the node's first notification check was done");
+        await Eventually.Async(() => Checks(node, _interval) >= 1, "the node's first notification check was done");
         var taken = (await store.GetNotificationLeaseAsync(Ct))!;
 
         taken.Node.Should().Be(node.Id, "the store made the take whose answer was lost");
@@ -504,7 +504,7 @@ public sealed class NotificationDutyTests
         await using (node)
         {
             await node.Host.StartAsync(Ct);
-            await Eventually.Async(() => Checks(node, Interval) >= 1, "the node's first notification check was done");
+            await Eventually.Async(() => Checks(node, _interval) >= 1, "the node's first notification check was done");
             var taken = (await store.GetNotificationLeaseAsync(Ct))!;
             node.Logged("NotificationRulesEvaluated").Should().BeEmpty();
             (await store.GetNotificationRulesAsync(Ct)).Should().BeNull();
@@ -529,7 +529,7 @@ public sealed class NotificationDutyTests
         await using (node)
         {
             await node.Host.StartAsync(Ct);
-            await Eventually.Async(() => Checks(node, Interval) >= 1, "the node's first notification check was done");
+            await Eventually.Async(() => Checks(node, _interval) >= 1, "the node's first notification check was done");
 
             node.Logged("NotificationLeaseLost").Should().ContainSingle();
             node.Logged("NotificationRulesEvaluated").Should().BeEmpty();
@@ -589,7 +589,7 @@ public sealed class NotificationDutyTests
         await node.Host.StartAsync(Ct);
         if (node.Host.Node().State == NodeState.Running)
         {
-            await Eventually.Async(() => Checks(node, interval ?? Interval) >= 1, "the node's first notification check was done");
+            await Eventually.Async(() => Checks(node, interval ?? _interval) >= 1, "the node's first notification check was done");
         }
 
         return node;
@@ -603,7 +603,7 @@ public sealed class NotificationDutyTests
     /// <summary>Runs that many more checks on each node, one after another: each is done once the node waits for the next.</summary>
     private static async Task RunChecksAsync(IReadOnlyList<JobNode> nodes, int checks, TimeSpan? interval = null)
     {
-        var every = interval ?? Interval;
+        var every = interval ?? _interval;
         for (var i = 0; i < checks; i++)
         {
             foreach (var node in nodes)

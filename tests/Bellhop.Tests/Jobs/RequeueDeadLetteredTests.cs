@@ -12,10 +12,10 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class RequeueDeadLetteredTests
 {
-    private const string Key = KeyTest.Key;
-    private const string Billing = "team:billing";
+    private const string _key = KeyTest.Key;
+    private const string _billing = "team:billing";
 
-    private static readonly DateTimeOffset Start = JobNode.Start;
+    private static readonly DateTimeOffset _start = JobNode.Start;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -46,7 +46,7 @@ public sealed class RequeueDeadLetteredTests
         await using var test = await KeyTest.StartAsync();
         var letters = await Letters.CreateAsync(test.Store, test.Clock);
         var before = letters.All.ToDictionary(id => id, test.Snapshot);
-        test.Clock.Now = Start.AddDays(1);
+        test.Clock.Now = _start.AddDays(1);
 
         var result = await test.Node.Client.RequeueDeadLetteredAsync(FilterFor(filter), Ct);
 
@@ -73,7 +73,7 @@ public sealed class RequeueDeadLetteredTests
         var logged = test.Node.Logged("DeadLettersRequeued").Should().ContainSingle().Subject;
         (logged.EventId.Id, logged.Level, logged.Value("Node"), logged.Value("Requeued"), logged.Value("SkippedStateChanged"), logged.Value("SkippedKeyHeld"))
             .Should().Be((2014, LogLevel.Information, (object?)test.Node.Id, (object?)matching.Length, (object?)0, (object?)0));
-        logged.Message.Should().NotContain(Billing, "a tag can carry application data");
+        logged.Message.Should().NotContain(_billing, "a tag can carry application data");
         test.Node.Logged("JobRequeued").Should().BeEmpty("the history records each job; the bulk logs its counts once");
         test.Events.All.Should().BeEmpty();
     }
@@ -85,7 +85,7 @@ public sealed class RequeueDeadLetteredTests
     public async Task Bulk_SkipsADeadLetterWhoseKeyAnotherActiveJobHolds_LeavingItDeadLettered_AndCountsIt()
     {
         await using var test = await KeyTest.StartAsync();
-        var keyed = await DeadLetters.CreateAsync(test.Store, key: Key);
+        var keyed = await DeadLetters.CreateAsync(test.Store, key: _key);
         var plain = await DeadLetters.CreateAsync(test.Store);
         var holder = await test.HolderAsync(JobState.Enqueued);
         var before = test.Snapshot(keyed);
@@ -104,14 +104,14 @@ public sealed class RequeueDeadLetteredTests
     public async Task Bulk_OfTwoDeadLettersWithOneFreeKey_RequeuesOne_AndSkipsTheOther_WhichTheFirstNowHolds()
     {
         await using var test = await KeyTest.StartAsync();
-        var first = await DeadLetters.CreateAsync(test.Store, key: Key);
-        var second = await DeadLetters.CreateAsync(test.Store, key: Key);
+        var first = await DeadLetters.CreateAsync(test.Store, key: _key);
+        var second = await DeadLetters.CreateAsync(test.Store, key: _key);
 
         var result = await test.Node.Client.RequeueDeadLetteredAsync(new DeadLetterFilter { Name = "PlainJob" }, Ct);
 
         result.Should().Be(new DeadLetterRequeueResult(1, 0, 1));
         (test.Store.Job(first).State, test.Store.Job(second).State).Should().Be((JobState.Enqueued, JobState.DeadLettered));
-        (await test.Node.Client.EnqueueAsync(new PlainJob("p", 1), new EnqueueOptions { UniqueKey = Key }, Ct))
+        (await test.Node.Client.EnqueueAsync(new PlainJob("p", 1), new EnqueueOptions { UniqueKey = _key }, Ct))
             .Should().Be(new EnqueueResult(first, WasDuplicate: true));
     }
 
@@ -262,8 +262,8 @@ public sealed class RequeueDeadLetteredTests
             "blank queue" => new DeadLetterFilter { Queue = string.Empty },
             "empty tag" => new DeadLetterFilter { Tag = string.Empty },
             "long tag" => new DeadLetterFilter { Tag = new string('t', IJobIndex.MaxValueLength + 1) },
-            "empty range" => new DeadLetterFilter { DeadLetteredFrom = Start, DeadLetteredBefore = Start },
-            _ => new DeadLetterFilter { DeadLetteredFrom = Start, DeadLetteredBefore = Start.AddDays(-1) },
+            "empty range" => new DeadLetterFilter { DeadLetteredFrom = _start, DeadLetteredBefore = _start },
+            _ => new DeadLetterFilter { DeadLetteredFrom = _start, DeadLetteredBefore = _start.AddDays(-1) },
         };
 
         var refused = await FluentActions.Awaiting(() => node.Client.RequeueDeadLetteredAsync(filter, Ct)).Should().ThrowAsync<ArgumentException>();
@@ -279,7 +279,7 @@ public sealed class RequeueDeadLetteredTests
     [Trait("Req", "TECH-19")]
     public async Task Bulk_RejectsANullFilter_HonoursCancellation_AndNeedsARunningNode()
     {
-        var store = new InMemoryJobStore(new ManualClock(Start));
+        var store = new InMemoryJobStore(new ManualClock(_start));
         var id = await DeadLetters.CreateAsync(store);
         await using var stopped = JobNode.Create(store);
         await using var node = await JobNode.StartAsync(store);
@@ -301,14 +301,14 @@ public sealed class RequeueDeadLetteredTests
     {
         for (var round = 0; round < 20; round++)
         {
-            var store = new InMemoryJobStore(new ManualClock(Start));
+            var store = new InMemoryJobStore(new ManualClock(_start));
             var ids = new List<JobId>();
             for (var i = 0; i < 40; i++)
             {
                 var id = await DeadLetters.CreateAsync(store, queue: i % 2 == 0 ? "mail" : "default");
                 if (i % 3 == 0)
                 {
-                    await store.AddAsync(id, IJobIndex.TagIndex, Billing, Ct);
+                    await store.AddAsync(id, IJobIndex.TagIndex, _billing, Ct);
                 }
 
                 ids.Add(id);
@@ -339,7 +339,7 @@ public sealed class RequeueDeadLetteredTests
                 },
                 Ct);
             var first = Task.Run(() => { start.SignalAndWait(Ct); return a.Client.RequeueDeadLetteredAsync(new DeadLetterFilter { Queue = "mail" }, Ct); }, Ct);
-            var second = Task.Run(() => { start.SignalAndWait(Ct); return b.Client.RequeueDeadLetteredAsync(new DeadLetterFilter { Tag = Billing }, Ct); }, Ct);
+            var second = Task.Run(() => { start.SignalAndWait(Ct); return b.Client.RequeueDeadLetteredAsync(new DeadLetterFilter { Tag = _billing }, Ct); }, Ct);
             var (byA, byB) = (await first, await second);
             await done.CancelAsync();
             await reader;
@@ -374,7 +374,7 @@ public sealed class RequeueDeadLetteredTests
     {
         for (var round = 0; round < 20; round++)
         {
-            var store = new InMemoryJobStore(new ManualClock(Start));
+            var store = new InMemoryJobStore(new ManualClock(_start));
             var ids = new List<JobId>();
             for (var i = 0; i < 60; i++)
             {
@@ -451,13 +451,13 @@ public sealed class RequeueDeadLetteredTests
         "alias" => new DeadLetterFilter { Name = "SendWelcome" },
         "unregistered name" => new DeadLetterFilter { Name = "unregistered" },
         "queue" => new DeadLetterFilter { Queue = "mail" },
-        "tag" => new DeadLetterFilter { Tag = Billing },
-        "from" => new DeadLetterFilter { DeadLetteredFrom = Start.AddHours(2) },
-        "before" => new DeadLetterFilter { DeadLetteredBefore = Start.AddHours(2) },
-        "range" => new DeadLetterFilter { DeadLetteredFrom = Start.AddHours(1), DeadLetteredBefore = Start.AddHours(3) },
+        "tag" => new DeadLetterFilter { Tag = _billing },
+        "from" => new DeadLetterFilter { DeadLetteredFrom = _start.AddHours(2) },
+        "before" => new DeadLetterFilter { DeadLetteredBefore = _start.AddHours(2) },
+        "range" => new DeadLetterFilter { DeadLetteredFrom = _start.AddHours(1), DeadLetteredBefore = _start.AddHours(3) },
         "all" => new DeadLetterFilter { DeadLetteredFrom = DateTimeOffset.MinValue },
-        "queue and tag" => new DeadLetterFilter { Queue = "default", Tag = Billing },
-        "name, queue and range" => new DeadLetterFilter { Name = "PlainJob", Queue = "mail", DeadLetteredFrom = Start.AddHours(1) },
+        "queue and tag" => new DeadLetterFilter { Queue = "default", Tag = _billing },
+        "name, queue and range" => new DeadLetterFilter { Name = "PlainJob", Queue = "mail", DeadLetteredFrom = _start.AddHours(1) },
         _ => throw new ArgumentOutOfRangeException(nameof(which), which, "No such filter."),
     };
 
@@ -498,11 +498,11 @@ public sealed class RequeueDeadLetteredTests
     [Trait("Req", "REQ-311")]
     public async Task Bounded_CountsASkippedJobAgainstItsBound_AndAFreshCallLooksAtItAgain()
     {
-        var store = new InMemoryJobStore(new ManualClock(Start));
-        var keyed = await DeadLetters.CreateAsync(store, key: Key);
+        var store = new InMemoryJobStore(new ManualClock(_start));
+        var keyed = await DeadLetters.CreateAsync(store, key: _key);
         var first = await DeadLetters.CreateAsync(store);
         var second = await DeadLetters.CreateAsync(store);
-        await store.CreateJobAsync(new NewJob("HolderJob", "{}", "default", uniqueKey: Key), "client", Ct);
+        await store.CreateJobAsync(new NewJob("HolderJob", "{}", "default", uniqueKey: _key), "client", Ct);
         await using var node = await JobNode.StartAsync(store);
         var client = (JobClient)node.Client;
         var filter = new DeadLetterFilter { Name = "PlainJob" };
@@ -522,10 +522,10 @@ public sealed class RequeueDeadLetteredTests
     [Trait("Req", "REQ-311")]
     public async Task Bounded_WhenTheBoundIsSpentOnJobsWhoseKeyIsHeld_TheNextCallStillGoesOnWithTheRest()
     {
-        var store = new InMemoryJobStore(new ManualClock(Start));
-        var keyed = await DeadLetters.CreateAsync(store, key: Key);
+        var store = new InMemoryJobStore(new ManualClock(_start));
+        var keyed = await DeadLetters.CreateAsync(store, key: _key);
         var rest = await DeadLetters.CreateAsync(store);
-        await store.CreateJobAsync(new NewJob("HolderJob", "{}", "default", uniqueKey: Key), "client", Ct);
+        await store.CreateJobAsync(new NewJob("HolderJob", "{}", "default", uniqueKey: _key), "client", Ct);
         await using var node = await JobNode.StartAsync(store);
         var client = (JobClient)node.Client;
         var filter = new DeadLetterFilter { Name = "PlainJob" };
@@ -568,7 +568,7 @@ public sealed class RequeueDeadLetteredTests
 
     private static async Task<(JobNode Node, InMemoryJobStore Store, IReadOnlyList<JobId> Ids)> StartWithDeadLettersAsync(int count)
     {
-        var store = new InMemoryJobStore(new ManualClock(Start));
+        var store = new InMemoryJobStore(new ManualClock(_start));
         var ids = new List<JobId>();
         for (var i = 0; i < count; i++)
         {
@@ -590,16 +590,16 @@ public sealed class RequeueDeadLetteredTests
         {
             (char Letter, string Name, string Queue, string? Tag)[] specs =
             [
-                ('a', "PlainJob", "default", Billing),
+                ('a', "PlainJob", "default", _billing),
                 ('b', "send-welcome-email", "mail", null),
-                ('c', "welcome-email", "default", Billing),
+                ('c', "welcome-email", "default", _billing),
                 ('d', "PlainJob", "mail", "team:ops"),
                 ('e', "unregistered", "other", null),
             ];
             var letters = new List<(char, JobId)>();
             for (var i = 0; i < specs.Length; i++)
             {
-                clock.Now = Start.AddHours(i);
+                clock.Now = _start.AddHours(i);
                 var id = await TestSupport.DeadLetters.CreateAsync(store, specs[i].Name, specs[i].Queue);
                 if (specs[i].Tag is { } tag)
                 {
@@ -609,11 +609,11 @@ public sealed class RequeueDeadLetteredTests
                 letters.Add((specs[i].Letter, id));
             }
 
-            clock.Now = Start.AddHours(1);
+            clock.Now = _start.AddHours(1);
             var succeeded = await TestSupport.DeadLetters.SucceededAsync(store, new NewJob("PlainJob", "{}", "mail"));
-            await store.AddAsync(succeeded, IJobIndex.TagIndex, Billing, Ct);
+            await store.AddAsync(succeeded, IJobIndex.TagIndex, _billing, Ct);
             var enqueued = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-            await store.AddAsync(enqueued, IJobIndex.TagIndex, Billing, Ct);
+            await store.AddAsync(enqueued, IJobIndex.TagIndex, _billing, Ct);
             return new Letters(letters, succeeded, enqueued);
         }
     }

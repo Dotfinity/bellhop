@@ -16,7 +16,7 @@ namespace Bellhop.Tests.Jobs;
 /// </summary>
 public sealed class BatchTests
 {
-    private const string TraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    private const string _traceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -141,7 +141,7 @@ public sealed class BatchTests
         var created = new CreatedLog();
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var running = (await store.CreateJobAsync(
-            new NewJob(nameof(BatchingJob), JsonSerializer.Serialize(new BatchingJob("r")), "default", traceParent: TraceParent, traceState: "vendor=a"),
+            new NewJob(nameof(BatchingJob), JsonSerializer.Serialize(new BatchingJob("r")), "default", traceParent: _traceParent, traceState: "vendor=a"),
             "test",
             Ct)).JobId;
         await using var worker = await JobNode.StartAsync(
@@ -153,7 +153,7 @@ public sealed class BatchTests
         var (first, second, continuation) = (store.Job(ids[0]), store.Job(ids[1]), store.Job(ids[2]));
         new[] { first, second }.Should().AllSatisfy(m => (m.ParentId, m.BatchId).Should().Be(((JobId?)running, continuation.BatchId)));
         (continuation.ParentId, continuation.ContinuationCondition).Should().Be(((JobId?)null, (ContinuationCondition?)ContinuationCondition.OnBatchCompleted));
-        new[] { first, second, continuation }.Should().AllSatisfy(j => (j.TraceParent, j.TraceState).Should().Be((TraceParent, "vendor=a")));
+        new[] { first, second, continuation }.Should().AllSatisfy(j => (j.TraceParent, j.TraceState).Should().Be((_traceParent, "vendor=a")));
         log.Of("r-1").Single().ParentId.Should().Be(running);
     }
 

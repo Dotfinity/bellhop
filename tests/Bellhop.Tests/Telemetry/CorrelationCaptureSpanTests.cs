@@ -11,7 +11,7 @@ namespace Bellhop.Tests.Telemetry;
 [Collection(typeof(TelemetryListeners))]
 public sealed class CorrelationCaptureSpanTests
 {
-    private const string Hex32 = "^[0-9a-f]{32}$";
+    private const string _hex32 = "^[0-9a-f]{32}$";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -29,6 +29,6 @@ public sealed class CorrelationCaptureSpanTests
         var job = store.Job(id);
         job.TraceParent.Should().NotBeNull("the listener samples the producer span, whose context the job carries");
         var producerTrace = job.TraceParent!.Split('-')[1];
-        job.CorrelationId.Should().MatchRegex(Hex32).And.NotBe(producerTrace, "the caller had no Activity; Bellhop's own span is not the caller's");
+        job.CorrelationId.Should().MatchRegex(_hex32).And.NotBe(producerTrace, "the caller had no Activity; Bellhop's own span is not the caller's");
     }
 }

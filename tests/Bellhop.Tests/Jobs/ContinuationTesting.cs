@@ -96,7 +96,7 @@ public sealed class CreatedLog
 /// </summary>
 public sealed class OrderedObserver(EventLog log) : IJobEvents
 {
-    private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan _pause = TimeSpan.FromMilliseconds(50);
 
     public Task OnEnqueued(JobEvent jobEvent, CancellationToken ct) => log.Record(nameof(OnEnqueued), jobEvent, this);
 
@@ -115,7 +115,7 @@ public sealed class OrderedObserver(EventLog log) : IJobEvents
         await log.Record(name, jobEvent, this);
 
         // Not the event's token: one raised as the node stops still records its end.
-        await Task.Delay(Pause, CancellationToken.None);
+        await Task.Delay(_pause, CancellationToken.None);
         await log.Record($"{name} done", jobEvent, this);
     }
 }

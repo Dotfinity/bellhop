@@ -12,9 +12,9 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class ValidityWindowProperties
 {
-    private const string Name = "windowed";
+    private const string _name = "windowed";
 
-    private static readonly string[] Schedules =
+    private static readonly string[] _schedules =
         ["*/10 * * * *", "0 * * * *", "15 */2 * * *", "30 3 * * *", "0 9 * * 1-5", "@every 00:25:00", "@every 01:10:00", "@every 03:00:00"];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -30,7 +30,7 @@ public sealed class ValidityWindowProperties
         await RandomCases.ForAllAsync(60, async random =>
         {
             var start = At(2026, random.Next(1, 13), random.Next(1, 29), random.Next(24), random.Next(60));
-            var scheduleText = random.Pick(Schedules);
+            var scheduleText = random.Pick(_schedules);
             var schedule = Schedule.Parse(scheduleText);
             var (from, until) = RandomWindow(random, start);
             var misfire = random.Pick([MisfirePolicy.RunOnce, MisfirePolicy.Skip, MisfirePolicy.RunAll]);
@@ -45,7 +45,7 @@ public sealed class ValidityWindowProperties
             var inCode = random.Chance();
             var clock = new ManualClock(start);
             IJobStore store = new InMemoryJobStore(clock);
-            var release = inCode ? new Release((Name, schedule, null, options)) : new Release();
+            var release = inCode ? new Release((_name, schedule, null, options)) : new Release();
             var nodes = new[] { release.Writers(store), release.Writers(store) };
             if (inCode)
             {
@@ -53,7 +53,7 @@ public sealed class ValidityWindowProperties
             }
             else
             {
-                await nodes[0].Manager.AddAsync<PlainJob>(Name, scheduleText, options: options, ct: Ct);
+                await nodes[0].Manager.AddAsync<PlainJob>(_name, scheduleText, options: options, ct: Ct);
             }
 
             var run = $"\"{scheduleText}\" {(inCode ? "in code" : "at runtime")}, from {from:O} until {until:O}, {misfire}, {options.OverlapPolicy}";
@@ -77,12 +77,12 @@ public sealed class ValidityWindowProperties
                     expected.Add(instant);
                 }
 
-                var occurrences = (await store.GetOccurrencesAsync(Name, Ct)).Select(o => o.ScheduledFor).ToList();
+                var occurrences = (await store.GetOccurrencesAsync(_name, Ct)).Select(o => o.ScheduledFor).ToList();
                 occurrences.Should().NotContain(o => from != null && o < from, because);
                 occurrences.Should().NotContain(o => until != null && o > until, because);
                 occurrences.Should().Equal(expected, $"{because}: one occurrence for each instant in the window the job was active at, by INV-201 none while paused");
 
-                var stored = (await store.RecurringAsync(Name))!;
+                var stored = (await store.RecurringAsync(_name))!;
                 if (!paused && until is { } end && instant >= end)
                 {
                     stored.NextRunAt.Should().BeNull($"{because}: the window has ended");
@@ -91,7 +91,7 @@ public sealed class ValidityWindowProperties
                 if (random.Next(5) == 0)
                 {
                     var manager = random.Pick(nodes).Manager;
-                    (await (paused ? manager.ResumeAsync(Name, Ct) : manager.PauseAsync(Name, Ct))).Should().BeTrue(because);
+                    (await (paused ? manager.ResumeAsync(_name, Ct) : manager.PauseAsync(_name, Ct))).Should().BeTrue(because);
                     paused = !paused;
                 }
             }

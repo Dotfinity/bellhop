@@ -15,9 +15,9 @@ namespace Bellhop.Tests.Scheduling;
 /// </summary>
 public sealed class MissRecordTests
 {
-    private const string Job = "nightly-export";
+    private const string _job = "nightly-export";
 
-    private static readonly DateTimeOffset Two = At(2026, 11, 10, 2);
+    private static readonly DateTimeOffset _two = At(2026, 11, 10, 2);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -37,14 +37,14 @@ public sealed class MissRecordTests
     {
         var missed = new Schedulers.MissedEvents();
         await using var op = await RecurringOperator.StartAsync(At(2026, 11, 10, 1), b => Schedulers.RecordMisses(b, missed));
-        await op.Manager.AddAsync<PlainJob>(Job, "0 2 * * *", ct: Ct);
-        op.StoreClock.Now = Two.AddSeconds(1);
+        await op.Manager.AddAsync<PlainJob>(_job, "0 2 * * *", ct: Ct);
+        op.StoreClock.Now = _two.AddSeconds(1);
 
         await (write switch
         {
-            "pause" => op.Manager.PauseAsync(Job, Ct),
-            "removal" => op.Manager.RemoveAsync(Job, Ct),
-            _ => (Task)op.Manager.AddOrUpdateAsync<PlainJob>(Job, "30 4 * * *", ct: Ct),
+            "pause" => op.Manager.PauseAsync(_job, Ct),
+            "removal" => op.Manager.RemoveAsync(_job, Ct),
+            _ => (Task)op.Manager.AddOrUpdateAsync<PlainJob>(_job, "30 4 * * *", ct: Ct),
         });
 
         var reason = write switch
@@ -53,14 +53,14 @@ public sealed class MissRecordTests
             "removal" => RecurringMissDropReason.Removed,
             _ => RecurringMissDropReason.ScheduleChange,
         };
-        var miss = (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle(m => m.RecurringJobName == Job).Subject;
+        var miss = (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle(m => m.RecurringJobName == _job).Subject;
         (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount, miss.DroppedBy, miss.Occurrences.Count, miss.RecordedAt)
-            .Should().Be((Two, Two, 1L, 1L, (RecurringMissDropReason?)reason, 0, Two.AddSeconds(1)));
+            .Should().Be((_two, _two, 1L, 1L, (RecurringMissDropReason?)reason, 0, _two.AddSeconds(1)));
         var log = op.Node.Logged("RecurringMissPassedOver").Should().ContainSingle().Subject;
         (log.Level, log.EventId.Id, log.Value("Write"), log.Value("DroppedBy")).Should().Be((LogLevel.Warning, 2131, write, reason));
         var raised = missed.All.Should().ContainSingle().Subject;
-        (raised.RecurringJobName, raised.Miss, raised.Node).Should().Be((Job, miss, op.Node.Id));
-        (await op.Store.GetOccurrencesAsync(Job, Ct)).Should().BeEmpty();
+        (raised.RecurringJobName, raised.Miss, raised.Node).Should().Be((_job, miss, op.Node.Id));
+        (await op.Store.GetOccurrencesAsync(_job, Ct)).Should().BeEmpty();
     }
 
     [Theory]
@@ -73,19 +73,19 @@ public sealed class MissRecordTests
     public async Task AnOperatorsWrite_PassingOverSeveralInstantsOfAOneSecondSchedule_RecordsEveryOne_ThoughEachIsWithinTheThreshold(string write)
     {
         // Only a trigger runs on-time instants; a write that passes over them runs none, so each is missed.
-        await using var op = await RecurringOperator.StartAsync(Two.AddSeconds(-0.5));
-        await op.Manager.AddAsync<PlainJob>(Job, "* * * * * *", ct: Ct);
-        op.StoreClock.Now = Two.AddSeconds(5.5);
+        await using var op = await RecurringOperator.StartAsync(_two.AddSeconds(-0.5));
+        await op.Manager.AddAsync<PlainJob>(_job, "* * * * * *", ct: Ct);
+        op.StoreClock.Now = _two.AddSeconds(5.5);
 
         await (write switch
         {
-            "pause" => op.Manager.PauseAsync(Job, Ct),
-            "removal" => op.Manager.RemoveAsync(Job, Ct),
-            _ => (Task)op.Manager.AddOrUpdateAsync<PlainJob>(Job, "30 4 * * *", ct: Ct),
+            "pause" => op.Manager.PauseAsync(_job, Ct),
+            "removal" => op.Manager.RemoveAsync(_job, Ct),
+            _ => (Task)op.Manager.AddOrUpdateAsync<PlainJob>(_job, "30 4 * * *", ct: Ct),
         });
 
-        var miss = (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle(m => m.RecurringJobName == Job).Subject;
-        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount).Should().Be((Two, Two.AddSeconds(5), 6L, 6L));
+        var miss = (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle(m => m.RecurringJobName == _job).Subject;
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount).Should().Be((_two, _two.AddSeconds(5), 6L, 6L));
         op.Node.Logged("RecurringMissPassedOver").Should().ContainSingle().Which.Value("MissedCount").Should().Be(6L);
     }
 
@@ -95,13 +95,13 @@ public sealed class MissRecordTests
     public async Task APauseAfterAnOutage_RecordsEveryInstantItPassesOver_AsOneRecord()
     {
         await using var op = await RecurringOperator.StartAsync(At(2026, 11, 10, 1));
-        await op.Manager.AddAsync<PlainJob>(Job, "0 * * * *", ct: Ct);
+        await op.Manager.AddAsync<PlainJob>(_job, "0 * * * *", ct: Ct);
         op.StoreClock.Now = At(2026, 11, 10, 5, 10);
 
-        await op.Manager.PauseAsync(Job, Ct);
+        await op.Manager.PauseAsync(_job, Ct);
 
         var miss = (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Subject;
-        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount).Should().Be((Two, At(2026, 11, 10, 5), 4L, 4L));
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount).Should().Be((_two, At(2026, 11, 10, 5), 4L, 4L));
     }
 
     public static TheoryData<string> WritesThatRecordNothing() =>
@@ -115,19 +115,19 @@ public sealed class MissRecordTests
     public async Task AWriteThatPassesOverNoInstantOfAnActiveJob_RecordsNothing(string write)
     {
         await using var op = await RecurringOperator.StartAsync(At(2026, 11, 10, 1));
-        await op.Manager.AddAsync<PlainJob>(Job, "0 2 * * *", ct: Ct);
+        await op.Manager.AddAsync<PlainJob>(_job, "0 2 * * *", ct: Ct);
         if (write is "resume" or "removal of a paused job" or "pause of a paused job")
         {
-            await op.Manager.PauseAsync(Job, Ct);
+            await op.Manager.PauseAsync(_job, Ct);
         }
 
-        op.StoreClock.Now = write == "pause before the instant" ? Two.AddTicks(-1) : At(2026, 11, 12, 5);
+        op.StoreClock.Now = write == "pause before the instant" ? _two.AddTicks(-1) : At(2026, 11, 12, 5);
         await (write switch
         {
-            "edit keeping the schedule" => (Task)op.Manager.AddOrUpdateAsync(Job, "0 2 * * *", new PlainJob("ops", 2), ct: Ct),
-            "resume" => op.Manager.ResumeAsync(Job, Ct),
-            "removal of a paused job" => op.Manager.RemoveAsync(Job, Ct),
-            _ => op.Manager.PauseAsync(Job, Ct),
+            "edit keeping the schedule" => (Task)op.Manager.AddOrUpdateAsync(_job, "0 2 * * *", new PlainJob("ops", 2), ct: Ct),
+            "resume" => op.Manager.ResumeAsync(_job, Ct),
+            "removal of a paused job" => op.Manager.RemoveAsync(_job, Ct),
+            _ => op.Manager.PauseAsync(_job, Ct),
         });
 
         (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().BeEmpty();
@@ -142,11 +142,11 @@ public sealed class MissRecordTests
         await using var op = await RecurringOperator.StartAsync(At(2026, 11, 10, 1));
         await op.Memory.AddDirectlyAsync(new RecurringJobRecord
         {
-            Name = Job, Origin = RecurringJobOrigin.Runtime, State = RecurringJobState.Active, JobName = "PlainJob", Schedule = "business days at 02:00", NextRunAt = Two,
+            Name = _job, Origin = RecurringJobOrigin.Runtime, State = RecurringJobState.Active, JobName = "PlainJob", Schedule = "business days at 02:00", NextRunAt = _two,
         });
-        op.StoreClock.Now = Two.AddHours(3);
+        op.StoreClock.Now = _two.AddHours(3);
 
-        await op.Manager.PauseAsync(Job, Ct);
+        await op.Manager.PauseAsync(_job, Ct);
 
         (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Which.MissedCount.Should().Be(1, "only the overdue NextRunAt is known");
         op.Node.Logged("RecurringMissPassedOver").Should().ContainSingle().Which.Exception.Should().BeOfType<FormatException>();
@@ -159,18 +159,18 @@ public sealed class MissRecordTests
     public async Task InstantsThatFallDueWhileAJobIsPaused_AreNotMissed_AndAResumeRunsItFromNow()
     {
         await using var scheduler = await Schedulers.StartAsync(At(2026, 11, 10, 1));
-        await scheduler.AddAsync(Job, "0 * * * *", Two);
-        await scheduler.Store.EditDirectlyAsync(Job, j => j with { State = RecurringJobState.Paused });
+        await scheduler.AddAsync(_job, "0 * * * *", _two);
+        await scheduler.Store.EditDirectlyAsync(_job, j => j with { State = RecurringJobState.Paused });
         await scheduler.PollAtAsync(At(2026, 11, 10, 5, 10));
         var manager = scheduler.Node.Host.Services.GetRequiredService<IRecurringJobManager>();
 
-        await manager.ResumeAsync(Job, Ct);
+        await manager.ResumeAsync(_job, Ct);
         await scheduler.PollAtAsync(At(2026, 11, 10, 5, 30));
 
-        (await scheduler.OccurrencesAsync(Job)).Should().BeEmpty();
-        (await scheduler.MissesAsync(Job)).Should().BeEmpty();
-        scheduler.MissedOf(Job).Should().BeEmpty();
-        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(At(2026, 11, 10, 6));
+        (await scheduler.OccurrencesAsync(_job)).Should().BeEmpty();
+        (await scheduler.MissesAsync(_job)).Should().BeEmpty();
+        scheduler.MissedOf(_job).Should().BeEmpty();
+        (await scheduler.RecurringAsync(_job))!.NextRunAt.Should().Be(At(2026, 11, 10, 6));
     }
 
     [Theory]
@@ -181,11 +181,11 @@ public sealed class MissRecordTests
     [InlineData(OrphanPolicy.Delete)]
     public async Task AnOrphaningOrARemovalByTheScheduler_OfAnActiveJobWithAnOverdueInstant_RecordsIt(OrphanPolicy policy)
     {
-        var release = new Release((Job, Cron.Daily(2), null, new RecurringJobOptions { OrphanPolicy = policy }));
+        var release = new Release((_job, Cron.Daily(2), null, new RecurringJobOptions { OrphanPolicy = policy }));
         var storeClock = new ManualClock(At(2026, 11, 10, 1));
         var store = new InMemoryJobStore(storeClock);
-        await store.AddDirectlyAsync(release[Job].Create(storeClock.Now));
-        storeClock.Now = Two.AddSeconds(1);
+        await store.AddDirectlyAsync(release[_job].Create(storeClock.Now));
+        storeClock.Now = _two.AddSeconds(1);
         var logs = new CapturingLoggerProvider();
         using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
 
@@ -193,7 +193,7 @@ public sealed class MissRecordTests
 
         var miss = (await ((IJobStore)store).GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Subject;
         (miss.FirstMissed, miss.MissedCount, miss.DroppedBy).Should().Be(
-            (Two, 1L, (RecurringMissDropReason?)(policy == OrphanPolicy.Orphan ? RecurringMissDropReason.Orphaned : RecurringMissDropReason.Removed)));
+            (_two, 1L, (RecurringMissDropReason?)(policy == OrphanPolicy.Orphan ? RecurringMissDropReason.Orphaned : RecurringMissDropReason.Removed)));
         logs.Entries.Should().ContainSingle(e => e.EventId.Name == "RecurringMissPassedOver").Which.EventId.Id.Should().Be(2131);
     }
 
@@ -203,18 +203,18 @@ public sealed class MissRecordTests
     [Trait("Req", "REQ-227")]
     public async Task AScheduleChangeAtANodesStart_OfAnActiveJobWithAnOverdueInstant_RecordsItAsDroppedByTheScheduleChange()
     {
-        var before = new Release((Job, Cron.Daily(2), null, null));
-        var after = new Release((Job, Cron.Daily(4), null, null));
+        var before = new Release((_job, Cron.Daily(2), null, null));
+        var after = new Release((_job, Cron.Daily(4), null, null));
         var storeClock = new ManualClock(At(2026, 11, 10, 1));
         var store = new InMemoryJobStore(storeClock);
-        await store.AddDirectlyAsync(before[Job].Create(storeClock.Now));
-        storeClock.Now = Two.AddMinutes(3);
+        await store.AddDirectlyAsync(before[_job].Create(storeClock.Now));
+        storeClock.Now = _two.AddMinutes(3);
 
         await after.Reconciler().ReconcileAtStartAsync(store, Ct);
 
-        (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(At(2026, 11, 10, 4));
+        (await store.RecurringAsync(_job))!.NextRunAt.Should().Be(At(2026, 11, 10, 4));
         var miss = (await ((IJobStore)store).GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Subject;
-        (miss.FirstMissed, miss.MissedCount, miss.DroppedBy).Should().Be((Two, 1L, (RecurringMissDropReason?)RecurringMissDropReason.ScheduleChange));
+        (miss.FirstMissed, miss.MissedCount, miss.DroppedBy).Should().Be((_two, 1L, (RecurringMissDropReason?)RecurringMissDropReason.ScheduleChange));
     }
 
     [Fact]
@@ -222,15 +222,15 @@ public sealed class MissRecordTests
     [Trait("Req", "REQ-241")]
     public async Task AnUpdateToARunningReleasesCode_ThatChangesTheScheduleOfAnOverdueJob_RecordsIt()
     {
-        var running = new Release((Job, Cron.Daily(4), null, null));
+        var running = new Release((_job, Cron.Daily(4), null, null));
         var storeClock = new ManualClock(At(2026, 11, 10, 1));
         var store = new InMemoryJobStore(storeClock);
-        await store.AddDirectlyAsync(new Release((Job, Cron.Daily(2), null, null))[Job].Create(storeClock.Now) with { DefinitionHash = "a-release-no-node-runs" });
-        storeClock.Now = Two.AddMinutes(3);
+        await store.AddDirectlyAsync(new Release((_job, Cron.Daily(2), null, null))[_job].Create(storeClock.Now) with { DefinitionHash = "a-release-no-node-runs" });
+        storeClock.Now = _two.AddMinutes(3);
 
         await running.Reconciler().ReconcilePassAsync(store, Ct);
 
-        (await store.RecurringAsync(Job))!.DefinitionHash.Should().Be(running.HashOf(Job));
+        (await store.RecurringAsync(_job))!.DefinitionHash.Should().Be(running.HashOf(_job));
         (await ((IJobStore)store).GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Which.DroppedBy.Should().Be(RecurringMissDropReason.ScheduleChange);
     }
 
@@ -239,15 +239,15 @@ public sealed class MissRecordTests
     [Trait("Req", "REQ-206")]
     public async Task ARestore_RecordsNothing_ForTheInstantsThatFellDueWhileTheJobWasOrphaned()
     {
-        var release = new Release((Job, Cron.Daily(2), null, null));
+        var release = new Release((_job, Cron.Daily(2), null, null));
         var storeClock = new ManualClock(At(2026, 11, 10, 1));
         var store = new InMemoryJobStore(storeClock);
-        await store.AddDirectlyAsync(release[Job].Create(storeClock.Now) with { State = RecurringJobState.Orphaned, StateBeforeOrphan = RecurringJobState.Active });
+        await store.AddDirectlyAsync(release[_job].Create(storeClock.Now) with { State = RecurringJobState.Orphaned, StateBeforeOrphan = RecurringJobState.Active });
         storeClock.Now = At(2026, 11, 12, 5);
 
         await release.Reconciler().ReconcilePassAsync(store, Ct);
 
-        (await store.RecurringAsync(Job))!.State.Should().Be(RecurringJobState.Active);
+        (await store.RecurringAsync(_job))!.State.Should().Be(RecurringJobState.Active);
         (await ((IJobStore)store).GetRecurringMissesAsync(0, 10, Ct)).Should().BeEmpty();
     }
 
@@ -261,19 +261,19 @@ public sealed class MissRecordTests
         IJobStore store = memory;
         var read = await store.AddDirectlyAsync(new RecurringJobRecord
         {
-            Name = Job, Origin = RecurringJobOrigin.Runtime, State = RecurringJobState.Active, JobName = "PlainJob", Schedule = "0 2 * * *", NextRunAt = Two,
+            Name = _job, Origin = RecurringJobOrigin.Runtime, State = RecurringJobState.Active, JobName = "PlainJob", Schedule = "0 2 * * *", NextRunAt = _two,
         });
-        storeClock.Now = Two.AddSeconds(1);
-        await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, missed: new MissedInstants(Two, Two, 1, 1, RecurringMissDropReason.Removed)), "operator", Ct);
+        storeClock.Now = _two.AddSeconds(1);
+        await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, missed: new MissedInstants(_two, _two, 1, 1, RecurringMissDropReason.Removed)), "operator", Ct);
         await using var node = await JobNode.StartAsync(memory, worker: true, claims: false);
 
-        storeClock.Now = Two.AddSeconds(1) + TimeSpan.FromDays(30);
+        storeClock.Now = _two.AddSeconds(1) + TimeSpan.FromDays(30);
         await RunCleanupAsync(node);
-        (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle(m => m.RecurringJobName == Job, "it is kept 30 days, as a dead letter is");
+        (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle(m => m.RecurringJobName == _job, "it is kept 30 days, as a dead letter is");
 
         storeClock.Now += TimeSpan.FromSeconds(1);
         await RunCleanupAsync(node);
-        (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().NotContain(m => m.RecurringJobName == Job);
+        (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().NotContain(m => m.RecurringJobName == _job);
         var removed = node.Logged("RecurringMissesRemoved").Should().ContainSingle().Subject;
         (removed.Level, removed.EventId.Id, removed.Value("Removed")).Should().Be((LogLevel.Information, 2139, 1));
     }

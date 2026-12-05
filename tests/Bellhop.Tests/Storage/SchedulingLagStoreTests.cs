@@ -9,7 +9,7 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class SchedulingLagStoreTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -51,7 +51,7 @@ public sealed class SchedulingLagStoreTests
         await store.CreateJobAsync(new NewJob("b", "{}", "default"), "client", Ct);
         clock.Now += TimeSpan.FromSeconds(5);
 
-        await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], Lease), Ct);
+        await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], _lease), Ct);
 
         (await store.GetSchedulingLagAsync(Ct)).Should().Be(TimeSpan.FromSeconds(5));
     }
@@ -81,7 +81,7 @@ public sealed class SchedulingLagStoreTests
         IJobStore store = new InMemoryJobStore(clock);
         await store.CreateJobAsync(new NewJob("a", "{}", "default"), "client", Ct);
         clock.Now += TimeSpan.FromMinutes(30);
-        var claimed = (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], Lease), Ct))!;
+        var claimed = (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], _lease), Ct))!;
         await store.MarkJobFailedAsync(
             claimed.Job.Id, claimed.LeaseToken, "node", new JobFailure("System.InvalidOperationException", "it failed", "trace"),
             TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct);
@@ -101,10 +101,10 @@ public sealed class SchedulingLagStoreTests
         await store.SetQueueConcurrencyLimitAsync("default", 1, Ct);
         await store.CreateJobAsync(new NewJob("a", "{}", "default"), "client", Ct);
         await store.CreateJobAsync(new NewJob("a", "{}", "default"), "client", Ct);
-        await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], Lease), Ct);
+        await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], _lease), Ct);
         clock.Now += TimeSpan.FromMinutes(2);
 
-        (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], Lease), Ct)).Should().BeNull("the limit is reached");
+        (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], _lease), Ct)).Should().BeNull("the limit is reached");
         (await store.GetSchedulingLagAsync(Ct)).Should().Be(TimeSpan.FromMinutes(2));
     }
 

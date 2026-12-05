@@ -10,16 +10,16 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class RecurringStoreTests
 {
-    private static readonly DateTimeOffset Now = JobNode.Start;
+    private static readonly DateTimeOffset _now = JobNode.Start;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public static TheoryData<string, string> WritesAndChanges()
     {
         var data = new TheoryData<string, string>();
-        foreach (var write in Writes.Keys)
+        foreach (var write in _writes.Keys)
         {
-            foreach (var change in Changes.Keys)
+            foreach (var change in _changes.Keys)
             {
                 data.Add(write, change);
             }
@@ -29,16 +29,16 @@ public sealed class RecurringStoreTests
     }
 
     // Each write this story makes, from the job as read; null removes it.
-    private static readonly Dictionary<string, (RecurringJobState From, Func<RecurringJobRecord, RecurringJobRecord?> Write)> Writes = new()
+    private static readonly Dictionary<string, (RecurringJobState From, Func<RecurringJobRecord, RecurringJobRecord?> Write)> _writes = new()
     {
         ["definition update"] = (RecurringJobState.Active, j => j with { Payload = "{\"To\":\"ops\",\"Count\":2}", DefinitionHash = "h2" }),
         ["orphaning"] = (RecurringJobState.Paused, j => j with { State = RecurringJobState.Orphaned, StateBeforeOrphan = j.State }),
-        ["restore"] = (RecurringJobState.Orphaned, j => j with { State = j.StateBeforeOrphan!.Value, StateBeforeOrphan = null, NextRunAt = Now.AddHours(5) }),
+        ["restore"] = (RecurringJobState.Orphaned, j => j with { State = j.StateBeforeOrphan!.Value, StateBeforeOrphan = null, NextRunAt = _now.AddHours(5) }),
         ["removal"] = (RecurringJobState.Active, _ => null),
     };
 
     // What another writer changes after the read, one at a time.
-    private static readonly Dictionary<string, Func<RecurringJobRecord, RecurringJobRecord>> Changes = new()
+    private static readonly Dictionary<string, Func<RecurringJobRecord, RecurringJobRecord>> _changes = new()
     {
         ["state"] = j => j.State == RecurringJobState.Orphaned
             ? j with { State = RecurringJobState.Active, StateBeforeOrphan = null }
@@ -52,10 +52,10 @@ public sealed class RecurringStoreTests
     [MemberData(nameof(WritesAndChanges))]
     public async Task Write_AfterAnotherWriteChangedOneOfStateNextRunAtOrDefinition_ChangesNothingAndLoses(string write, string change)
     {
-        var (from, prepare) = Writes[write];
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var (from, prepare) = _writes[write];
+        var store = new InMemoryJobStore(new ManualClock(_now));
         var read = await store.AddDirectlyAsync(Job(state: from));
-        var other = await store.EditDirectlyAsync(read.Name, Changes[change]);
+        var other = await store.EditDirectlyAsync(read.Name, _changes[change]);
 
         var landed = await ((IJobStore)store).ReplaceRecurringAsync(read, prepare(read), Ct);
 
@@ -71,8 +71,8 @@ public sealed class RecurringStoreTests
     [InlineData("removal")]
     public async Task Write_FromACurrentRead_Lands_AndGivesTheJobANewVersion(string write)
     {
-        var (from, prepare) = Writes[write];
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var (from, prepare) = _writes[write];
+        var store = new InMemoryJobStore(new ManualClock(_now));
         var read = await store.AddDirectlyAsync(Job(state: from));
         var replacement = prepare(read);
 
@@ -99,8 +99,8 @@ public sealed class RecurringStoreTests
     [InlineData("removal")]
     public async Task Write_AfterTheJobWasRemoved_ChangesNothing_AndDoesNotBringItBack(string write)
     {
-        var (from, prepare) = Writes[write];
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var (from, prepare) = _writes[write];
+        var store = new InMemoryJobStore(new ManualClock(_now));
         var read = await store.AddDirectlyAsync(Job(state: from));
         await store.EditDirectlyAsync(read.Name, _ => null);
 
@@ -114,7 +114,7 @@ public sealed class RecurringStoreTests
     [Trait("Req", "TECH-45")]
     public async Task Write_FromAReadOfAJobRemovedAndAddedAgainUnchanged_StillLoses()
     {
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var store = new InMemoryJobStore(new ManualClock(_now));
         var read = await store.AddDirectlyAsync(Job());
         await store.EditDirectlyAsync(read.Name, _ => null);
         var again = await store.AddDirectlyAsync(Job());
@@ -134,17 +134,17 @@ public sealed class RecurringStoreTests
     [InlineData("removal")]
     public async Task TwoWrites_PreparedFromTheSameRead_ExactlyOneLands(string write)
     {
-        var (from, prepare) = Writes[write];
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var (from, prepare) = _writes[write];
+        var store = new InMemoryJobStore(new ManualClock(_now));
         var read = await store.AddDirectlyAsync(Job(state: from));
         IJobStore contract = store;
 
         var first = await contract.ReplaceRecurringAsync(read, prepare(read), Ct);
-        var second = await contract.ReplaceRecurringAsync(read, read with { NextRunAt = Now.AddDays(1) }, Ct);
+        var second = await contract.ReplaceRecurringAsync(read, read with { NextRunAt = _now.AddDays(1) }, Ct);
 
         (first, second).Should().Be((true, false));
         var stored = await store.RecurringAsync(read.Name);
-        stored?.NextRunAt.Should().NotBe(Now.AddDays(1), "the second write changed nothing");
+        stored?.NextRunAt.Should().NotBe(_now.AddDays(1), "the second write changed nothing");
     }
 
     [Fact]
@@ -152,16 +152,16 @@ public sealed class RecurringStoreTests
     [Trait("Req", "INV-200")]
     public async Task ManyWrites_FromTheSameReadAtOnce_ExactlyOneLands()
     {
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var store = new InMemoryJobStore(new ManualClock(_now));
         var read = await store.AddDirectlyAsync(Job());
         IJobStore contract = store;
 
         var results = await Task.WhenAll(Enumerable.Range(1, 16).Select(i =>
-            Task.Run(() => contract.ReplaceRecurringAsync(read, read with { NextRunAt = Now.AddMinutes(i) }, Ct), Ct)));
+            Task.Run(() => contract.ReplaceRecurringAsync(read, read with { NextRunAt = _now.AddMinutes(i) }, Ct), Ct)));
 
         results.Count(landed => landed).Should().Be(1);
         var stored = (await store.RecurringAsync(read.Name))!;
-        results.Select((landed, i) => (landed, i)).Single(r => r.landed).i.Should().Be((int)(stored.NextRunAt!.Value - Now).TotalMinutes - 1,
+        results.Select((landed, i) => (landed, i)).Single(r => r.landed).i.Should().Be((int)(stored.NextRunAt!.Value - _now).TotalMinutes - 1,
             "the job is what the write that landed made it");
     }
 
@@ -170,7 +170,7 @@ public sealed class RecurringStoreTests
     [Trait("Req", "SCN-207")]
     public async Task ManyAddsOfOneName_AtOnce_StoreExactlyOneJob()
     {
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var store = new InMemoryJobStore(new ManualClock(_now));
         IJobStore contract = store;
 
         var results = await Task.WhenAll(Enumerable.Range(1, 16).Select(i =>
@@ -190,7 +190,7 @@ public sealed class RecurringStoreTests
     [InlineData(RecurringJobOrigin.Configuration, RecurringJobState.Active)]
     public async Task Add_OfANameAlreadyStored_ReturnsFalse_AndLeavesTheStoredJob(RecurringJobOrigin origin, RecurringJobState state)
     {
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var store = new InMemoryJobStore(new ManualClock(_now));
         var stored = await store.AddDirectlyAsync(Job(state: state) with { Origin = origin });
 
         var added = await ((IJobStore)store).AddRecurringJobAsync(Job(hash: "other"), Ct);
@@ -204,7 +204,7 @@ public sealed class RecurringStoreTests
     [Trait("Req", "REQ-202")]
     public async Task Add_KeepsEveryField_AndGivesItsOwnVersion()
     {
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var store = new InMemoryJobStore(new ManualClock(_now));
         var job = Job() with
         {
             Origin = RecurringJobOrigin.Runtime,
@@ -229,7 +229,7 @@ public sealed class RecurringStoreTests
     [Trait("Req", "TECH-45")]
     public async Task GetRecurringJobs_ReturnsEveryJobOrderedByName()
     {
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var store = new InMemoryJobStore(new ManualClock(_now));
         foreach (var name in new[] { "weekly-report", "a-first", "nightly-cleanup" })
         {
             await store.AddDirectlyAsync(Job(name));
@@ -244,23 +244,23 @@ public sealed class RecurringStoreTests
     [Trait("Req", "TECH-45")]
     public async Task DueIndex_HoldsExactlyTheActiveJobsWithANextRunAt_EarliestFirst_AndFollowsEveryWrite()
     {
-        var store = new InMemoryJobStore(new ManualClock(Now));
-        await store.AddDirectlyAsync(Job("later", nextRunAt: Now.AddHours(3)));
-        await store.AddDirectlyAsync(Job("sooner", nextRunAt: Now.AddHours(1)));
-        await store.AddDirectlyAsync(Job("paused", RecurringJobState.Paused, Now.AddMinutes(1)));
-        await store.AddDirectlyAsync(Job("orphaned", RecurringJobState.Orphaned, Now.AddMinutes(1)));
+        var store = new InMemoryJobStore(new ManualClock(_now));
+        await store.AddDirectlyAsync(Job("later", nextRunAt: _now.AddHours(3)));
+        await store.AddDirectlyAsync(Job("sooner", nextRunAt: _now.AddHours(1)));
+        await store.AddDirectlyAsync(Job("paused", RecurringJobState.Paused, _now.AddMinutes(1)));
+        await store.AddDirectlyAsync(Job("orphaned", RecurringJobState.Orphaned, _now.AddMinutes(1)));
         await store.AddDirectlyAsync(Job("never-again") with { NextRunAt = null });
-        await store.AddDirectlyAsync(Job("far", nextRunAt: Now.AddDays(30)));
+        await store.AddDirectlyAsync(Job("far", nextRunAt: _now.AddDays(30)));
 
-        store.FindDueRecurringJobs(Now.AddHours(3)).Should().Equal("sooner", "later");
-        store.FindDueRecurringJobs(Now.AddHours(1).AddTicks(-1)).Should().BeEmpty();
+        store.FindDueRecurringJobs(_now.AddHours(3)).Should().Equal("sooner", "later");
+        store.FindDueRecurringJobs(_now.AddHours(1).AddTicks(-1)).Should().BeEmpty();
 
         await store.EditDirectlyAsync("sooner", j => j with { State = RecurringJobState.Paused });
-        await store.EditDirectlyAsync("later", j => j with { NextRunAt = Now.AddMinutes(30) });
+        await store.EditDirectlyAsync("later", j => j with { NextRunAt = _now.AddMinutes(30) });
         await store.EditDirectlyAsync("paused", j => j with { State = RecurringJobState.Active });
         await store.EditDirectlyAsync("far", _ => null);
 
-        store.FindDueRecurringJobs(Now.AddYears(1)).Should().Equal("paused", "later");
+        store.FindDueRecurringJobs(_now.AddYears(1)).Should().Equal("paused", "later");
     }
 
     [Theory]
@@ -268,7 +268,7 @@ public sealed class RecurringStoreTests
     [MemberData(nameof(InvalidJobs))]
     public async Task InvalidJob_IsRefusedByAddAndReplace_AndNothingChanges(string problem, RecurringJobRecord invalid)
     {
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var store = new InMemoryJobStore(new ManualClock(_now));
         IJobStore contract = store;
         var read = await store.AddDirectlyAsync(Job());
 
@@ -296,7 +296,7 @@ public sealed class RecurringStoreTests
     [Trait("Req", "TECH-45")]
     public async Task Replace_WithAnotherName_OrNoRead_IsRefused()
     {
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var store = new InMemoryJobStore(new ManualClock(_now));
         IJobStore contract = store;
         var read = await store.AddDirectlyAsync(Job());
 
@@ -313,7 +313,7 @@ public sealed class RecurringStoreTests
     [Trait("Req", "TECH-45")]
     public async Task EveryRecurringCall_WithACancelledToken_ThrowsAndChangesNothing()
     {
-        var store = new InMemoryJobStore(new ManualClock(Now));
+        var store = new InMemoryJobStore(new ManualClock(_now));
         IJobStore contract = store;
         var read = await store.AddDirectlyAsync(Job());
         using var cancelled = new CancellationTokenSource();
@@ -336,6 +336,6 @@ public sealed class RecurringStoreTests
             JobName = "plain-job",
             Schedule = "0 * * * *",
             DefinitionHash = hash,
-            NextRunAt = nextRunAt ?? Now.AddHours(1),
+            NextRunAt = nextRunAt ?? _now.AddHours(1),
         };
 }

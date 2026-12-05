@@ -13,9 +13,9 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class UnroutableStoreTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
-    private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
+    private static readonly TimeSpan _fiveMinutes = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -38,16 +38,16 @@ public sealed class UnroutableStoreTests
         await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["old-report"]), Ct);
         var lastHeartbeat = clock.GetUtcNow();
 
-        clock.Advance(nodeLostAfter - Tick);
+        clock.Advance(nodeLostAfter - _tick);
         var records = await store.GetNodesAsync(Ct);
         records.Select(r => r.Node).Should().Equal("b", "sweeper");
         records[0].LastHeartbeatAt.Should().Be(lastHeartbeat, "the store's time of the heartbeat");
         records[0].IsAliveAt(clock.GetUtcNow(), nodeLostAfter).Should().BeTrue("less than NodeLostAfter has passed");
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, nodeLostAfter, 10, "sweeper", Ct)).Should().BeEmpty("b still counts");
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, nodeLostAfter, 10, "sweeper", Ct)).Should().BeEmpty("b still counts");
 
-        clock.Advance(Tick);
+        clock.Advance(_tick);
         records[0].IsAliveAt(clock.GetUtcNow(), nodeLostAfter).Should().BeFalse("exactly NodeLostAfter has passed");
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, nodeLostAfter, 10, "sweeper", Ct)).Select(job => job.Id)
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, nodeLostAfter, 10, "sweeper", Ct)).Select(job => job.Id)
             .Should().Equal([j], "b's handlers no longer count");
     }
 
@@ -65,8 +65,8 @@ public sealed class UnroutableStoreTests
             await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["old-report"]), Ct);
             clock.Advance(TimeSpan.FromSeconds(20));
             var now = clock.GetUtcNow();
-            (await store.GetNodesAsync(Ct)).Single().IsAliveAt(now, FiveMinutes).Should().BeTrue();
-            (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "b", Ct)).Should().BeEmpty();
+            (await store.GetNodesAsync(Ct)).Single().IsAliveAt(now, _fiveMinutes).Should().BeTrue();
+            (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "b", Ct)).Should().BeEmpty();
         }
 
         store.Job(j).State.Should().Be(JobState.Enqueued, "a live node lists its name, after more than four days");
@@ -88,11 +88,11 @@ public sealed class UnroutableStoreTests
         var j = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct)).JobId;
 
         clock.Advance(unroutableAfter);
-        (await store.MarkUnroutableJobsAsync(unroutableAfter, FiveMinutes, 10, "sweeper", Ct)).Should().BeEmpty("exactly UnroutableAfter is not longer");
+        (await store.MarkUnroutableJobsAsync(unroutableAfter, _fiveMinutes, 10, "sweeper", Ct)).Should().BeEmpty("exactly UnroutableAfter is not longer");
         store.Job(j).State.Should().Be(JobState.Enqueued);
 
-        clock.Advance(Tick);
-        (await store.MarkUnroutableJobsAsync(unroutableAfter, FiveMinutes, 10, "sweeper", Ct)).Select(job => job.Id).Should().Equal(j);
+        clock.Advance(_tick);
+        (await store.MarkUnroutableJobsAsync(unroutableAfter, _fiveMinutes, 10, "sweeper", Ct)).Select(job => job.Id).Should().Equal(j);
         store.Job(j).State.Should().Be(JobState.Unroutable);
     }
 
@@ -107,9 +107,9 @@ public sealed class UnroutableStoreTests
         var j = (await store.CreateJobAsync(new NewJob("old-report", "{\"Month\":11}", "reports", priority: 3), "client", Ct)).JobId;
         var retried = memory.InsertForTest(new NewJob("old-report", "{}", "default"), JobState.Enqueued, attempt: 2, leaseToken: "earlier");
         var before = store.Job(j);
-        clock.Advance(FiveMinutes + Tick);
+        clock.Advance(_fiveMinutes + _tick);
 
-        var marked = await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "sweeper", Ct);
+        var marked = await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "sweeper", Ct);
 
         marked.Select(job => (job.Id, job.State)).Should().Equal((j, JobState.Unroutable), (retried, JobState.Unroutable));
         var after = store.Job(j);
@@ -119,7 +119,7 @@ public sealed class UnroutableStoreTests
         store.History(j).Select(t => (t.From, t.To, t.Reason, t.Node, t.At)).Should().Equal(
             (null, JobState.Enqueued, JobTransitionReason.Created, "client", JobNode.Start),
             (JobState.Enqueued, JobState.Unroutable, JobTransitionReason.Unroutable, "sweeper", clock.GetUtcNow()));
-        (await store.ClaimJobAsync(new JobClaim("n", ["default", "reports"], ["old-report"], Lease), Ct)).Should().BeNull(
+        (await store.ClaimJobAsync(new JobClaim("n", ["default", "reports"], ["old-report"], _lease), Ct)).Should().BeNull(
             "an Unroutable job is not claimed, even by a node that can run it, until a heartbeat returns it");
     }
 
@@ -139,7 +139,7 @@ public sealed class UnroutableStoreTests
             await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["report.monthly", "old-report"]), Ct);
             clock.Advance(TimeSpan.FromMinutes(59));
             await store.RecordHeartbeatAsync(new NodeHeartbeat("a", []), Ct);
-            await store.MarkUnroutableJobsAsync(FiveMinutes, TimeSpan.FromHours(1), 10, "a", Ct);
+            await store.MarkUnroutableJobsAsync(_fiveMinutes, TimeSpan.FromHours(1), 10, "a", Ct);
         }
 
         (store.Job(byAlias).State, store.Job(byName).State, store.Job(other).State)
@@ -159,11 +159,11 @@ public sealed class UnroutableStoreTests
             clock.Advance(TimeSpan.FromSeconds(1));
         }
 
-        clock.Advance(FiveMinutes);
+        clock.Advance(_fiveMinutes);
 
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 2, "n", Ct)).Select(j => j.Id).Should().Equal(ids[0], ids[1]);
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 2, "n", Ct)).Select(j => j.Id).Should().Equal(ids[2]);
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 2, "n", Ct)).Should().BeEmpty();
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 2, "n", Ct)).Select(j => j.Id).Should().Equal(ids[0], ids[1]);
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 2, "n", Ct)).Select(j => j.Id).Should().Equal(ids[2]);
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 2, "n", Ct)).Should().BeEmpty();
         ids.Should().AllSatisfy(id => store.History(id).Count(t => t.To == JobState.Unroutable).Should().Be(1));
     }
 
@@ -178,11 +178,11 @@ public sealed class UnroutableStoreTests
         clock.Advance(TimeSpan.FromDays(1));
         await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct);
 
-        clock.Advance(FiveMinutes);
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "n", Ct)).Should().BeEmpty(
+        clock.Advance(_fiveMinutes);
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "n", Ct)).Should().BeEmpty(
             "it was created a day ago, but has been enqueued for only UnroutableAfter");
-        clock.Advance(Tick);
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "n", Ct)).Select(j => j.Id).Should().Equal(scheduled);
+        clock.Advance(_tick);
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "n", Ct)).Select(j => j.Id).Should().Equal(scheduled);
     }
 
     [Fact]
@@ -194,8 +194,8 @@ public sealed class UnroutableStoreTests
         IJobStore store = new InMemoryJobStore(clock);
         var j = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct)).JobId;
         var other = (await store.CreateJobAsync(new NewJob("other", "{}", "default"), "client", Ct)).JobId;
-        clock.Advance(FiveMinutes + Tick);
-        await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct);
+        clock.Advance(_fiveMinutes + _tick);
+        await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "a", Ct);
 
         (await store.ReturnUnroutableJobsAsync(new NodeHeartbeat("c", ["unrelated"]), 10, Ct)).Should().BeEmpty("c has no handler for either name");
         clock.Advance(TimeSpan.FromSeconds(30));
@@ -212,13 +212,13 @@ public sealed class UnroutableStoreTests
         });
 
         // b is lost after NodeLostAfter, and the job waits a whole UnroutableAfter from its return.
-        clock.Advance(FiveMinutes);
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct)).Should().BeEmpty();
-        clock.Advance(Tick);
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct)).Select(x => x.Id).Should().Equal(j);
+        clock.Advance(_fiveMinutes);
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "a", Ct)).Should().BeEmpty();
+        clock.Advance(_tick);
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "a", Ct)).Select(x => x.Id).Should().Equal(j);
 
         await store.ReturnUnroutableJobsAsync(new NodeHeartbeat("b", ["old-report"]), 10, Ct);
-        (await store.ClaimJobAsync(new JobClaim("b", ["default"], ["old-report"], Lease), Ct))!.Job.Id.Should().Be(j, "a returned job can be claimed");
+        (await store.ClaimJobAsync(new JobClaim("b", ["default"], ["old-report"], _lease), Ct))!.Job.Id.Should().Be(j, "a returned job can be claimed");
     }
 
     [Fact]
@@ -233,8 +233,8 @@ public sealed class UnroutableStoreTests
             await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct);
         }
 
-        clock.Advance(FiveMinutes + Tick);
-        var parked = (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct)).Select(job => job.Id).ToList();
+        clock.Advance(_fiveMinutes + _tick);
+        var parked = (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "a", Ct)).Select(job => job.Id).ToList();
 
         await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["old-report"]), Ct);
 
@@ -254,8 +254,8 @@ public sealed class UnroutableStoreTests
             ids.Add((await store.CreateJobAsync(new NewJob(name, "{}", "default"), "client", Ct)).JobId);
         }
 
-        clock.Advance(FiveMinutes + Tick);
-        await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct);
+        clock.Advance(_fiveMinutes + _tick);
+        await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "a", Ct);
         var b = new NodeHeartbeat("b", ["report.monthly", "old-report"]);
 
         (await store.ReturnUnroutableJobsAsync(b, 2, Ct)).Should().Equal(ids[0], ids[1]);
@@ -278,14 +278,14 @@ public sealed class UnroutableStoreTests
         await FluentActions.Awaiting(() => store.RecordHeartbeatAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.ReturnUnroutableJobsAsync(null!, 1, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.ReturnUnroutableJobsAsync(new NodeHeartbeat("n", []), 0, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(TimeSpan.Zero, FiveMinutes, 1, "n", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(FiveMinutes, -Tick, 1, "n", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 0, "n", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 1, null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 1, "bad\nnode", Ct)).Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(TimeSpan.Zero, _fiveMinutes, 1, "n", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(_fiveMinutes, -_tick, 1, "n", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 0, "n", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 1, null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 1, "bad\nnode", Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.RecordHeartbeatAsync(new NodeHeartbeat("n", []), cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.ReturnUnroutableJobsAsync(new NodeHeartbeat("n", []), 1, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 1, "n", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 1, "n", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetNodesAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         (await store.GetNodesAsync(Ct)).Should().BeEmpty("no worker node has sent a heartbeat, even after a cancelled one");
     }
@@ -430,7 +430,7 @@ public sealed class UnroutableStoreTests
                             break;
                         }
 
-                        var claimed = await store.ClaimJobAsync(new JobClaim(node, ["default"], handled, Lease), Ct);
+                        var claimed = await store.ClaimJobAsync(new JobClaim(node, ["default"], handled, _lease), Ct);
                         var expected = jobs.Where(j => j.State == JobState.Enqueued && handled.Contains(j.Name))
                             .OrderBy(j => j.EnqueueOrder).FirstOrDefault();
                         claimed?.Job.Id.Should().Be(expected?.Id, "only a node with a handler for the job's name claims it");

@@ -12,11 +12,11 @@ namespace Bellhop.Tests.Logging;
 /// </summary>
 public sealed partial class UnreadableLineTests
 {
-    private const string Quoted = "quoted-by-the-exception";
+    private const string _quoted = "quoted-by-the-exception";
 
-    private static readonly string Category = typeof(LogJobHandler).FullName!;
+    private static readonly string _category = typeof(LogJobHandler).FullName!;
 
-    private static readonly string Placeholder = $"(Bellhop could not read this line: {typeof(FormatException).FullName})";
+    private static readonly string _placeholder = $"(Bellhop could not read this line: {typeof(FormatException).FullName})";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -60,7 +60,7 @@ public sealed partial class UnreadableLineTests
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
         log.Lines.Select(l => l.Message).Should().Equal(
-            keptFits ? ["before", Placeholder] : ["before"],
+            keptFits ? ["before", _placeholder] : ["before"],
             "the kept line is {0} bytes of a {1}-byte limit", sizes.Kept, limit);
         log.Truncated.Should().BeTrue("the first line that does not fit ends the log with the mark");
         log.Size.Should().Be(sizes.Before + (keptFits ? sizes.Kept : 0), "the kept line is counted as stored");
@@ -72,7 +72,7 @@ public sealed partial class UnreadableLineTests
             LogLines.Text(ctx.Logger, "before");
             try
             {
-                UnreadableLines.Value(ctx.Logger, LogLevel.Warning, new InvalidOperationException(Quoted), new Unprintable());
+                UnreadableLines.Value(ctx.Logger, LogLevel.Warning, new InvalidOperationException(_quoted), new Unprintable());
             }
             catch (AggregateException)
             {
@@ -88,7 +88,7 @@ public sealed partial class UnreadableLineTests
     {
         At = node?.Clock.GetUtcNow() ?? JobNode.Start,
         Level = level,
-        Category = Category,
+        Category = _category,
         Message = text,
         Properties = [new("Text", text)],
         Attempt = 1,
@@ -98,14 +98,14 @@ public sealed partial class UnreadableLineTests
     {
         At = node?.Clock.GetUtcNow() ?? JobNode.Start,
         Level = LogLevel.Warning,
-        Category = Category,
-        Message = Placeholder,
+        Category = _category,
+        Message = _placeholder,
         Attempt = 1,
     };
 
     private sealed class Unprintable
     {
-        public override string ToString() => throw new FormatException("cannot print " + Quoted);
+        public override string ToString() => throw new FormatException("cannot print " + _quoted);
     }
 
     private static partial class UnreadableLines

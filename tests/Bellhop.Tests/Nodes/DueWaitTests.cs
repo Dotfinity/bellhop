@@ -9,7 +9,7 @@ namespace Bellhop.Tests.Nodes;
 /// </summary>
 public sealed class DueWaitTests
 {
-    private static readonly TimeSpan Second = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _second = TimeSpan.FromSeconds(1);
 
     public static TheoryData<TimeSpan, TimeSpan> RoundedUp => new()
     {
@@ -26,11 +26,11 @@ public sealed class DueWaitTests
     public static TheoryData<TimeSpan> NotYetDueWithinTheLastMillisecond => new(
         TimeSpan.FromMilliseconds(999),
         TimeSpan.FromMilliseconds(999.5),
-        Second - TimeSpan.FromTicks(1));
+        _second - TimeSpan.FromTicks(1));
 
     public static TheoryData<TimeSpan> AtOrBeyondTheInterval => new(
-        Second,
-        Second + TimeSpan.FromTicks(1),
+        _second,
+        _second + TimeSpan.FromTicks(1),
         TimeSpan.FromHours(1),
         TimeSpan.MaxValue - TimeSpan.FromTicks(TimeSpan.TicksPerMillisecond),
         TimeSpan.MaxValue);
@@ -42,7 +42,7 @@ public sealed class DueWaitTests
     [Trait("Req", "NFR-10")]
     public void NothingDueWithinTheInterval_WaitsTheWholeInterval()
     {
-        DueWait.For(null, Second).Should().Be(Second, "an idle duty passes once per interval, as before");
+        DueWait.For(null, _second).Should().Be(_second, "an idle duty passes once per interval, as before");
     }
 
     [Theory]
@@ -50,7 +50,7 @@ public sealed class DueWaitTests
     [MemberData(nameof(DueAlready))]
     public void SomethingDueAlready_WaitsNoTime(TimeSpan untilDue)
     {
-        DueWait.For(untilDue, Second).Should().Be(TimeSpan.Zero);
+        DueWait.For(untilDue, _second).Should().Be(TimeSpan.Zero);
     }
 
     [Theory]
@@ -59,7 +59,7 @@ public sealed class DueWaitTests
     [MemberData(nameof(RoundedUp))]
     public void SomethingDueWithinTheInterval_WaitsUntilIt_RoundedUpToWholeMilliseconds_AndOneMore(TimeSpan untilDue, TimeSpan expected)
     {
-        var wait = DueWait.For(untilDue, Second);
+        var wait = DueWait.For(untilDue, _second);
 
         wait.Should().Be(expected);
         wait.Ticks.Should().BeGreaterThan(untilDue.Ticks + TimeSpan.TicksPerMillisecond - 1, "a timer that drops part of a millisecond still wakes after the instant");
@@ -71,7 +71,7 @@ public sealed class DueWaitTests
     [MemberData(nameof(NotYetDueWithinTheLastMillisecond))]
     public void SomethingDueInTheIntervalsLastMillisecond_WaitsNoLongerThanTheInterval(TimeSpan untilDue)
     {
-        DueWait.For(untilDue, Second).Should().Be(Second);
+        DueWait.For(untilDue, _second).Should().Be(_second);
     }
 
     [Theory]
@@ -80,7 +80,7 @@ public sealed class DueWaitTests
     [MemberData(nameof(AtOrBeyondTheInterval))]
     public void SomethingDueAtOrBeyondTheInterval_WaitsTheInterval_WithoutOverflowing(TimeSpan untilDue)
     {
-        DueWait.For(untilDue, Second).Should().Be(Second);
+        DueWait.For(untilDue, _second).Should().Be(_second);
     }
 
     [Fact]

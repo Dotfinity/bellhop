@@ -10,11 +10,11 @@ namespace Bellhop.Tests.Throttling;
 /// </summary>
 public sealed class ThrottlePropertyTests
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(2);
-    private static readonly string[] Queues = ["q0", "q1"];
-    private static readonly string[] Nodes = ["node-a", "node-b"];
-    private static readonly string?[] ConcurrencyKeys = [null, null, "k1", "k2"];
-    private static readonly string?[] RateLimitKeys = [null, null, "r1"];
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(2);
+    private static readonly string[] _queues = ["q0", "q1"];
+    private static readonly string[] _nodes = ["node-a", "node-b"];
+    private static readonly string?[] _concurrencyKeys = [null, null, "k1", "k2"];
+    private static readonly string?[] _rateLimitKeys = [null, null, "r1"];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -52,7 +52,7 @@ public sealed class ThrottlePropertyTests
         {
             _random = random;
             _store = new InMemoryJobStore(_clock);
-            _longRunningLimits = Nodes.ToDictionary(n => n, _ => random.Pick<int?>([null, 1, 2]), StringComparer.Ordinal);
+            _longRunningLimits = _nodes.ToDictionary(n => n, _ => random.Pick<int?>([null, 1, 2]), StringComparer.Ordinal);
 
             // One window per run, so the model may count every start: only the limit changes, and the store's latest
             // Limit starts then hold every start in the window.
@@ -108,11 +108,11 @@ public sealed class ThrottlePropertyTests
             var request = new NewJob(
                 "PlainJob",
                 "{}",
-                _random.Pick(Queues),
+                _random.Pick(_queues),
                 _random.Next(-1, 2),
                 maxAttempts: 1_000,
-                concurrencyKey: _random.Pick(ConcurrencyKeys),
-                rateLimitKey: _random.Pick(RateLimitKeys),
+                concurrencyKey: _random.Pick(_concurrencyKeys),
+                rateLimitKey: _random.Pick(_rateLimitKeys),
                 isLongRunning: _random.Next(3) == 0);
             var id = Sync(_store.CreateJobAsync(request, "client", Ct)).JobId;
             _jobs.Add(id, new Job(id, request.Queue, request.Priority, request.ConcurrencyKey, request.RateLimitKey, request.IsLongRunning) { Order = ++_order });
@@ -120,7 +120,7 @@ public sealed class ThrottlePropertyTests
 
         private void Claim()
         {
-            var node = _random.Pick(Nodes);
+            var node = _random.Pick(_nodes);
             string[] queues = _random.Next(4) switch
             {
                 0 => ["q0"],
@@ -141,7 +141,7 @@ public sealed class ThrottlePropertyTests
             }
 
             var startsBefore = expected?.RateKey is { } key && _rateLimits.ContainsKey(key) ? InWindow(key, now) : 0;
-            var claimed = Sync(_store.ClaimJobAsync(new JobClaim(node, queues, ["PlainJob"], Lease, _longRunningLimits[node]), Ct));
+            var claimed = Sync(_store.ClaimJobAsync(new JobClaim(node, queues, ["PlainJob"], _lease, _longRunningLimits[node]), Ct));
             if (expected is null)
             {
                 claimed.Should().BeNull("no enqueued job in the claim's queues is admitted");
@@ -155,7 +155,7 @@ public sealed class ThrottlePropertyTests
             expected.Attempt++;
             expected.Owner = node;
             expected.Token = claimed.LeaseToken;
-            expected.LeaseEnd = now + Lease;
+            expected.LeaseEnd = now + _lease;
             (claimed.Job.Attempt, claimed.Job.LeaseOwner).Should().Be((expected.Attempt, node));
 
             // Prop_KeyMaxAtClaim, Prop_RateAtStart and Inv_LongRunning, read from the store after the claim.

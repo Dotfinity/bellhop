@@ -16,7 +16,7 @@ namespace Bellhop.Tests.Notifications;
 /// </summary>
 public sealed class NotificationChannelTests
 {
-    private const string Section = "Bellhop:Notifications:Channels";
+    private const string _section = "Bellhop:Notifications:Channels";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -63,7 +63,7 @@ public sealed class NotificationChannelTests
     }
 
     private static Dictionary<string, string?> Settings(params (string Key, string Value)[] settings) =>
-        settings.ToDictionary(s => $"{Section}:ops:{s.Key}", s => (string?)s.Value);
+        settings.ToDictionary(s => $"{_section}:ops:{s.Key}", s => (string?)s.Value);
 
     private static void AddChannels(params NotificationChannel[] channels) =>
         HostingTesting.Builder().Services.AddBellhop(b => b.AddAlerts(a =>
@@ -136,15 +136,15 @@ public sealed class NotificationChannelTests
         var node = Node(
             new Dictionary<string, string?>
             {
-                [$"{Section}:hook:Type"] = "webhook",
-                [$"{Section}:hook:Url"] = " https://hooks.example.com/a?x=1 ",
-                [$"{Section}:hook:ClientName"] = " hooks ",
-                [$"{Section}:slack:type"] = "SLACK",
-                [$"{Section}:slack:url"] = "https://hooks.slack.com/services/T0/B0/x",
-                [$"{Section}:log:Type"] = "Logger",
-                [$"{Section}:empty-client:Type"] = "Teams",
-                [$"{Section}:empty-client:Url"] = "https://example.webhook.office.com/w",
-                [$"{Section}:empty-client:ClientName"] = "",
+                [$"{_section}:hook:Type"] = "webhook",
+                [$"{_section}:hook:Url"] = " https://hooks.example.com/a?x=1 ",
+                [$"{_section}:hook:ClientName"] = " hooks ",
+                [$"{_section}:slack:type"] = "SLACK",
+                [$"{_section}:slack:url"] = "https://hooks.slack.com/services/T0/B0/x",
+                [$"{_section}:log:Type"] = "Logger",
+                [$"{_section}:empty-client:Type"] = "Teams",
+                [$"{_section}:empty-client:Url"] = "https://example.webhook.office.com/w",
+                [$"{_section}:empty-client:ClientName"] = "",
             },
             configure: b => b.Services.AddHttpClient("hooks").UseForBellhopHttpJobs());
         await using (node)
@@ -174,7 +174,7 @@ public sealed class NotificationChannelTests
         {
             var failure = (await FluentActions.Awaiting(() => node.Host.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>(because)).Which;
 
-            failure.Message.Should().StartWith($"Bellhop's notification channels are not defined correctly: The notification channel \"ops\" in configuration section {Section} ")
+            failure.Message.Should().StartWith($"Bellhop's notification channels are not defined correctly: The notification channel \"ops\" in configuration section {_section} ")
                 .And.Contain(problem);
             failure.Message.Should().NotContain("hooks.example.com/ops").And.NotContain("hunter2");
             node.Store.SchemaReads.Should().Be(0, "the channels are checked before the store is touched");
@@ -187,9 +187,9 @@ public sealed class NotificationChannelTests
     {
         var node = Node(new Dictionary<string, string?>
         {
-            [$"{Section}:first:Type"] = "Pager",
-            [$"{Section}:good:Type"] = "Logger",
-            [$"{Section}:second:Type"] = "Slack",
+            [$"{_section}:first:Type"] = "Pager",
+            [$"{_section}:good:Type"] = "Logger",
+            [$"{_section}:second:Type"] = "Slack",
         });
         await using (node)
         {
@@ -217,10 +217,10 @@ public sealed class NotificationChannelTests
             configure: b => b.Services.AddHttpClient("configured").AddHttpMessageHandler(() => configuredClient).UseForBellhopHttpJobs(),
             configuration: new Dictionary<string, string?>
             {
-                [$"{Section}:ops:Type"] = "Slack",
-                [$"{Section}:ops:Url"] = server.Url("/from-configuration").ToString(),
-                [$"{Section}:ops:ClientName"] = "configured",
-                [$"{Section}:other:Type"] = "Logger",
+                [$"{_section}:ops:Type"] = "Slack",
+                [$"{_section}:ops:Url"] = server.Url("/from-configuration").ToString(),
+                [$"{_section}:ops:ClientName"] = "configured",
+                [$"{_section}:other:Type"] = "Logger",
             });
 
         var delivery = await harness.AttemptAsync((await harness.RequestTestAsync("alerts")).Id);
@@ -239,8 +239,8 @@ public sealed class NotificationChannelTests
     {
         var configuration = new ReloadableConfiguration(new Dictionary<string, string?>
         {
-            [$"{Section}:ops:Type"] = "Slack",
-            [$"{Section}:ops:Url"] = "https://hooks.slack.com/services/T0/B0/first",
+            [$"{_section}:ops:Type"] = "Slack",
+            [$"{_section}:ops:Url"] = "https://hooks.slack.com/services/T0/B0/first",
         });
         var node = Node(null);
         ((IConfigurationBuilder)node.Host.Services.GetRequiredService<IConfiguration>()).Add(configuration);
@@ -252,9 +252,9 @@ public sealed class NotificationChannelTests
 
             configuration.Reload(new Dictionary<string, string?>
             {
-                [$"{Section}:ops:Type"] = "Teams",
-                [$"{Section}:ops:Url"] = "https://example.webhook.office.com/second",
-                [$"{Section}:new:Type"] = "Logger",
+                [$"{_section}:ops:Type"] = "Teams",
+                [$"{_section}:ops:Url"] = "https://example.webhook.office.com/second",
+                [$"{_section}:new:Type"] = "Logger",
             });
 
             duty.Channels.Values.Should().Equal(before);
