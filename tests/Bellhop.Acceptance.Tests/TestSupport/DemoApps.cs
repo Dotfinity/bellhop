@@ -49,8 +49,9 @@ public sealed partial class DemoApps : IAsyncDisposable
     public const string BaselineSuffix = "baseline.1";
 
     /// <summary>
-    /// The files of the PostgreSQL conformance adapter, in tests/Bellhop.PostgreSql.Tests/TestSupport, that need only the
-    /// packages: the conformance app compiles them from a folder next to it, as the PostgreSQL tests compile them.
+    /// The files of the PostgreSQL conformance adapter, in tests/integration/Bellhop.PostgreSql.Integration.Tests/TestSupport,
+    /// that need only the packages: the conformance app compiles them from a folder next to it, as the PostgreSQL tests
+    /// compile them.
     /// </summary>
     public static readonly IReadOnlyList<string> PostgresAdapter = ["PostgresConformanceStore.cs", "FrozenNow.cs", "Polling.cs"];
 
@@ -411,7 +412,7 @@ public sealed partial class DemoApps : IAsyncDisposable
         Directory.CreateDirectory(adapter);
         foreach (var file in PostgresAdapter)
         {
-            File.Copy(Path.Combine(Repository.Root, "tests", "Bellhop.PostgreSql.Tests", "TestSupport", file), Path.Combine(adapter, file));
+            File.Copy(Path.Combine(Repository.Root, "tests", "integration", "Bellhop.PostgreSql.Integration.Tests", "TestSupport", file), Path.Combine(adapter, file));
         }
 
         var directory = Path.Combine(_root!, Conformance);
@@ -431,7 +432,7 @@ public sealed partial class DemoApps : IAsyncDisposable
     {
         await PrepareAsync();
         var tests = Path.Combine(Repository.Root, "tests");
-        var store = Path.Combine(tests, suite.TestProject);
+        var store = Path.Combine(tests, "integration", suite.TestProject);
         var sources = Path.Combine(_root!, suite.Sources);
         var classes = Directory.GetFiles(Path.Combine(store, suite.ClassFolder), suite.ClassPattern);
         classes.Should().NotBeEmpty("{0} derives the suite's classes", suite.TestProject);

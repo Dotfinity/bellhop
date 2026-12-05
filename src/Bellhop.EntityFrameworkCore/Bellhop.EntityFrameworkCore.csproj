@@ -19,7 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Bellhop.EntityFrameworkCore.Tests" />
+    <InternalsVisibleTo Include="Bellhop.EntityFrameworkCore.Integration.Tests" />
   </ItemGroup>
 
 </Project>

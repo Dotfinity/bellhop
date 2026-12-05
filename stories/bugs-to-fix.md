@@ -242,7 +242,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ## Redis read costs, owner decision
 
-Reads of the Redis store that ST-075's inventory at 1M jobs found to grow with the store. Each needs a new index or counter in the key layout, so each is the owner's call. `InventoryCommandTests` skips their cases with the measured numbers (`InventoryCases.NoCreatedIndex` and `TagOutcomesReadEveryJob` in `tests/Bellhop.Redis.Tests/TestSupport`).
+Reads of the Redis store that ST-075's inventory at 1M jobs found to grow with the store. Each needs a new index or counter in the key layout, so each is the owner's call. `InventoryCommandTests` skips their cases with the measured numbers (`InventoryCases.NoCreatedIndex` and `TagOutcomesReadEveryJob` in `tests/integration/Bellhop.Redis.Integration.Tests/TestSupport`).
 
 ### Redis: a jobs page filtered by `before` reads past every newer job
 

@@ -24,9 +24,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Bellhop.PostgreSql.Tests" />
-    <InternalsVisibleTo Include="Bellhop.EntityFrameworkCore.Tests" />
-    <InternalsVisibleTo Include="Bellhop.RedisNotifications.Tests" />
+    <InternalsVisibleTo Include="Bellhop.PostgreSql.Integration.Tests" />
+    <InternalsVisibleTo Include="Bellhop.PostgreSql.Unit.Tests" />
+    <InternalsVisibleTo Include="Bellhop.PostgreSql.E2E.Tests" />
+    <InternalsVisibleTo Include="Bellhop.EntityFrameworkCore.Integration.Tests" />
+    <InternalsVisibleTo Include="Bellhop.RedisNotifications.Integration.Tests" />
   </ItemGroup>
 
 </Project>

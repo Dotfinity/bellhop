@@ -64,7 +64,7 @@ jobs:
           if-no-files-found: ignore
 
   # The PostgreSQL store's tests on each of the three most recent PostgreSQL major versions. The build job
-  # runs them on the newest, the default of tests/Bellhop.PostgreSql.Tests; Docker on the runner starts each server.
+  # runs them on the newest, the default of tests/integration/Bellhop.PostgreSql.Integration.Tests; Docker on the runner starts each server.
   postgres:
     name: PostgreSQL ${{ matrix.postgres }} store tests
     runs-on: ubuntu-latest
@@ -89,16 +89,16 @@ jobs:
       - name: TECH-37 TECH-46 TECH-47 TECH-48 TECH-126 TECH-127 tests on PostgreSQL ${{ matrix.postgres }}
         env:
           BELLHOP_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine
-        run: dotnet test --project tests/Bellhop.PostgreSql.Tests -c "$CONFIGURATION"
+        run: dotnet test --project tests/integration/Bellhop.PostgreSql.Integration.Tests -c "$CONFIGURATION"
 
       # A process of its own: the PostgreSQL suite checks that Entity Framework Core is never loaded beside the store.
       - name: INV-101 REQ-431 TECH-49 DbContext tests on PostgreSQL ${{ matrix.postgres }}
         env:
           BELLHOP_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine
-        run: dotnet test --project tests/Bellhop.EntityFrameworkCore.Tests -c "$CONFIGURATION"
+        run: dotnet test --project tests/integration/Bellhop.EntityFrameworkCore.Integration.Tests -c "$CONFIGURATION"
 
   # The SQL Server store's tests, the conformance suite among them, on each of the three most recent SQL Server major
-  # versions. The build job runs them on the newest, the default of tests/Bellhop.SqlServer.Tests; Docker on the runner
+  # versions. The build job runs them on the newest, the default of tests/integration/Bellhop.SqlServer.Integration.Tests; Docker on the runner
   # starts each server.
   sqlserver:
     name: SQL Server ${{ matrix.sqlserver }} store tests
@@ -124,7 +124,7 @@ jobs:
       - name: TECH-40 TECH-41 TECH-44 TECH-46 TECH-47 TECH-105 TECH-126 INV-101 tests on SQL Server ${{ matrix.sqlserver }}
         env:
           BELLHOP_SQLSERVER_IMAGE: mcr.microsoft.com/mssql/server:${{ matrix.sqlserver }}-latest
-        run: dotnet test --project tests/Bellhop.SqlServer.Tests -c "$CONFIGURATION"
+        run: dotnet test --project tests/integration/Bellhop.SqlServer.Integration.Tests -c "$CONFIGURATION"
 
   # The integration-test sample: Bellhop on PostgreSQL and on SQL Server, each started by Testcontainers through Docker on
   # the runner. The build job builds it but leaves its tests out (samples/Directory.Build.targets) unless
@@ -150,7 +150,7 @@ jobs:
         run: dotnet test --project samples/Bellhop.Samples.IntegrationTests -c "$CONFIGURATION"
 
   # The Redis store's tests on Redis 7.2 and Valkey 8.1 with no module loaded. The build job runs them on Redis 7.2, the
-  # default of tests/Bellhop.Redis.Tests; Docker on the runner starts each server, and the Lua 5.1 and 5.4 compilers.
+  # default of tests/integration/Bellhop.Redis.Integration.Tests; Docker on the runner starts each server, and the Lua 5.1 and 5.4 compilers.
   redis:
     name: Redis ${{ matrix.server }} store tests
     runs-on: ubuntu-latest
@@ -175,7 +175,7 @@ jobs:
       - name: TECH-52 TECH-54 TECH-55 TECH-56 TECH-58 TECH-59 TECH-60 TECH-61 TECH-68 TECH-70 TECH-126 tests on ${{ matrix.server }}
         env:
           BELLHOP_REDIS_IMAGE: ${{ matrix.server }}
-        run: dotnet test --project tests/Bellhop.Redis.Tests -c "$CONFIGURATION"
+        run: dotnet test --project tests/integration/Bellhop.Redis.Integration.Tests -c "$CONFIGURATION"
 
   # The chaos tests (a node killed mid-job, a node's clock skewed from the database's, nodes started at the same moment),
   # run as the acceptance run runs them: the apps built outside the repository against the packed packages, PostgreSQL

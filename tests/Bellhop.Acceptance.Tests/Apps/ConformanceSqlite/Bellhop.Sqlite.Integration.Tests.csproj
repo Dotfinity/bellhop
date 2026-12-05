@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The SQLite tests' conformance classes, with the adapter they run on, built against the packed packages: the harness
+    copies those files from tests/integration/Bellhop.Sqlite.Integration.Tests to ../SqliteSuite. The project takes the
+    SQLite tests' assembly name because the adapter reaches the store's and the suite's internals, which the packages
+    show to that assembly alone. Each test's database file is in the temporary folder.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Bellhop.Sqlite.Tests</RootNamespace>
+    <!-- As the store's tests run: their race checks hold pool threads at a barrier. -->
+    <ThreadPoolMinThreads>128</ThreadPoolMinThreads>
+    <!-- The repository's rules for tests, which the run folder's .editorconfig applies only under tests/. -->
+    <NoWarn>$(NoWarn);CA1707;CA1515;CA2007;CA1859</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Bellhop.Storage.Conformance" Version="$(BellhopVersion)" />
+    <PackageReference Include="Bellhop.Sqlite" Version="$(BellhopVersion)" />
+    <PackageReference Include="xunit.v3" Version="$(XunitVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\SqliteSuite\**\*.cs" Link="%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="AwesomeAssertions" />
+    <Using Include="Xunit" />
+    <Using Include="Bellhop.Storage.Conformance.Checks" />
+    <Using Include="Bellhop.Storage.Conformance.Batches" />
+    <Using Include="Bellhop.Storage.Conformance.Jobs" />
+    <Using Include="Bellhop.Storage.Conformance.Notifications" />
+    <Using Include="Bellhop.Storage.Conformance.Operations" />
+    <Using Include="Bellhop.Storage.Conformance.Recurring" />
+    <Using Include="Bellhop.Sqlite.Tests.TestSupport" />
+  </ItemGroup>
+
+</Project>

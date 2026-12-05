@@ -66,7 +66,7 @@ selected() {
 }
 
 mkdir -p "$logs"
-dotnet build tests/Bellhop.Redis.Tests -c "$configuration" > "$logs/build.log" 2>&1 || { tail -40 "$logs/build.log"; exit 1; }
+dotnet build tests/integration/Bellhop.Redis.Integration.Tests -c "$configuration" > "$logs/build.log" 2>&1 || { tail -40 "$logs/build.log"; exit 1; }
 
 failed=()
 for target in "${self_hosted[@]}"; do
@@ -75,7 +75,7 @@ for target in "${self_hosted[@]}"; do
   echo "== $name: $image, $topology, TLS ${tls:-off}, ACL user ${acl:-off}"
   ran=$((ran + 1))
   if BELLHOP_REDIS_IMAGE="$image" BELLHOP_REDIS_TOPOLOGY="$topology" BELLHOP_REDIS_TLS="$tls" BELLHOP_REDIS_ACL="$acl" \
-      dotnet test --project tests/Bellhop.Redis.Tests --no-build -c "$configuration" > "$logs/$name.log" 2>&1; then
+      dotnet test --project tests/integration/Bellhop.Redis.Integration.Tests --no-build -c "$configuration" > "$logs/$name.log" 2>&1; then
     tail -3 "$logs/$name.log"
   else
     failed+=("$name")
@@ -95,7 +95,7 @@ for target in "${hosted[@]}"; do
   echo "== $name: the conformance suites, $topology, MONITOR off"
   ran=$((ran + 1))
   if BELLHOP_REDIS="$connection" BELLHOP_REDIS_TOPOLOGY="$topology" BELLHOP_REDIS_MONITOR=0 \
-      dotnet test --project tests/Bellhop.Redis.Tests --no-build -c "$configuration" -- --filter-trait "Req=TECH-105" > "$logs/$name.log" 2>&1; then
+      dotnet test --project tests/integration/Bellhop.Redis.Integration.Tests --no-build -c "$configuration" -- --filter-trait "Req=TECH-105" > "$logs/$name.log" 2>&1; then
     tail -3 "$logs/$name.log"
   else
     failed+=("$name")

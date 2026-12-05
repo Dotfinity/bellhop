@@ -1,0 +1,107 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Bellhop.RedisNotifications.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+  </ItemGroup>
+
+  <!-- Redis notifications on the SQL stores: two nodes on one database, woken through a Redis container. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Bellhop.Redis\Bellhop.Redis.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.SqlServer\Bellhop.SqlServer.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
+  </ItemGroup>
+
+  <!-- Eight classes at a time, as the SQL Server suite: every test creates a database of its own on one container. -->
+  <ItemGroup>
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Bellhop.Storage.Conformance.Checks" />
+    <Using Include="Bellhop.Storage.Conformance.Batches" />
+    <Using Include="Bellhop.Storage.Conformance.Jobs" />
+    <Using Include="Bellhop.Storage.Conformance.Notifications" />
+    <Using Include="Bellhop.Storage.Conformance.Operations" />
+    <Using Include="Bellhop.Storage.Conformance.Recurring" />
+    <Using Include="Bellhop.Redis.Tests.TestSupport" />
+    <Using Include="Bellhop.Tests.TestSupport" />
+    <Using Include="Bellhop.RedisNotifications.Tests.TestSupport" />
+  </ItemGroup>
+
+  <!-- The core's node helper, store observer, log capture, fixture jobs and secret scan, as the SQL suites link them. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\ObservedStore.cs" Link="Shared\ObservedStore.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\SharedSchema.cs" Link="Shared\SharedSchema.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\CapturingLoggerProvider.cs" Link="Shared\CapturingLoggerProvider.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\LogEntry.cs" Link="Shared\LogEntry.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />
+  </ItemGroup>
+
+  <!-- The Redis suite's server (with its MONITOR recorder), the dedicated server a test may stop, the notification
+       command rules, the injected signals and the two-node run. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\RedisServer.cs" Link="Shared\Redis\RedisServer.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\RedisServer.Topologies.cs" Link="Shared\Redis\RedisServer.Topologies.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\RedisTarget.cs" Link="Shared\Redis\RedisTarget.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\RedisTopology.cs" Link="Shared\Redis\RedisTopology.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\RedisAclGrants.cs" Link="Shared\Redis\RedisAclGrants.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\TestCertificates.cs" Link="Shared\Redis\TestCertificates.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\DedicatedRedisServer.cs" Link="Shared\Redis\DedicatedRedisServer.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\Docker.cs" Link="Shared\Redis\Docker.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\MonitorRecorder.cs" Link="Shared\Redis\MonitorRecorder.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\MonitorLine.cs" Link="Shared\Redis\MonitorLine.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\AttributedLine.cs" Link="Shared\Redis\AttributedLine.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\RecordingChecks.cs" Link="Shared\Redis\RecordingChecks.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\RecordingRules.cs" Link="Shared\Redis\RecordingRules.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\KeyLayout.cs" Link="Shared\Redis\KeyLayout.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\KeyPattern.cs" Link="Shared\Redis\KeyPattern.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\HashSlots.cs" Link="Shared\Redis\HashSlots.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\RepositoryFiles.cs" Link="Shared\Redis\RepositoryFiles.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\Polling.cs" Link="Shared\Redis\Polling.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\NotificationCommands.cs" Link="Shared\Redis\NotificationCommands.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\InjectedSignals.cs" Link="Shared\Redis\InjectedSignals.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\FlakyJob.cs" Link="Shared\Redis\FlakyJob.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\NotificationRun.cs" Link="Shared\Redis\NotificationRun.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\LossyMultiplexer.cs" Link="Shared\Redis\LossyMultiplexer.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\HookedMultiplexer.cs" Link="Shared\Redis\HookedMultiplexer.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\HookedDatabase.cs" Link="Shared\Redis\HookedDatabase.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\HookedServer.cs" Link="Shared\Redis\HookedServer.cs" />
+    <Compile Include="..\Bellhop.Redis.Integration.Tests\TestSupport\DeafSubscriber.cs" Link="Shared\Redis\DeafSubscriber.cs" />
+  </ItemGroup>
+
+  <!-- The SQL Server suite's server, databases and conformance adapter. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop.SqlServer.Integration.Tests\TestSupport\SqlServerServer.cs" Link="Shared\SqlServer\SqlServerServer.cs" />
+    <Compile Include="..\Bellhop.SqlServer.Integration.Tests\TestSupport\TestDatabase.cs" Link="Shared\SqlServer\TestDatabase.cs" />
+    <Compile Include="..\Bellhop.SqlServer.Integration.Tests\TestSupport\SchemaSnapshot.cs" Link="Shared\SqlServer\SchemaSnapshot.cs" />
+    <Compile Include="..\Bellhop.SqlServer.Integration.Tests\TestSupport\SqlServerConformanceStore.cs" Link="Shared\SqlServer\SqlServerConformanceStore.cs" />
+    <Compile Include="..\Bellhop.SqlServer.Integration.Tests\TestSupport\SqlServerConformanceStore.Server.cs" Link="Shared\SqlServer\SqlServerConformanceStore.Server.cs" />
+    <Compile Include="..\Bellhop.SqlServer.Integration.Tests\TestSupport\Polling.cs" Link="Shared\SqlServer\Polling.cs" />
+  </ItemGroup>
+
+  <!-- The PostgreSQL suite's server, databases and conformance adapter. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop.PostgreSql.Integration.Tests\TestSupport\PostgresServer.cs" Link="Shared\PostgreSql\PostgresServer.cs" />
+    <Compile Include="..\Bellhop.PostgreSql.Integration.Tests\TestSupport\TestDatabase.cs" Link="Shared\PostgreSql\TestDatabase.cs" />
+    <Compile Include="..\Bellhop.PostgreSql.Integration.Tests\TestSupport\SchemaSnapshot.cs" Link="Shared\PostgreSql\SchemaSnapshot.cs" />
+    <Compile Include="..\Bellhop.PostgreSql.Integration.Tests\TestSupport\PostgresConformanceStore.cs" Link="Shared\PostgreSql\PostgresConformanceStore.cs" />
+    <Compile Include="..\Bellhop.PostgreSql.Integration.Tests\TestSupport\PostgresConformanceStore.Server.cs" Link="Shared\PostgreSql\PostgresConformanceStore.Server.cs" />
+    <Compile Include="..\Bellhop.PostgreSql.Integration.Tests\TestSupport\FrozenNow.cs" Link="Shared\PostgreSql\FrozenNow.cs" />
+    <Compile Include="..\Bellhop.PostgreSql.Integration.Tests\TestSupport\FrozenNow.Database.cs" Link="Shared\PostgreSql\FrozenNow.Database.cs" />
+    <Compile Include="..\Bellhop.PostgreSql.Integration.Tests\TestSupport\Polling.cs" Link="Shared\PostgreSql\Polling.cs" />
+  </ItemGroup>
+
+</Project>

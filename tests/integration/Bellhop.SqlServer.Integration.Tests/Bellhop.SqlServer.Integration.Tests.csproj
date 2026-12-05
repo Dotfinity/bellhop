@@ -1,0 +1,70 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Bellhop.SqlServer.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Bellhop.SqlServer\Bellhop.SqlServer.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
+  </ItemGroup>
+
+  <!-- The dashboard's API key checks over two nodes of this store, shared with the other stores' tests. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <Compile Include="..\Bellhop.Dashboard.Integration.Tests\TestSupport\ApiKeyNodeChecks.cs" Link="Shared\ApiKeyNodeChecks.cs" />
+  </ItemGroup>
+
+  <!-- Eight classes at a time: every test creates a database of its own and opens several stores' connections on one
+       container, whose server has a few hundred worker threads, each held by a request that waits on a lock. -->
+  <ItemGroup>
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Bellhop.Storage.Conformance.Checks" />
+    <Using Include="Bellhop.Storage.Conformance.Batches" />
+    <Using Include="Bellhop.Storage.Conformance.Jobs" />
+    <Using Include="Bellhop.Storage.Conformance.Notifications" />
+    <Using Include="Bellhop.Storage.Conformance.Operations" />
+    <Using Include="Bellhop.Storage.Conformance.Recurring" />
+    <Using Include="Bellhop.SqlServer.Tests.TestSupport" />
+    <Using Include="Bellhop.Tests.TestSupport" />
+  </ItemGroup>
+
+  <!-- The core's test host, store observer, log capture, fixture jobs and secret scan, so nodes on SQL Server are driven
+       as the core's tests drive them. The container's password is the scan's canary, so a log or failure that leaks the
+       connection string fails the run. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\NodeSampling.cs" Link="Shared\NodeSampling.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\NodeSampleNodeChecks.cs" Link="Shared\NodeSampleNodeChecks.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\TaggedJobsRaceChecks.cs" Link="Shared\TaggedJobsRaceChecks.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\FloorSchemaChecks.cs" Link="Shared\FloorSchemaChecks.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\ForwardingJobStore.cs" Link="Shared\ForwardingJobStore.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\ObservedStore.cs" Link="Shared\ObservedStore.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\SharedSchema.cs" Link="Shared\SharedSchema.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\CapturingLoggerProvider.cs" Link="Shared\CapturingLoggerProvider.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\LogEntry.cs" Link="Shared\LogEntry.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
+    <Compile Include="..\Bellhop.Integration.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />
+  </ItemGroup>
+
+  <!-- The release baseline and the schema diff's rule, shared with the packaging checks and the other stores' tests. -->
+  <ItemGroup>
+    <Compile Include="..\..\Bellhop.Packaging.Tests\PublicApi\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
+    <Compile Include="..\..\Bellhop.Packaging.Tests\Schema\SchemaCompatibility.cs" Link="Shared\SchemaCompatibility.cs" />
+  </ItemGroup>
+
+</Project>

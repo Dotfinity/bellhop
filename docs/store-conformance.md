@@ -119,7 +119,7 @@ The suite reads the store's time only through `IJobStore.GetUtcNowAsync`, moves 
 - **`FreezeTimeAsync`** is for a clock that can step back between two calls, such as a database server's on a virtual machine. From the call on, the store's time moves only through `PassTimeAsync`. The suite calls it before it reads `Store` in a check that compares two times the store took from its clock in separate calls, so it may give a different `Store` from then on. By default it does nothing.
 - **`ClockStepBack`** is for a clock that can step back but cannot be frozen, such as SQL Server's `SYSUTCDATETIME()`, which no session can replace. It is an allowance for a test clock, not a promise about the order of the store's times. A check that bounds the time a call took by the store's times read just before and just after it in other calls widens both edges by it, since a step back on either side of the call moves the call's time past one edge. A check that reads as due what an earlier call made due at once first passes this much time. Bounds within one call stay exact. It is zero by default, which keeps those checks exact.
 
-The PostgreSQL store's adapter, [PostgresConformanceStore](../tests/Bellhop.PostgreSql.Tests/TestSupport/PostgresConformanceStore.cs), does all of this with the server's clock, on the public API only.
+The PostgreSQL store's adapter, [PostgresConformanceStore](../tests/integration/Bellhop.PostgreSql.Integration.Tests/TestSupport/PostgresConformanceStore.cs), does all of this with the server's clock, on the public API only.
 
 ## One class per suite
 

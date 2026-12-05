@@ -24,7 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Bellhop.Sqlite.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Sqlite.Integration.Tests" />
   </ItemGroup>
 
 </Project>

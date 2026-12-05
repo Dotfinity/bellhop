@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Bellhop.Redis.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Bellhop.Redis\Bellhop.Redis.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Bellhop.Storage.Conformance.Checks" />
+    <Using Include="Bellhop.Redis.Tests.TestSupport" />
+    <Using Include="Bellhop.Tests.TestSupport" />
+  </ItemGroup>
+
+  <!-- The fakes, layout and recording rules these tests share with the integration tests, which hold them; never the
+       server fixtures, whose assembly fixture would start a container. -->
+  <ItemGroup>
+    <Compile Include="..\..\Bellhop.Packaging.Tests\PublicApi\ReleaseBaseline.cs" Link="PublicApi\ReleaseBaseline.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\CapturingLoggerProvider.cs" Link="TestSupport\CapturingLoggerProvider.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\LogEntry.cs" Link="TestSupport\LogEntry.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SecretScan.cs" Link="TestSupport\SecretScan.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SecretScanFixture.cs" Link="TestSupport\SecretScanFixture.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\AttributedLine.cs" Link="TestSupport\AttributedLine.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\DeafSubscriber.cs" Link="TestSupport\DeafSubscriber.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\FakePublishes.cs" Link="TestSupport\FakePublishes.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\FakeReconcilingState.cs" Link="TestSupport\FakeReconcilingState.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\FakeSubscriptions.cs" Link="TestSupport\FakeSubscriptions.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\HashSlots.cs" Link="TestSupport\HashSlots.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\HookedDatabase.cs" Link="TestSupport\HookedDatabase.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\HookedMultiplexer.cs" Link="TestSupport\HookedMultiplexer.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\HookedServer.cs" Link="TestSupport\HookedServer.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\KeyLayout.cs" Link="TestSupport\KeyLayout.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\KeyLayoutCompatibility.cs" Link="TestSupport\KeyLayoutCompatibility.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\KeyPattern.cs" Link="TestSupport\KeyPattern.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\LuaLexer.cs" Link="TestSupport\LuaLexer.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\LuaScriptChecks.cs" Link="TestSupport\LuaScriptChecks.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\LuaToken.cs" Link="TestSupport\LuaToken.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\MonitorLine.cs" Link="TestSupport\MonitorLine.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\NotificationCommands.cs" Link="TestSupport\NotificationCommands.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\Polling.cs" Link="TestSupport\Polling.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\RecordingChecks.cs" Link="TestSupport\RecordingChecks.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\RecordingRules.cs" Link="TestSupport\RecordingRules.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\RedisAclGrants.cs" Link="TestSupport\RedisAclGrants.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\RedisTopology.cs" Link="TestSupport\RedisTopology.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\RepositoryFiles.cs" Link="TestSupport\RepositoryFiles.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\ScriptedStore.cs" Link="TestSupport\ScriptedStore.cs" />
+    <Compile Include="..\..\integration\Bellhop.Redis.Integration.Tests\TestSupport\SilentServer.cs" Link="TestSupport\SilentServer.cs" />
+  </ItemGroup>
+
+</Project>

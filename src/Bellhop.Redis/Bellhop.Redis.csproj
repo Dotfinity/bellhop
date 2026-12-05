@@ -25,8 +25,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Bellhop.Redis.Tests" />
-    <InternalsVisibleTo Include="Bellhop.RedisNotifications.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Redis.Integration.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Redis.Unit.Tests" />
+    <InternalsVisibleTo Include="Bellhop.RedisNotifications.Integration.Tests" />
   </ItemGroup>
 
 </Project>

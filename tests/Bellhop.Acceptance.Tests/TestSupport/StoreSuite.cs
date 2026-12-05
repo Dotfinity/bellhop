@@ -31,7 +31,7 @@ internal sealed record StoreSuite(
 {
     private static readonly string[] SecretScan = ["SecretScan.cs", "SecretScanFixture.cs"];
 
-    /// <summary>The store's test project under tests/.</summary>
+    /// <summary>The store's test project under tests/integration/.</summary>
     public string TestProject => Path.GetFileNameWithoutExtension(Project);
 
     /// <summary>The suite of <paramref name="store"/>; the in-memory store and PostgreSQL have none, as the conformance app runs theirs.</summary>
@@ -39,7 +39,7 @@ internal sealed record StoreSuite(
     {
         ScenarioStore.SqlServer => new(
             "ConformanceSqlServer",
-            "Bellhop.SqlServer.Tests.csproj",
+            "Bellhop.SqlServer.Integration.Tests.csproj",
             "SqlServerSuite",
             "Conformance",
             "*Conformance*Tests.cs",
@@ -49,7 +49,7 @@ internal sealed record StoreSuite(
             []),
         ScenarioStore.Sqlite => new(
             "ConformanceSqlite",
-            "Bellhop.Sqlite.Tests.csproj",
+            "Bellhop.Sqlite.Integration.Tests.csproj",
             "SqliteSuite",
             "Conformance",
             "*.cs",
@@ -59,7 +59,7 @@ internal sealed record StoreSuite(
             []),
         ScenarioStore.Redis => new(
             "ConformanceRedis",
-            "Bellhop.Redis.Tests.csproj",
+            "Bellhop.Redis.Integration.Tests.csproj",
             "RedisSuite",
             "Conformance",
             "*.cs",
