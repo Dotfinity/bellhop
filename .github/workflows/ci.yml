@@ -50,10 +50,11 @@ jobs:
       - name: TECH-1 pack every first-party package
         run: dotnet pack Bellhop.slnx --no-build -c "$CONFIGURATION" -o artifacts/ci-packages
 
-      - name: TECH-1 tests on every target framework, package checks (TECH-1 TECH-2 TECH-50 TECH-124 NFR-37) and dependency audit (TECH-8 TECH-9 TECH-51)
-        env:
-          BELLHOP_PACKAGES_DIR: ${{ github.workspace }}/artifacts/ci-packages
-        run: dotnet test --solution Bellhop.slnx --no-build -c "$CONFIGURATION"
+      - name: TECH-1 unit tests, package rules and dependency audit (TECH-8 TECH-9 TECH-51)
+        run: bash eng/test-kind.sh unit --no-build -c "$CONFIGURATION"
+
+      - name: TECH-1 integration tests (hosts, and the stores' servers in Docker)
+        run: bash eng/test-kind.sh integration --no-build -c "$CONFIGURATION"
 
       - name: Upload packages
         if: always()
@@ -63,8 +64,49 @@ jobs:
           path: artifacts/ci-packages
           if-no-files-found: ignore
 
-  # The PostgreSQL store's tests on each of the three most recent PostgreSQL major versions. The build job
-  # runs them on the newest, the default of tests/integration/Bellhop.PostgreSql.Integration.Tests; Docker on the runner starts each server.
+  # The e2e tests: the dashboard in the runner's Chrome, the packed packages installed into consumer apps (TECH-1 TECH-2
+  # TECH-50 TECH-124 NFR-37), the build tools, and the measured node as a process of its own. They take the build job's
+  # packages, so they check what it packed; the acceptance runs below stay apart, behind BELLHOP_ACCEPTANCE.
+  e2e:
+    name: E2E tests
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # actions: read to download the build job's packages.
+      actions: read
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The package checks read the release baseline, a commit src/Directory.Build.props names, from the history.
+          fetch-depth: 0
+
+      - name: Set up the SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Build
+        run: dotnet build Bellhop.slnx -c "$CONFIGURATION"
+
+      # gh, as actions/download-artifact is not among the actions this workflow pins.
+      - name: Download the build job's packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "$GITHUB_RUN_ID" --name packages --dir artifacts/ci-packages
+
+      - name: E2E tests against the packed packages
+        env:
+          BELLHOP_PACKAGES_DIR: ${{ github.workspace }}/artifacts/ci-packages
+        run: bash eng/test-kind.sh e2e --no-build -c "$CONFIGURATION"
+
+  # The PostgreSQL store's tests on each of the three most recent PostgreSQL major versions. The build job runs them on
+  # the newest, the default of tests/integration/Bellhop.PostgreSql.Integration.Tests; Docker on the runner starts each
+  # server.
   postgres:
     name: PostgreSQL ${{ matrix.postgres }} store tests
     runs-on: ubuntu-latest
@@ -98,8 +140,8 @@ jobs:
         run: dotnet test --project tests/integration/Bellhop.EntityFrameworkCore.Integration.Tests -c "$CONFIGURATION"
 
   # The SQL Server store's tests, the conformance suite among them, on each of the three most recent SQL Server major
-  # versions. The build job runs them on the newest, the default of tests/integration/Bellhop.SqlServer.Integration.Tests; Docker on the runner
-  # starts each server.
+  # versions. The build job runs them on the newest, the default of
+  # tests/integration/Bellhop.SqlServer.Integration.Tests; Docker on the runner starts each server.
   sqlserver:
     name: SQL Server ${{ matrix.sqlserver }} store tests
     runs-on: ubuntu-latest
@@ -150,7 +192,8 @@ jobs:
         run: dotnet test --project samples/Bellhop.Samples.IntegrationTests -c "$CONFIGURATION"
 
   # The Redis store's tests on Redis 7.2 and Valkey 8.1 with no module loaded. The build job runs them on Redis 7.2, the
-  # default of tests/integration/Bellhop.Redis.Integration.Tests; Docker on the runner starts each server, and the Lua 5.1 and 5.4 compilers.
+  # default of tests/integration/Bellhop.Redis.Integration.Tests; Docker on the runner starts each server, and the Lua
+  # 5.1 and 5.4 compilers.
   redis:
     name: Redis ${{ matrix.server }} store tests
     runs-on: ubuntu-latest

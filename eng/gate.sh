@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# The same sequence as .github/workflows/ci.yml; change both together.
-# Usage: eng/gate.sh [extra dotnet test arguments]
+# The same sequence as .github/workflows/ci.yml; change both together. CI runs the unit and integration tests in its
+# build job and the e2e tests in its e2e job; the gate runs all of them unless --kind picks one.
+# Usage: eng/gate.sh [--kind unit|integration|e2e|all] [extra dotnet test arguments]
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 configuration="${CONFIGURATION:-Release}"
 packages="$PWD/artifacts/gate-packages"
+
+kind=all
+if [ "${1:-}" = --kind ]; then
+  kind="${2:?usage: eng/gate.sh [--kind unit|integration|e2e|all] [dotnet test arguments]}"
+  shift 2
+fi
 
 rm -rf "$packages"
 
@@ -18,7 +25,7 @@ dotnet build Bellhop.slnx --no-restore -c "$configuration"
 echo "== TECH-1 pack"
 dotnet pack Bellhop.slnx --no-build -c "$configuration" -o "$packages"
 
-echo "== test"
-BELLHOP_PACKAGES_DIR="$packages" dotnet test --solution Bellhop.slnx --no-build -c "$configuration" "$@"
+echo "== test ($kind)"
+BELLHOP_PACKAGES_DIR="$packages" bash eng/test-kind.sh "$kind" --no-build -c "$configuration" "$@"
 
 echo "== gate passed"
