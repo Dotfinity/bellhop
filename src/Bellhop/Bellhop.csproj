@@ -49,7 +49,9 @@
     <InternalsVisibleTo Include="Bellhop.RedisNotifications.Tests" />
     <!-- First-party packages pin each other exactly, so the dashboard always runs against this build's internals. -->
     <InternalsVisibleTo Include="Bellhop.Dashboard" />
-    <InternalsVisibleTo Include="Bellhop.Dashboard.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Dashboard.Unit.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Dashboard.Integration.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Dashboard.E2E.Tests" />
     <InternalsVisibleTo Include="Bellhop.EntityFrameworkCore" />
     <InternalsVisibleTo Include="Bellhop.PostgreSql" />
     <InternalsVisibleTo Include="Bellhop.Redis" />

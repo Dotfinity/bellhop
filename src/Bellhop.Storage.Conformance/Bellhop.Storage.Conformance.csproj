@@ -28,7 +28,9 @@
     <InternalsVisibleTo Include="Bellhop.Integration.Tests" />
     <InternalsVisibleTo Include="Bellhop.PostgreSql.Tests" />
     <InternalsVisibleTo Include="Bellhop.Sqlite.Tests" />
-    <InternalsVisibleTo Include="Bellhop.Dashboard.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Dashboard.Unit.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Dashboard.Integration.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Dashboard.E2E.Tests" />
     <InternalsVisibleTo Include="Bellhop.EntityFrameworkCore.Tests" />
     <InternalsVisibleTo Include="Bellhop.Redis.Tests" />
     <InternalsVisibleTo Include="Bellhop.SqlServer.Tests" />

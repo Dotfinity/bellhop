@@ -34,7 +34,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Bellhop.Dashboard.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Dashboard.Unit.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Dashboard.Integration.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Dashboard.E2E.Tests" />
   </ItemGroup>
 
 </Project>

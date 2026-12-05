@@ -86,17 +86,17 @@
     <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\ServerRequest.cs" Link="Shared\ServerRequest.cs" />
     <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\HttpJobNode.cs" Link="Shared\HttpJobNode.cs" />
     <Compile Include="..\integration\Bellhop.Integration.Tests\TestSupport\FollowingClock.cs" Link="Shared\FollowingClock.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\EventStream.cs" Link="Shared\EventStream.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\JobsApi.cs" Link="Shared\JobsApi.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\JobsApiChecks.cs" Link="Shared\JobsApiChecks.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\OperateApi.cs" Link="Shared\OperateApi.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\OperateApiChecks.cs" Link="Shared\OperateApiChecks.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\StoreSnapshot.cs" Link="Shared\StoreSnapshot.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\TestAuth.cs" Link="Shared\TestAuth.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\Principal.cs" Link="Shared\Principal.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\ApiKeyNodeChecks.cs" Link="Shared\ApiKeyNodeChecks.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\LaunchNodeChecks.cs" Link="Shared\LaunchNodeChecks.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\TestSupport\ThrottleNodeChecks.cs" Link="Shared\ThrottleNodeChecks.cs" />
+    <Compile Include="..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\EventStream.cs" Link="Shared\EventStream.cs" />
+    <Compile Include="..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\JobsApi.cs" Link="Shared\JobsApi.cs" />
+    <Compile Include="..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\JobsApiChecks.cs" Link="Shared\JobsApiChecks.cs" />
+    <Compile Include="..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\OperateApi.cs" Link="Shared\OperateApi.cs" />
+    <Compile Include="..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\OperateApiChecks.cs" Link="Shared\OperateApiChecks.cs" />
+    <Compile Include="..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\StoreSnapshot.cs" Link="Shared\StoreSnapshot.cs" />
+    <Compile Include="..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\TestAuth.cs" Link="Shared\TestAuth.cs" />
+    <Compile Include="..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\Principal.cs" Link="Shared\Principal.cs" />
+    <Compile Include="..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\ApiKeyNodeChecks.cs" Link="Shared\ApiKeyNodeChecks.cs" />
+    <Compile Include="..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\LaunchNodeChecks.cs" Link="Shared\LaunchNodeChecks.cs" />
+    <Compile Include="..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\ThrottleNodeChecks.cs" Link="Shared\ThrottleNodeChecks.cs" />
     <Compile Include="..\Bellhop.Docs.Tests\TestSupport\RoleAuth.cs" Link="Shared\RoleAuth.cs" />
   </ItemGroup>
 

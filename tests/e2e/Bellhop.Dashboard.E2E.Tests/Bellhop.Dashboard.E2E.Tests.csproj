@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Bellhop.Dashboard.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Microsoft.Playwright" />
+    <PackageReference Include="Deque.AxeCore.Playwright" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Bellhop.Storage.Conformance.Checks" />
+    <Using Include="Bellhop.Dashboard.Tests.TestSupport" />
+  </ItemGroup>
+
+  <!-- The hosts, fakes and helpers these tests share with the integration tests, which hold them. -->
+  <ItemGroup>
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\ApiKeySecrets.cs" Link="TestSupport\ApiKeySecrets.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\EventStream.cs" Link="TestSupport\EventStream.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\JobsApi.cs" Link="TestSupport\JobsApi.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\JobsApiChecks.cs" Link="TestSupport\JobsApiChecks.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\LaunchPayloads.cs" Link="TestSupport\LaunchPayloads.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\LaunchScenarioJobs.cs" Link="TestSupport\LaunchScenarioJobs.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\NotificationSeed.cs" Link="TestSupport\NotificationSeed.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\OperateApi.cs" Link="TestSupport\OperateApi.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\OperateApiChecks.cs" Link="TestSupport\OperateApiChecks.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\Principal.cs" Link="TestSupport\Principal.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\ResetRecordingStore.cs" Link="TestSupport\ResetRecordingStore.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\StoreSnapshot.cs" Link="TestSupport\StoreSnapshot.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\TaggedJobs.cs" Link="TestSupport\TaggedJobs.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\TestApp.cs" Link="TestSupport\TestApp.cs" />
+    <Compile Include="..\..\integration\Bellhop.Dashboard.Integration.Tests\TestSupport\TestAuth.cs" Link="TestSupport\TestAuth.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\CapturingLoggerProvider.cs" Link="TestSupport\CapturingLoggerProvider.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\EventOrderLoggerProvider.cs" Link="TestSupport\EventOrderLoggerProvider.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\Eventually.cs" Link="TestSupport\Eventually.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\ForwardingJobStore.cs" Link="TestSupport\ForwardingJobStore.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\HostingTesting.cs" Link="TestSupport\HostingTesting.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\JobNode.cs" Link="TestSupport\JobNode.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\LogEntry.cs" Link="TestSupport\LogEntry.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\MemoryJobs.cs" Link="TestSupport\MemoryJobs.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\ObservedStore.cs" Link="TestSupport\ObservedStore.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\RecordingJobStore.cs" Link="TestSupport\RecordingJobStore.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SecretScan.cs" Link="TestSupport\SecretScan.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SecretScanFixture.cs" Link="TestSupport\SecretScanFixture.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="TestSupport\SecretScanningLoggerProvider.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SensitiveJobs.cs" Link="TestSupport\SensitiveJobs.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\SharedSchema.cs" Link="TestSupport\SharedSchema.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\TestJobs.cs" Link="TestSupport\TestJobs.cs" />
+    <Compile Include="..\..\integration\Bellhop.Integration.Tests\TestSupport\TimerRecordingClock.cs" Link="TestSupport\TimerRecordingClock.cs" />
+  </ItemGroup>
+
+</Project>

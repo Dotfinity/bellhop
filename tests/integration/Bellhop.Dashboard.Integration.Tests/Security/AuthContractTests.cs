@@ -11,7 +11,10 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class AuthContractTests
 {
-    private const string Folder = "tests/Bellhop.Dashboard.Tests";
+    private const string Folder = "tests/integration/Bellhop.Dashboard.Integration.Tests";
+
+    // The folder the tests had before they were split by kind, where a baseline from before the split keeps them.
+    private const string FolderBeforeKinds = "tests/Bellhop.Dashboard.Tests";
     private const string RootNamespace = "Bellhop.Dashboard.Tests";
 
     private static readonly Type[] Contract =
@@ -190,13 +193,16 @@ public sealed class AuthContractTests
         $"{Folder}{type.Namespace![RootNamespace.Length..].Replace('.', '/')}/{type.Name}.cs";
 
     // Where each contract class's source is at the baseline, found by its file name in the folder or any of the build's
-    // feature folders, so a class that changed folder since the baseline (as all did when the tests got folders) is still
-    // compared. A class the baseline does not have is left out.
+    // feature folders, under the project's folder now or before the split, so a class that changed folder since the
+    // baseline (as all did when the tests got folders) is still compared. A class the baseline does not have is left out.
     private static Dictionary<Type, string> PathsAtBaseline(ReleaseBaseline baseline)
     {
-        var listed = Directory.GetDirectories(Path.Combine(ReleaseBaseline.RepositoryRoot, Folder))
-            .Select(directory => $"{Folder}/{Path.GetFileName(directory)}")
-            .Append(Folder)
+        var features = Directory.GetDirectories(Path.Combine(ReleaseBaseline.RepositoryRoot, Folder))
+            .Select(directory => $"/{Path.GetFileName(directory)}")
+            .Append("")
+            .ToList();
+        var listed = new[] { Folder, FolderBeforeKinds }
+            .SelectMany(folder => features.Select(feature => folder + feature))
             .SelectMany(baseline.ListFiles)
             .ToList();
         var paths = new Dictionary<Type, string>();

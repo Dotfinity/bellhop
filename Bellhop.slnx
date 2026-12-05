@@ -26,10 +26,15 @@
     <Project Path="samples/Bellhop.Samples.Worker/Bellhop.Samples.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/unit/">
+    <Project Path="tests/unit/Bellhop.Dashboard.Unit.Tests/Bellhop.Dashboard.Unit.Tests.csproj" />
     <Project Path="tests/unit/Bellhop.Unit.Tests/Bellhop.Unit.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/integration/">
+    <Project Path="tests/integration/Bellhop.Dashboard.Integration.Tests/Bellhop.Dashboard.Integration.Tests.csproj" />
     <Project Path="tests/integration/Bellhop.Integration.Tests/Bellhop.Integration.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/e2e/">
+    <Project Path="tests/e2e/Bellhop.Dashboard.E2E.Tests/Bellhop.Dashboard.E2E.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/support/">
     <Project Path="tests/support/Bellhop.BuildTooling.Sample/Bellhop.BuildTooling.Sample.csproj" />
@@ -42,7 +47,6 @@
     <Project Path="tests/Bellhop.Analyzers.Tests/Bellhop.Analyzers.Tests.csproj" />
     <Project Path="tests/Bellhop.Benchmarks.Tests/Bellhop.Benchmarks.Tests.csproj" />
     <Project Path="tests/Bellhop.BuildTooling.Tests/Bellhop.BuildTooling.Tests.csproj" />
-    <Project Path="tests/Bellhop.Dashboard.Tests/Bellhop.Dashboard.Tests.csproj" />
     <Project Path="tests/Bellhop.Docs.Tests/Bellhop.Docs.Tests.csproj" />
     <Project Path="tests/Bellhop.EntityFrameworkCore.Tests/Bellhop.EntityFrameworkCore.Tests.csproj" />
     <Project Path="tests/Bellhop.Packaging.Tests/Bellhop.Packaging.Tests.csproj" />

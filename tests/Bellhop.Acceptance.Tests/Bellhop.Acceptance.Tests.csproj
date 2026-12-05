@@ -40,7 +40,7 @@
     <Compile Include="..\Bellhop.Packaging.Tests\Dependencies\ResolvedPackage.cs" Link="Shared\ResolvedPackage.cs" />
     <Compile Include="..\Bellhop.Packaging.Tests\Dependencies\RuntimeDependencies.cs" Link="Shared\RuntimeDependencies.cs" />
     <Compile Include="..\Bellhop.Packaging.Tests\PublicApi\ReleaseBaseline.cs" Link="Shared\ReleaseBaseline.cs" />
-    <Compile Include="..\Bellhop.Dashboard.Tests\Browser\BrowserFixture.cs" Link="Shared\BrowserFixture.cs" />
+    <Compile Include="..\e2e\Bellhop.Dashboard.E2E.Tests\Browser\BrowserFixture.cs" Link="Shared\BrowserFixture.cs" />
   </ItemGroup>
 
   <!-- The getting-started page as the docs tests read it, so the run follows the page those tests check. -->
