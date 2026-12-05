@@ -53,7 +53,9 @@ public sealed class CancelledRunTests
         {
             await harness.Client.EnqueueAsync(new ScriptedJob(1), new EnqueueOptions { MaxAttempts = maxAttempts }, Ct);
         }
+#pragma warning disable RCS1075 // The comment below says why the failure is dropped.
         catch (Exception)
+#pragma warning restore RCS1075
         {
             // The handler's exception, rethrown by Inline execution; each test checks the job instead.
         }

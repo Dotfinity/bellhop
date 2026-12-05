@@ -60,6 +60,14 @@ dotnet_diagnostic.MA0049.severity = none
 # Length alone is no defect; the stores' SQL methods are long by nature.
 dotnet_diagnostic.MA0051.severity = none
 
+# Roslynator.Analyzers.
+# Internal members document only what is not obvious, often a parameter or an exception alone.
+dotnet_diagnostic.RCS1139.severity = none
+# CA1032 checks exception constructors.
+dotnet_diagnostic.RCS1194.severity = none
+# A null Task? means there is nothing to wait for, as for MA0022.
+dotnet_diagnostic.RCS1210.severity = none
+
 # The public hooks are named after their events, as event handlers are.
 [src/Bellhop/Events/IJobEvents.cs]
 dotnet_diagnostic.VSTHRD200.severity = none

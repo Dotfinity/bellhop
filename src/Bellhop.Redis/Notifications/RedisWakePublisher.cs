@@ -123,7 +123,9 @@ internal sealed class RedisWakePublisher : IAsyncDisposable, IDisposable
             {
                 await PublishOnceAsync(lane.Channel).ConfigureAwait(false);
             }
+#pragma warning disable RCS1075 // The comment below says why the failure is dropped.
             catch (Exception)
+#pragma warning restore RCS1075
             {
                 // Only a logger that throws gets here, and no caller waits to be told. The run goes on to TakeAgain, which
                 // serves a request made meanwhile or releases the lane: a lane left busy would take every later request as

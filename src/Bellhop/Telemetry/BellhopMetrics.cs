@@ -175,7 +175,9 @@ internal sealed class BellhopMetrics : IDisposable
         }
     }
 
+#pragma warning disable RCS1242 // Only passed on to the instrument's own in parameter, so nothing copies it.
     private void Add(Counter<long> counter, in TagList tags)
+#pragma warning restore RCS1242
     {
         try
         {
@@ -187,7 +189,9 @@ internal sealed class BellhopMetrics : IDisposable
         }
     }
 
+#pragma warning disable RCS1242 // Only passed on to the instrument's own in parameter, so nothing copies it.
     private void Record(Histogram<double> histogram, TimeSpan value, in TagList tags)
+#pragma warning restore RCS1242
     {
         try
         {

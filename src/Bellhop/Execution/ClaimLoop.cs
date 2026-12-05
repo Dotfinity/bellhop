@@ -300,7 +300,9 @@ internal sealed class ClaimLoop(
             // A handler that reacts to its token at once has ended by the check; the host's limit bounds a callback that blocks.
             await Task.WhenAll(signalled).WaitAsync(ct).ConfigureAwait(false);
         }
+#pragma warning disable RCS1075 // The comment below says why the failure is dropped.
         catch (Exception)
+#pragma warning restore RCS1075
         {
             // The host stopped waiting, which only ends this wait, or a callback of the handler's threw, which is the
             // handler's own failure; either way every run is still checked.
@@ -395,7 +397,9 @@ internal sealed class ClaimLoop(
         {
             BellhopLog.CancellationCheckFailedAtShutdown(logger, exception);
         }
+#pragma warning disable RCS1075 // The comment below says why the failure is dropped.
         catch (Exception)
+#pragma warning restore RCS1075
         {
             // The host stopped waiting: the check goes on with the requests already known.
         }

@@ -127,7 +127,9 @@ public sealed record DefaultedSecret([Sensitive] string Token = SecretScan.Canar
 /// <summary>A job whose rule throws, and whose getter throws.</summary>
 public sealed record Faulty([Throwing] string Ruled) : IJob
 {
+#pragma warning disable RCS1215 // A getter that throws on purpose; the condition keeps a path that returns.
     public string Broken => Ruled.Length >= 0 ? throw new InvalidOperationException("The getter of a payload member failed.") : Ruled;
+#pragma warning restore RCS1215
 }
 
 /// <summary>A job whose rule cannot even be made: its attribute's constructor throws.</summary>

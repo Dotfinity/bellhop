@@ -13,6 +13,7 @@
     <!-- Build-time analyzers for every project; none travels with a package. -->
     <PackageVersion Include="Microsoft.VisualStudio.Threading.Analyzers" Version="18.12.1" />
     <PackageVersion Include="Meziantou.Analyzer" Version="3.0.344" />
+    <PackageVersion Include="Roslynator.Analyzers" Version="5.0.1" />
     <!-- The analyzers' compiler API, at the Roslyn the oldest supported .NET 10 SDK (10.0.100) ships, so every .NET 10
          SDK loads them. Transitive pinning applies it to EF Core's design-time tools too, which need 5.0 or later. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
