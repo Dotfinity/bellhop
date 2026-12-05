@@ -41,6 +41,25 @@ dotnet_diagnostic.VSTHRD103.severity = none
 # Nullable analysis already refuses a null Task.
 dotnet_diagnostic.VSTHRD114.severity = none
 
+# Meziantou.Analyzer.
+# CA2007 gates ConfigureAwait; on an await using, this rule would change each variable's type.
+dotnet_diagnostic.MA0004.severity = none
+# String equality is ordinal unless a comparer says otherwise.
+dotnet_diagnostic.MA0002.severity = none
+dotnet_diagnostic.MA0006.severity = none
+# None of these structs crosses into native code, so the runtime picks their layout.
+dotnet_diagnostic.MA0008.severity = none
+# CA2208 checks argument exceptions; options validation names the property at fault, which is no parameter.
+dotnet_diagnostic.MA0015.severity = none
+# A null Task? means there is nothing to wait for, and nullable analysis checks the rest.
+dotnet_diagnostic.MA0022.severity = none
+# CA2200 covers rethrowing; this rule also flags a new exception thrown from a catch filter.
+dotnet_diagnostic.MA0027.severity = none
+# A feature folder is named after its main type.
+dotnet_diagnostic.MA0049.severity = none
+# Length alone is no defect; the stores' SQL methods are long by nature.
+dotnet_diagnostic.MA0051.severity = none
+
 # The public hooks are named after their events, as event handlers are.
 [src/Bellhop/Events/IJobEvents.cs]
 dotnet_diagnostic.VSTHRD200.severity = none
@@ -53,8 +72,22 @@ dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.CA2007.severity = none
 # Tests call through the public contracts on purpose.
 dotnet_diagnostic.CA1859.severity = none
+# A test class keeps its small fixtures beside it.
+dotnet_diagnostic.MA0048.severity = none
+# The tests' patterns and the text they match are the tests' own.
+dotnet_diagnostic.MA0009.severity = none
+# Tests build the collections they assert on.
+dotnet_diagnostic.MA0016.severity = none
+# Capture groups cost nothing that matters to a test.
+dotnet_diagnostic.MA0023.severity = none
 # Tests block on tasks on purpose: racing callers held at a barrier, handlers that ignore their token.
 dotnet_diagnostic.VSTHRD002.severity = none
+
+# The pages show snippets as an application would write them: a job beside its handler, and a getting-started app
+# with no namespaces.
+[docs/snippets/**.cs]
+dotnet_diagnostic.MA0047.severity = none
+dotnet_diagnostic.MA0048.severity = none
 
 [src/Bellhop.Storage.Conformance/**.cs]
 # The suite runs as xUnit tests, which must keep the test's synchronization context.

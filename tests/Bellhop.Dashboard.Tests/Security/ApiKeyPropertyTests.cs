@@ -92,7 +92,7 @@ public sealed class ApiKeyPropertyTests
                 case 2:
                 {
                     var (key, holder) = AnyKey(random, model);
-                    because += $": a request with the key of {holder} creates a key";
+                    because += $": a request with the key of {holder?.Name ?? "nobody"} creates a key";
                     var (status, _) = await app.PostAsync("/api/keys/create", ApiKeyApp.CreateBody($"key-{fresh++}", "operate"), key: key);
                     status.Should().Be(Authenticates(holder, apiKeys, now) ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized, because);
                     break;
@@ -128,7 +128,7 @@ public sealed class ApiKeyPropertyTests
                 {
                     var (key, holder) = AnyKey(random, model);
                     var name = model.Count > 0 ? model[random.Next(model.Count)].Name : "never-created";
-                    because += $": a request with the key of {holder} revokes {name}";
+                    because += $": a request with the key of {holder?.Name ?? "nobody"} revokes {name}";
                     var (status, _) = await app.PostAsync("/api/keys/revoke", OperateApiChecks.Body(("name", name)), key: key);
                     status.Should().Be(Authenticates(holder, apiKeys, now) ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized, because);
                     break;

@@ -24,7 +24,7 @@ internal sealed class WorkListener : IAsyncDisposable
     private readonly string _schema;
     private readonly string _listen;
     private readonly ILogger _logger;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly List<TaskCompletionSource> _waiters = [];
     private readonly CancellationTokenSource _disposing = new();
     private Task? _listening;

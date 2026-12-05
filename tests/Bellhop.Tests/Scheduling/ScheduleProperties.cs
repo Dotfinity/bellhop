@@ -37,7 +37,7 @@ public sealed class ScheduleProperties
             occurrences.Zip(occurrences.Skip(1), (a, b) => b - a).Should().OnlyContain(d => d == interval, $"{schedule} in {timeZone.Id}");
             occurrences[0].Should().BeOnOrBefore(transition.At);
             occurrences[^1].Should().BeOnOrAfter(transition.At);
-            Occurrences(schedule, start, steps, timeZone == zone ? TimeZoneInfo.Utc : zone).Should().Equal(occurrences);
+            Occurrences(schedule, start, steps, timeZone.Equals(zone) ? TimeZoneInfo.Utc : zone).Should().Equal(occurrences);
         });
     }
 

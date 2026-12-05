@@ -58,7 +58,7 @@ public sealed class RecurringScheduleTests
         var occurrences = Occurrences(calendar, At(2026, 12, 1), 10, Berlin);
 
         occurrences.Should().Equal(dates);
-        calendar.Zones.Should().HaveCount(dates.Length + 1).And.OnlyContain(zone => zone == Berlin);
+        calendar.Zones.Should().HaveCount(dates.Length + 1).And.OnlyContain(zone => zone.Equals(Berlin));
         Schedule.NextOccurrence(calendar, dates[^1], Berlin).Should().BeNull("a calendar can run out of occurrences");
     }
 

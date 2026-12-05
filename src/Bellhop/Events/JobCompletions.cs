@@ -9,7 +9,7 @@ namespace Bellhop.Events;
 /// <remarks>Safe to use from several threads: watches are added, signalled and removed under one lock.</remarks>
 internal sealed class JobCompletions
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<JobId, List<Watch>> _watches = [];
 
     /// <summary>How many jobs are watched now; none once every wait has returned.</summary>

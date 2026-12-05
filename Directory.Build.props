@@ -18,6 +18,7 @@
   <!-- Analyzers on top of the SDK's own, for every project; .editorconfig turns off the rules that don't fit, with a reason. -->
   <ItemGroup>
     <PackageReference Include="Microsoft.VisualStudio.Threading.Analyzers" PrivateAssets="all" />
+    <PackageReference Include="Meziantou.Analyzer" PrivateAssets="all" />
   </ItemGroup>
 
   <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">

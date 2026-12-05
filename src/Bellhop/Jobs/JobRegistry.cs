@@ -24,7 +24,7 @@ internal sealed class JobRegistry
     private static readonly MethodInfo ResultHandleMethod = typeof(IJobHandler<,>).GetMethod(nameof(IJobHandler<IJob>.HandleAsync))!;
     private static readonly MethodInfo TaskResultGetter = typeof(Task<>).GetProperty(nameof(Task<object>.Result))!.GetMethod!;
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly ConcurrentDictionary<string, JobRegistration> _byName = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Type, JobRegistration> _byType = new();
     private readonly ConcurrentDictionary<Type, JobMetadataBuilder> _fluent = new();

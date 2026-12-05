@@ -73,7 +73,9 @@ public sealed class SensitiveStoredTextTests
             }
             catch (OperationCanceledException)
             {
+#pragma warning disable MA0054 // The handler's failure is this exception alone, as a real one's would be.
                 throw new OperationCanceledException($"cancelled while sending with {job.ApiKey}", ct);
+#pragma warning restore MA0054
             }
         }, options);
 

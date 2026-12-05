@@ -76,7 +76,9 @@ public static class DashboardPasswordHash
         }
         catch (EncoderFallbackException)
         {
+#pragma warning disable MA0054 // The caught exception's message would show the password.
             throw new ArgumentException("The password holds an unpaired surrogate, which no sign-in can send.", nameof(password));
+#pragma warning restore MA0054
         }
 
         if (length > MaxPasswordBytes)

@@ -49,7 +49,9 @@ public sealed class RedisScope : IAsyncDisposable
         catch (ArgumentException)
         {
             // The parser's message can quote the string's keywords and values, the password among them.
+#pragma warning disable MA0054 // The caught exception's message would show the connection string, password included.
             throw new InvalidOperationException($"{BenchmarkSettings.RedisVariable} is not a valid StackExchange.Redis connection string.");
+#pragma warning restore MA0054
         }
 
         // INFO needs admin mode; each attempt fails fast so the loop, not the client, decides how long to wait.

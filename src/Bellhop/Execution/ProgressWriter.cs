@@ -25,7 +25,7 @@ namespace Bellhop.Execution;
 internal sealed class ProgressWriter(
     IJobStore store, JobId jobId, string leaseToken, SensitiveValueMasker? masker, ILogger logger, CancellationToken ct)
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private bool _writing;
     private bool _refused;
     private bool _closed;

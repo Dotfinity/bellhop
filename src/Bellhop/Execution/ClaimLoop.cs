@@ -71,7 +71,7 @@ internal sealed class ClaimLoop(
     TimeProvider time,
     ILogger<ClaimLoop> logger) : IDisposable
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<Task, JobRun> _executions = [];
     private IJobStore? _store;
     private StopSignal? _stopping;

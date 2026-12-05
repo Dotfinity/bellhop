@@ -119,8 +119,10 @@ internal sealed class JobPayloads(IJobSerializer serializer)
         }
         catch (Exception exception)
         {
+#pragma warning disable MA0054 // The caught exception's message can carry stored data; Describe keeps only its type and position.
             throw new JobPayloadException(
                 $"The stored result of job {jobId} could not be read as {typeof(T).FullName} by {serializer.GetType().FullName}: {Describe(exception)}.");
+#pragma warning restore MA0054
         }
 
         // Null is a T only where T can hold it.

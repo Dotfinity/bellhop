@@ -51,7 +51,7 @@ internal sealed class LifecycleWebhook : IAsyncDisposable
 
     public ValueTask DisposeAsync() => Server.DisposeAsync();
 
-    private Task ServeAsync(ServerExchange exchange)
+    private async Task ServeAsync(ServerExchange exchange)
     {
         var at = _clock.GetUtcNow();
         using var body = JsonDocument.Parse(exchange.Request.Body);
@@ -66,6 +66,6 @@ internal sealed class LifecycleWebhook : IAsyncDisposable
             root.GetProperty("isDigest").GetBoolean(),
             root.GetProperty("message").GetString()!);
         Calls.Enqueue(call);
-        return Answer(call, exchange);
+        await Answer(call, exchange);
     }
 }

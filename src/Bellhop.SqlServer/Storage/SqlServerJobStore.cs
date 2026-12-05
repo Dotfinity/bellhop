@@ -173,11 +173,13 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         catch (Exception exception) when (exception is ArgumentException or FormatException or OverflowException)
         {
             // SqlClient's exception is left out, as its message is what would show the string.
+#pragma warning disable MA0054 // The caught exception's message would show the connection string, password included.
             throw new ArgumentException(
                 "The SQL Server store cannot read the connection string: SqlClient refused a keyword or a value in it. The " +
                 "string is not shown, as it can hold a password; check its keywords, and quote a value that holds a ';' " +
                 "or a '=' as SqlClient's documentation describes.",
                 nameof(connectionString));
+#pragma warning restore MA0054
         }
     }
 

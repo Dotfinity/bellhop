@@ -23,7 +23,7 @@ public sealed class JobContext
     // Null in a test context, whose tags are kept here only.
     private readonly Func<string, CancellationToken, Task<bool>>? _storeTag;
 
-    private readonly object _tagGate = new();
+    private readonly Lock _tagGate = new();
 
     // Replaced, never changed, so a reader of Tags holds a list no writer touches.
     private IReadOnlyList<string> _tags;

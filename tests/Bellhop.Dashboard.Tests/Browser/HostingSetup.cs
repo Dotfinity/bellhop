@@ -103,7 +103,7 @@ internal sealed class HostingSetup : IAsyncDisposable
             app.Use((context, next) =>
             {
                 // What IIS integration does with the application's virtual path (ASPNETCORE_APPL_PATH).
-                if (context.Request.Path.StartsWithSegments("/vdir", out var rest))
+                if (context.Request.Path.StartsWithSegments("/vdir", StringComparison.OrdinalIgnoreCase, out var rest))
                 {
                     context.Request.PathBase = context.Request.PathBase.Add("/vdir");
                     context.Request.Path = rest;

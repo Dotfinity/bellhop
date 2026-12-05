@@ -45,7 +45,7 @@ internal sealed class JobLogCapture(
     TimeProvider time,
     ILogger logger)
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private SensitiveValueMasker? _masker = masker;
     private volatile bool _accepting = true;
     private List<JobLogLine> _buffer = [];

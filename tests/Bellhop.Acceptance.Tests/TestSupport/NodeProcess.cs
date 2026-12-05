@@ -271,9 +271,9 @@ internal sealed class NodeProcess : IAsyncDisposable
         {
             return await _answers.Reader.ReadAsync(AcceptanceRun.Ct).AsTask().WaitAsync(timeout, AcceptanceRun.Ct);
         }
-        catch (ChannelClosedException)
+        catch (ChannelClosedException exception)
         {
-            throw new InvalidOperationException($"{Name} closed its output, exit code {(_process.HasExited ? _process.ExitCode : "none yet")}.");
+            throw new InvalidOperationException($"{Name} closed its output, exit code {(_process.HasExited ? _process.ExitCode : "none yet")}.", exception);
         }
     }
 

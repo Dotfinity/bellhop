@@ -198,7 +198,9 @@ public sealed class BenchmarkSettingsTests
             [BenchmarkSettings.RedisVariable] = RedisConnection,
         });
 
+#pragma warning disable MA0150 // The check holds for whatever ToString the settings have.
         settings.ToString().Should().NotContain(Canary);
+#pragma warning restore MA0150
     }
 
     [Theory]

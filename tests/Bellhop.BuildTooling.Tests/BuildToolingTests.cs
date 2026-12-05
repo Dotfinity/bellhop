@@ -93,6 +93,7 @@ public sealed class BuildToolingTests : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             WorkingDirectory = _work,
+            UseShellExecute = false,
         };
         foreach (var argument in arguments)
         {
@@ -115,10 +116,10 @@ public sealed class BuildToolingTests : IDisposable
         {
             await process.WaitForExitAsync(timeout.Token);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException exception)
         {
             process.Kill(entireProcessTree: true);
-            throw new TimeoutException($"{fileName} {string.Join(' ', start.ArgumentList)} did not finish within {ToolTimeout}.");
+            throw new TimeoutException($"{fileName} {string.Join(' ', start.ArgumentList)} did not finish within {ToolTimeout}.", exception);
         }
 
         return (process.ExitCode, $"{await stdout}{Environment.NewLine}{await stderr}");

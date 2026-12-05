@@ -36,7 +36,7 @@ public sealed class JobParameters
 
     private const string NullJson = "null";
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private IJobSerializer? _serializer;
     private readonly Dictionary<string, string> _values;
     private bool _changed;
@@ -97,8 +97,10 @@ public sealed class JobParameters
         }
         catch (Exception exception)
         {
+#pragma warning disable MA0054 // The caught exception's message can carry stored data; Describe keeps only its type and position.
             throw new InvalidOperationException(
                 $"The parameter {Quote(key)} could not be read as {typeof(T).FullName} by {serializer.GetType().FullName}: {JobPayloads.Describe(exception)}.");
+#pragma warning restore MA0054
         }
 
         switch (read)
@@ -173,9 +175,11 @@ public sealed class JobParameters
         }
         catch (Exception exception)
         {
+#pragma warning disable MA0054 // The caught exception's message can carry stored data; Describe keeps only its type and position.
             throw new ArgumentException(
                 $"The value of parameter {Quote(key)} could not be written as {type.FullName} by {serializer.GetType().FullName}: {JobPayloads.Describe(exception)}.",
                 nameof(value));
+#pragma warning restore MA0054
         }
 
         if ((json is null ? "The serializer returned null." : FindValueProblem(json)) is { } problem)

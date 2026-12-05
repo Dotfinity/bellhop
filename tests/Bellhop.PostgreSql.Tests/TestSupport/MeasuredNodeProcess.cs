@@ -235,13 +235,13 @@ internal sealed class MeasuredNodeProcess : IAsyncDisposable
                 }
             }
         }
-        catch (OperationCanceledException) when (!Ct.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (!Ct.IsCancellationRequested)
         {
-            throw new TimeoutException($"The measured node did not answer {command} within {timeout}. It wrote:\n{Describe()}");
+            throw new TimeoutException($"The measured node did not answer {command} within {timeout}. It wrote:\n{Describe()}", exception);
         }
-        catch (ChannelClosedException)
+        catch (ChannelClosedException exception)
         {
-            throw new InvalidOperationException($"The measured node exited before it answered {command}. It wrote:\n{Describe()}");
+            throw new InvalidOperationException($"The measured node exited before it answered {command}. It wrote:\n{Describe()}", exception);
         }
     }
 

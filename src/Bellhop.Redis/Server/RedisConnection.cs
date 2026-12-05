@@ -82,12 +82,14 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
         }
         catch (ArgumentException)
         {
+#pragma warning disable MA0054 // The caught exception's message would show the connection string, password included.
             throw new ArgumentException(
                 $"The Redis connection string given to {method} cannot be read: StackExchange.Redis refused one of its " +
                 "keywords or values. Check it against StackExchange.Redis's configuration options: endpoints and " +
                 "keyword=value pairs separated by commas. (The connection string and the client's own message are not " +
                 "repeated here, as they may hold a password.)",
                 nameof(connectionString));
+#pragma warning restore MA0054
         }
     }
 

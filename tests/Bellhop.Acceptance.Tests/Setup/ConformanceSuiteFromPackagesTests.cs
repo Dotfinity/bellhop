@@ -297,8 +297,8 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
             var type = metadata.GetTypeDefinition(handle);
             var attributes = type.Attributes;
             if ((attributes & TypeAttributes.VisibilityMask) != TypeAttributes.Public
-                || (attributes & TypeAttributes.Abstract) == 0
-                || (attributes & TypeAttributes.Interface) != 0)
+                || !attributes.HasFlag(TypeAttributes.Abstract)
+                || attributes.HasFlag(TypeAttributes.Interface))
             {
                 continue;
             }

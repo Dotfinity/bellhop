@@ -224,8 +224,10 @@ public sealed partial class DemoApps : IAsyncDisposable
         }
         catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
         {
+#pragma warning disable MA0054 // The caught exception's message holds the password.
             throw new InvalidOperationException(
                 $"The page's dotnet user-secrets set command failed ({exception.GetType().Name}) with the run's connection string; its command line and output hold the password, so they are not shown.");
+#pragma warning restore MA0054
         }
     }
 

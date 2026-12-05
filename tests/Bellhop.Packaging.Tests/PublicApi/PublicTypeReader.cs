@@ -26,9 +26,9 @@ public static class PublicTypeReader
             }
 
             var attributes = type.Attributes;
-            var isStaticClass = (attributes & TypeAttributes.Abstract) != 0 &&
-                (attributes & TypeAttributes.Sealed) != 0 &&
-                (attributes & TypeAttributes.Interface) == 0;
+            var isStaticClass = attributes.HasFlag(TypeAttributes.Abstract) &&
+                attributes.HasFlag(TypeAttributes.Sealed) &&
+                !attributes.HasFlag(TypeAttributes.Interface);
 
             types.Add(new PublicType(OuterNamespace(reader, type), reader.GetString(type.Name), isStaticClass));
         }

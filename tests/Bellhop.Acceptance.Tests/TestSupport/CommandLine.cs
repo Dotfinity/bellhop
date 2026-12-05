@@ -80,7 +80,7 @@ internal static class CommandLine
             {
                 await process.WaitForExitAsync(limit.Token);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException exception)
             {
                 process.Kill(entireProcessTree: true);
                 await process.WaitForExitAsync(CancellationToken.None);
@@ -89,7 +89,7 @@ internal static class CommandLine
                     throw;
                 }
 
-                throw new TimeoutException($"{command} did not finish in time:\n{await output}\n{await error}");
+                throw new TimeoutException($"{command} did not finish in time:\n{await output}\n{await error}", exception);
             }
 
             return (process.ExitCode, await output, await error, command);

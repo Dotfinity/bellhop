@@ -224,13 +224,13 @@ public sealed class BatchRemovalRaceTests(PostgresServer server)
 
             async Task<List<BatchRemoval>> DrainAsync(PostgreSqlJobStore store, string node)
             {
-                var all = new List<BatchRemoval>();
+                var drained = new List<BatchRemoval>();
                 while (await store.RemoveExpiredBatchesAsync(Week, Week, Month, 3, node, Ct) is { Count: > 0 } removals)
                 {
-                    all.AddRange(removals);
+                    drained.AddRange(removals);
                 }
 
-                return all;
+                return drained;
             }
 
             var (a, b) = await Race.RunAsync(round, Spin, Spin, () => DrainAsync(nodeA, "node-a"), () => DrainAsync(nodeB, "node-b"));

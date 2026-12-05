@@ -20,7 +20,7 @@ namespace Bellhop.Telemetry;
 internal sealed class QueueDepths(NodeStore node, TimeProvider time, IOptions<BellhopOptions> options, ILogger<QueueDepths> logger)
     : IDisposable
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly CancellationTokenSource _disposed = new();
     private readonly FailureStreak _failures = new(time);
     private IReadOnlyDictionary<string, long>? _depths;

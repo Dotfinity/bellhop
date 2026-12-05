@@ -52,7 +52,9 @@ public sealed class PostgresScope : IAsyncDisposable
         catch (ArgumentException)
         {
             // Npgsql's message can quote the string's values, the password among them.
+#pragma warning disable MA0054 // The caught exception's message would show the connection string, password included.
             throw new InvalidOperationException($"{BenchmarkSettings.PostgresVariable} is not a valid Npgsql connection string.");
+#pragma warning restore MA0054
         }
 
         try
