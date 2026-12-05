@@ -112,15 +112,25 @@ because everything downstream inherits it.
 - Stack: C# on .NET 10 (the only target; .NET 8 reached end of support on 2026-11-10), xUnit v3 on Microsoft.Testing.Platform, AwesomeAssertions.
 - Build: `dotnet build Bellhop.slnx` (warnings are errors; the core has trim analysis on).
 - Test: `dotnet test --solution Bellhop.slnx`; filter with `-- --filter-trait "Req=TECH-1"`.
+- Tests are split by kind into `tests/unit/` (a type or the in-memory store, no host, socket,
+  container or process; no Docker needed), `tests/integration/` (hosts, TestServer, real
+  databases and Redis in Docker) and `tests/e2e/` (browsers, packed packages, spawned
+  processes, the acceptance runs). Each area has a `Bellhop.<Area>.<Kind>.Tests` project per
+  kind it has tests of (the core's are `Bellhop.Unit.Tests` and `Bellhop.Integration.Tests`);
+  all of an area's projects keep its root namespace (`Bellhop.Tests`, `Bellhop.Redis.Tests`,
+  ...). A new test goes to the project of its kind. Non-test helper projects live in
+  `tests/support/`. `bash eng/test-kind.sh unit|integration|e2e` runs one kind.
 - Fast loop: while iterating, build and run only the project that covers the change, filtered:
-  `dotnet test --project tests/Bellhop.Tests -- --filter-class "*.RetryTests"` (also
+  `dotnet test --project tests/unit/Bellhop.Unit.Tests -- --filter-class "*.RetryTests"` (also
   `--filter-namespace "Bellhop.Tests.Scheduling"`, `--filter-method`, `--filter-trait`). Exit code 8
-  means the filter matched nothing, not a pass. `src/Bellhop` is covered by `Bellhop.Tests`,
-  `src/Bellhop.Dashboard` by `Bellhop.Dashboard.Tests`. A `TestSupport` file that Dashboard.Tests links
-  needs both. `Bellhop.Packaging.Tests` packs `src/` itself (the slowest project): run it when
-  package metadata, dependencies or public types change. Run the gate once the change is complete.
-- Gate: `bash eng/gate.sh` runs exactly what CI runs (audit, build, pack, every test with the package checks). Run it before every commit, not on every iteration.
-- Packages: every project under `src/` is a first-party package and must pass the package checks in `tests/Bellhop.Packaging.Tests`. Package versions live in `Directory.Packages.props`.
+  means the filter matched nothing, not a pass. `src/Bellhop` is covered by `Bellhop.Unit.Tests`
+  and `Bellhop.Integration.Tests`, `src/Bellhop.Dashboard` by the `Bellhop.Dashboard.*.Tests`.
+  Shared helpers stay in the project that uses them most, usually the integration one, and the
+  others link them: a linked `TestSupport` file needs every project that links it built. The
+  packaging e2e tests pack `src/` themselves (the slowest project): run them when package
+  metadata, dependencies or public types change. Run the gate once the change is complete.
+- Gate: `bash eng/gate.sh` runs exactly what CI runs (audit, build, pack, every test with the package checks); `--kind unit|integration|e2e` runs one kind. Run it before every commit, not on every iteration.
+- Packages: every project under `src/` is a first-party package and must pass the package checks in `tests/unit/Bellhop.Packaging.Unit.Tests` and `tests/e2e/Bellhop.Packaging.E2E.Tests`. Package versions live in `Directory.Packages.props`.
 
 ## Conventions
 - Time comes from the injected `TimeProvider`; `src/BannedSymbols.txt` lists the
@@ -134,7 +144,7 @@ because everything downstream inherits it.
   `.editorconfig` with a one-line reason; a `#pragma` covers one deliberate case and says why.
 - Tests use xUnit v3 with AwesomeAssertions only: no mocking or data-generation
   libraries. Test doubles are hand-written (`Recording*`, `Fake*`, `ManualClock`);
-  the host helper `JobNode` lives in `tests/Bellhop.Tests/TestSupport/JobNode.cs`.
+  the host helper `JobNode` lives in `tests/integration/Bellhop.Integration.Tests/TestSupport/JobNode.cs`.
   Time is driven with `FakeTimeProvider`; every call takes
   `TestContext.Current.CancellationToken`.
 - One type per file, named after it; tests may keep small fixture jobs and handlers
@@ -142,8 +152,8 @@ because everything downstream inherits it.
   (IDE0130 fails the build): every project over ~15 files has feature folders
   (`src/Bellhop`: `Scheduling`, `Storage`, ...; the stores: `Hosting`, `Schema`, `Storage`). The job contract (`IJob`, `IJobHandler`, `JobContext`, `JobId`,
   ...) lives in `Jobs`, the job attributes in `Attributes`, and the root keeps
-  registration, options and the few cross-cutting types; `tests/Bellhop.Tests`
-  mirrors them, with shared helpers in `TestSupport`. Only the registration extensions live in the namespace they extend.
+  registration, options and the few cross-cutting types; the core's test projects
+  mirror them, with shared helpers in `TestSupport`. Only the registration extensions live in the namespace they extend.
 - Every test carries `[Trait("Req", "<id>")]` for the spec items it proves; an
   untagged test counts as uncovered.
 

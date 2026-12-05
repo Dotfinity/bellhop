@@ -16,6 +16,8 @@ bash eng/gate.sh
 
 It restores with the NuGet vulnerability audit, builds for net10.0 with warnings as errors and trim analysis on the core, packs every package, and runs every test, including the package checks over the packed output.
 
+The tests are split by kind: `tests/unit` needs nothing but the SDK, `tests/integration` starts hosts and needs Docker for the database and Redis servers, and `tests/e2e` drives a browser (an installed Chrome or Edge), the packed packages and separate processes. While you work, run the kind that covers your change, for example `bash eng/test-kind.sh unit`; `bash eng/gate.sh --kind unit` does the same after the gate's build and pack.
+
 Every package under `src/` is a first-party package, and the gate holds each one to these rules:
 
 - It targets net10.0 and nothing else: no .NET Framework, and no framework that is out of support.
