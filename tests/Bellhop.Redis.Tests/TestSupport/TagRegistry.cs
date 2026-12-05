@@ -1,3 +1,4 @@
+using Bellhop.Redis.Keys;
 using StackExchange.Redis;
 
 namespace Bellhop.Redis.Tests.TestSupport;

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Bellhop.Jobs;
+using Bellhop.Redis.Storage;
 using Bellhop.Storage;
 using Bellhop.Storage.Conformance;
 using StackExchange.Redis;

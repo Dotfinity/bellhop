@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Bellhop.Redis.Storage;
 using StackExchange.Redis;
 
 namespace Bellhop.Redis.Tests.TestSupport;

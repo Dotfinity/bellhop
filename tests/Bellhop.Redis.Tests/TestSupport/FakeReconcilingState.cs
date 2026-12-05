@@ -1,3 +1,5 @@
+using Bellhop.Redis.Reset;
+
 namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>

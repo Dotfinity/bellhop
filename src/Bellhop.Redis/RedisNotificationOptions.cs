@@ -1,3 +1,5 @@
+using Bellhop.Redis.Keys;
+
 namespace Bellhop.Redis;
 
 /// <summary>Configures Redis notifications, in <c>UseRedisNotifications</c>.</summary>

@@ -1,5 +1,5 @@
 using Bellhop.PostgreSql.Tests.TestSupport;
-using Bellhop.Redis;
+using Bellhop.Redis.Notifications;
 using Bellhop.SqlServer.Tests.TestSupport;
 using Bellhop.Storage;
 using Bellhop.Storage.Conformance;

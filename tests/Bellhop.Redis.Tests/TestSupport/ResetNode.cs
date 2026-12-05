@@ -1,3 +1,4 @@
+using Bellhop.Redis.Storage;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 

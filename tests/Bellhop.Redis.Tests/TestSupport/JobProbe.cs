@@ -1,4 +1,6 @@
 using Bellhop.Jobs;
+using Bellhop.Redis.Keys;
+using Bellhop.Redis.Storage;
 using StackExchange.Redis;
 
 namespace Bellhop.Redis.Tests.TestSupport;

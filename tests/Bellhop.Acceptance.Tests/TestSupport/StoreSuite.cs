@@ -61,9 +61,9 @@ internal sealed record StoreSuite(
             "ConformanceRedis",
             "Bellhop.Redis.Tests.csproj",
             "RedisSuite",
-            "",
-            "*ConformanceTests.cs",
-            "Bellhop.Redis.Tests",
+            "Conformance",
+            "*.cs",
+            "Bellhop.Redis.Tests.Conformance",
             InTestSupport(
                 "AttributedLine", "Docker", "GenerationHash", "HashSlots", "KeyLayout", "KeyPattern", "MonitorLine", "MonitorRecorder",
                 "Polling", "RecordingChecks", "RecordingRules", "RedisAclGrants", "RedisConformanceStore", "RedisServer",

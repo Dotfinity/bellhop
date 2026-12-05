@@ -1,3 +1,5 @@
+using Bellhop.Redis.Scripts;
+
 namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>What a scope's stores sent to the server during one call, as MONITOR recorded it.</summary>

@@ -1,3 +1,5 @@
+using Bellhop.Redis.Keys;
+
 namespace Bellhop.Redis;
 
 /// <summary>Configures the Redis store, in <c>UseRedis</c>.</summary>
