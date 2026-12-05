@@ -17,7 +17,7 @@ public sealed class QueueDepthStoreTests
     [Trait("Req", "NFR-55")]
     public async Task EmptyStore_HasNoQueueWithADepth()
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        IJobStore store = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
 
         (await store.GetQueueDepthsAsync(Ct)).Should().BeEmpty();
     }
@@ -26,7 +26,7 @@ public sealed class QueueDepthStoreTests
     [Trait("Req", "NFR-55")]
     public async Task QueueDepths_CountTheEnqueuedJobsOfEachQueue_PausedQueuesIncluded_ButNoJobThatIsNotEnqueued()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         foreach (var queue in new[] { "mail", "mail", "reports", "paused" })
         {
@@ -44,7 +44,7 @@ public sealed class QueueDepthStoreTests
     [Trait("Req", "NFR-55")]
     public async Task Claim_SaysHowLongTheJobHadWaitedSinceItWasLastEnqueued_ByTheStoresClock()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         var id = (await store.CreateJobAsync(new NewJob("a", "{}", "default", maxAttempts: 2), "client", Ct)).JobId;
         clock.Now += TimeSpan.FromSeconds(12);

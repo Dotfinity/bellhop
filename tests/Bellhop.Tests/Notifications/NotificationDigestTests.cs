@@ -56,8 +56,8 @@ public sealed class NotificationDigestTests
             State = NotificationDeliveryState.Pending,
             IsDigest = true,
             Digest = _said,
-            CreatedAt = JobNode.Start,
-            UpdatedAt = JobNode.Start,
+            CreatedAt = ConformanceTime.Start,
+            UpdatedAt = ConformanceTime.Start,
             Node = "a1",
         };
 

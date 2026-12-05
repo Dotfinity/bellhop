@@ -12,7 +12,7 @@ public sealed class ThrottleStoreTests
 {
     private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
-    private readonly ManualClock _clock = new(JobNode.Start);
+    private readonly ManualClock _clock = new(ConformanceTime.Start);
     private readonly InMemoryJobStore _memory;
 
     public ThrottleStoreTests() => _memory = new InMemoryJobStore(_clock);
@@ -132,7 +132,7 @@ public sealed class ThrottleStoreTests
 
         foreach (var days in new[] { 1, 7, 30, 300 })
         {
-            _clock.Now = JobNode.Start.AddDays(days);
+            _clock.Now = ConformanceTime.Start.AddDays(days);
             (await Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().BeEmpty();
             (await Store.RecoverExpiredLeasesAsync(100, "node-a", Ct)).Should().BeEmpty();
             (await ClaimAsync("node-b")).Should().BeNull();
@@ -152,7 +152,7 @@ public sealed class ThrottleStoreTests
         var j2 = await CreateAsync(concurrencyKey: "k");
         (await ClaimAsync("node-a"))!.Job.Id.Should().Be(j1);
 
-        _clock.Now = JobNode.Start + _lease + TimeSpan.FromSeconds(1);
+        _clock.Now = ConformanceTime.Start + _lease + TimeSpan.FromSeconds(1);
         (await ClaimAsync("node-b")).Should().BeNull("an expired lease still holds until recovery moves the job");
 
         (await Store.RecoverExpiredLeasesAsync(10, "node-b", Ct)).Select(j => j.Id).Should().Equal(j1);
@@ -255,7 +255,7 @@ public sealed class ThrottleStoreTests
         // 7 seconds does not divide the start's offset from the epoch, so an epoch-aligned window ends at a time no
         // window counted from the first start would.
         var window = TimeSpan.FromSeconds(7);
-        var nextWindow = DateTimeOffset.UnixEpoch + (((JobNode.Start - DateTimeOffset.UnixEpoch).Ticks / window.Ticks) + 1) * window;
+        var nextWindow = DateTimeOffset.UnixEpoch + (((ConformanceTime.Start - DateTimeOffset.UnixEpoch).Ticks / window.Ticks) + 1) * window;
         _clock.Now = nextWindow - TimeSpan.FromSeconds(4);
         await Store.SetRateLimitAsync("api", new RateLimit(2, window, RateLimitWindow.Fixed), Ct);
         var jobs = new List<JobId>();
@@ -287,7 +287,7 @@ public sealed class ThrottleStoreTests
     public async Task ASlidingWindow_AdmitsNoStartWhileNStartsLieWithinTheWindowsLengthBeforeIt()
     {
         var window = TimeSpan.FromSeconds(10);
-        var t0 = JobNode.Start.AddMilliseconds(123);
+        var t0 = ConformanceTime.Start.AddMilliseconds(123);
         _clock.Now = t0;
         await Store.SetRateLimitAsync("api", new RateLimit(2, window, RateLimitWindow.Sliding), Ct);
         var jobs = new List<JobId>();
@@ -348,7 +348,7 @@ public sealed class ThrottleStoreTests
 
         (await ClaimAsync("node-a")).Should().BeNull("its first attempt was the window's one start");
         AssertUntouched(job, attempt: 1);
-        _clock.Now = JobNode.Start.AddHours(1);
+        _clock.Now = ConformanceTime.Start.AddHours(1);
         (await ClaimAsync("node-a"))!.Job.Attempt.Should().Be(2);
     }
 
@@ -362,7 +362,7 @@ public sealed class ThrottleStoreTests
         var other = await CreateAsync(rateLimitKey: "api");
         (await ClaimAsync("node-a"))!.Job.Id.Should().Be(recovered);
 
-        _clock.Now = JobNode.Start + _lease + TimeSpan.FromSeconds(1);
+        _clock.Now = ConformanceTime.Start + _lease + TimeSpan.FromSeconds(1);
         (await Store.RecoverExpiredLeasesAsync(10, "node-b", Ct)).Select(j => j.Id).Should().Equal(recovered);
         (await ClaimAsync("node-b"))!.Job.Id.Should().Be(other);
         (await ClaimAsync("node-b")).Should().BeNull("the first start and other's used up the window");
@@ -437,7 +437,7 @@ public sealed class ThrottleStoreTests
 
         for (var i = 0; i < 4; i++)
         {
-            _clock.Now = JobNode.Start + (i * second);
+            _clock.Now = ConformanceTime.Start + (i * second);
             await ClaimAndSucceedAsync(jobs[i]);
         }
 
@@ -513,7 +513,7 @@ public sealed class ThrottleStoreTests
         var lr2 = await CreateAsync(longRunning: true);
         await ClaimAsync("node-a", longRunningLimit: 1);
 
-        _clock.Now = JobNode.Start + _lease + TimeSpan.FromSeconds(1);
+        _clock.Now = ConformanceTime.Start + _lease + TimeSpan.FromSeconds(1);
         (await ClaimAsync("node-a", longRunningLimit: 1)).Should().BeNull();
         await Store.RecoverExpiredLeasesAsync(10, "node-b", Ct);
         (await ClaimAsync("node-a", longRunningLimit: 1))!.Job.Id.Should().Be(lr2);

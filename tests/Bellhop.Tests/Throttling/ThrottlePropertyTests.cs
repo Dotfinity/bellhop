@@ -33,7 +33,7 @@ public sealed class ThrottlePropertyTests
     private sealed class Run
     {
         private readonly Random _random;
-        private readonly ManualClock _clock = new(JobNode.Start);
+        private readonly ManualClock _clock = new(ConformanceTime.Start);
         private readonly IJobStore _store;
         private readonly Dictionary<JobId, Job> _jobs = [];
         private readonly Dictionary<string, int> _keyMax = new(StringComparer.Ordinal);

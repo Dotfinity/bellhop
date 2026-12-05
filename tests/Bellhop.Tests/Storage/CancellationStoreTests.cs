@@ -26,7 +26,7 @@ public sealed class CancellationStoreTests
     {
         var (store, clock) = NewStore();
         var id = Insert(store, state);
-        clock.Now = JobNode.Start.AddSeconds(7);
+        clock.Now = ConformanceTime.Start.AddSeconds(7);
 
         var cancellation = await store.CancelJobAsync(id, "operator", Ct);
 
@@ -63,10 +63,10 @@ public sealed class CancellationStoreTests
     public async Task CancelledScheduledJob_IsNeverPromoted_WhenItsScheduledAtPasses()
     {
         var (store, clock) = NewStore();
-        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", scheduledAt: JobNode.Start.AddDays(1)), "client", Ct)).JobId;
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", scheduledAt: ConformanceTime.Start.AddDays(1)), "client", Ct)).JobId;
         await store.CancelJobAsync(id, "operator", Ct);
 
-        clock.Now = JobNode.Start.AddDays(2);
+        clock.Now = ConformanceTime.Start.AddDays(2);
         var promoted = (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
 
         promoted.Should().BeEmpty("a cancelled scheduled job is never promoted");
@@ -81,10 +81,10 @@ public sealed class CancellationStoreTests
     public async Task CancelledFailedJob_IsNeverEnqueued_WhenItsRetryAtPasses()
     {
         var (store, clock) = NewStore();
-        var id = store.InsertForTest(Plain(), JobState.Failed, retryAt: JobNode.Start.AddMinutes(1), attempt: 1);
+        var id = store.InsertForTest(Plain(), JobState.Failed, retryAt: ConformanceTime.Start.AddMinutes(1), attempt: 1);
         await store.CancelJobAsync(id, "operator", Ct);
 
-        clock.Now = JobNode.Start.AddMinutes(5);
+        clock.Now = ConformanceTime.Start.AddMinutes(5);
 
         (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().BeEmpty();
         store.Job(id).State.Should().Be(JobState.Cancelled);
@@ -244,7 +244,7 @@ public sealed class CancellationStoreTests
     {
         var (store, clock, id, claimed) = await ClaimedAsync();
         await store.CancelJobAsync(id, "operator", Ct);
-        clock.Now = JobNode.Start.AddSeconds(20);
+        clock.Now = ConformanceTime.Start.AddSeconds(20);
         var parameters = new Dictionary<string, string>(StringComparer.Ordinal) { ["cursor"] = "\"42\"" };
 
         var marked = await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", Failure(), parameters, Ct);
@@ -520,9 +520,9 @@ public sealed class CancellationStoreTests
         {
             var (store, clock) = NewStore();
             var id = state == JobState.Scheduled
-                ? store.InsertForTest(Plain(), state, scheduledAt: JobNode.Start.AddSeconds(1))
-                : store.InsertForTest(Plain(), state, retryAt: JobNode.Start.AddSeconds(1), attempt: 1);
-            clock.Now = JobNode.Start.AddSeconds(2);
+                ? store.InsertForTest(Plain(), state, scheduledAt: ConformanceTime.Start.AddSeconds(1))
+                : store.InsertForTest(Plain(), state, retryAt: ConformanceTime.Start.AddSeconds(1), attempt: 1);
+            clock.Now = ConformanceTime.Start.AddSeconds(2);
             using var start = new ManualResetEventSlim();
 
             var promote = Task.Run(() => { start.Wait(Ct); return store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct); }, Ct);
@@ -633,7 +633,7 @@ public sealed class CancellationStoreTests
 
     private static (InMemoryJobStore Store, ManualClock Clock) NewStore()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         return (new InMemoryJobStore(clock), clock);
     }
 
@@ -647,8 +647,8 @@ public sealed class CancellationStoreTests
 
     private static JobId Insert(InMemoryJobStore store, JobState state) => state switch
     {
-        JobState.Scheduled => store.InsertForTest(Plain(), state, scheduledAt: JobNode.Start.AddDays(1)),
-        JobState.Failed => store.InsertForTest(Plain(), state, retryAt: JobNode.Start.AddMinutes(1), attempt: 1),
+        JobState.Scheduled => store.InsertForTest(Plain(), state, scheduledAt: ConformanceTime.Start.AddDays(1)),
+        JobState.Failed => store.InsertForTest(Plain(), state, retryAt: ConformanceTime.Start.AddMinutes(1), attempt: 1),
         _ => store.InsertForTest(Plain(), state),
     };
 

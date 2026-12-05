@@ -28,8 +28,8 @@ public sealed class JobQueryTests
     public void TheCriteriaGiven_AreKept()
     {
         var parent = new JobId("0000000000000000007");
-        var from = JobNode.Start;
-        var before = JobNode.Start.AddHours(1);
+        var from = ConformanceTime.Start;
+        var before = ConformanceTime.Start.AddHours(1);
 
         var query = new JobQuery(JobState.Unroutable, ["PlainJob", "send-email"], "mail", " ", "order-42", parent, from, before);
 
@@ -60,8 +60,8 @@ public sealed class JobQueryTests
     public void TheTimes_AreKeptAsTheSameInstantsWithAZeroOffset(int offsetHours)
     {
         var offset = TimeSpan.FromHours(offsetHours);
-        var from = JobNode.Start.ToOffset(offset);
-        var before = JobNode.Start.AddTicks(1).ToOffset(offset);
+        var from = ConformanceTime.Start.ToOffset(offset);
+        var before = ConformanceTime.Start.AddTicks(1).ToOffset(offset);
 
         var query = new JobQuery(createdFrom: from, createdBefore: before);
 
@@ -211,8 +211,8 @@ public sealed class JobQueryTests
     [Trait("Req", "REQ-308")]
     public void ARangeThatDoesNotStartBeforeItsEnd_IsRefused(long beforeMinusFromTicks, int fromOffsetHours)
     {
-        var from = JobNode.Start.ToOffset(TimeSpan.FromHours(fromOffsetHours));
-        var before = JobNode.Start.AddTicks(beforeMinusFromTicks);
+        var from = ConformanceTime.Start.ToOffset(TimeSpan.FromHours(fromOffsetHours));
+        var before = ConformanceTime.Start.AddTicks(beforeMinusFromTicks);
 
         FluentActions.Invoking(() => new JobQuery(createdFrom: from, createdBefore: before))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("createdFrom");
@@ -222,7 +222,7 @@ public sealed class JobQueryTests
     [Trait("Req", "REQ-308")]
     public void ARangeOneTickLong_OrOpenAtEitherEnd_IsAccepted()
     {
-        _ = new JobQuery(createdFrom: JobNode.Start, createdBefore: JobNode.Start.AddTicks(1));
+        _ = new JobQuery(createdFrom: ConformanceTime.Start, createdBefore: ConformanceTime.Start.AddTicks(1));
         new JobQuery(createdFrom: DateTimeOffset.MaxValue).CreatedFrom.Should().Be(DateTimeOffset.MaxValue);
         new JobQuery(createdBefore: DateTimeOffset.MinValue).CreatedBefore.Should().Be(DateTimeOffset.MinValue);
     }

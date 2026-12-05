@@ -17,7 +17,7 @@ public sealed class SchedulingLagStoreTests
     [Trait("Req", "REQ-46")]
     public async Task EmptyStore_HasNoLag()
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        IJobStore store = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
 
         (await store.GetSchedulingLagAsync(Ct)).Should().Be(TimeSpan.Zero);
     }
@@ -26,7 +26,7 @@ public sealed class SchedulingLagStoreTests
     [Trait("Req", "REQ-46")]
     public async Task Lag_IsTheLongestWaitOfAnyEnqueuedJob_InAnyQueueOrPriority_ByTheStoresClock()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         await store.CreateJobAsync(new NewJob("a", "{}", "first", priority: 5), "client", Ct);
         clock.Now += TimeSpan.FromSeconds(10);
@@ -44,7 +44,7 @@ public sealed class SchedulingLagStoreTests
     [Trait("Req", "REQ-46")]
     public async Task ClaimedJob_StopsCounting_AndTheNextLongestWaitIsTheLag()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         await store.CreateJobAsync(new NewJob("a", "{}", "default"), "client", Ct);
         clock.Now += TimeSpan.FromSeconds(20);
@@ -60,7 +60,7 @@ public sealed class SchedulingLagStoreTests
     [Trait("Req", "REQ-46")]
     public async Task ScheduledJob_CountsOnlyFromWhenItWasPromoted()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         await store.CreateJobAsync(new NewJob("a", "{}", "default", delay: TimeSpan.FromMinutes(10)), "client", Ct);
         clock.Now += TimeSpan.FromMinutes(20);
@@ -77,7 +77,7 @@ public sealed class SchedulingLagStoreTests
     [Trait("Req", "REQ-46")]
     public async Task RetriedJob_CountsFromWhenItLastEnteredEnqueued()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         await store.CreateJobAsync(new NewJob("a", "{}", "default"), "client", Ct);
         clock.Now += TimeSpan.FromMinutes(30);
@@ -96,7 +96,7 @@ public sealed class SchedulingLagStoreTests
     [Trait("Req", "REQ-46")]
     public async Task JobHeldBackByAQueuesConcurrencyLimit_Counts()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         await store.SetQueueConcurrencyLimitAsync("default", 1, Ct);
         await store.CreateJobAsync(new NewJob("a", "{}", "default"), "client", Ct);
@@ -112,7 +112,7 @@ public sealed class SchedulingLagStoreTests
     [Trait("Req", "REQ-46")]
     public async Task JobsInAPausedQueue_DoNotCount_ButOtherQueuesStillDo_AndCountAgainOnceResumed()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         await store.CreateJobAsync(new NewJob("a", "{}", "paused"), "client", Ct);
         clock.Now += TimeSpan.FromMinutes(1);
@@ -132,7 +132,7 @@ public sealed class SchedulingLagStoreTests
     [Trait("Req", "REQ-46")]
     public async Task MaintenancePause_LeavesNoLag_UntilItEnds()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         await store.CreateJobAsync(new NewJob("a", "{}", "default"), "client", Ct);
         clock.Now += TimeSpan.FromHours(1);
@@ -150,7 +150,7 @@ public sealed class SchedulingLagStoreTests
     [Trait("Req", "REQ-46")]
     public async Task CancelledCall_Throws()
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        IJobStore store = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 

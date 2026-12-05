@@ -15,7 +15,7 @@ public sealed class SlotUsageTests
     [Trait("Req", "REQ-314")]
     public void ANewUsage_HasNoRunAndNoHeldTime_HoweverLongTheClockRuns()
     {
-        var clock = new FakeTimeProvider(JobNode.Start);
+        var clock = new FakeTimeProvider(ConformanceTime.Start);
         var usage = new SlotUsage(clock);
 
         clock.Advance(TimeSpan.FromHours(1));
@@ -27,7 +27,7 @@ public sealed class SlotUsageTests
     [Trait("Req", "REQ-314")]
     public void ARun_HoldsItsSlotFromItsStartToItsEnd_AndNotAfter()
     {
-        var clock = new FakeTimeProvider(JobNode.Start);
+        var clock = new FakeTimeProvider(ConformanceTime.Start);
         var usage = new SlotUsage(clock);
         clock.Advance(3 * _second);
 
@@ -45,7 +45,7 @@ public sealed class SlotUsageTests
     [Trait("Req", "REQ-314")]
     public void OverlappingRuns_EachAddTheirOwnTime_SummedOverTheSlots()
     {
-        var clock = new FakeTimeProvider(JobNode.Start);
+        var clock = new FakeTimeProvider(ConformanceTime.Start);
         var usage = new SlotUsage(clock);
         var reads = new List<(int Running, TimeSpan Held)>();
 
@@ -68,7 +68,7 @@ public sealed class SlotUsageTests
     [Trait("Req", "REQ-314")]
     public void Reading_ChangesNothing_SoTwoReadsAtOneMomentAgree()
     {
-        var clock = new FakeTimeProvider(JobNode.Start);
+        var clock = new FakeTimeProvider(ConformanceTime.Start);
         var usage = new SlotUsage(clock);
         usage.Started();
         clock.Advance(7 * _second);
@@ -85,7 +85,7 @@ public sealed class SlotUsageTests
     [Trait("Req", "REQ-314")]
     public async Task RunsStartedAndEndedOnManyThreadsAtOnce_LeaveNoRunCounted()
     {
-        var clock = new FakeTimeProvider(JobNode.Start);
+        var clock = new FakeTimeProvider(ConformanceTime.Start);
         var usage = new SlotUsage(clock);
 
         await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(

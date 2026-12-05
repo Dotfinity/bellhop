@@ -48,7 +48,7 @@ public sealed class RateLimitTests
     {
         var window = TimeSpan.FromMilliseconds(windowMilliseconds);
         var rate = new RateLimit(1, window, RateLimitWindow.Fixed);
-        var boundary = DateTimeOffset.UnixEpoch + TimeSpan.FromTicks((JobNode.Start.AddMinutes(17.3) - DateTimeOffset.UnixEpoch).Ticks / window.Ticks * window.Ticks);
+        var boundary = DateTimeOffset.UnixEpoch + TimeSpan.FromTicks((ConformanceTime.Start.AddMinutes(17.3) - DateTimeOffset.UnixEpoch).Ticks / window.Ticks * window.Ticks);
 
         rate.WindowStart(boundary).Should().Be(boundary);
         rate.WindowStart(boundary + window - TimeSpan.FromTicks(1)).Should().Be(boundary);

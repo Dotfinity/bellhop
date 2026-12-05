@@ -21,7 +21,7 @@ public sealed class JobCountsStoreTests
     [Trait("Req", "REQ-307")]
     public async Task EmptyStore_CountsEveryStateAsZero_AtTheStoresTime()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
 
         var counts = await store.GetJobCountsAsync(_window, Ct);
@@ -29,14 +29,14 @@ public sealed class JobCountsStoreTests
         counts.ByState.Keys.Should().BeEquivalentTo(Enum.GetValues<JobState>(), "a missing state never stands for none");
         counts.ByState.Values.Should().AllSatisfy(count => count.Should().Be(0));
         (counts.Succeeded, counts.FailedAttempts).Should().Be((0L, 0L));
-        (counts.At, counts.Window).Should().Be((JobNode.Start, _window));
+        (counts.At, counts.Window).Should().Be((ConformanceTime.Start, _window));
     }
 
     [Fact]
     [Trait("Req", "REQ-307")]
     public async Task JobsInEveryState_AreEachCountedInTheirState()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var store = new InMemoryJobStore(clock);
         var states = Enum.GetValues<JobState>();
 
@@ -61,7 +61,7 @@ public sealed class JobCountsStoreTests
     [Trait("Req", "REQ-307")]
     public async Task Succeeded_CountsTheTransitionsIntoSucceeded_InsideTheWindow_AndOneExactlyAtItsStartIsOut()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var store = new InMemoryJobStore(clock);
         await InStateAsync(store, clock, JobState.Succeeded);
         var succeededAt = clock.Now;
@@ -82,7 +82,7 @@ public sealed class JobCountsStoreTests
     [Trait("Req", "REQ-307")]
     public async Task Succeeded_CountsTransitions_SoAJobRequeuedAndRunAgainCountsTwice_WhateverStateItIsInNow()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         var id = await InStateAsync((InMemoryJobStore)store, clock, JobState.Succeeded);
         (await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
@@ -113,7 +113,7 @@ public sealed class JobCountsStoreTests
     [Trait("Req", "REQ-307")]
     public async Task FailedAttempts_CountsAnAttemptEndedFor(JobTransitionReason reason)
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 5), "client", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct))!;
@@ -139,7 +139,7 @@ public sealed class JobCountsStoreTests
     [Trait("Req", "REQ-307")]
     public async Task FailedAttempts_LeavesOutAttemptsGivenBackAtShutdown_Cancellations_AndEveryOtherTransition()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var memory = new InMemoryJobStore(clock);
         IJobStore store = memory;
 
@@ -174,7 +174,7 @@ public sealed class JobCountsStoreTests
     [Trait("Req", "REQ-307")]
     public async Task FailedAttempts_IsInTheSameWindowAsSucceeded()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var store = new InMemoryJobStore(clock);
         await InStateAsync(store, clock, JobState.DeadLettered);
         var failedAt = clock.Now;
@@ -190,7 +190,7 @@ public sealed class JobCountsStoreTests
     [Trait("Req", "REQ-307")]
     public async Task AWindowLongerThanTheWholeHistory_CountsAllOfIt()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var store = new InMemoryJobStore(clock);
         await InStateAsync(store, clock, JobState.Succeeded);
         await InStateAsync(store, clock, JobState.DeadLettered);
@@ -204,7 +204,7 @@ public sealed class JobCountsStoreTests
     [Trait("Req", "REQ-307")]
     public async Task ARemovedJob_IsNoLongerCounted_NorItsHistory()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         IJobStore store = new InMemoryJobStore(clock);
         var id = await InStateAsync((InMemoryJobStore)store, clock, JobState.Succeeded);
 
@@ -218,7 +218,7 @@ public sealed class JobCountsStoreTests
     [Trait("Req", "REQ-307")]
     public async Task Counting_ChangesNothing()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var store = new InMemoryJobStore(clock);
         foreach (var state in Enum.GetValues<JobState>())
         {
@@ -239,7 +239,7 @@ public sealed class JobCountsStoreTests
     [Trait("Req", "REQ-307")]
     public async Task AWindowThatIsNotPositive_IsRefused(long ticks)
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        IJobStore store = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
 
         var count = () => store.GetJobCountsAsync(TimeSpan.FromTicks(ticks), Ct);
 
@@ -250,7 +250,7 @@ public sealed class JobCountsStoreTests
     [Trait("Req", "REQ-307")]
     public async Task ACancelledCall_Throws()
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        IJobStore store = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 

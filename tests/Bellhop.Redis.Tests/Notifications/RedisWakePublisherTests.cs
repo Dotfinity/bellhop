@@ -26,7 +26,7 @@ public sealed class RedisWakePublisherTests : IDisposable
     private static readonly string WakeChannel = NotificationCommands.WakeChannel(RedisKeyPrefix.Default);
 
     private readonly FakePublishes _redis = new();
-    private readonly InMemoryJobStore _inner = new(new FakeTimeProvider(JobNode.Start));
+    private readonly InMemoryJobStore _inner = new(new FakeTimeProvider(ConformanceTime.Start));
     private readonly CapturingLoggerProvider _logs = new();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

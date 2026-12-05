@@ -14,7 +14,7 @@ public sealed class ClaimOrderTests
     [Trait("Req", "INV-111")]
     public async Task WithinAQueue_TheHighestPriorityIsClaimedFirst_ThenTheJobEnqueuedFirst()
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        IJobStore store = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
         var a = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 0), "client", Ct)).JobId;
         var b = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct)).JobId;
         var c = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct)).JobId;
@@ -33,7 +33,7 @@ public sealed class ClaimOrderTests
     [Trait("Req", "INV-111")]
     public async Task NegativePriorities_AreClaimedAfterTheDefault()
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        IJobStore store = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
         var low = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: -3), "client", Ct)).JobId;
         var normal = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var claim = new JobClaim("node", ["default"], ["PlainJob"], _lease);
@@ -46,16 +46,16 @@ public sealed class ClaimOrderTests
     [Trait("Req", "INV-111")]
     public async Task AJobThatReturnsToEnqueued_IsClaimedAfterTheJobsOfItsPriorityAlreadyWaiting()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var memory = new InMemoryJobStore(clock);
         IJobStore store = memory;
 
         // Created first, as a retry waiting for its retryAt, and as a scheduled job.
-        var retried = memory.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Failed, retryAt: JobNode.Start.AddSeconds(1), attempt: 1);
+        var retried = memory.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Failed, retryAt: ConformanceTime.Start.AddSeconds(1), attempt: 1);
         var scheduled = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromSeconds(1)), "client", Ct)).JobId;
         var b = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var c = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        clock.Now = JobNode.Start.AddSeconds(1);
+        clock.Now = ConformanceTime.Start.AddSeconds(1);
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node", Ct)).Promoted.Should().HaveCount(2);
         var d = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
 
@@ -74,7 +74,7 @@ public sealed class ClaimOrderTests
     [Trait("Req", "INV-110")]
     public async Task AWorker_ClaimsFromItsFirstQueueUntilItHasNoClaimableJob_AndOnlyThenFromTheNext()
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        IJobStore store = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
         var d1 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 9), "client", Ct)).JobId;
         var c1 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "critical"), "client", Ct)).JobId;
         var d2 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
@@ -96,7 +96,7 @@ public sealed class ClaimOrderTests
     [Trait("Req", "INV-107")]
     public async Task AFirstQueueThatIsPausedOrAtItsLimit_HasNoClaimableJob_SoTheNextQueueIsClaimed()
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        IJobStore store = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
         var critical = new List<JobId>();
         for (var i = 0; i < 3; i++)
         {
@@ -127,7 +127,7 @@ public sealed class ClaimOrderTests
     [Trait("Req", "INV-111")]
     public async Task JobsThisNodeCannotRun_HoldBackNeitherTheJobsBehindThemNorTheNextQueue()
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        IJobStore store = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
         var foreignCritical = (await store.CreateJobAsync(new NewJob("other", "{}", "critical", priority: 5), "client", Ct)).JobId;
         var foreignDefault = (await store.CreateJobAsync(new NewJob("other", "{}", "default", priority: 5), "client", Ct)).JobId;
         var low = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: -5), "client", Ct)).JobId;
@@ -149,7 +149,7 @@ public sealed class ClaimOrderTests
         string[] queues = ["q0", "q1", "q2"];
         RandomCases.ForAll(60, random =>
         {
-            var clock = new ManualClock(JobNode.Start);
+            var clock = new ManualClock(ConformanceTime.Start);
             IJobStore store = new InMemoryJobStore(clock);
             var waiting = new List<(JobId Id, string Name, string Queue, int Priority, long Order)>();
             var processing = new List<(JobId Id, string Queue, string Token, int Attempt)>();

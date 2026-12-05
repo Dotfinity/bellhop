@@ -72,7 +72,7 @@ public sealed class NotificationCooldownPropertyTests
 
     private static async Task RunAsync(Random random, Bounds bounds, Dictionary<string, int> seen)
     {
-        var time = new FakeTimeProvider(JobNode.Start);
+        var time = new FakeTimeProvider(ConformanceTime.Start);
         var store = new InMemoryJobStore(time);
         var lease = (await store.TakeNotificationLeaseAsync("a1", TimeSpan.FromDays(3650), Ct))!;
         var rules = Enumerable.Range(0, bounds.Rules).Select(r => $"rule-{r}").ToList();

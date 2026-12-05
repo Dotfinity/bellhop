@@ -28,9 +28,6 @@ internal sealed class RedisTestScope : IAsyncDisposable
     /// <summary>The prefix a store uses when none is configured.</summary>
     public const string DefaultPrefix = "bellhop:";
 
-    /// <summary>The end of the client name of an application's multiplexer, which a store borrows.</summary>
-    public const string ApplicationSuffix = "-app";
-
     private readonly RedisServer _server;
     private readonly List<IAsyncDisposable> _owned = [];
     private readonly ConcurrentQueue<long> _offsets = new([0]);
@@ -179,11 +176,11 @@ internal sealed class RedisTestScope : IAsyncDisposable
 
     /// <summary>
     /// A multiplexer of the scope, as an application opens one, which a store may borrow; disposed with the scope. Its
-    /// client name ends in <see cref="ApplicationSuffix"/>.
+    /// client name ends in <see cref="RecordingRules.ApplicationSuffix"/>.
     /// </summary>
     public async Task<ConnectionMultiplexer> ConnectAsync(string? settings = null)
     {
-        var multiplexer = await ConnectionMultiplexer.ConnectAsync(ConnectionString(settings, ApplicationSuffix));
+        var multiplexer = await ConnectionMultiplexer.ConnectAsync(ConnectionString(settings, RecordingRules.ApplicationSuffix));
         _owned.Add(multiplexer);
         return multiplexer;
     }
@@ -264,7 +261,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
         if (_server.Records)
         {
             var end = await _server.SyncAsync();
-            violations.AddRange(RecordingChecks.Violations(Window(end), IsScopes, Rules(Prefix, [.. _offsets]), await ListedNamesAsync(end)));
+            violations.AddRange(RecordingChecks.Violations(Window(end), IsScopes, RecordingRules.ForStore(Prefix, [.. _offsets]), await ListedNamesAsync(end)));
         }
 
         var keys = new List<(string, string)>();
@@ -281,19 +278,6 @@ internal sealed class RedisTestScope : IAsyncDisposable
 
     /// <summary>The type as the server's TYPE command names it, as the layout check compares it.</summary>
     private static string TypeName(RedisType type) => type == RedisType.SortedSet ? "zset" : type.ToString().ToLowerInvariant();
-
-    /// <summary>
-    /// The rules of the store's scripts and layout, for keys under <paramref name="prefix"/>, with the time offsets the
-    /// stores used: zero only when none are given.
-    /// </summary>
-    public static RecordingRules Rules(string prefix, IReadOnlyCollection<long>? timeOffsets = null) =>
-        new(
-            prefix,
-            KeyLayout.Document,
-            RedisScripts.All.ToDictionary(s => s.Sha1, s => s.Source, StringComparer.Ordinal),
-            name => name.EndsWith(ApplicationSuffix, StringComparison.Ordinal),
-            RedisScripts.All.Where(s => s.SpansStoreWideKeys).Select(s => s.Sha1).ToHashSet(StringComparer.Ordinal),
-            timeOffsets);
 
     public async ValueTask DisposeAsync()
     {

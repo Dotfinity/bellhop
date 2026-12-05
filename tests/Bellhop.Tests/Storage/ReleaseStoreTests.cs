@@ -20,7 +20,7 @@ public sealed class ReleaseStoreTests
     public async Task Release_OfAHeldJob_EnqueuesItAgainWithTheAttemptTakenBack_AndRecordsShutdownByTheReleasingNode()
     {
         var (store, clock, id, a) = await ClaimedAsync();
-        clock.Now = JobNode.Start.AddSeconds(31);
+        clock.Now = ConformanceTime.Start.AddSeconds(31);
 
         var released = await store.ReleaseJobAsync(id, a.LeaseToken, "node-a", Ct);
 
@@ -192,7 +192,7 @@ public sealed class ReleaseStoreTests
 
     private static async Task<(InMemoryJobStore Store, ManualClock Clock, JobId Id, ClaimedJob Claim)> ClaimedAsync(int maxAttempts = 5)
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var store = new InMemoryJobStore(clock);
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct)).JobId;
         var claimed = await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct);

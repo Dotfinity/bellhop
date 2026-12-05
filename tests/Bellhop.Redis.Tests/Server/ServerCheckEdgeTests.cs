@@ -210,7 +210,7 @@ public sealed class ServerCheckEdgeTests(RedisServer server) : RedisTest(server)
     private async Task<ConnectionMultiplexer> ConnectAsync(CommandMap commandMap)
     {
         var options = ConfigurationOptions.Parse(Scope.ConnectionString());
-        options.ClientName += RedisTestScope.ApplicationSuffix;
+        options.ClientName += RecordingRules.ApplicationSuffix;
         options.CommandMap = commandMap;
         return Scope.Own(await ConnectionMultiplexer.ConnectAsync(options));
     }

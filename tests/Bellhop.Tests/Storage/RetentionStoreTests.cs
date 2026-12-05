@@ -482,7 +482,7 @@ public sealed class RetentionStoreTests
 
     private static (InMemoryJobStore Store, ManualClock Clock) NewStore()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         return (new InMemoryJobStore(clock), clock);
     }
 
@@ -529,7 +529,7 @@ public sealed class RetentionStoreTests
             case JobState.Awaiting:
                 return store.InsertForTest(DeadLetters.Plain(), JobState.Awaiting);
             case JobState.Scheduled:
-                return (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", scheduledAt: JobNode.Start.AddDays(5000)), "client", Ct)).JobId;
+                return (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", scheduledAt: ConformanceTime.Start.AddDays(5000)), "client", Ct)).JobId;
             case JobState.Enqueued:
                 return (await store.CreateJobAsync(DeadLetters.Plain(), "client", Ct)).JobId;
             case JobState.Unroutable:

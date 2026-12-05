@@ -1,3 +1,5 @@
+using Bellhop.Redis.Scripts;
+
 namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>What the command checks need besides the recording: the store's key prefix, its layout and its scripts.</summary>
@@ -22,4 +24,21 @@ internal sealed record RecordingRules(
     IReadOnlyDictionary<string, string> Scripts,
     Func<string, bool>? IsBorrowed = null,
     IReadOnlySet<string>? SpanningScripts = null,
-    IReadOnlyCollection<long>? TimeOffsets = null);
+    IReadOnlyCollection<long>? TimeOffsets = null)
+{
+    /// <summary>The end of the client name of an application's multiplexer, which a store borrows.</summary>
+    public const string ApplicationSuffix = "-app";
+
+    /// <summary>
+    /// The rules of the store's scripts and layout, for keys under <paramref name="prefix"/>, with the time offsets the
+    /// stores used: zero only when none are given.
+    /// </summary>
+    public static RecordingRules ForStore(string prefix, IReadOnlyCollection<long>? timeOffsets = null) =>
+        new(
+            prefix,
+            KeyLayout.Document,
+            RedisScripts.All.ToDictionary(s => s.Sha1, s => s.Source, StringComparer.Ordinal),
+            name => name.EndsWith(ApplicationSuffix, StringComparison.Ordinal),
+            RedisScripts.All.Where(s => s.SpansStoreWideKeys).Select(s => s.Sha1).ToHashSet(StringComparer.Ordinal),
+            timeOffsets);
+}

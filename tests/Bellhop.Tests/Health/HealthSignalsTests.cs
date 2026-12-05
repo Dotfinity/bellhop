@@ -19,7 +19,7 @@ public sealed class HealthSignalsTests
     [InlineData(101, true)]
     public void DefaultDeadLetterThreshold_IsExceededByMoreThan100DeadLettersIn15Minutes(int deadLetters, bool exceeded)
     {
-        var clock = new FakeTimeProvider(JobNode.Start);
+        var clock = new FakeTimeProvider(ConformanceTime.Start);
         var signals = Signals(new BellhopOptions(), clock);
 
         for (var i = 0; i < deadLetters; i++)
@@ -39,7 +39,7 @@ public sealed class HealthSignalsTests
     [InlineData(51, true)]
     public void DefaultFailureThreshold_IsExceededByMoreThan50FailedAttemptsIn5Minutes(int failures, bool exceeded)
     {
-        var clock = new FakeTimeProvider(JobNode.Start);
+        var clock = new FakeTimeProvider(ConformanceTime.Start);
         var signals = Signals(new BellhopOptions(), clock);
 
         for (var i = 0; i < failures; i++)
@@ -56,7 +56,7 @@ public sealed class HealthSignalsTests
     [Trait("Req", "REQ-47")]
     public void DeadLetter_CountsUntilTheWindowHasPassedSinceIt()
     {
-        var clock = new FakeTimeProvider(JobNode.Start);
+        var clock = new FakeTimeProvider(ConformanceTime.Start);
         var signals = Signals(new BellhopOptions { DeadLetterGrowthThreshold = 10, DeadLetterGrowthWindow = TimeSpan.FromMinutes(5) }, clock);
         signals.JobDeadLettered();
         clock.Advance(TimeSpan.FromMinutes(1));
@@ -76,7 +76,7 @@ public sealed class HealthSignalsTests
     [Trait("Req", "REQ-48")]
     public void FailedAttempt_CountsUntilTheWindowHasPassedSinceIt()
     {
-        var clock = new FakeTimeProvider(JobNode.Start);
+        var clock = new FakeTimeProvider(ConformanceTime.Start);
         var signals = Signals(new BellhopOptions { FailureThreshold = 5, FailureWindow = TimeSpan.FromMinutes(1) }, clock);
         for (var i = 0; i < 6; i++)
         {
@@ -98,7 +98,7 @@ public sealed class HealthSignalsTests
     [Trait("Req", "REQ-48")]
     public void ZeroThreshold_IsExceededByOneEvent()
     {
-        var signals = Signals(new BellhopOptions { FailureThreshold = 0, DeadLetterGrowthThreshold = 0 }, new FakeTimeProvider(JobNode.Start));
+        var signals = Signals(new BellhopOptions { FailureThreshold = 0, DeadLetterGrowthThreshold = 0 }, new FakeTimeProvider(ConformanceTime.Start));
 
         (signals.FailuresExceeded(), signals.DeadLettersExceeded()).Should().Be((false, false));
 
@@ -112,7 +112,7 @@ public sealed class HealthSignalsTests
     [Trait("Req", "REQ-30")]
     public void Loop_IsStalledFromItsThirdFailedPassInARow_AndOneSuccessEndsIt()
     {
-        var signals = Signals(new BellhopOptions(), new FakeTimeProvider(JobNode.Start));
+        var signals = Signals(new BellhopOptions(), new FakeTimeProvider(ConformanceTime.Start));
 
         signals.Claims.PassFailed();
         signals.Claims.PassFailed();
@@ -137,7 +137,7 @@ public sealed class HealthSignalsTests
     [Trait("Req", "REQ-30")]
     public void Promotion_StallsByTheSameRule()
     {
-        var signals = Signals(new BellhopOptions(), new FakeTimeProvider(JobNode.Start));
+        var signals = Signals(new BellhopOptions(), new FakeTimeProvider(ConformanceTime.Start));
 
         for (var i = 0; i < StallWatch.StalledAfterFailedPasses; i++)
         {
@@ -152,7 +152,7 @@ public sealed class HealthSignalsTests
     [Trait("Req", "REQ-47")]
     public void ManyThreadsReportingAtOnce_LoseNoEvent()
     {
-        var signals = Signals(new BellhopOptions { FailureThreshold = 3999, DeadLetterGrowthThreshold = 3999 }, new FakeTimeProvider(JobNode.Start));
+        var signals = Signals(new BellhopOptions { FailureThreshold = 3999, DeadLetterGrowthThreshold = 3999 }, new FakeTimeProvider(ConformanceTime.Start));
 
         Parallel.For(0, 4000, new ParallelOptions { CancellationToken = TestContext.Current.CancellationToken }, i =>
         {

@@ -10,7 +10,7 @@ namespace Bellhop.Tests.Storage;
 /// </summary>
 public sealed class RecurringStoreTests
 {
-    private static readonly DateTimeOffset _now = JobNode.Start;
+    private static readonly DateTimeOffset _now = ConformanceTime.Start;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

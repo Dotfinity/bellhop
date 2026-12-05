@@ -68,7 +68,7 @@ public sealed class ContinuationPropertyTests
     /// <summary>One random run on a store of its own.</summary>
     private sealed class Run(Random random)
     {
-        private readonly ManualClock _clock = new(JobNode.Start);
+        private readonly ManualClock _clock = new(ConformanceTime.Start);
         private readonly List<JobId> _ever = [new JobId("no-such-job"), new JobId("9000000000000000000")];
         private readonly Dictionary<JobId, string> _claims = [];
         private readonly Dictionary<JobId, int> _checked = [];

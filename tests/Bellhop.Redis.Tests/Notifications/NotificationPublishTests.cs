@@ -38,7 +38,7 @@ public sealed class NotificationPublishTests : IAsyncDisposable
 
     public NotificationPublishTests()
     {
-        (var inner, _script) = ScriptedStore.Over(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)));
+        (var inner, _script) = ScriptedStore.Over(new InMemoryJobStore(new FakeTimeProvider(ConformanceTime.Start)));
         _store = new RedisNotifyingJobStore(
             inner, ownsInner: false, new RedisConnection(_redis.Multiplexer), new RedisNotificationOptions(), StoreNamespace.Default, NullLoggerFactory.Instance);
     }
@@ -178,7 +178,7 @@ public sealed class NotificationPublishTests : IAsyncDisposable
     public async Task EveryPublish_SendsTheMessageOne_OnTheDocumentedChannelsOfTheConfiguredPrefixAndNamespace()
     {
         var redis = new FakePublishes();
-        var (inner, script) = ScriptedStore.Over(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)));
+        var (inner, script) = ScriptedStore.Over(new InMemoryJobStore(new FakeTimeProvider(ConformanceTime.Start)));
         await using var store = new RedisNotifyingJobStore(
             inner, ownsInner: false, new RedisConnection(redis.Multiplexer), new RedisNotificationOptions { KeyPrefix = "app1:" }, "orders", NullLoggerFactory.Instance);
         script.Answer(nameof(IJobStore.ReleaseJobAsync), true);
@@ -226,12 +226,12 @@ public sealed class NotificationPublishTests : IAsyncDisposable
     private static JobCreation Duplicate => new(Id, JobCreationOutcome.Duplicate);
 
     private static JobInfo Job(JobState state) =>
-        new() { Id = Id, Name = "PlainJob", State = state, Queue = "default", Payload = "{}", CreatedAt = JobNode.Start };
+        new() { Id = Id, Name = "PlainJob", State = state, Queue = "default", Payload = "{}", CreatedAt = ConformanceTime.Start };
 
     private static ResolvedContinuations Released(JobState state) => new([Job(state)]);
 
     private static BatchInfo Batch() =>
-        new() { Id = "b1", Name = "nightly", State = BatchState.Succeeded, CreatedAt = JobNode.Start, MemberCount = 1 };
+        new() { Id = "b1", Name = "nightly", State = BatchState.Succeeded, CreatedAt = ConformanceTime.Start, MemberCount = 1 };
 
     private static OccurrenceDecision Decision(JobInfo? job, params JobCancellation[] cancellations) =>
         new(
@@ -240,7 +240,7 @@ public sealed class NotificationPublishTests : IAsyncDisposable
                 Id = 1,
                 RecurringJobName = "nightly",
                 State = job is null ? RecurringOccurrenceState.Waiting : RecurringOccurrenceState.Started,
-                ScheduledFor = JobNode.Start,
+                ScheduledFor = ConformanceTime.Start,
             },
             job,
             cancellations);

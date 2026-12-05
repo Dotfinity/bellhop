@@ -23,7 +23,7 @@ public sealed class CommandRecordingChecksTests
 
     private static readonly string Now = Time(T + 5999);
 
-    private static RecordingRules Rules => RedisTestScope.Rules(Prefix);
+    private static RecordingRules Rules => RecordingRules.ForStore(Prefix);
 
     private static string MigrateSha => RedisScripts.MigrateLayout.Sha1;
 
@@ -145,7 +145,7 @@ public sealed class CommandRecordingChecksTests
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
         lines[evalsha] = MonitorLine.Of(lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 5999 + Offset), Token, "0", "1");
-        var rules = RedisTestScope.Rules(Prefix, used ? [0, Offset] : [0, Offset + 1_000_000]);
+        var rules = RecordingRules.ForStore(Prefix, used ? [0, Offset] : [0, Offset + 1_000_000]);
 
         var violations = RecordingChecks.Violations(lines, n => n.StartsWith("store-", StringComparison.Ordinal), rules);
 
@@ -179,7 +179,7 @@ public sealed class CommandRecordingChecksTests
     public void SelectAndCommandsOnAnotherDatabase_AreTheApplicationsOnAMultiplexerTheStoreBorrows_AndTheStoresOnItsOwn(bool borrowed)
     {
         var lines = Migration();
-        lines[1] = MonitorLine.Of(2, Store, "CLIENT", "SETNAME", borrowed ? "store-1" + RedisTestScope.ApplicationSuffix : "store-1");
+        lines[1] = MonitorLine.Of(2, Store, "CLIENT", "SETNAME", borrowed ? "store-1" + RecordingRules.ApplicationSuffix : "store-1");
         lines.InsertRange(2,
         [
             MonitorLine.Of(3, Store, "SELECT", "3"),
@@ -205,7 +205,7 @@ public sealed class CommandRecordingChecksTests
     public void StoresCommandBreakingARule_OnAMultiplexerItBorrows_StillFails()
     {
         var lines = Migration();
-        lines[1] = MonitorLine.Of(2, Store, "CLIENT", "SETNAME", "store-1" + RedisTestScope.ApplicationSuffix);
+        lines[1] = MonitorLine.Of(2, Store, "CLIENT", "SETNAME", "store-1" + RecordingRules.ApplicationSuffix);
         lines.Add(MonitorLine.Of(T + 9000, Store, "KEYS", Prefix + "*"));
 
         Check(lines).Should().ContainSingle().Which.Should().StartWith("TECH-55: the store never uses KEYS");

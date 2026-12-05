@@ -52,7 +52,7 @@ public sealed class RedisEightCommandTests
         var recorded = RecordingChecks.Violations(
             [MonitorLine.Of(1, Store, "CLIENT", "SETNAME", "store-1"), MonitorLine.Of(2, Store, command, Prefix + "{_shared}:x")],
             n => n.StartsWith("store-", StringComparison.Ordinal),
-            RedisTestScope.Rules(Prefix));
+            RecordingRules.ForStore(Prefix));
         recorded.Should().Contain(v => (v.StartsWith("TECH-54:", StringComparison.Ordinal) || v.StartsWith("TECH-55:", StringComparison.Ordinal))
             && v.Contains(command, StringComparison.Ordinal), "a store that sent it fails the test that ran it");
         LuaScriptChecks.Violations($"return redis.call('{command.ToLowerInvariant()}', KEYS[1])").Should().Contain(

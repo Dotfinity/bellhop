@@ -36,7 +36,7 @@ public sealed class OccurrenceStoreTests
     public async Task TheFirstOccurrence_StartsUnderEveryPolicy_EnqueuingItsJobInTheSameWrite(OverlapPolicy policy)
     {
         var store = new OccurrenceStore();
-        store.Clock.Now = JobNode.Start.AddMinutes(6);
+        store.Clock.Now = ConformanceTime.Start.AddMinutes(6);
 
         var decision = await store.CreateAsync(_name, policy, payload: "{\"To\":\"crm\",\"Count\":1}");
 
@@ -606,7 +606,7 @@ public sealed class OccurrenceStoreTests
             "null name" => () => new NewOccurrence(null!, job, OverlapPolicy.Skip),
             "null job" => () => new NewOccurrence(_name, null!, OverlapPolicy.Skip),
             "blank name" => () => new NewOccurrence(" ", job, OverlapPolicy.Skip),
-            "job with a time" => () => new NewOccurrence(_name, new NewJob("PlainJob", "{}", "default", scheduledAt: JobNode.Start), OverlapPolicy.Skip),
+            "job with a time" => () => new NewOccurrence(_name, new NewJob("PlainJob", "{}", "default", scheduledAt: ConformanceTime.Start), OverlapPolicy.Skip),
             "job with a delay" => () => new NewOccurrence(_name, new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromMinutes(1)), OverlapPolicy.Skip),
             "job with a unique key" => () => new NewOccurrence(_name, new NewJob("PlainJob", "{}", "default", uniqueKey: "k"), OverlapPolicy.Skip),
             "undefined policy" => () => new NewOccurrence(_name, job, (OverlapPolicy)9),

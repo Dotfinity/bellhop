@@ -16,7 +16,7 @@ public sealed class FailureStoreTests
 
     private static async Task<(InMemoryJobStore Store, ManualClock Clock, ClaimedJob Claimed)> ClaimedAsync(int maxAttempts = 5)
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var store = new InMemoryJobStore(clock);
         await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct);
         var claimed = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], _lease), Ct))!;
@@ -30,7 +30,7 @@ public sealed class FailureStoreTests
     public async Task FailureWithADelay_MarksTheJobFailed_DueAtTheStoresTimePlusTheDelay_AndKeepsTheAttempt()
     {
         var (store, clock, claimed) = await ClaimedAsync();
-        clock.Now = JobNode.Start.AddMinutes(2);
+        clock.Now = ConformanceTime.Start.AddMinutes(2);
         var failure = Failure();
 
         (await store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, "runner", failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct))
@@ -55,7 +55,7 @@ public sealed class FailureStoreTests
 
         (await store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, "runner", Failure(), null, JobTransitionReason.PermanentFailure, null, Ct))
             .Should().NotBeNull();
-        clock.Now = JobNode.Start.AddYears(1);
+        clock.Now = ConformanceTime.Start.AddYears(1);
 
         (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().BeEmpty();
         (await store.ClaimJobAsync(new JobClaim("other", ["default"], ["PlainJob"], _lease), Ct)).Should().BeNull();
@@ -72,9 +72,9 @@ public sealed class FailureStoreTests
         var (store, clock, claimed) = await ClaimedAsync();
         await store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, "runner", Failure(), TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct);
 
-        clock.Now = JobNode.Start.AddSeconds(9);
+        clock.Now = ConformanceTime.Start.AddSeconds(9);
         (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().BeEmpty();
-        clock.Now = JobNode.Start.AddSeconds(10);
+        clock.Now = ConformanceTime.Start.AddSeconds(10);
         (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Equal(claimed.Job.Id);
 
         var job = store.Job(claimed.Job.Id);

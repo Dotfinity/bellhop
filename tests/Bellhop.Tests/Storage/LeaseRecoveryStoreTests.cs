@@ -189,7 +189,7 @@ public sealed class LeaseRecoveryStoreTests
     [Trait("Req", "LIV-101")]
     public async Task Recovery_TakesTheLeasesThatEndedFirst_UpToMaxCount_AndTheNextCallTakesTheRest()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var store = new InMemoryJobStore(clock);
         var ids = new List<JobId>();
         // Claimed with leases of 50, 40, 30 and 30 s, so they end in the reverse order, the last two together.
@@ -199,7 +199,7 @@ public sealed class LeaseRecoveryStoreTests
             ids.Add((await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], TimeSpan.FromSeconds(seconds)), Ct))!.Job.Id);
         }
 
-        clock.Now = JobNode.Start.AddMinutes(1);
+        clock.Now = ConformanceTime.Start.AddMinutes(1);
         var tied = ids.Skip(2).Order(Comparer<JobId>.Create((x, y) => string.CompareOrdinal(x.Value, y.Value)));
 
         var first = await store.RecoverExpiredLeasesAsync(3, "node-b", Ct);
@@ -214,7 +214,7 @@ public sealed class LeaseRecoveryStoreTests
     [Trait("Req", "TECH-31")]
     public async Task Recovery_RejectsAnInvalidCount_OrNode_AndHonoursCancellation()
     {
-        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        IJobStore store = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
@@ -231,7 +231,7 @@ public sealed class LeaseRecoveryStoreTests
     [Trait("Req", "INV-116")]
     public async Task NodesRecoveringAtOnce_TakeEachJobBackOnce_AndLeaveClaimsMadeAfterTheRecoveryAlone()
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var store = new InMemoryJobStore(clock);
         var ids = new List<JobId>();
         for (var i = 0; i < 300; i++)
@@ -240,7 +240,7 @@ public sealed class LeaseRecoveryStoreTests
             await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct);
         }
 
-        clock.Now = JobNode.Start + _lease + TimeSpan.FromSeconds(1);
+        clock.Now = ConformanceTime.Start + _lease + TimeSpan.FromSeconds(1);
         var recovered = new ConcurrentQueue<(string Node, JobInfo Job)>();
         var claimed = new ConcurrentQueue<ClaimedJob>();
         var recoverersDone = 0;
@@ -314,7 +314,7 @@ public sealed class LeaseRecoveryStoreTests
         var refusals = 0;
         await RandomCases.ForAllAsync(40, async random =>
         {
-            var clock = new ManualClock(JobNode.Start);
+            var clock = new ManualClock(ConformanceTime.Start);
             var store = new InMemoryJobStore(clock);
             var ids = new List<JobId>();
             for (var i = 0; i < 4; i++)
@@ -424,7 +424,7 @@ public sealed class LeaseRecoveryStoreTests
 
     private static async Task<(InMemoryJobStore Store, ManualClock Clock, JobId Id, ClaimedJob Claim)> ClaimedAsync(int maxAttempts = 5)
     {
-        var clock = new ManualClock(JobNode.Start);
+        var clock = new ManualClock(ConformanceTime.Start);
         var store = new InMemoryJobStore(clock);
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct)).JobId;
         var claimed = await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct);

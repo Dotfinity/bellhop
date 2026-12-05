@@ -25,7 +25,7 @@ public sealed class NamespaceClaimRaceTests
 
         await RandomCases.ForAllAsync(30, async random =>
         {
-            var root = new InMemoryJobStore(new ManualClock(JobNode.Start));
+            var root = new InMemoryJobStore(new ManualClock(ConformanceTime.Start));
             string[] names = random.Next(3) == 0 ? [StoreNamespace.Default, "billing"] : ["orders", "billing"];
             var sides = names.Select(name => new Side(name, root.ForNamespace(name))).ToList();
 
