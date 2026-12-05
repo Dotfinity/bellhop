@@ -1,3 +1,5 @@
+using Bellhop.SqlServer.Schema;
+
 namespace Bellhop.SqlServer;
 
 /// <summary>Configures the SQL Server store, in <c>UseSqlServer</c>.</summary>

@@ -48,7 +48,7 @@ internal sealed class InventoryScope(SqlConnection connection, SqlTransaction tr
         statement.Parameters(command.Parameters);
         if (!command.Parameters.Contains("@namespace"))
         {
-            command.Parameters.Add(new SqlParameter("@namespace", SqlDbType.NVarChar, Storage.StoreNamespace.MaxLength) { Value = Storage.StoreNamespace.Default });
+            command.Parameters.Add(new SqlParameter("@namespace", SqlDbType.NVarChar, Bellhop.Storage.StoreNamespace.MaxLength) { Value = Bellhop.Storage.StoreNamespace.Default });
         }
 
         return command;

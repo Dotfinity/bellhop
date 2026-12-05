@@ -1,3 +1,4 @@
+using Bellhop.SqlServer.Storage;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -37,7 +38,7 @@ public sealed class TestDatabase : IAsyncDisposable
     internal SqlServerJobStore CreateStore(
         string schema = "bellhop",
         ILoggerFactory? loggerFactory = null,
-        string namespaceName = Storage.StoreNamespace.Default,
+        string namespaceName = Bellhop.Storage.StoreNamespace.Default,
         string? applicationName = null) =>
         new(
             applicationName is null ? ConnectionString : new SqlConnectionStringBuilder(ConnectionString) { ApplicationName = applicationName }.ConnectionString,

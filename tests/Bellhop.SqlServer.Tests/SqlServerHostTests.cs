@@ -1,5 +1,7 @@
 using Bellhop.Hosting;
 using Bellhop.Jobs;
+using Bellhop.SqlServer.Schema;
+using Bellhop.SqlServer.Storage;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;

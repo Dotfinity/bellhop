@@ -1,5 +1,6 @@
 using System.Globalization;
 using Bellhop.Hosting;
+using Bellhop.SqlServer.Storage;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 

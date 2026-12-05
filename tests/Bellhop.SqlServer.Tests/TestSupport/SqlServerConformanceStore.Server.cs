@@ -1,3 +1,4 @@
+using Bellhop.SqlServer.Schema;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 

@@ -2,6 +2,7 @@ using System.Data;
 using System.Globalization;
 using System.Reflection;
 using Bellhop.Jobs;
+using Bellhop.SqlServer.Storage;
 using Bellhop.Storage;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
