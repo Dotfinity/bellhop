@@ -1,6 +1,8 @@
 using System.Data.Common;
 using System.Globalization;
 using Bellhop.Jobs;
+using Bellhop.Sqlite.Schema;
+using Bellhop.Sqlite.Storage;
 using Bellhop.Storage;
 using Bellhop.Storage.Conformance;
 using Bellhop.Storage.Conformance.Checks;

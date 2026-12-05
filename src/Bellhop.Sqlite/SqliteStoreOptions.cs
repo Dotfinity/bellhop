@@ -12,5 +12,5 @@ public sealed class SqliteStoreOptions
     /// and not starting with <c>sqlite_</c>, which SQLite keeps for its own tables. Another value fails the host's start
     /// with a message that names this option.
     /// </remarks>
-    public string TablePrefix { get; set; } = Sqlite.TablePrefix.Default;
+    public string TablePrefix { get; set; } = Schema.TablePrefix.Default;
 }

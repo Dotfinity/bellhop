@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using Bellhop.Jobs;
+using Bellhop.Sqlite.Storage;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
 
