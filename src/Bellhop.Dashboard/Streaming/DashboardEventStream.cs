@@ -40,8 +40,8 @@ internal sealed class DashboardEventStream(TimeProvider time, CancellationToken 
     public static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 
     // The retry field asks the browser to reconnect 2 s after the stream ends, rather than after its own default.
-    private static readonly ImmutableArray<byte> Opened = ImmutableArray.Create(": open\nretry: 2000\n\n"u8);
-    private static readonly ImmutableArray<byte> KeepAlive = ImmutableArray.Create(": keep-alive\n\n"u8);
+    private static readonly ImmutableArray<byte> _opened = ImmutableArray.Create(": open\nretry: 2000\n\n"u8);
+    private static readonly ImmutableArray<byte> _keepAlive = ImmutableArray.Create(": keep-alive\n\n"u8);
 
     /// <summary>The lines that start an event named <paramref name="name"/>, up to its data, for <see cref="DashboardEventWriter.WriteEventAsync"/>.</summary>
     public static ImmutableArray<byte> EventHeader(string name) => [.. Encoding.UTF8.GetBytes($"event: {name}\ndata: ")];
@@ -71,7 +71,7 @@ internal sealed class DashboardEventStream(TimeProvider time, CancellationToken 
         var writer = new DashboardEventWriter(response, time, ct);
         try
         {
-            await writer.WriteAsync([Opened.AsMemory()]).ConfigureAwait(false);
+            await writer.WriteAsync([_opened.AsMemory()]).ConfigureAwait(false);
             while (true)
             {
                 // Written before the tick when it is due, so a tick always has time before the next one is: a tick that
@@ -102,7 +102,7 @@ internal sealed class DashboardEventStream(TimeProvider time, CancellationToken 
     }
 
     private Task KeepAliveIfDueAsync(DashboardEventWriter writer) =>
-        time.GetElapsedTime(writer.LastWrite) >= KeepAliveInterval ? writer.WriteAsync([KeepAlive.AsMemory()]) : Task.CompletedTask;
+        time.GetElapsedTime(writer.LastWrite) >= KeepAliveInterval ? writer.WriteAsync([_keepAlive.AsMemory()]) : Task.CompletedTask;
 
     /// <summary>
     /// Runs one tick, which has until the keep-alive is due, <paramref name="untilKeepAlive"/>, always more than zero;

@@ -323,8 +323,8 @@ public sealed class DetachmentTests
                 var (behaviour, timeout) = cause switch
                 {
                     Cause.Returns => (TimeoutBehaviour.Returns, ShutdownTesting.NoTimeout),
-                    Cause.ReturnsWithinItsGracePeriod => (TimeoutBehaviour.ReturnsWhenSignalled, OneMinute: _oneMinute),
-                    Cause.AbandonedAfterItsTimeout => (TimeoutBehaviour.IgnoresToken, OneMinute: _oneMinute),
+                    Cause.ReturnsWithinItsGracePeriod => (TimeoutBehaviour.ReturnsWhenSignalled, _oneMinute),
+                    Cause.AbandonedAfterItsTimeout => (TimeoutBehaviour.IgnoresToken, _oneMinute),
                     _ => (TimeoutBehaviour.IgnoresToken, ShutdownTesting.NoTimeout),
                 };
                 var id = inner.InsertTimeoutJob(n, behaviour, timeout, maxAttempts: random.Next(1, 4));

@@ -280,7 +280,7 @@ public sealed class NodeFailureTests(DemoApps apps)
             }
         }
 
-        await record.StepAsync(ManyStep, manyExpected, async observed =>
+        await record.StepAsync(ManyStep, manyExpectedReason, async observed =>
         {
             // The trigger step reads scenario-tick's instants around the kills, so the first kill comes after one.
             await Poll.UntilAsync(() => client.GetOccurrencesAsync("scenario-tick"), o => o.Count > 0, "scenario-tick has an occurrence");

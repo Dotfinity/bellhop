@@ -100,7 +100,7 @@ public sealed class DeadLetterNotificationTests
 
         lifecycle.Deliveries().Should().HaveCount(2);
         node.Created().Select(d => (d.Rule, d.Subject, d.State)).Should().BeEquivalentTo(
-            [(Rule: _rule, id.Value, NotificationDeliveryState.Pending), ("crm-dead-letters", id.Value, NotificationDeliveryState.Pending)],
+            [(_rule, id.Value, NotificationDeliveryState.Pending), ("crm-dead-letters", id.Value, NotificationDeliveryState.Pending)],
             "each rule has its own cooldowns, so neither suppresses the other's delivery");
         node.Store.Firings.Select(f => f.Firing.Rule).Should().BeEquivalentTo(_rule, "crm-dead-letters");
     }
