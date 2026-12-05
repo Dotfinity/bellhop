@@ -27,6 +27,7 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
 
 ### Changed
 
+- **Namespaces follow folders in every package.** Types an application names outside setup live in feature namespaces: the dashboard's auth types in `Bellhop.Dashboard.Security` (`DashboardPermission`, `DashboardBasicAuthOptions`, `DashboardBasicAuthUser`, `DashboardPasswordHash`) and its convention builder in `Bellhop.Dashboard.Endpoints`; each SQL store's `BellhopSchema` in `Bellhop.<Store>.Schema`; the conformance suites in `Bellhop.Storage.Conformance.Jobs`, `.Batches`, `.Recurring`, `.Notifications` and `.Operations`. Registration extensions and store options keep their namespaces. Logger categories follow their types (for example `Bellhop.Redis.Storage.RedisJobStore`); a filter on `Bellhop` or a package prefix still matches them.
 - **The store contract, since the preview builds.** A store written against the preview's source must change these members. The conformance suite checks each of them:
   - `PromoteDueJobsAsync` takes a look-ahead and returns a `JobPromotion`. Its `NextDueIn` paces the next promotion to the next due job; `PromotionConformance` checks it.
   - `MarkJobSucceededAsync`, `MarkJobFailedAsync` and `MarkJobCancelledAsync` return the continuations the outcome resolved (`ResolvedContinuations?`) instead of a `bool`.

@@ -136,8 +136,8 @@ because everything downstream inherits it.
   `TestContext.Current.CancellationToken`.
 - One type per file, named after it; tests may keep small fixture jobs and handlers
   together (`TestJobs.cs`, a test class's own fixtures). Namespaces follow folders
-  (IDE0130 fails the build): `src/Bellhop` has feature folders (`Scheduling`,
-  `Storage`, ...). The job contract (`IJob`, `IJobHandler`, `JobContext`, `JobId`,
+  (IDE0130 fails the build): every project over ~15 files has feature folders
+  (`src/Bellhop`: `Scheduling`, `Storage`, ...; the stores: `Hosting`, `Schema`, `Storage`). The job contract (`IJob`, `IJobHandler`, `JobContext`, `JobId`,
   ...) lives in `Jobs`, the job attributes in `Attributes`, and the root keeps
   registration, options and the few cross-cutting types; `tests/Bellhop.Tests`
   mirrors them, with shared helpers in `TestSupport`. Only the registration extensions live in the namespace they extend.
