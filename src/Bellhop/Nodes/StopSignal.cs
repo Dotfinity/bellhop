@@ -28,7 +28,7 @@ internal sealed class StopSignal : IDisposable
     {
         lock (_gate)
         {
-            return Signal();
+            return SignalUnderLockAsync();
         }
     }
 
@@ -44,7 +44,7 @@ internal sealed class StopSignal : IDisposable
             }
 
             _disposed = true;
-            signalling = Signal();
+            signalling = SignalUnderLockAsync();
         }
 
         _ = signalling.ContinueWith(
@@ -56,5 +56,5 @@ internal sealed class StopSignal : IDisposable
     }
 
     // Under the lock. The source is disposed only after the first signal, so it is never cancelled once disposed.
-    private Task Signal() => _signalling ??= _source.CancelAsync();
+    private Task SignalUnderLockAsync() => _signalling ??= _source.CancelAsync();
 }

@@ -2917,7 +2917,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         // The listener holds a connection of its own, which it closes as it stops.
+#pragma warning disable VSTHRD002 // Dispose is synchronous; the listener only closes its own connection.
         _listener.DisposeAsync().AsTask().GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
         _dataSource.Dispose();
         _migrationDataSource.Dispose();
         _listenDataSource.Dispose();

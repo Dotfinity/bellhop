@@ -125,7 +125,7 @@ public sealed class InlineHostTests
     {
         public Task HandleAsync(InlineJob job, JobContext ctx, CancellationToken ct)
         {
-            log.Add("handled", ctx.JobId);
+            _ = log.Add("handled", ctx.JobId);
             return job.Fail ? Task.FromException(new InvalidOperationException("inline failure")) : Task.CompletedTask;
         }
     }

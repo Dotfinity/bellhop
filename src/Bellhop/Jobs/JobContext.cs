@@ -309,7 +309,7 @@ public sealed class JobContext
             new JobParameters(serializer, JobParameters.None),
             traceContext,
             logger ?? NullLogger.Instance,
-            onProgress ?? DropProgress,
+            onProgress ?? DropProgressAsync,
             storeTag: null);
     }
 
@@ -366,5 +366,5 @@ public sealed class JobContext
     }
 
     /// <summary>What a report does in a test context built without <c>onProgress</c>.</summary>
-    private static Task DropProgress(double fraction, string? message) => Task.CompletedTask;
+    private static Task DropProgressAsync(double fraction, string? message) => Task.CompletedTask;
 }

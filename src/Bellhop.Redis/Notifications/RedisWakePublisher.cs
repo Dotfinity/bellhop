@@ -56,7 +56,7 @@ internal sealed class RedisWakePublisher : IAsyncDisposable, IDisposable
     /// <summary>Stops the publishes in flight and waits for them to end; later requests publish nothing. Never fails.</summary>
     public async ValueTask DisposeAsync()
     {
-        if (BeginDispose() is { } running)
+        if (BeginDisposeAsync() is { } running)
         {
             await running.ConfigureAwait(false);
             _stopping.Dispose();
@@ -66,15 +66,17 @@ internal sealed class RedisWakePublisher : IAsyncDisposable, IDisposable
     /// <summary>As <see cref="DisposeAsync"/>.</summary>
     public void Dispose()
     {
-        if (BeginDispose() is { } running)
+        if (BeginDisposeAsync() is { } running)
         {
             // The publishes run on the thread pool and end at once when stopped, so blocking needs no other thread.
+#pragma warning disable VSTHRD002 // Dispose is synchronous.
             running.GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
             _stopping.Dispose();
         }
     }
 
-    private Task? BeginDispose()
+    private Task? BeginDisposeAsync()
     {
         Task running;
         lock (_gate)

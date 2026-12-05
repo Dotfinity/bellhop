@@ -148,7 +148,7 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
     /// </summary>
     public async ValueTask DisposeAsync()
     {
-        if (TakeOwnedForDispose() is { } connecting)
+        if (TakeOwnedForDisposeAsync() is { } connecting)
         {
             if (connecting.IsCompletedSuccessfully)
             {
@@ -164,7 +164,7 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
     /// <summary>As <see cref="DisposeAsync"/>.</summary>
     public void Dispose()
     {
-        if (TakeOwnedForDispose() is { } connecting)
+        if (TakeOwnedForDisposeAsync() is { } connecting)
         {
             if (connecting.IsCompletedSuccessfully)
             {
@@ -177,7 +177,7 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
         }
     }
 
-    private Task<ConnectionMultiplexer>? TakeOwnedForDispose()
+    private Task<ConnectionMultiplexer>? TakeOwnedForDisposeAsync()
     {
         lock (_gate)
         {

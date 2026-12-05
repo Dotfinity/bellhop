@@ -67,7 +67,7 @@ internal sealed class DashboardOverview(
                 }
 
                 // Every waiter may have gone by the time a read fails; its exception is observed here all the same.
-                _reading.ContinueWith(
+                _ = _reading.ContinueWith(
                     static read => _ = read.Exception,
                     CancellationToken.None,
                     TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,

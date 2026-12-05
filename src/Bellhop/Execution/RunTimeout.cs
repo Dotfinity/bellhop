@@ -112,7 +112,7 @@ internal sealed class RunTimeout : IDisposable
             }
 
             _shutdown = true;
-            signalling = Signal();
+            signalling = SignalAsync();
         }
 
         _timer.Dispose();
@@ -128,7 +128,7 @@ internal sealed class RunTimeout : IDisposable
     {
         lock (_gate)
         {
-            return _disposed ? Task.CompletedTask : Signal();
+            return _disposed ? Task.CompletedTask : SignalAsync();
         }
     }
 
@@ -173,7 +173,7 @@ internal sealed class RunTimeout : IDisposable
             }
 
             _timedOut = true;
-            Signal();
+            _ = SignalAsync();
         }
 
         _elapsed.TrySetResult();
@@ -183,7 +183,7 @@ internal sealed class RunTimeout : IDisposable
     /// Signals the token once, under the lock; a later signal returns the first one's callbacks rather than replacing
     /// them, so <see cref="Dispose"/> still waits for those.
     /// </summary>
-    private Task Signal()
+    private Task SignalAsync()
     {
         if (!_signal.IsCancellationRequested)
         {

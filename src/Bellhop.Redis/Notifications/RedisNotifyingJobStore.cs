@@ -379,8 +379,8 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
     {
         ct.ThrowIfCancellationRequested();
         using var either = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var inner = Start(_inner.WaitForWorkAsync, either.Token);
-        var wakeups = Start(_wakeups.WaitAsync, either.Token);
+        var inner = StartAsync(_inner.WaitForWorkAsync, either.Token);
+        var wakeups = StartAsync(_wakeups.WaitAsync, either.Token);
         var first = await Task.WhenAny(inner, wakeups).ConfigureAwait(false);
         if (first == wakeups && !wakeups.IsCompletedSuccessfully)
         {
@@ -615,7 +615,9 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
                     DisposePart(disposable, failures);
                     break;
                 case IAsyncDisposable asyncDisposable:
+#pragma warning disable VSTHRD002 // Dispose is synchronous, and a part may be only async-disposable.
                     DisposePartAsync(asyncDisposable, failures).AsTask().GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
                     break;
             }
         }
@@ -694,7 +696,7 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
     }
 
     /// <summary>Starts a wait; one that throws at once is returned as a failed task, so the other wait still ends.</summary>
-    private static Task Start(Func<CancellationToken, Task> wait, CancellationToken ct)
+    private static Task StartAsync(Func<CancellationToken, Task> wait, CancellationToken ct)
     {
         try
         {

@@ -31,16 +31,34 @@ dotnet_naming_symbols.private_fields.applicable_accessibilities = private
 dotnet_naming_style.underscore_camel.capitalization = camel_case
 dotnet_naming_style.underscore_camel.required_prefix = _
 
+# Microsoft.VisualStudio.Threading.Analyzers. Bellhop has no main thread and no JoinableTaskFactory.
+# Awaiting a task that another method started deadlocks only under a JoinableTaskFactory.
+dotnet_diagnostic.VSTHRD003.severity = none
+# AsyncLazy comes from Microsoft.VisualStudio.Threading; with no main thread, a Lazy<Task> cannot deadlock.
+dotnet_diagnostic.VSTHRD011.severity = none
+# The stores read rows the reader has already buffered, and Microsoft.Data.Sqlite's async calls run synchronously.
+dotnet_diagnostic.VSTHRD103.severity = none
+# Nullable analysis already refuses a null Task.
+dotnet_diagnostic.VSTHRD114.severity = none
+
+# The public hooks are named after their events, as event handlers are.
+[src/Bellhop/Events/IJobEvents.cs]
+dotnet_diagnostic.VSTHRD200.severity = none
+
 # Tests are named Method_State_Expected, and test classes are public so xUnit can find them.
 [tests/**.cs]
 dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.VSTHRD200.severity = none
 dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.CA2007.severity = none
 # Tests call through the public contracts on purpose.
 dotnet_diagnostic.CA1859.severity = none
+# Tests block on tasks on purpose: racing callers held at a barrier, handlers that ignore their token.
+dotnet_diagnostic.VSTHRD002.severity = none
 
 [src/Bellhop.Storage.Conformance/**.cs]
 # The suite runs as xUnit tests, which must keep the test's synchronization context.
 dotnet_diagnostic.CA2007.severity = none
 # Its test methods are named Method_State_Expected, as every test in the repository is.
 dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.VSTHRD200.severity = none

@@ -77,7 +77,7 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
             if (unsubscribed && _subscribing && !_changeQueued && !_disposed)
             {
                 _changeQueued = true;
-                Then(ChangeAsync);
+                _ = ThenAsync(ChangeAsync);
             }
         }
     }
@@ -93,7 +93,7 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
             if (!_subscribing)
             {
                 _subscribing = true;
-                Then(SubscribeAsync);
+                _ = ThenAsync(SubscribeAsync);
             }
 
             if (_pending)
@@ -115,22 +115,29 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
     /// </summary>
     public async ValueTask DisposeAsync()
     {
-        if (BeginDispose() is { } release)
+        if (BeginDisposeAsync() is { } release)
         {
             await release.ConfigureAwait(false);
         }
     }
 
     /// <summary>As <see cref="DisposeAsync"/>.</summary>
-    public void Dispose() =>
-        // As the subscriber's own synchronous UNSUBSCRIBE would block; no step of the chain needs the caller's thread.
-        BeginDispose()?.GetAwaiter().GetResult();
+    public void Dispose()
+    {
+        if (BeginDisposeAsync() is { } release)
+        {
+            // As the subscriber's own synchronous UNSUBSCRIBE would block; no step of the chain needs the caller's thread.
+#pragma warning disable VSTHRD002 // Dispose is synchronous.
+            release.GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
+        }
+    }
 
     /// <summary>
     /// Marks the wake-ups disposed, cancels the waits and queues the release; returns it when the multiplexer is the
     /// application's and so keeps running with whatever is left on it.
     /// </summary>
-    private Task? BeginDispose()
+    private Task? BeginDisposeAsync()
     {
         lock (_gate)
         {
@@ -146,13 +153,13 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
             }
 
             _waiters.Clear();
-            var release = Then(ReleaseAsync);
+            var release = ThenAsync(ReleaseAsync);
             return _connection.OwnsMultiplexer ? null : release;
         }
     }
 
     /// <summary>Queues <paramref name="step"/> after every change queued before it; under the gate. A step never fails.</summary>
-    private Task Then(Func<Task> step)
+    private Task ThenAsync(Func<Task> step)
     {
         _changes = _changes
             .ContinueWith(_ => step(), CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default)

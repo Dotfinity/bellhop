@@ -24,45 +24,45 @@ internal static class SqlCancellation
     /// <summary>Opens the connection.</summary>
     public static Task OpenOrCancelAsync(this SqlConnection connection, CancellationToken ct) =>
 #pragma warning disable RS0030 // The one call of SqlClient's own, which this wraps.
-        Translate(connection.OpenAsync(ct), ct);
+        TranslateAsync(connection.OpenAsync(ct), ct);
 #pragma warning restore RS0030
 
     /// <summary>Runs the command and opens a reader on its first result set.</summary>
     public static Task<SqlDataReader> ExecuteReaderOrCancelAsync(this SqlCommand command, CancellationToken ct) =>
 #pragma warning disable RS0030 // The one call of SqlClient's own, which this wraps.
-        Translate(command.ExecuteReaderAsync(ct), ct);
+        TranslateAsync(command.ExecuteReaderAsync(ct), ct);
 #pragma warning restore RS0030
 
     /// <summary>Runs the command and returns the rows it changed.</summary>
     public static Task<int> ExecuteNonQueryOrCancelAsync(this SqlCommand command, CancellationToken ct) =>
 #pragma warning disable RS0030 // The one call of SqlClient's own, which this wraps.
-        Translate(command.ExecuteNonQueryAsync(ct), ct);
+        TranslateAsync(command.ExecuteNonQueryAsync(ct), ct);
 #pragma warning restore RS0030
 
     /// <summary>Runs the command and returns the first column of its first row; null when there is none.</summary>
     public static Task<object?> ExecuteScalarOrCancelAsync(this SqlCommand command, CancellationToken ct) =>
 #pragma warning disable RS0030 // The one call of SqlClient's own, which this wraps.
-        Translate(command.ExecuteScalarAsync(ct), ct);
+        TranslateAsync(command.ExecuteScalarAsync(ct), ct);
 #pragma warning restore RS0030
 
     /// <summary>Moves to the next row of the current result set; false past its last.</summary>
     public static Task<bool> ReadOrCancelAsync(this DbDataReader reader, CancellationToken ct) =>
 #pragma warning disable RS0030 // The one call of SqlClient's own, which this wraps.
-        Translate(reader.ReadAsync(ct), ct);
+        TranslateAsync(reader.ReadAsync(ct), ct);
 #pragma warning restore RS0030
 
     /// <summary>Moves to the next result set; false past the last.</summary>
     public static Task<bool> NextResultOrCancelAsync(this DbDataReader reader, CancellationToken ct) =>
 #pragma warning disable RS0030 // The one call of SqlClient's own, which this wraps.
-        Translate(reader.NextResultAsync(ct), ct);
+        TranslateAsync(reader.NextResultAsync(ct), ct);
 #pragma warning restore RS0030
 
     // A row already read, or a call that did not need the server, completes at once and costs nothing more.
-    private static Task Translate(Task task, CancellationToken ct) => task.IsCompletedSuccessfully ? task : Await(task, ct);
+    private static Task TranslateAsync(Task task, CancellationToken ct) => task.IsCompletedSuccessfully ? task : AwaitAsync(task, ct);
 
-    private static Task<T> Translate<T>(Task<T> task, CancellationToken ct) => task.IsCompletedSuccessfully ? task : Await(task, ct);
+    private static Task<T> TranslateAsync<T>(Task<T> task, CancellationToken ct) => task.IsCompletedSuccessfully ? task : AwaitAsync(task, ct);
 
-    private static async Task Await(Task task, CancellationToken ct)
+    private static async Task AwaitAsync(Task task, CancellationToken ct)
     {
         try
         {
@@ -74,7 +74,7 @@ internal static class SqlCancellation
         }
     }
 
-    private static async Task<T> Await<T>(Task<T> task, CancellationToken ct)
+    private static async Task<T> AwaitAsync<T>(Task<T> task, CancellationToken ct)
     {
         try
         {

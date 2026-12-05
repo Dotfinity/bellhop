@@ -427,7 +427,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <inheritdoc/>
     public Task<ResolvedContinuations?> MarkJobSucceededAsync(
         JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        Succeed(jobId, leaseToken, node, parameters, result: null, ct);
+        SucceedAsync(jobId, leaseToken, node, parameters, result: null, ct);
 
     /// <inheritdoc/>
     public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
@@ -439,7 +439,7 @@ public sealed class InMemoryJobStore : IJobStore
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(result);
-        return Succeed(jobId, leaseToken, node, parameters, result, ct);
+        return SucceedAsync(jobId, leaseToken, node, parameters, result, ct);
     }
 
     /// <inheritdoc/>
@@ -455,7 +455,7 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     // A success without a result leaves the stored one as it is: only a requeue, which clears it, lets a job succeed again.
-    private Task<ResolvedContinuations?> Succeed(
+    private Task<ResolvedContinuations?> SucceedAsync(
         JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);

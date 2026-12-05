@@ -165,11 +165,11 @@ internal sealed class LeaseRecoveryDuty(
                     BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, JobTransitionReason.Interrupted);
                     health.JobDeadLettered();
                     metrics.DeadLettered(job);
-                    raised.Add(Track(Task.Run(() => events.DeadLetteredAsync(jobEvent, stopping), CancellationToken.None)));
+                    raised.Add(TrackAsync(Task.Run(() => events.DeadLetteredAsync(jobEvent, stopping), CancellationToken.None)));
                     break;
                 case JobState.Cancelled:
                     BellhopLog.JobCancelledOnLeaseExpiry(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts);
-                    raised.Add(Track(Task.Run(() => events.CancelledAsync(jobEvent, stopping), CancellationToken.None)));
+                    raised.Add(TrackAsync(Task.Run(() => events.CancelledAsync(jobEvent, stopping), CancellationToken.None)));
                     break;
                 default:
                     BellhopLog.JobInterrupted(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts);
@@ -180,7 +180,7 @@ internal sealed class LeaseRecoveryDuty(
         if (recovered.Continuations is { Jobs.Count: > 0 } resolved)
         {
             // After the parents' own events, as on every other path, whether or not those raises failed.
-            _ = Track(Task.Run(
+            _ = TrackAsync(Task.Run(
                 async () =>
                 {
                     await Task.WhenAll(raised).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -192,7 +192,7 @@ internal sealed class LeaseRecoveryDuty(
         return recovered.Count >= BatchSize;
     }
 
-    private Task Track(Task raise)
+    private Task TrackAsync(Task raise)
     {
         lock (_gate)
         {

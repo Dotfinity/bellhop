@@ -279,7 +279,9 @@ internal sealed class BellhopRegistration
                     break;
                 case IAsyncDisposable asyncDisposable:
                     // A store that is only async-disposable; the factory that failed runs synchronously.
+#pragma warning disable VSTHRD002 // The factory that failed runs synchronously.
                     asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
+#pragma warning restore VSTHRD002
                     break;
             }
 
