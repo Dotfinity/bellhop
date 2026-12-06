@@ -283,7 +283,7 @@ A guard checks for such nodes: a node whose namespace is not `default` refuses t
 
 ### Stores that keep namespaces
 
-A node with a namespace refuses to start on a store that does not report it can keep namespaces. The in-memory, PostgreSQL, SQL Server and SQLite stores can. On SQLite one node still owns the file, so applications cannot share it.
+A node with a namespace refuses to start on a store that does not report it can keep namespaces. The in-memory, PostgreSQL, SQL Server, SQLite and Redis stores can. On SQLite one node still owns the file, so applications cannot share it.
 
 ### What stays shared
 

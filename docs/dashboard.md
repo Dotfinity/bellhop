@@ -1,6 +1,6 @@
 # The dashboard
 
-This page covers the dashboard's pages and the JSON API behind them: its lists, the job page, the nodes page, the tags and throttles pages, launching jobs, and recurring jobs. Who may view and operate the dashboard is on the [access rules](dashboard-access.md) page.
+This page covers the dashboard's pages and the JSON API behind them: its lists, the job page, the nodes page, the tags and throttles pages, the notifications page, launching jobs, and recurring jobs. Who may view and operate the dashboard is on the [access rules](dashboard-access.md) page.
 
 In the JSON API's addresses, `{path}` is the path the dashboard is mapped at, `/jobs` in these examples.
 
@@ -233,6 +233,16 @@ The JSON API takes:
 
 - `POST {path}/api/throttles/max` with `{ "key": "reports", "max": 3 }` (`null` removes it);
 - `POST {path}/api/throttles/rate` with `{ "key": "mail", "limit": 100, "window": "00:01:00", "kind": "sliding" }` (only the key removes it).
+
+## The notifications page
+
+The **Notifications** page shows [alerts](alerts.md) at work:
+
+- the rules the lease holder published, with the node that holds the notification lease, or a warning when no node does;
+- the newest 50 deliveries and the newest 50 failed ones, each failed delivery with its reason;
+- **Send test**, an operate action that creates a test delivery for a rule.
+
+[Alerts](alerts.md) describes the rules, the lease and how deliveries are sent and retried.
 
 ## Launching jobs
 

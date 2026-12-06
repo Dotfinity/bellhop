@@ -798,7 +798,7 @@ StackExchange.Redis also sends commands of its own when it connects, to keep the
 - GET of its tie-breaker key;
 - QUIT.
 
-Of these, the store's own code sends only TIME, HELLO with no argument, INFO and CONFIG GET as [Checking the server](#checking-the-server) describes, and UNSUBSCRIBE of its wake channels:
+Of these, the store's own code sends only HELLO with no argument, INFO and CONFIG GET as [Checking the server](#checking-the-server) describes, and UNSUBSCRIBE of its wake channels:
 
 - of the namespace's, once a claim's queues are subscribed;
 - of a channel whose SUBSCRIBE failed;

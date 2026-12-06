@@ -9,7 +9,7 @@ Each package logs in a range of its own:
 | Range | Package | Events |
 |---|---|---|
 | 1000 to 1999 | Bellhop | the node |
-| 2000 to 2499 | Bellhop | jobs |
+| 2000 to 2999 | Bellhop | jobs |
 | 3000 to 3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000 to 4099 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
 | 4100 to 4199 | Bellhop.SqlServer | the SQL Server store's migrations, deadlock retries and notifications |

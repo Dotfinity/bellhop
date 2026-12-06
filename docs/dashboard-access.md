@@ -222,7 +222,7 @@ An operator creates a key on the dashboard:
 5. Create the key. The dashboard shows it once, as `bellhop_` and 64 hexadecimal digits.
 6. Store the key in the script's secret store at once. The dashboard keeps only its SHA-256 hash and cannot show the key again.
 
-The JSON API does the same with `POST {path}/api/keys/create`, and `POST {path}/api/keys/revoke` revokes one. Here `{path}` is the path the dashboard is mapped at, `/jobs` in these examples.
+The JSON API does the same for a signed-in operator with `POST {path}/api/keys/create`, and `POST {path}/api/keys/revoke` revokes one. Both answer 403 to a request that an API key authenticates. Here `{path}` is the path the dashboard is mapped at, `/jobs` in these examples.
 
 ### Using a key
 

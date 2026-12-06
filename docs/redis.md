@@ -81,7 +81,7 @@ For durability-critical workloads, run the store on a server that acknowledges a
 
 - **AWS MemoryDB**, which keeps a durable multi-zone transaction log, and is supported in 1.0.
 - **AWS ElastiCache for Valkey 9 with synchronous durability**, on node-based clusters, supported in 1.0.
-- **Apache Kvrocks**, which stores data on disk, for running your own server. It is a Tier 2 server: 1.0 does not test it yet, and support is planned for a later 1.x release.
+- **Apache Kvrocks**, which stores data on disk, for running your own server. 1.0 does not test it yet, and support is planned for a later 1.x release.
 
 Even on these, the rules under [What can be lost](#what-can-be-lost) about rollbacks, flushes and clocks still apply: they come from the store's reset detection, not from the server.
 

@@ -165,7 +165,7 @@ public sealed class MyStoreBatchTests : BatchConformance
 }
 ```
 
-Derive one for each of the 27 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
+Derive one for each of the 30 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
 
 `ConformanceStore` and `StoreConformance` are in `Bellhop.Storage.Conformance`. The suites are in its area namespaces: `Jobs`, `Batches`, `Recurring`, `Notifications` and `Operations` (API keys, launches, node samples, tags and throttle keys).
 
