@@ -11,4 +11,4 @@ A major release may break that. Each major release from 2.0 on has one page here
 
 Before a major release removes an API, the API is deprecated for at least one minor release. A deprecated API carries a warning with its own Bellhop id, listed under [Deprecated APIs](../diagnostics.md#deprecated-apis) on the diagnostics page.
 
-1.0 is the first supported release, so it has no page here.
+1.0 is the first supported release, so it has no page here!
