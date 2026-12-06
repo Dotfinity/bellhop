@@ -22,7 +22,7 @@ public sealed class JobFailure
     /// <summary>The longest stack trace, in UTF-16 characters, that every store must keep.</summary>
     public const int MaxStackTraceLength = 32_000;
 
-    private const string Truncated = " [truncated]";
+    private const string _truncated = " [truncated]";
 
     /// <summary>Creates the failure.</summary>
     /// <param name="exceptionType">The exception's type, by its full name; not empty or white space.</param>
@@ -114,12 +114,12 @@ public sealed class JobFailure
             return fitted.ToString();
         }
 
-        var keep = maxLength - Truncated.Length;
+        var keep = maxLength - _truncated.Length;
         if (char.IsHighSurrogate(fitted[keep - 1]))
         {
             keep--;
         }
 
-        return fitted.ToString(0, keep) + Truncated;
+        return fitted.ToString(0, keep) + _truncated;
     }
 }

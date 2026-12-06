@@ -21,15 +21,15 @@ namespace Bellhop.Serialization;
 /// </remarks>
 public sealed class SystemTextJsonJobSerializer : IJobSerializer
 {
-    private const string ReflectionMessage =
+    private const string _reflectionMessage =
         "Reflection-based System.Text.Json needs the job types' members at run time. " +
         "Pass a JsonSerializerContext to stay safe for trimming and Native AOT.";
 
     private readonly JsonSerializerOptions _options;
 
     /// <summary>Creates the serializer with System.Text.Json's general defaults and reflection-based metadata.</summary>
-    [RequiresUnreferencedCode(ReflectionMessage)]
-    [RequiresDynamicCode(ReflectionMessage)]
+    [RequiresUnreferencedCode(_reflectionMessage)]
+    [RequiresDynamicCode(_reflectionMessage)]
     public SystemTextJsonJobSerializer()
         : this(new JsonSerializerOptions())
     {
@@ -41,8 +41,8 @@ public sealed class SystemTextJsonJobSerializer : IJobSerializer
     /// </summary>
     /// <param name="options">The serializer options.</param>
     /// <exception cref="ArgumentException">The options preserve references.</exception>
-    [RequiresUnreferencedCode(ReflectionMessage)]
-    [RequiresDynamicCode(ReflectionMessage)]
+    [RequiresUnreferencedCode(_reflectionMessage)]
+    [RequiresDynamicCode(_reflectionMessage)]
     public SystemTextJsonJobSerializer(JsonSerializerOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);

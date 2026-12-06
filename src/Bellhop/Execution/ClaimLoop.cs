@@ -455,7 +455,7 @@ internal sealed class ClaimLoop(
         }
         catch (Exception exception)
         {
-            BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, "cancelled", 1, StoppingReason, exception);
+            BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, "cancelled", 1, _stoppingReason, exception);
             return true;
         }
 
@@ -1088,7 +1088,7 @@ internal sealed class ClaimLoop(
     }
 
     // Why an outcome write that failed is given up, as the log tells it.
-    private const string StoppingReason = "the worker is stopping, so it tries no more";
+    private const string _stoppingReason = "the worker is stopping, so it tries no more";
 
     /// <summary>
     /// Writes the attempt's outcome. A write that fails is tried again every PollInterval, and once more when the lease
@@ -1129,7 +1129,7 @@ internal sealed class ClaimLoop(
             {
                 if (stopping.IsCancellationRequested)
                 {
-                    BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, outcome, attempts, StoppingReason, exception);
+                    BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, outcome, attempts, _stoppingReason, exception);
                     return null;
                 }
 

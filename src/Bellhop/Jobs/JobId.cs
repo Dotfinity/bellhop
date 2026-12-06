@@ -14,7 +14,7 @@ public sealed record JobId
     /// <summary>The longest id value, in characters.</summary>
     public const int MaxLength = 64;
 
-    private static readonly SearchValues<char> Allowed =
+    private static readonly SearchValues<char> _allowed =
         SearchValues.Create("-0123456789_abcdefghijklmnopqrstuvwxyz");
 
     /// <summary>Creates an id from a store's value.</summary>
@@ -33,7 +33,7 @@ public sealed record JobId
             throw new ArgumentException($"The id is {value.Length} characters long; 1 to {MaxLength} are allowed.", nameof(value));
         }
 
-        var i = value.AsSpan().IndexOfAnyExcept(Allowed);
+        var i = value.AsSpan().IndexOfAnyExcept(_allowed);
         if (i >= 0)
         {
             throw new ArgumentException(
@@ -47,7 +47,7 @@ public sealed record JobId
     /// <summary>The id of a value from outside, such as a request, without throwing; false when it is not a valid id.</summary>
     internal static bool TryCreate(string value, [NotNullWhen(true)] out JobId? id)
     {
-        if (value.Length is 0 or > MaxLength || value.AsSpan().ContainsAnyExcept(Allowed))
+        if (value.Length is 0 or > MaxLength || value.AsSpan().ContainsAnyExcept(_allowed))
         {
             id = null;
             return false;

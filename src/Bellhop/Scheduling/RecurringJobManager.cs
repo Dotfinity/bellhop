@@ -36,7 +36,7 @@ internal sealed class RecurringJobManager(
     /// </summary>
     public const int MaxWriteAttempts = 10;
 
-    private const int MaxOccurrences = 1000;
+    private const int _maxOccurrences = 1000;
 
     public Task AddAsync<TJob>(
         string name, string schedule, TJob? job = default, RecurringJobOptions? options = null, CancellationToken ct = default)
@@ -369,7 +369,7 @@ internal sealed class RecurringJobManager(
     {
         RequireName(name);
         ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, MaxOccurrences);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, _maxOccurrences);
         var store = node.Get();
         var action = $"read the next occurrences of the recurring job \"{name}\"";
         var stored = await RequireStoredAsync(store, name, action, ct).ConfigureAwait(false);

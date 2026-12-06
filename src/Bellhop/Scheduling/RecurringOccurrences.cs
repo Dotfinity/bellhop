@@ -29,7 +29,7 @@ internal sealed class RecurringOccurrences(
     public const int BatchSize = 1000;
 
     // The payload of an occurrence whose recurring job has none: the job type's JSON with every member at its default.
-    private const string EmptyPayload = "{}";
+    private const string _emptyPayload = "{}";
 
     /// <summary>
     /// The occurrence a trigger creates for <paramref name="stored"/>: its job built as an enqueue of the stored job type
@@ -58,11 +58,11 @@ internal sealed class RecurringOccurrences(
         }
 
         var limits = bellhopOptions.Value;
-        var payload = stored.Payload ?? EmptyPayload;
+        var payload = stored.Payload ?? _emptyPayload;
         if (job is null && stored.Payload is null)
         {
             // A job type that cannot be read from it would fail every attempt; the caller hears of it instead.
-            payloads.Read(registration, EmptyPayload);
+            payloads.Read(registration, _emptyPayload);
         }
         else if (job is not null)
         {

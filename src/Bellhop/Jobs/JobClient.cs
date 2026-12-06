@@ -38,10 +38,10 @@ internal sealed class JobClient(
     ILogger<JobClient> logger) : IJobClient
 {
     // Each page is read, then requeued job by job, so a page holds no lock and a large set is never one transaction.
-    private const int BulkRequeuePageSize = 100;
+    private const int _bulkRequeuePageSize = 100;
 
     // The shortest wait between two reads of a job a completion wait watches.
-    private static readonly TimeSpan MinWait = TimeSpan.FromMilliseconds(1);
+    private static readonly TimeSpan _minWait = TimeSpan.FromMilliseconds(1);
 
     public Task<EnqueueResult> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
@@ -157,9 +157,9 @@ internal sealed class JobClient(
 
             // A timer counts whole milliseconds, and one of none fires at once: a shorter wait would read the store in a
             // tight loop until the time passed.
-            if (wait < MinWait)
+            if (wait < _minWait)
             {
-                wait = MinWait;
+                wait = _minWait;
             }
 
             await WaitForSignalAsync(watch.Signalled, wait, ct).ConfigureAwait(false);
@@ -314,7 +314,7 @@ internal sealed class JobClient(
             do
             {
                 // At most one more than the bound leaves, which says whether matches remain past it.
-                pageSize = (int)Math.Min(BulkRequeuePageSize, remaining + 1);
+                pageSize = (int)Math.Min(_bulkRequeuePageSize, remaining + 1);
                 page = await store.QueryDeadLetteredJobsAsync(query, new JobIndexPage(pageSize, after), ct).ConfigureAwait(false);
                 foreach (var id in page)
                 {

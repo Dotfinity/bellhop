@@ -12,7 +12,7 @@ namespace Bellhop.Scheduling;
 /// </remarks>
 public sealed class IntervalSchedule : ISchedule
 {
-    private static readonly long EpochTicks = DateTime.UnixEpoch.Ticks;
+    private static readonly long _epochTicks = DateTime.UnixEpoch.Ticks;
 
     internal IntervalSchedule(TimeSpan interval)
     {
@@ -31,19 +31,19 @@ public sealed class IntervalSchedule : ISchedule
         ArgumentNullException.ThrowIfNull(timeZone);
 
         var interval = Interval.Ticks;
-        var intervals = Math.DivRem(after.UtcTicks - EpochTicks, interval, out var remainder);
+        var intervals = Math.DivRem(after.UtcTicks - _epochTicks, interval, out var remainder);
         if (remainder < 0)
         {
             intervals--;
         }
 
         var next = intervals + 1;
-        if (next > (DateTime.MaxValue.Ticks - EpochTicks) / interval)
+        if (next > (DateTime.MaxValue.Ticks - _epochTicks) / interval)
         {
             return null;
         }
 
-        return new DateTimeOffset(EpochTicks + (next * interval), TimeSpan.Zero);
+        return new DateTimeOffset(_epochTicks + (next * interval), TimeSpan.Zero);
     }
 
     /// <summary>Returns the text <see cref="Schedule.Parse(string)"/> reads back, such as <c>@every 01:30:00</c>.</summary>

@@ -6,7 +6,7 @@ namespace Bellhop.Hosting;
 
 internal sealed class BellhopWorkerOptionsValidator : IValidateOptions<BellhopWorkerOptions>
 {
-    private const string Section = BellhopWorkerOptions.SectionName;
+    private const string _section = BellhopWorkerOptions.SectionName;
 
     public ValidateOptionsResult Validate(string? name, BellhopWorkerOptions options)
     {
@@ -14,7 +14,7 @@ internal sealed class BellhopWorkerOptionsValidator : IValidateOptions<BellhopWo
 
         if (options.Queues is null)
         {
-            failures.Add($"{Section}:{nameof(BellhopWorkerOptions.Queues)} is null. Give a list of queue names, or an empty one for \"{BellhopWorkerOptions.DefaultQueue}\".");
+            failures.Add($"{_section}:{nameof(BellhopWorkerOptions.Queues)} is null. Give a list of queue names, or an empty one for \"{BellhopWorkerOptions.DefaultQueue}\".");
         }
         else
         {
@@ -24,28 +24,28 @@ internal sealed class BellhopWorkerOptionsValidator : IValidateOptions<BellhopWo
                 var queue = options.Queues[i];
                 if (!JobMetadataRules.IsValidIdentifier(queue))
                 {
-                    failures.Add($"{Section}:{nameof(BellhopWorkerOptions.Queues)}:{i} is {JobMetadataRules.Quote(queue)}; a queue name must not be blank or start or end with whitespace.");
+                    failures.Add($"{_section}:{nameof(BellhopWorkerOptions.Queues)}:{i} is {JobMetadataRules.Quote(queue)}; a queue name must not be blank or start or end with whitespace.");
                 }
                 else if (NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } problem)
                 {
                     // Not quoted: it may hold control characters.
-                    failures.Add($"{Section}:{nameof(BellhopWorkerOptions.Queues)}:{i} is not a valid queue name. {problem}");
+                    failures.Add($"{_section}:{nameof(BellhopWorkerOptions.Queues)}:{i} is not a valid queue name. {problem}");
                 }
                 else if (!seen.Add(queue))
                 {
-                    failures.Add($"{Section}:{nameof(BellhopWorkerOptions.Queues)} lists \"{queue}\" more than once; list each queue once, in the order to drain them.");
+                    failures.Add($"{_section}:{nameof(BellhopWorkerOptions.Queues)} lists \"{queue}\" more than once; list each queue once, in the order to drain them.");
                 }
             }
         }
 
         if (options.Concurrency < 1)
         {
-            failures.Add($"{Section}:{nameof(BellhopWorkerOptions.Concurrency)} is {options.Concurrency}; it must be at least 1. Remove it for the node default.");
+            failures.Add($"{_section}:{nameof(BellhopWorkerOptions.Concurrency)} is {options.Concurrency}; it must be at least 1. Remove it for the node default.");
         }
 
         if (options.LongRunningLimit < 1)
         {
-            failures.Add($"{Section}:{nameof(BellhopWorkerOptions.LongRunningLimit)} is {options.LongRunningLimit}; it must be at least 1. Remove it for no separate limit.");
+            failures.Add($"{_section}:{nameof(BellhopWorkerOptions.LongRunningLimit)} is {options.LongRunningLimit}; it must be at least 1. Remove it for no separate limit.");
         }
 
         ValidateQueueWeights(options, failures);
@@ -54,10 +54,10 @@ internal sealed class BellhopWorkerOptionsValidator : IValidateOptions<BellhopWo
 
     private static void ValidateQueueWeights(BellhopWorkerOptions options, List<string> failures)
     {
-        const string Weights = $"{Section}:{nameof(BellhopWorkerOptions.QueueWeights)}";
+        const string weights = $"{_section}:{nameof(BellhopWorkerOptions.QueueWeights)}";
         if (options.QueueWeights is null)
         {
-            failures.Add($"{Weights} is null. Give a weight for each queue, or an empty set for strict queue order.");
+            failures.Add($"{weights} is null. Give a weight for each queue, or an empty set for strict queue order.");
             return;
         }
 
@@ -76,11 +76,11 @@ internal sealed class BellhopWorkerOptionsValidator : IValidateOptions<BellhopWo
 
             if (!options.QueueWeights.TryGetValue(queue, out var weight))
             {
-                failures.Add($"{Weights} has no weight for queue \"{queue}\"; with weights, give every queue the worker drains one of at least 1, or remove {Weights} for strict queue order.");
+                failures.Add($"{weights} has no weight for queue \"{queue}\"; with weights, give every queue the worker drains one of at least 1, or remove {weights} for strict queue order.");
             }
             else if (weight < 1)
             {
-                failures.Add($"{Weights}:{queue} is {weight}; a queue's weight must be at least 1. Remove the queue from {Section}:{nameof(BellhopWorkerOptions.Queues)} to stop draining it.");
+                failures.Add($"{weights}:{queue} is {weight}; a queue's weight must be at least 1. Remove the queue from {_section}:{nameof(BellhopWorkerOptions.Queues)} to stop draining it.");
             }
         }
 
@@ -89,7 +89,7 @@ internal sealed class BellhopWorkerOptionsValidator : IValidateOptions<BellhopWo
         {
             // Not quoted when it is no valid queue name: it may hold control characters.
             var named = NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is null ? $"\"{queue}\"" : "a queue name that is not valid";
-            failures.Add($"{Weights} gives a weight to {named}, which the worker does not drain; give weights only to the queues in {Section}:{nameof(BellhopWorkerOptions.Queues)}.");
+            failures.Add($"{weights} gives a weight to {named}, which the worker does not drain; give weights only to the queues in {_section}:{nameof(BellhopWorkerOptions.Queues)}.");
         }
     }
 }

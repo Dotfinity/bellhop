@@ -8,7 +8,7 @@ namespace Bellhop.Http;
 /// </summary>
 internal sealed class HttpResponseCapture
 {
-    private const int InitialBuffer = 16 * 1024;
+    private const int _initialBuffer = 16 * 1024;
 
     private readonly byte[] _body;
     private readonly Encoding _encoding;
@@ -46,7 +46,7 @@ internal sealed class HttpResponseCapture
                 : value;
         }
 
-        var body = new byte[Math.Min(readLimit, InitialBuffer)];
+        var body = new byte[Math.Min(readLimit, _initialBuffer)];
         var length = 0;
         var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         await using (stream.ConfigureAwait(false))

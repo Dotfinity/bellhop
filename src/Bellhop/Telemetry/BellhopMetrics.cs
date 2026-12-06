@@ -29,7 +29,7 @@ namespace Bellhop.Telemetry;
 internal sealed class BellhopMetrics : IDisposable
 {
     // From 5 ms to 2 hours: jobs run from milliseconds to hours, and wait from nothing to an outage's length.
-    private static readonly InstrumentAdvice<double> SecondsAdvice = new()
+    private static readonly InstrumentAdvice<double> _secondsAdvice = new()
     {
         HistogramBucketBoundaries = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200],
     };
@@ -74,9 +74,9 @@ internal sealed class BellhopMetrics : IDisposable
         _notificationsFailed = _meter.CreateCounter<long>(
             "bellhop.notifications.failed", "{delivery}", "Notification deliveries this node marked failed.");
         _duration = _meter.CreateHistogram(
-            "bellhop.jobs.execution.duration", "s", "How long each execution's middleware and handler ran on this node.", advice: SecondsAdvice);
+            "bellhop.jobs.execution.duration", "s", "How long each execution's middleware and handler ran on this node.", advice: _secondsAdvice);
         _schedulingLag = _meter.CreateHistogram(
-            "bellhop.jobs.scheduling_lag", "s", "How long each job this node claimed had waited, enqueued, for the claim, by the store's clock.", advice: SecondsAdvice);
+            "bellhop.jobs.scheduling_lag", "s", "How long each job this node claimed had waited, enqueued, for the claim, by the store's clock.", advice: _secondsAdvice);
         _meter.CreateObservableGauge(
             "bellhop.queue.depth", depths.Read, "{job}", "Jobs enqueued and waiting to be claimed in each queue, as this node last read the store.");
         _meter.CreateObservableGauge(

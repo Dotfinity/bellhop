@@ -295,7 +295,7 @@ public sealed class BellhopBuilder
     /// </exception>
     public BellhopBuilder AddJob<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] TJob,
-        [DynamicallyAccessedMembers(HandlerMembers)] THandler>()
+        [DynamicallyAccessedMembers(_handlerMembers)] THandler>()
         where TJob : notnull
         where THandler : class
     {
@@ -490,7 +490,7 @@ public sealed class BellhopBuilder
         return AddWorker();
     }
 
-    private const DynamicallyAccessedMemberTypes HandlerMembers =
+    private const DynamicallyAccessedMemberTypes _handlerMembers =
         DynamicallyAccessedMemberTypes.Interfaces | DynamicallyAccessedMemberTypes.PublicConstructors;
 
     private void AddExecution()
@@ -504,7 +504,7 @@ public sealed class BellhopBuilder
 
     private void AddJob(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type jobType,
-        [DynamicallyAccessedMembers(HandlerMembers)] Type handlerType)
+        [DynamicallyAccessedMembers(_handlerMembers)] Type handlerType)
     {
         var registration = _registration.Jobs.Register(jobType, handlerType);
         Services.TryAddScoped(registration.HandlerServiceType, registration.HandlerType);

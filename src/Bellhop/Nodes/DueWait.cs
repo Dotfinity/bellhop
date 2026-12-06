@@ -29,7 +29,7 @@ internal static class DueWait
         // Rounding up and adding a millisecond covers a timer truncating to whole milliseconds. A timer may still end
         // early, by a tick step of about 15.6 ms on Windows; that wake finds nothing due and waits again, the recurring
         // trigger at once and promotion after its floor.
-        const long Millisecond = TimeSpan.TicksPerMillisecond;
-        return TimeSpan.FromTicks(Math.Min((((until + Millisecond - 1) / Millisecond) + 1) * Millisecond, interval.Ticks));
+        const long millisecond = TimeSpan.TicksPerMillisecond;
+        return TimeSpan.FromTicks(Math.Min((((until + millisecond - 1) / millisecond) + 1) * millisecond, interval.Ticks));
     }
 }

@@ -24,10 +24,10 @@ public sealed class CronSchedule : ISchedule
 {
     // Long enough for a day that matches both a restricted day of month and a restricted day of week, such as a
     // Monday 29 February, which can be 40 years away.
-    private const int SearchYears = 100;
+    private const int _searchYears = 100;
 
     // TimeZoneInfo's limit on an offset, so an instant whose local time is a given one lies within this of it.
-    private const long MaxOffsetTicks = 14 * TimeSpan.TicksPerHour;
+    private const long _maxOffsetTicks = 14 * TimeSpan.TicksPerHour;
 
     private readonly ulong _seconds;
     private readonly ulong _minutes;
@@ -120,7 +120,7 @@ public sealed class CronSchedule : ISchedule
     private static long ToUtcTicks(DateTime local, TimeZoneInfo zone)
     {
         var first = long.MaxValue;
-        foreach (var probe in (ReadOnlySpan<long>)[local.Ticks - MaxOffsetTicks, local.Ticks, local.Ticks + MaxOffsetTicks])
+        foreach (var probe in (ReadOnlySpan<long>)[local.Ticks - _maxOffsetTicks, local.Ticks, local.Ticks + _maxOffsetTicks])
         {
             var utc = local.Ticks - OffsetTicksAt(probe, zone);
             if (utc < first && utc + OffsetTicksAt(utc, zone) == local.Ticks)
@@ -168,7 +168,7 @@ public sealed class CronSchedule : ISchedule
         }
 
         var time = new DateTime(ticks);
-        var lastYear = Math.Min(time.Year + SearchYears, DateTime.MaxValue.Year);
+        var lastYear = Math.Min(time.Year + _searchYears, DateTime.MaxValue.Year);
         while (time.Year <= lastYear)
         {
             if (!CronFields.Has(_months, time.Month))

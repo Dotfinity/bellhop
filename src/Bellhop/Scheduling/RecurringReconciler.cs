@@ -35,7 +35,7 @@ internal sealed class RecurringReconciler(
     /// </summary>
     public const int MaxStartAttempts = 100;
 
-    private const string PassDone = "Bellhop reconciled the other recurring jobs";
+    private const string _passDone = "Bellhop reconciled the other recurring jobs";
 
     // The problems of the last reload refused, so a reload that stays refused pass after pass is logged once.
     private string? _lastRefusal;
@@ -83,7 +83,7 @@ internal sealed class RecurringReconciler(
         var stored = await ReadAsync(store, ct).ConfigureAwait(false);
         if (code.Declared.Count == 0 && stored.All(j => j.Origin == RecurringJobOrigin.Runtime))
         {
-            ThrowIfAnyLeft(PassDone, [], refused);
+            ThrowIfAnyLeft(_passDone, [], refused);
             return;
         }
 
@@ -108,7 +108,7 @@ internal sealed class RecurringReconciler(
             }
         }
 
-        ThrowIfAnyLeft(PassDone, unevaluable, refused);
+        ThrowIfAnyLeft(_passDone, unevaluable, refused);
     }
 
     /// <summary>

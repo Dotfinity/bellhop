@@ -20,7 +20,7 @@ namespace Bellhop.Notifications;
 /// </remarks>
 internal static class ConfiguredNotificationChannelReader
 {
-    private static readonly ImmutableArray<string> Keys =
+    private static readonly ImmutableArray<string> _keys =
     [
         nameof(NotificationChannel.Type),
         nameof(NotificationChannel.Url),
@@ -45,10 +45,10 @@ internal static class ConfiguredNotificationChannelReader
     private static string? FindProblem(ConfigurationEntry entry, ref NotificationChannel? channel)
     {
         var settings = entry.Settings;
-        if (settings.Keys.FirstOrDefault(key => !Keys.Contains(key, StringComparer.OrdinalIgnoreCase)) is { } unknown)
+        if (settings.Keys.FirstOrDefault(key => !_keys.Contains(key, StringComparer.OrdinalIgnoreCase)) is { } unknown)
         {
             return $"has the setting {ConfigurationText.Quote(unknown)}, which Bellhop does not read. The settings of a channel are single values: " +
-                $"{string.Join(", ", Keys)}.";
+                $"{string.Join(", ", _keys)}.";
         }
 
         var types = string.Join(", ", Enum.GetNames<NotificationChannelType>());

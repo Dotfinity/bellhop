@@ -19,9 +19,9 @@ internal static class HttpJobMasking
     public const string UnreadablePayload =
         "(not shown: an HTTP job payload that could not be read to mask its URL's user information and its sensitive headers)";
 
-    private const string UrlProperty = "url";
-    private const string HeadersProperty = "headers";
-    private const string SensitiveHeadersProperty = "sensitiveHeaders";
+    private const string _urlProperty = "url";
+    private const string _headersProperty = "headers";
+    private const string _sensitiveHeadersProperty = "sensitiveHeaders";
 
     /// <summary>The headers masked whatever the job names: those that carry credentials, sent or received.</summary>
     public static readonly FrozenSet<string> AlwaysMasked =
@@ -64,7 +64,7 @@ internal static class HttpJobMasking
                 writer.WriteStartObject();
                 foreach (var property in root.EnumerateObject())
                 {
-                    if (IsNamed(property, UrlProperty))
+                    if (IsNamed(property, _urlProperty))
                     {
                         if (!TryWriteUrl(writer, property))
                         {
@@ -74,7 +74,7 @@ internal static class HttpJobMasking
                         continue;
                     }
 
-                    if (!IsNamed(property, HeadersProperty))
+                    if (!IsNamed(property, _headersProperty))
                     {
                         property.WriteTo(writer);
                         continue;
@@ -118,7 +118,7 @@ internal static class HttpJobMasking
         }
     }
 
-    private static bool HasUrl(JsonElement root) => root.EnumerateObject().Any(property => IsNamed(property, UrlProperty));
+    private static bool HasUrl(JsonElement root) => root.EnumerateObject().Any(property => IsNamed(property, _urlProperty));
 
     // Fails for a value that is not an absolute URI as written, which a reader could still find user information in.
     private static bool TryWriteUrl(Utf8JsonWriter writer, JsonProperty property)
@@ -175,7 +175,7 @@ internal static class HttpJobMasking
         sensitive = names;
         foreach (var property in root.EnumerateObject())
         {
-            if (!IsNamed(property, SensitiveHeadersProperty) || property.Value.ValueKind == JsonValueKind.Null)
+            if (!IsNamed(property, _sensitiveHeadersProperty) || property.Value.ValueKind == JsonValueKind.Null)
             {
                 continue;
             }

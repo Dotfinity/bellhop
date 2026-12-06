@@ -14,10 +14,10 @@ internal static class JobLogLineBuilder
     public const string NoCategory = "(none)";
 
     // The template that MEL's formatted values carry beside the values; the message already holds what it says.
-    private const string OriginalFormatKey = "{OriginalFormat}";
+    private const string _originalFormatKey = "{OriginalFormat}";
 
-    private const string NullItem = "(null)";
-    private const string ItemSeparator = ", ";
+    private const string _nullItem = "(null)";
+    private const string _itemSeparator = ", ";
 
     /// <summary>
     /// The line, or null when its text alone is longer than <paramref name="budget"/> bytes, so it cannot fit what is
@@ -55,7 +55,7 @@ internal static class JobLogLineBuilder
         {
             foreach (var (key, value) in values)
             {
-                if (string.IsNullOrEmpty(key) || key == OriginalFormatKey)
+                if (string.IsNullOrEmpty(key) || key == _originalFormatKey)
                 {
                     continue;
                 }
@@ -140,12 +140,12 @@ internal static class JobLogLineBuilder
         {
             if (joined.Length > 0)
             {
-                joined.Append(ItemSeparator);
+                joined.Append(_itemSeparator);
             }
 
             joined.Append(item switch
             {
-                null => NullItem,
+                null => _nullItem,
                 IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
                 _ => item.ToString(),
             });

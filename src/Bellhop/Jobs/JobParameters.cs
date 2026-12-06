@@ -34,7 +34,7 @@ public sealed class JobParameters
 
     internal static readonly IReadOnlyDictionary<string, string> None = ReadOnlyDictionary<string, string>.Empty;
 
-    private const string NullJson = "null";
+    private const string _nullJson = "null";
 
     private readonly Lock _gate = new();
     private IJobSerializer? _serializer;
@@ -130,7 +130,7 @@ public sealed class JobParameters
     public void Set<T>(string key, T value)
     {
         RequireKey(key, nameof(key));
-        var json = value is null ? NullJson : Write(key, value, typeof(T));
+        var json = value is null ? _nullJson : Write(key, value, typeof(T));
         lock (_gate)
         {
             _values[key] = json;

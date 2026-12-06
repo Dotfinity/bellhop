@@ -10,10 +10,10 @@ namespace Bellhop.Hosting;
 /// </summary>
 internal sealed class BuildTooling(string? entryAssemblyName)
 {
-    private static readonly FrozenSet<string> Tools = FrozenSet.Create(StringComparer.Ordinal, "GetDocument.Insider", "ef");
+    private static readonly FrozenSet<string> _tools = FrozenSet.Create(StringComparer.Ordinal, "GetDocument.Insider", "ef");
 
     public static BuildTooling FromEntryAssembly() => new(Assembly.GetEntryAssembly()?.GetName().Name);
 
     /// <summary>The tool this process is, or null when it is not one.</summary>
-    public string? Tool { get; } = entryAssemblyName is not null && Tools.Contains(entryAssemblyName) ? entryAssemblyName : null;
+    public string? Tool { get; } = entryAssemblyName is not null && _tools.Contains(entryAssemblyName) ? entryAssemblyName : null;
 }

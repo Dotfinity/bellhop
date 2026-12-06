@@ -9,34 +9,34 @@ namespace Bellhop.Hosting;
 internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
 {
     // Each health window keeps up to its threshold + 1 times, so the bound caps that memory.
-    private const int MaxHealthCount = 100_000;
-    private const int MaxMinNodesAlive = 1000;
-    private const int MaxHealthyAfterPasses = 100;
+    private const int _maxHealthCount = 100_000;
+    private const int _maxMinNodesAlive = 1000;
+    private const int _maxHealthyAfterPasses = 100;
 
     // HttpClient's own limit when it follows redirects itself is 50; a chain longer than this is a loop, not a move.
-    private const int MaxRedirects = 20;
+    private const int _maxRedirects = 20;
 
     // Past 20 attempts, 10 minutes apart from the fourth, an alert arrives hours late: it is no longer an alert.
-    private const int MaxNotificationAttempts = 20;
+    private const int _maxNotificationAttempts = 20;
 
     // A digest follows the cap, so a larger cap is a flood the digest was meant to replace.
-    private const int MaxNotificationDeliveriesPerCooldown = 1000;
+    private const int _maxNotificationDeliveriesPerCooldown = 1000;
 
     // Longer is almost always the bare-number trap ("30" is 30 days), and a timer cannot wait past about 49 days.
-    private static readonly TimeSpan MaxPollInterval = TimeSpan.FromDays(1);
+    private static readonly TimeSpan _maxPollInterval = TimeSpan.FromDays(1);
 
     // Shorter than a store round trip, renewals could not keep up; longer has the same traps as PollInterval.
-    private static readonly TimeSpan MinLeaseDuration = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan MaxLeaseDuration = TimeSpan.FromDays(1);
+    private static readonly TimeSpan _minLeaseDuration = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _maxLeaseDuration = TimeSpan.FromDays(1);
 
     // NodeLostAfter and UnroutableAfter: shorter would outpace the heartbeats; longer has PollInterval's traps. The
     // health check's windows and lag threshold share the bounds: below a second they would judge single store calls.
-    private static readonly TimeSpan MinWait = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan MaxWait = TimeSpan.FromDays(1);
+    private static readonly TimeSpan _minWait = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _maxWait = TimeSpan.FromDays(1);
 
     // Shorter would remove a job before its caller could read how it ended; ten years is past any history worth keeping.
-    private static readonly TimeSpan MinRetention = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan MaxRetention = TimeSpan.FromDays(3650);
+    private static readonly TimeSpan _minRetention = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _maxRetention = TimeSpan.FromDays(3650);
 
     public ValidateOptionsResult Validate(string? name, BellhopOptions options)
     {
@@ -57,7 +57,7 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 "Set a positive duration such as 00:00:01, or remove it for the 1-second default.");
         }
 
-        if (options.PollInterval > MaxPollInterval)
+        if (options.PollInterval > _maxPollInterval)
         {
             return ValidateOptionsResult.Fail(
                 $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PollInterval)} is " +
@@ -65,18 +65,18 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 "A bare number is read as days: write 00:00:30 for 30 seconds.");
         }
 
-        const string Lease = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.LeaseDuration)}";
-        if (options.LeaseDuration < MinLeaseDuration)
+        const string lease = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.LeaseDuration)}";
+        if (options.LeaseDuration < _minLeaseDuration)
         {
             return ValidateOptionsResult.Fail(
-                $"{Lease} is {options.LeaseDuration.ToString("c", CultureInfo.InvariantCulture)}; it must be at least 1 second. " +
+                $"{lease} is {options.LeaseDuration.ToString("c", CultureInfo.InvariantCulture)}; it must be at least 1 second. " +
                 "Set a duration such as 00:01:00, or remove it for the 60-second default.");
         }
 
-        if (options.LeaseDuration > MaxLeaseDuration)
+        if (options.LeaseDuration > _maxLeaseDuration)
         {
             return ValidateOptionsResult.Fail(
-                $"{Lease} is {options.LeaseDuration.ToString("c", CultureInfo.InvariantCulture)}; it must be at most 1 day. " +
+                $"{lease} is {options.LeaseDuration.ToString("c", CultureInfo.InvariantCulture)}; it must be at most 1 day. " +
                 "A bare number is read as days: write 00:01:00 for 60 seconds.");
         }
 
@@ -100,25 +100,25 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
             return ValidateOptionsResult.Fail(misfire);
         }
 
-        const string Soft = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadSoftLimit)}";
-        const string Hard = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadHardLimit)}";
+        const string soft = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadSoftLimit)}";
+        const string hard = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadHardLimit)}";
         if (options.PayloadSoftLimit < 1)
         {
             return ValidateOptionsResult.Fail(
-                $"{Soft} is {options.PayloadSoftLimit}; it must be at least 1. Give a size in bytes, or remove it for the 64 KB default.");
+                $"{soft} is {options.PayloadSoftLimit}; it must be at least 1. Give a size in bytes, or remove it for the 64 KB default.");
         }
 
         if (options.PayloadHardLimit < 1)
         {
             return ValidateOptionsResult.Fail(
-                $"{Hard} is {options.PayloadHardLimit}; it must be at least 1. Give a size in bytes, or remove it for the " +
+                $"{hard} is {options.PayloadHardLimit}; it must be at least 1. Give a size in bytes, or remove it for the " +
                 "store's default.");
         }
 
         if (options.PayloadSoftLimit > options.PayloadHardLimit)
         {
             return ValidateOptionsResult.Fail(
-                $"{Soft} is {options.PayloadSoftLimit}; it must not be larger than {Hard}, which is {options.PayloadHardLimit}. " +
+                $"{soft} is {options.PayloadSoftLimit}; it must not be larger than {hard}, which is {options.PayloadHardLimit}. " +
                 "Lower the soft limit or raise the hard limit; both are sizes in bytes.");
         }
 
@@ -164,18 +164,18 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 "Give a duration such as 00:05:00 (a bare number is read as days), or remove it for the 5-minute default.");
         }
 
-        const string Grace = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.TimeoutGracePeriod)}";
+        const string grace = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.TimeoutGracePeriod)}";
         if (options.TimeoutGracePeriod <= TimeSpan.Zero)
         {
             return ValidateOptionsResult.Fail(
-                $"{Grace} is {JobTimeout.Format(options.TimeoutGracePeriod)}; it must be greater than zero. " +
+                $"{grace} is {JobTimeout.Format(options.TimeoutGracePeriod)}; it must be greater than zero. " +
                 "Set a duration such as 00:00:30, or remove it for the 30-second default.");
         }
 
         if (options.TimeoutGracePeriod > JobTimeout.MaxGracePeriod)
         {
             return ValidateOptionsResult.Fail(
-                $"{Grace} is {JobTimeout.Format(options.TimeoutGracePeriod)}; it must be at most 1 day. " +
+                $"{grace} is {JobTimeout.Format(options.TimeoutGracePeriod)}; it must be at most 1 day. " +
                 "A bare number is read as days: write 00:00:30 for 30 seconds.");
         }
 
@@ -216,7 +216,7 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 "names such as api.example.com, IP addresses, or wildcards such as *.example.com, without a scheme, port or path.");
         }
 
-        if (FindCountProblem(nameof(BellhopOptions.MaxRedirects), options.MaxRedirects, 0, MaxRedirects, "0") is { } redirects)
+        if (FindCountProblem(nameof(BellhopOptions.MaxRedirects), options.MaxRedirects, 0, _maxRedirects, "0") is { } redirects)
         {
             return ValidateOptionsResult.Fail(redirects);
         }
@@ -225,7 +225,7 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
             nameof(BellhopOptions.NotificationMaxAttempts),
             options.NotificationMaxAttempts,
             1,
-            MaxNotificationAttempts,
+            _maxNotificationAttempts,
             BellhopOptions.DefaultNotificationMaxAttempts.ToString(CultureInfo.InvariantCulture)) is { } notificationAttempts)
         {
             return ValidateOptionsResult.Fail(notificationAttempts);
@@ -235,7 +235,7 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
             nameof(BellhopOptions.NotificationMaxDeliveriesPerCooldown),
             options.NotificationMaxDeliveriesPerCooldown,
             1,
-            MaxNotificationDeliveriesPerCooldown,
+            _maxNotificationDeliveriesPerCooldown,
             BellhopOptions.DefaultNotificationMaxDeliveriesPerCooldown.ToString(CultureInfo.InvariantCulture)) is { } deliveriesPerCooldown)
         {
             return ValidateOptionsResult.Fail(deliveriesPerCooldown);
@@ -275,13 +275,13 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     {
         var name = $"{BellhopOptions.SectionName}:{option}";
         var text = value.ToString("c", CultureInfo.InvariantCulture);
-        if (value < MinRetention)
+        if (value < _minRetention)
         {
             return $"{name} is {text}; it must be at least 1 minute, so a finished job can still be read. " +
                 $"Give a number of days such as {defaultDays}, or remove it for the {defaultDays}-day default.";
         }
 
-        return value > MaxRetention
+        return value > _maxRetention
             ? $"{name} is {text}; it must be at most 3650 days. Give a number of days such as {defaultDays}, or remove it for the {defaultDays}-day default."
             : null;
     }
@@ -291,12 +291,12 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     {
         var name = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.NodeSampleRetention)}";
         var text = value.ToString("c", CultureInfo.InvariantCulture);
-        if (value < MinRetention)
+        if (value < _minRetention)
         {
             return $"{name} is {text}; it must be at least 1 minute. Give a number of days such as 7, or remove it for the 7-day default.";
         }
 
-        return value > MaxRetention
+        return value > _maxRetention
             ? $"{name} is {text}; it must be at most 3650 days. Give a number of days such as 7, or remove it for the 7-day default."
             : null;
     }
@@ -304,12 +304,12 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     /// <summary>Why one of the health check's thresholds is not valid; null when all are.</summary>
     private static string? FindHealthProblem(BellhopOptions options) =>
         FindWaitProblem(nameof(BellhopOptions.SchedulingLagThreshold), options.SchedulingLagThreshold, "00:01:00", "60 seconds", "60-second")
-        ?? FindCountProblem(nameof(BellhopOptions.DeadLetterGrowthThreshold), options.DeadLetterGrowthThreshold, 0, MaxHealthCount, "100")
+        ?? FindCountProblem(nameof(BellhopOptions.DeadLetterGrowthThreshold), options.DeadLetterGrowthThreshold, 0, _maxHealthCount, "100")
         ?? FindWaitProblem(nameof(BellhopOptions.DeadLetterGrowthWindow), options.DeadLetterGrowthWindow, "00:15:00", "15 minutes", "15-minute")
-        ?? FindCountProblem(nameof(BellhopOptions.FailureThreshold), options.FailureThreshold, 0, MaxHealthCount, "50")
+        ?? FindCountProblem(nameof(BellhopOptions.FailureThreshold), options.FailureThreshold, 0, _maxHealthCount, "50")
         ?? FindWaitProblem(nameof(BellhopOptions.FailureWindow), options.FailureWindow, "00:05:00", "5 minutes", "5-minute")
-        ?? FindCountProblem(nameof(BellhopOptions.MinNodesAlive), options.MinNodesAlive, 1, MaxMinNodesAlive, "1")
-        ?? FindCountProblem(nameof(BellhopOptions.HealthyAfterPasses), options.HealthyAfterPasses, 1, MaxHealthyAfterPasses, "3");
+        ?? FindCountProblem(nameof(BellhopOptions.MinNodesAlive), options.MinNodesAlive, 1, _maxMinNodesAlive, "1")
+        ?? FindCountProblem(nameof(BellhopOptions.HealthyAfterPasses), options.HealthyAfterPasses, 1, _maxHealthyAfterPasses, "3");
 
     /// <summary>Why a wait of at least 1 second and at most 1 day is not valid; null when it is.</summary>
     private static string? FindWaitProblem(
@@ -317,12 +317,12 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     {
         var name = $"{BellhopOptions.SectionName}:{option}";
         var text = value.ToString("c", CultureInfo.InvariantCulture);
-        if (value < MinWait)
+        if (value < _minWait)
         {
             return $"{name} is {text}; it must be at least 1 second. Set a duration such as {example}, or remove it for the {defaultText} default.";
         }
 
-        return value > MaxWait
+        return value > _maxWait
             ? $"{name} is {text}; it must be at most 1 day. A bare number is read as days: write {example} for {exampleWords}."
             : null;
     }

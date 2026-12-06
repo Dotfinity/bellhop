@@ -7,17 +7,17 @@ namespace Bellhop.Notifications;
 /// </summary>
 internal static class NotificationBackoff
 {
-    private static readonly TimeSpan First = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan Second = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan Third = TimeSpan.FromMinutes(8);
-    private static readonly TimeSpan Longest = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan _first = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _second = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan _third = TimeSpan.FromMinutes(8);
+    private static readonly TimeSpan _longest = TimeSpan.FromMinutes(10);
 
     /// <summary>The wait after attempt <paramref name="attempt"/>, counted from 1.</summary>
     public static TimeSpan After(int attempt) => attempt switch
     {
-        <= 1 => First,
-        2 => Second,
-        3 => Third,
-        _ => Longest,
+        <= 1 => _first,
+        2 => _second,
+        3 => _third,
+        _ => _longest,
     };
 }

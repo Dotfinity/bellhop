@@ -29,7 +29,7 @@ internal static class ConfiguredRecurringJobReader
     public const string ScheduleKey = "Schedule";
     public const string PayloadKey = "Payload";
 
-    private static readonly ImmutableArray<string> Keys =
+    private static readonly ImmutableArray<string> _keys =
     [
         JobKey,
         ScheduleKey,
@@ -74,10 +74,10 @@ internal static class ConfiguredRecurringJobReader
             return $"has a name no store can keep: {nameProblem}";
         }
 
-        if (settings.Keys.FirstOrDefault(key => !Keys.Contains(key, StringComparer.OrdinalIgnoreCase)) is { } unknown)
+        if (settings.Keys.FirstOrDefault(key => !_keys.Contains(key, StringComparer.OrdinalIgnoreCase)) is { } unknown)
         {
             return $"has the setting {ConfigurationText.Quote(unknown)}, which Bellhop does not read. The settings of an entry are single values: " +
-                $"{string.Join(", ", Keys)}; the {PayloadKey} is the JSON text of the job.";
+                $"{string.Join(", ", _keys)}; the {PayloadKey} is the JSON text of the job.";
         }
 
         if (!settings.TryGetValue(JobKey, out var jobName))

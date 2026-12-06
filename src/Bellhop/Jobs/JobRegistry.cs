@@ -16,13 +16,13 @@ namespace Bellhop.Jobs;
 /// </remarks>
 internal sealed class JobRegistry
 {
-    private const DynamicallyAccessedMemberTypes HandlerMembers =
+    private const DynamicallyAccessedMemberTypes _handlerMembers =
         DynamicallyAccessedMemberTypes.Interfaces | DynamicallyAccessedMemberTypes.PublicConstructors;
 
     // The open methods, kept by the trimmer because they are named here; each registration closes one over its types.
-    private static readonly MethodInfo PlainHandleMethod = typeof(IJobHandler<>).GetMethod(nameof(IJobHandler<IJob>.HandleAsync))!;
-    private static readonly MethodInfo ResultHandleMethod = typeof(IJobHandler<,>).GetMethod(nameof(IJobHandler<IJob>.HandleAsync))!;
-    private static readonly MethodInfo TaskResultGetter = typeof(Task<>).GetProperty(nameof(Task<object>.Result))!.GetMethod!;
+    private static readonly MethodInfo _plainHandleMethod = typeof(IJobHandler<>).GetMethod(nameof(IJobHandler<IJob>.HandleAsync))!;
+    private static readonly MethodInfo _resultHandleMethod = typeof(IJobHandler<,>).GetMethod(nameof(IJobHandler<IJob>.HandleAsync))!;
+    private static readonly MethodInfo _taskResultGetter = typeof(Task<>).GetProperty(nameof(Task<object>.Result))!.GetMethod!;
 
     private readonly Lock _gate = new();
     private readonly ConcurrentDictionary<string, JobRegistration> _byName = new(StringComparer.Ordinal);
@@ -47,7 +47,7 @@ internal sealed class JobRegistry
     /// </summary>
     public JobRegistration Register(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type jobType,
-        [DynamicallyAccessedMembers(HandlerMembers)] Type handlerType)
+        [DynamicallyAccessedMembers(_handlerMembers)] Type handlerType)
     {
         ArgumentNullException.ThrowIfNull(jobType);
         ArgumentNullException.ThrowIfNull(handlerType);
@@ -55,12 +55,12 @@ internal sealed class JobRegistry
         var resultType = GetResultType(jobType);
         var handlerServiceType = GetHandlerServiceType(jobType, resultType, handlerType);
         var handleMethod = (MethodInfo)MethodBase.GetMethodFromHandle(
-            (resultType is null ? PlainHandleMethod : ResultHandleMethod).MethodHandle, handlerServiceType.TypeHandle)!;
+            (resultType is null ? _plainHandleMethod : _resultHandleMethod).MethodHandle, handlerServiceType.TypeHandle)!;
 
         // A result handler's HandleAsync returns the closed Task<TResult>, whose Result getter reads what it returned.
         var resultGetter = resultType is null
             ? null
-            : (MethodInfo)MethodBase.GetMethodFromHandle(TaskResultGetter.MethodHandle, handleMethod.ReturnType.TypeHandle)!;
+            : (MethodInfo)MethodBase.GetMethodFromHandle(_taskResultGetter.MethodHandle, handleMethod.ReturnType.TypeHandle)!;
         var (name, aliases, display) = GetIdentity(jobType);
         var attributeMetadata = JobMetadata.FromAttributes(jobType);
 
@@ -190,7 +190,7 @@ internal sealed class JobRegistry
     private static Type GetHandlerServiceType(
         Type jobType,
         Type? resultType,
-        [DynamicallyAccessedMembers(HandlerMembers)] Type handlerType)
+        [DynamicallyAccessedMembers(_handlerMembers)] Type handlerType)
     {
         if (!handlerType.IsClass || handlerType.IsAbstract || handlerType.ContainsGenericParameters)
         {

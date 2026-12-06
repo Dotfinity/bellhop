@@ -10,9 +10,9 @@ namespace Bellhop.Execution;
 /// </summary>
 internal sealed class JobRun(ClaimedJob claimed, RunTimeout timeout)
 {
-    private const int HandlerRunning = 0;
-    private const int HandlerEnded = 1;
-    private const int HandlerCancelledForShutdown = 2;
+    private const int _handlerRunning = 0;
+    private const int _handlerEnded = 1;
+    private const int _handlerCancelledForShutdown = 2;
 
     private int _handler;
     private int _settled;
@@ -28,7 +28,7 @@ internal sealed class JobRun(ClaimedJob claimed, RunTimeout timeout)
     public RunTimeout Timeout => timeout;
 
     /// <summary>Whether the handler has ended, or was never called because the shutdown came first.</summary>
-    public bool HandlerHasEnded => Volatile.Read(ref _handler) != HandlerRunning;
+    public bool HandlerHasEnded => Volatile.Read(ref _handler) != _handlerRunning;
 
     /// <summary>
     /// Whether the handler's code is executing now: it was called and has neither returned nor thrown, also when the run
@@ -66,7 +66,7 @@ internal sealed class JobRun(ClaimedJob claimed, RunTimeout timeout)
     /// <returns>True when the run writes its outcome; false when the shutdown check took the run first.</returns>
     public bool TryEnd()
     {
-        Volatile.Write(ref _handler, HandlerEnded);
+        Volatile.Write(ref _handler, _handlerEnded);
         return TrySettle();
     }
 
@@ -75,13 +75,13 @@ internal sealed class JobRun(ClaimedJob claimed, RunTimeout timeout)
     /// was never called because the signal came first. The shutdown check hands such a job back, as one still running,
     /// or cancels it when its cancellation was requested.
     /// </summary>
-    public void EndCancelledForShutdown() => Volatile.Write(ref _handler, HandlerCancelledForShutdown);
+    public void EndCancelledForShutdown() => Volatile.Write(ref _handler, _handlerCancelledForShutdown);
 
     /// <summary>
     /// Takes the run for the shutdown check, which hands its job back or cancels it: only when its handler is still
     /// running or ended cancelled for the shutdown, and the run has not taken itself to write its outcome.
     /// </summary>
-    public bool TryTakeForShutdown() => Volatile.Read(ref _handler) != HandlerEnded && TrySettle();
+    public bool TryTakeForShutdown() => Volatile.Read(ref _handler) != _handlerEnded && TrySettle();
 
     private bool TrySettle() => Interlocked.Exchange(ref _settled, 1) == 0;
 }

@@ -42,11 +42,11 @@ namespace Bellhop.Storage;
 /// </remarks>
 public sealed class InMemoryJobStore : IJobStore
 {
-    private static readonly Comparer<JobId> ByValue =
+    private static readonly Comparer<JobId> _byValue =
         Comparer<JobId>.Create((x, y) => string.CompareOrdinal(x.Value, y.Value));
 
     // The highest priority first; among equal ones, the job that entered Enqueued first. Orders are unique.
-    private static readonly Comparer<WaitingJob> ByClaimOrder =
+    private static readonly Comparer<WaitingJob> _byClaimOrder =
         Comparer<WaitingJob>.Create((x, y) =>
         {
             var byPriority = y.Priority.CompareTo(x.Priority);
@@ -54,7 +54,7 @@ public sealed class InMemoryJobStore : IJobStore
         });
 
     // The earliest due time first; ids break ties in creation order.
-    private static readonly Comparer<(DateTimeOffset Due, JobId Id)> ByDueTime =
+    private static readonly Comparer<(DateTimeOffset Due, JobId Id)> _byDueTime =
         Comparer<(DateTimeOffset Due, JobId Id)>.Create((x, y) =>
         {
             var byTime = x.Due.CompareTo(y.Due);
@@ -62,25 +62,25 @@ public sealed class InMemoryJobStore : IJobStore
         });
 
     // No valid id sorts before the first or after the second, so with a due time they bound a range of ByDueTime.
-    private static readonly JobId LowestId = new("-");
-    private static readonly JobId HighestId = new(new string('z', JobId.MaxLength));
+    private static readonly JobId _lowestId = new("-");
+    private static readonly JobId _highestId = new(new string('z', JobId.MaxLength));
 
     // The earliest NextRunAt first; names break ties.
-    private static readonly Comparer<(DateTimeOffset NextRunAt, string Name)> ByNextRunAt =
+    private static readonly Comparer<(DateTimeOffset NextRunAt, string Name)> _byNextRunAt =
         Comparer<(DateTimeOffset NextRunAt, string Name)>.Create((x, y) =>
         {
             var byTime = x.NextRunAt.CompareTo(y.NextRunAt);
             return byTime != 0 ? byTime : string.CompareOrdinal(x.Name, y.Name);
         });
 
-    private static readonly Comparer<(string Node, DateTimeOffset TakenAt)> BySampleKey =
+    private static readonly Comparer<(string Node, DateTimeOffset TakenAt)> _bySampleKey =
         Comparer<(string Node, DateTimeOffset TakenAt)>.Create((x, y) =>
         {
             var byNode = string.CompareOrdinal(x.Node, y.Node);
             return byNode != 0 ? byNode : x.TakenAt.CompareTo(y.TakenAt);
         });
 
-    private const int SchemaVersion = 1;
+    private const int _schemaVersion = 1;
 
     /// <summary>Never completes: what a wait for work on this store waits for.</summary>
     private readonly Task _noNotification = new TaskCompletionSource().Task;
@@ -94,7 +94,7 @@ public sealed class InMemoryJobStore : IJobStore
     private readonly Dictionary<JobId, StoredJob> _jobs = [];
 
     // Scheduled jobs by scheduledAt and failed jobs by retryAt: exactly the jobs promotion can move.
-    private readonly SortedSet<(DateTimeOffset Due, JobId Id)> _due = new(ByDueTime);
+    private readonly SortedSet<(DateTimeOffset Due, JobId Id)> _due = new(_byDueTime);
 
     // Enqueued jobs by queue in claim order: exactly the jobs a claim can take.
     private readonly Dictionary<string, SortedSet<WaitingJob>> _enqueued = new(StringComparer.Ordinal);
@@ -104,7 +104,7 @@ public sealed class InMemoryJobStore : IJobStore
     private readonly Dictionary<string, RecurringJobRecord> _recurring = new(StringComparer.Ordinal);
 
     // Active recurring jobs by NextRunAt: exactly the ones a trigger can find due.
-    private readonly SortedSet<(DateTimeOffset NextRunAt, string Name)> _recurringDue = new(ByNextRunAt);
+    private readonly SortedSet<(DateTimeOffset NextRunAt, string Name)> _recurringDue = new(_byNextRunAt);
 
     // The job that last took each unique key. It holds the key while its state is active, which is read at each lookup,
     // so no change of state has to update this.
@@ -133,7 +133,7 @@ public sealed class InMemoryJobStore : IJobStore
     private readonly Dictionary<string, string> _apiKeyNames = new(StringComparer.Ordinal);
 
     // The namespace's node samples, by node ordinally and then by when each was taken: the order they are read in.
-    private readonly SortedDictionary<(string Node, DateTimeOffset TakenAt), NodeSample> _samples = new(BySampleKey);
+    private readonly SortedDictionary<(string Node, DateTimeOffset TakenAt), NodeSample> _samples = new(_bySampleKey);
 
     // The namespace's dashboard launches, oldest first, at most as many as the last record kept.
     private readonly List<LaunchInfo> _launches = [];
@@ -180,7 +180,7 @@ public sealed class InMemoryJobStore : IJobStore
     public Task<StoreSchema> GetSchemaAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(new StoreSchema(SchemaVersion, SchemaVersion));
+        return Task.FromResult(new StoreSchema(_schemaVersion, _schemaVersion));
     }
 
     /// <inheritdoc/>
@@ -347,7 +347,7 @@ public sealed class InMemoryJobStore : IJobStore
 
         // Seeks past the entries due already, which a full batch leaves. The view's first entry is found in log time;
         // its Count would walk the whole view.
-        foreach (var (due, _) in _due.GetViewBetween((now.AddTicks(1), LowestId), (until, HighestId)))
+        foreach (var (due, _) in _due.GetViewBetween((now.AddTicks(1), _lowestId), (until, _highestId)))
         {
             return due - now;
         }
@@ -567,7 +567,7 @@ public sealed class InMemoryJobStore : IJobStore
             var expired = _jobs.Values
                 .Where(job => job.State == JobState.Processing && job.LeaseExpiresAt < now)
                 .OrderBy(job => job.LeaseExpiresAt)
-                .ThenBy(job => job.Id, ByValue)
+                .ThenBy(job => job.Id, _byValue)
                 .Take(maxCount)
                 .ToList();
 
@@ -655,7 +655,7 @@ public sealed class InMemoryJobStore : IJobStore
                     .Where(job => job is { State: JobState.Processing, CancellationRequested: true } &&
                         string.Equals(job.LeaseOwner, node, StringComparison.Ordinal))
                     .Select(job => job.Id)
-                    .Order(ByValue)
+                    .Order(_byValue)
                     .ToList());
         }
     }
@@ -788,13 +788,13 @@ public sealed class InMemoryJobStore : IJobStore
             return Task.FromResult<IReadOnlyList<JobId>>(
                 _jobs.Values
                     .Where(job => job.State == JobState.DeadLettered
-                        && (page.After is not { } after || ByValue.Compare(job.Id, after) > 0)
+                        && (page.After is not { } after || _byValue.Compare(job.Id, after) > 0)
                         && (query.Names?.Contains(job.Name, StringComparer.Ordinal) ?? true)
                         && (query.Queue is null || string.Equals(job.Queue, query.Queue, StringComparison.Ordinal))
                         && (tagged?.Contains(job.Id) ?? true)
                         && IsInRange(job.EnteredStateAt, query.DeadLetteredFrom, query.DeadLetteredBefore))
                     .Select(job => job.Id)
-                    .Order(ByValue)
+                    .Order(_byValue)
                     .Take(page.Size)
                     .ToList());
         }
@@ -940,7 +940,7 @@ public sealed class InMemoryJobStore : IJobStore
             var returned = heartbeat.Names
                 .Where(_unroutable.ContainsKey)
                 .SelectMany(name => _unroutable[name].Take(maxCount))
-                .Order(ByValue)
+                .Order(_byValue)
                 .Take(maxCount)
                 .ToList();
             foreach (var id in returned)
@@ -979,7 +979,7 @@ public sealed class InMemoryJobStore : IJobStore
                 .Select(entry => (Entry: entry, Job: _jobs[entry.Id]))
                 .Where(waiting => now - waiting.Job.EnqueuedAt > unroutableAfter && !routable.Contains(waiting.Job.Name))
                 .OrderBy(waiting => waiting.Job.EnqueuedAt)
-                .ThenBy(waiting => waiting.Job.Id, ByValue)
+                .ThenBy(waiting => waiting.Job.Id, _byValue)
                 .Take(maxCount)
                 .ToList();
 
@@ -1280,7 +1280,7 @@ public sealed class InMemoryJobStore : IJobStore
             var now = Now();
             var expired = _jobs.Values
                 .Where(job => HasExpired(job, now, succeededRetention, cancelledRetention, deadLetteredRetention) && !IsHeldByBatch(job))
-                .OrderBy(job => job.Id, ByValue)
+                .OrderBy(job => job.Id, _byValue)
                 .Take(maxCount)
                 .ToList();
             var removed = expired.ConvertAll(job => job.ToInfo());
@@ -1593,7 +1593,7 @@ public sealed class InMemoryJobStore : IJobStore
 
             return Task.FromResult<IReadOnlyList<JobSummary>>(
                 _jobs.Values
-                    .Where(job => (page.After is not { } after || ByValue.Compare(job.Id, after) < 0)
+                    .Where(job => (page.After is not { } after || _byValue.Compare(job.Id, after) < 0)
                         && (query.State is not { } state || job.State == state)
                         && (query.Names?.Contains(job.Name, StringComparer.Ordinal) ?? true)
                         && (query.Queue is null || string.Equals(job.Queue, query.Queue, StringComparison.Ordinal))
@@ -1601,7 +1601,7 @@ public sealed class InMemoryJobStore : IJobStore
                         && (correlated?.Contains(job.Id) ?? true)
                         && (query.ParentId is null || query.ParentId == job.ParentId)
                         && IsInRange(job.CreatedAt, query.CreatedFrom, query.CreatedBefore))
-                    .OrderByDescending(job => job.Id, ByValue)
+                    .OrderByDescending(job => job.Id, _byValue)
                     .Take(page.Size)
                     .Select(job => job.ToSummary())
                     .ToList());
@@ -2324,7 +2324,7 @@ public sealed class InMemoryJobStore : IJobStore
                 {
                     if (!holders.TryGetValue(held, out var ids))
                     {
-                        ids = new SortedSet<JobId>(ByValue);
+                        ids = new SortedSet<JobId>(_byValue);
                         holders.Add(held, ids);
                     }
 
@@ -3067,9 +3067,9 @@ public sealed class InMemoryJobStore : IJobStore
             if (page.After is { } after)
             {
                 // GetViewBetween is inclusive and throws when its bounds are reversed.
-                following = ByValue.Compare(after, jobs.Max!) >= 0
+                following = _byValue.Compare(after, jobs.Max!) >= 0
                     ? []
-                    : jobs.GetViewBetween(after, jobs.Max!).SkipWhile(id => ByValue.Compare(id, after) == 0);
+                    : jobs.GetViewBetween(after, jobs.Max!).SkipWhile(id => _byValue.Compare(id, after) == 0);
             }
 
             return Task.FromResult<IReadOnlyList<JobId>>(following.Take(page.Size).ToList());
@@ -4071,7 +4071,7 @@ public sealed class InMemoryJobStore : IJobStore
         job.EnqueuedAt = now;
         if (!_enqueued.TryGetValue(job.Queue, out var waiting))
         {
-            waiting = new SortedSet<WaitingJob>(ByClaimOrder);
+            waiting = new SortedSet<WaitingJob>(_byClaimOrder);
             _enqueued.Add(job.Queue, waiting);
         }
 
@@ -4083,7 +4083,7 @@ public sealed class InMemoryJobStore : IJobStore
     {
         if (!_unroutable.TryGetValue(job.Name, out var parked))
         {
-            parked = new SortedSet<JobId>(ByValue);
+            parked = new SortedSet<JobId>(_byValue);
             _unroutable.Add(job.Name, parked);
         }
 
@@ -4336,7 +4336,7 @@ public sealed class InMemoryJobStore : IJobStore
     {
         if (!_index.TryGetValue((index, value), out var jobs))
         {
-            jobs = new SortedSet<JobId>(ByValue);
+            jobs = new SortedSet<JobId>(_byValue);
             _index.Add((index, value), jobs);
         }
 

@@ -60,7 +60,7 @@ internal sealed class BellhopHostedService(
     /// </summary>
     public static readonly TimeSpan LongestRetryDelay = TimeSpan.FromSeconds(30);
 
-    private const int MaxListed = 10;
+    private const int _maxListed = 10;
 
     private readonly StopSignal _stopping = new();
     private int _state;
@@ -752,8 +752,8 @@ internal sealed class BellhopHostedService(
 
     // Keeps a summary or a message to one screen however many recurring jobs or nodes it lists.
     private static string Bounded(IEnumerable<string> items, int count) =>
-        string.Join(", ", items.Take(MaxListed)) +
-        (count > MaxListed ? $", and {count - MaxListed} more" : string.Empty);
+        string.Join(", ", items.Take(_maxListed)) +
+        (count > _maxListed ? $", and {count - _maxListed} more" : string.Empty);
 
     private static string YesNo(bool value) => value ? "yes" : "no";
 

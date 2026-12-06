@@ -13,7 +13,7 @@ internal static class ScheduleTimeZone
     // IANA's zones are "UTC" and Area/Location ids. Linux reads any file of its zone data as a zone, but the rest are
     // old names that Windows refuses (CET, US/Eastern), variant trees (right/, posix/) and files that are not zones:
     // "localtime" is the node's own zone. The shape check ignores case only so a miscased id can get a hint.
-    private static readonly FrozenSet<string> Areas = FrozenSet.Create(
+    private static readonly FrozenSet<string> _areas = FrozenSet.Create(
         StringComparer.OrdinalIgnoreCase,
         "Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Etc", "Europe", "Indian", "Pacific");
 
@@ -105,7 +105,7 @@ internal static class ScheduleTimeZone
 
         var segments = id.Split('/');
         return segments.Length >= 2
-            && Areas.Contains(segments[0])
+            && _areas.Contains(segments[0])
             && segments.All(segment => segment.Length > 0 && segment.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '+'));
     }
 }

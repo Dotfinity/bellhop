@@ -15,21 +15,21 @@ internal static class HttpRequestJobRules
     /// <summary>The longest client name, as long as the job parameter keys every store keeps.</summary>
     public const int MaxClientNameLength = 200;
 
-    private static readonly TimeSpan MaxTimeout = TimeSpan.FromDays(1);
+    private static readonly TimeSpan _maxTimeout = TimeSpan.FromDays(1);
 
-    private static readonly FrozenSet<string> Methods =
+    private static readonly FrozenSet<string> _methods =
         FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
 
     // The headers that carry credentials, which only a named HttpClient registration may add, by canonical name.
-    private static readonly FrozenDictionary<string, string> CredentialHeaders = Canonical("Authorization", "Proxy-Authorization", "Cookie");
+    private static readonly FrozenDictionary<string, string> _credentialHeaders = Canonical("Authorization", "Proxy-Authorization", "Cookie");
 
     // Each would let a payload change what the request is rather than what it says: Host could reach another virtual
     // host behind an allowed address, and the framing headers belong to the client.
-    private static readonly FrozenDictionary<string, string> ControlledHeaders =
+    private static readonly FrozenDictionary<string, string> _controlledHeaders =
         Canonical("Host", "Content-Length", "Transfer-Encoding", "Connection", "Upgrade", "Content-Type");
 
     // The headers HttpClient sends with the body, so a job sets them only with one.
-    private static readonly FrozenDictionary<string, string> BodyHeaders = Canonical(
+    private static readonly FrozenDictionary<string, string> _bodyHeaders = Canonical(
         "Allow", "Content-Disposition", "Content-Encoding", "Content-Language", "Content-Location", "Content-MD5", "Content-Range",
         "Expires", "Last-Modified");
 
@@ -60,7 +60,7 @@ internal static class HttpRequestJobRules
 
         foreach (var name in job.Headers?.Keys ?? [])
         {
-            if (name is not null && CredentialHeaders.TryGetValue(name, out var header))
+            if (name is not null && _credentialHeaders.TryGetValue(name, out var header))
             {
                 return $"It sets the {header} header, which carries credentials. Credentials are never taken from a job's " +
                     $"payload: {RegistrationAdvice("set the header")}";
@@ -89,7 +89,7 @@ internal static class HttpRequestJobRules
                 return "A name in its Headers is not a valid HTTP header name.";
             }
 
-            if (ControlledHeaders.TryGetValue(name, out var controlled))
+            if (_controlledHeaders.TryGetValue(name, out var controlled))
             {
                 return controlled == "Content-Type"
                     ? "It sets the Content-Type header in Headers; set ContentType instead."
@@ -104,7 +104,7 @@ internal static class HttpRequestJobRules
                     "such as a line break, a NUL character or a letter outside ASCII.";
             }
 
-            if (job.Body is null && BodyHeaders.TryGetValue(name, out var bodyHeader))
+            if (job.Body is null && _bodyHeaders.TryGetValue(name, out var bodyHeader))
             {
                 return $"It sets the {bodyHeader} header, which describes a body, but has no Body.";
             }
@@ -123,7 +123,7 @@ internal static class HttpRequestJobRules
 
     private static string? FindRequestProblem(HttpRequestJob job)
     {
-        if (job.Method is null || !Methods.Contains(job.Method))
+        if (job.Method is null || !_methods.Contains(job.Method))
         {
             return "Its Method is not one HTTP jobs send: give GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS.";
         }
@@ -152,7 +152,7 @@ internal static class HttpRequestJobRules
                 "and no white space at either end.";
         }
 
-        if (job.Timeout <= TimeSpan.Zero || job.Timeout > MaxTimeout)
+        if (job.Timeout <= TimeSpan.Zero || job.Timeout > _maxTimeout)
         {
             return $"Its Timeout is {JobTimeout.Format(job.Timeout)}; it must be greater than zero and at most 1 day.";
         }

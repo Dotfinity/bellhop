@@ -46,8 +46,8 @@ internal sealed class NotificationSender(
     /// <summary>The most deliveries sent at once.</summary>
     public const int MaxConcurrentSends = 4;
 
-    private const string UnknownChannel = "(unknown)";
-    private const string NoHost = "(none)";
+    private const string _unknownChannel = "(unknown)";
+    private const string _noHost = "(none)";
 
     private StopSignal? _stopping;
     private Task? _loop;
@@ -181,10 +181,10 @@ internal sealed class NotificationSender(
         var maxAttempts = options.Value.NotificationMaxAttempts;
         var channel = rule is null ? null : channels.Find(rule.Channel);
         var target = new Target(
-            Name: rule is null ? UnknownChannel : ConfigurationText.Escape(rule.Channel),
-            MetricName: rule?.Channel ?? UnknownChannel,
+            Name: rule is null ? _unknownChannel : ConfigurationText.Escape(rule.Channel),
+            MetricName: rule?.Channel ?? _unknownChannel,
             Type: channel?.Type.ToString() ?? "not defined",
-            Host: channel?.Host ?? NoHost);
+            Host: channel?.Host ?? _noHost);
 
         if (delivery.Attempts >= maxAttempts)
         {

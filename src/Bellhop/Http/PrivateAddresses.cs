@@ -13,7 +13,7 @@ namespace Bellhop.Http;
 internal static class PrivateAddresses
 {
     // Numbers rather than IPNetwork, whose IPAddress is mutable and so cannot be shared by every Bellhop in the process.
-    private static readonly ImmutableArray<Block> V4 =
+    private static readonly ImmutableArray<Block> _v4 =
     [
         Block.Parse("0.0.0.0/8"),
         Block.Parse("10.0.0.0/8"),
@@ -28,7 +28,7 @@ internal static class PrivateAddresses
         Block.Parse("240.0.0.0/4"),
     ];
 
-    private static readonly ImmutableArray<Block> V6 =
+    private static readonly ImmutableArray<Block> _v6 =
     [
         Block.Parse("fc00::/7"),
         Block.Parse("fe80::/10"),
@@ -46,9 +46,9 @@ internal static class PrivateAddresses
     ];
 
     // These carry an IPv4 address, which decides: ::/96 is IPv4-compatible (:: and ::1 included), 64:ff9b::/96 NAT64.
-    private static readonly Block Compatible = Block.Parse("::/96");
-    private static readonly Block Nat64 = Block.Parse("64:ff9b::/96");
-    private static readonly Block SixToFour = Block.Parse("2002::/16");
+    private static readonly Block _compatible = Block.Parse("::/96");
+    private static readonly Block _nat64 = Block.Parse("64:ff9b::/96");
+    private static readonly Block _sixToFour = Block.Parse("2002::/16");
 
     public static bool IsPrivate(IPAddress address)
     {
@@ -57,7 +57,7 @@ internal static class PrivateAddresses
         {
             case AddressFamily.InterNetwork:
                 var v4 = Block.Number(address.GetAddressBytes());
-                return V4.Any(block => block.Contains(v4));
+                return _v4.Any(block => block.Contains(v4));
 
             case AddressFamily.InterNetworkV6:
                 if (address.IsIPv4MappedToIPv6)
@@ -68,17 +68,17 @@ internal static class PrivateAddresses
                 // The bytes leave out the scope id, which says only which interface a link-local address is on.
                 var bytes = address.GetAddressBytes();
                 var v6 = Block.Number(bytes);
-                if (Compatible.Contains(v6) || Nat64.Contains(v6))
+                if (_compatible.Contains(v6) || _nat64.Contains(v6))
                 {
                     return IsPrivate(new IPAddress(bytes.AsSpan(12, 4)));
                 }
 
-                if (SixToFour.Contains(v6))
+                if (_sixToFour.Contains(v6))
                 {
                     return IsPrivate(new IPAddress(bytes.AsSpan(2, 4)));
                 }
 
-                return V6.Any(block => block.Contains(v6));
+                return _v6.Any(block => block.Contains(v6));
 
             default:
                 // An address family nothing here knows cannot be shown to be public.

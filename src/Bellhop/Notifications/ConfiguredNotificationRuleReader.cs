@@ -22,7 +22,7 @@ namespace Bellhop.Notifications;
 /// </remarks>
 internal static class ConfiguredNotificationRuleReader
 {
-    private static readonly ImmutableArray<string> Keys =
+    private static readonly ImmutableArray<string> _keys =
     [
         nameof(NotificationRule.Trigger),
         nameof(NotificationRule.Channel),
@@ -49,10 +49,10 @@ internal static class ConfiguredNotificationRuleReader
     private static string? FindProblem(ConfigurationEntry entry, ref NotificationRule? rule)
     {
         var settings = entry.Settings;
-        if (settings.Keys.FirstOrDefault(key => !Keys.Contains(key, StringComparer.OrdinalIgnoreCase)) is { } unknown)
+        if (settings.Keys.FirstOrDefault(key => !_keys.Contains(key, StringComparer.OrdinalIgnoreCase)) is { } unknown)
         {
             return $"has the setting {ConfigurationText.Quote(unknown)}, which Bellhop does not read. The settings of a rule are single values: " +
-                $"{string.Join(", ", Keys)}.";
+                $"{string.Join(", ", _keys)}.";
         }
 
         if (!settings.TryGetValue(nameof(NotificationRule.Trigger), out var triggerText))

@@ -13,7 +13,7 @@ namespace Bellhop.Nodes;
 /// </remarks>
 internal sealed class NodeIdentity
 {
-    private const int MaxMachineNameLength = 100;
+    private const int _maxMachineNameLength = 100;
 
     public NodeIdentity()
         : this(Environment.MachineName, Environment.ProcessId, Guid.NewGuid())
@@ -32,10 +32,10 @@ internal sealed class NodeIdentity
     // A host name is plain ASCII, but nothing in the platform promises it; anything else would fail every store call.
     private static string Clean(string machineName)
     {
-        var cleaned = new StringBuilder(Math.Min(machineName.Length, MaxMachineNameLength));
+        var cleaned = new StringBuilder(Math.Min(machineName.Length, _maxMachineNameLength));
         foreach (var c in machineName)
         {
-            if (cleaned.Length == MaxMachineNameLength)
+            if (cleaned.Length == _maxMachineNameLength)
             {
                 break;
             }

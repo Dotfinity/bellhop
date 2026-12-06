@@ -10,7 +10,7 @@ namespace Bellhop.Storage;
 /// </summary>
 internal static class IdCursor
 {
-    private const int Digits = 19;
+    private const int _digits = 19;
 
     /// <summary>
     /// The number the ids whose text sorts before <paramref name="cursor"/> are below: 0 when there are none, null when
@@ -20,7 +20,7 @@ internal static class IdCursor
     {
         var (prefix, length, next) = Lead(cursor.Value);
         ulong bound;
-        if (length == Digits)
+        if (length == _digits)
         {
             // The 19 digits are a store id's text; a longer cursor sorts after it.
             bound = next is null ? prefix : prefix + 1;
@@ -29,7 +29,7 @@ internal static class IdCursor
         {
             // Every id that starts with the cursor's digits is longer than they are, so it sorts after a cursor that ends
             // there or goes on with '-', and before one that goes on with '_' or a letter.
-            var scale = Power(Digits - length);
+            var scale = Power(_digits - length);
             bound = next > '9' ? (prefix + 1) * scale : prefix * scale;
         }
 
@@ -44,13 +44,13 @@ internal static class IdCursor
     {
         var (prefix, length, next) = Lead(cursor.Value);
         ulong first;
-        if (length == Digits)
+        if (length == _digits)
         {
             first = prefix + 1;
         }
         else
         {
-            var scale = Power(Digits - length);
+            var scale = Power(_digits - length);
             first = next > '9' ? (prefix + 1) * scale : prefix * scale;
         }
 
@@ -62,7 +62,7 @@ internal static class IdCursor
     {
         ulong prefix = 0;
         var length = 0;
-        while (length < Digits && length < text.Length && char.IsAsciiDigit(text[length]))
+        while (length < _digits && length < text.Length && char.IsAsciiDigit(text[length]))
         {
             prefix = (prefix * 10) + (ulong)(text[length] - '0');
             length++;
