@@ -211,7 +211,9 @@ The full documentation is in the Bellhop repository under `docs/`, online at
 | Page | Read it for |
 |---|---|
 | `getting-started.md` | The five-minute app, complete with authentication stand-ins |
-| `concepts.md` | Guarantees, leases, retries, timeouts, misfires, overlap, time zones, HTTP jobs |
+| `concepts.md` | Guarantees, leases, retries, timeouts, misfires, overlap, time zones |
+| `http-jobs.md` | HTTP jobs, the destination allowlist, credentials, stored responses |
+| `masking.md` | `[Sensitive]` payload members and where their values are masked |
 | `options.md` | Every option with its default and when to change it |
 | `health-checks.md` | The readiness check, and what the Redis store reports after a reset |
 | `dashboard-access.md` | Dashboard access rules, basic auth, API keys |

@@ -112,7 +112,7 @@ Services that are not the handler can read the current context from `IJobContext
 | `Configure(options => ...)` | `BellhopOptions`; code wins over the `Bellhop` configuration section. |
 | `AddRecurring<TJob>(name, schedule, job, options)` | A recurring job in code. |
 | `UseMiddleware<T>()` | Job middleware, optionally with a `Func<Type, bool>` filter on job types. |
-| `AddAlerts(...)`, `AddHttpJobs()` | Alert rules and channels; jobs that call a URL. See `docs/alerts.md` and `docs/concepts.md`. |
+| `AddAlerts(...)`, `AddHttpJobs()` | Alert rules and channels; jobs that call a URL. See `docs/alerts.md` and `docs/http-jobs.md`. |
 
 ## IJobClient
 

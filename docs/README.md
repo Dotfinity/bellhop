@@ -63,6 +63,8 @@ dotnet add package Bellhop.Dashboard --prerelease     # optional
 
 - [Getting started](getting-started.md): the five-minute application, from `dotnet new web`.
 - [Concepts](concepts.md): at-least-once delivery, leases and the duplicate window, retries and timeouts, misfire, overlap and time zones.
+- [HTTP jobs](http-jobs.md): jobs that send one request, the hosts they may reach and the response they store.
+- [Masking sensitive values](masking.md): `[Sensitive]` payload members and where their values are hidden.
 - [Recipes](recipes.md): locks, a `[Lock]` middleware, a Mediator bridge and a carbon-aware schedule, as samples you copy instead of packages you install.
 - [Samples](https://github.com/Dotfinity/bellhop/blob/main/samples/README.md): a web app, a worker service, multi-tenancy, transactional enqueue and tests, each a project that builds with the code.
 - [Testing your jobs](testing.md): the Bellhop.Testing harness.

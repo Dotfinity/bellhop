@@ -1,6 +1,17 @@
 # Concepts
 
-What Bellhop guarantees, and what it leaves to your handlers.
+What Bellhop guarantees, and what it leaves to your handlers. Read this page after [getting started](getting-started.md), before you rely on when and how often a job runs.
+
+The sections come in six groups:
+
+- **Delivery:** [at-least-once delivery](#at-least-once-delivery), [leases and the duplicate window](#leases-and-the-duplicate-window), [retries](#retries) and [timeouts](#timeouts).
+- **Creating jobs:** [unique keys](#unique-keys), [bulk enqueue, results and waiting](#bulk-enqueue-results-and-waiting), [enqueueing inside the application's transaction](#enqueueing-inside-the-applications-transaction), and [tags and correlation ids](#tags-and-correlation-ids).
+- **Composing jobs:** [continuations and chains](#continuations-and-chains) and [batches](#batches).
+- **Limiting and observing runs:** [throttles](#throttles) and [captured logs and progress](#captured-logs-and-progress).
+- **Recurring jobs:** [misfire](#misfire), [overlap](#overlap), [time zones](#time-zones), [validity windows](#validity-windows) and [recurring jobs in configuration](#recurring-jobs-in-configuration).
+- **Sharing a store:** [namespaces](#namespaces).
+
+Two features have pages of their own: [HTTP jobs](http-jobs.md) and [masking sensitive values](masking.md).
 
 ## At-least-once delivery
 
@@ -37,6 +48,45 @@ When a node stops renewing, because it crashed or cannot reach the store, any wo
 
 **The duplicate window is the lease length**, 60 seconds by default. A job whose node is lost can start again on another node as soon as its lease has run out, so two runs of one job can begin up to `LeaseDuration` apart. A shorter lease recovers crashed jobs sooner but renews more often. Set it with `Bellhop:LeaseDuration` (from 1 second to 1 day).
 
+## Retries
+
+A job has 5 attempts by default, the first included. After a handler throws, the job waits 10 seconds, 1 minute, 5 minutes and 30 minutes before its next attempts, each wait varied by up to 20%, and is dead-lettered after its last. Throw `PermanentJobFailureException` to dead-letter it at once.
+
+Failures, timeouts and recovered runs all use up the same attempts. Set `MaxAttempts` and `RetryDelays` per call, with `ConfigureJob`, with `[Retry]` or globally.
+
+## Timeouts
+
+> **Every job has a timeout of 5 minutes unless you give it another.** A job that ran for an hour under another library times out here after 5 minutes and is retried. Give long jobs their own timeout.
+
+When the timeout passes, the handler's cancellation token is signalled. A handler that honours it fails the attempt with reason Timeout, and the job is retried or dead-lettered like any failure.
+
+A handler that ignores its token is abandoned after `TimeoutGracePeriod`, 30 seconds: the attempt fails the same way and its worker slot is freed, but the handler keeps running in the process and whatever it does later is ignored. So pass `ct` on to everything a handler awaits.
+
+Set a job type's timeout with an attribute, in seconds:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/RebuildSearchIndex.cs#timeout-attribute -->
+```csharp
+[JobName("rebuild-search-index")]
+[Timeout(3600)]
+public sealed record RebuildSearchIndex : IJob;
+```
+
+or for one job when you create it:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/Timeouts.cs#timeout-per-enqueue -->
+```csharp
+await jobs.EnqueueAsync(new RebuildSearchIndex(), new EnqueueOptions { Timeout = TimeSpan.FromHours(2) }, ct);
+```
+
+or for every job that sets none:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/Timeouts.cs#timeout-default -->
+```csharp
+builder.Services.AddBellhop(bellhop => bellhop.Configure(options => options.DefaultJobTimeout = TimeSpan.FromMinutes(30)));
+```
+
+The call's timeout wins over `ConfigureJob`, which wins over the attribute, which wins over `DefaultJobTimeout`. The result is stored with the job when it is created.
+
 ## Unique keys
 
 A unique key stops the same work from being created twice. While a job holding a key is active (scheduled, enqueued, processing, awaiting, failed and waiting for its retry, or unroutable), a call with that key creates nothing, whatever the job's name or queue:
@@ -56,6 +106,120 @@ The duplicate policy says what such a call does instead:
 Set the policy per call, with `ConfigureJob`, or with `[Unique(Policy = ...)]`. The attribute sets only the policy: the key always comes with the call. The key is free again once its job has succeeded, been dead-lettered or been cancelled.
 
 A unique key guards against a second *job*, not a second *run*: a retry or a recovered job is the same job, still holds its key, and runs again. Use unique keys and idempotent handlers together.
+
+## Bulk enqueue, results and waiting
+
+`EnqueueManyAsync` stores many jobs in one call, each with the settings its options give it:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/ShippingQuotes.cs#bulk-enqueue -->
+```csharp
+// One round-trip: every quote is stored, or none is.
+var quotes = await jobs.EnqueueManyAsync(parcelsPerOrder.Select(parcels => new QuoteShipping(parcels)), ct: ct);
+```
+
+### All or none, in one round-trip
+
+Every job is checked and serialized before the store is reached, so one that `EnqueueAsync` would refuse, such as a payload over `PayloadHardLimit`, fails the whole call with nothing stored. The store then writes every job in one step: no reader or worker sees part of a call, and jobs of equal priority are claimed in the call's order.
+
+A call that fails because the store failed or did not answer may have stored all of its jobs, never only some. A store may limit one call's size (PostgreSQL takes at most 1 GB of payloads in one statement), so split very large sets into several calls.
+
+### Duplicates in a bulk call
+
+- Under `Ignore`, a job whose unique key an active job holds is not created: its result is the holder's id with `WasDuplicate` set, and the rest of the call is stored. `ReplaceSchedule` does the same, as it has nothing to move when nothing is scheduled.
+- Under `Error` the whole call is refused with `DuplicateJobException` and stores none of its jobs.
+- Two jobs of one call may not have the same key.
+
+Under inline execution the call runs every job it created, in its order.
+
+### Results
+
+A job declared as `IJob<TResult>` keeps what its handler returns. The result is serialized when the job succeeds and stored in the same write, so `GetResultAsync<T>` reads it on any node from the moment the job reads as succeeded.
+
+A result larger than `ResultSizeLimit`, 1 MB (1,048,576 bytes of its UTF-8 JSON) by default, is not stored: the job still succeeds, keeps only the mark that its result was dropped, and a warning (event 2201, `JobResultDroppedForSize`) gives the size and the limit.
+
+A result is part of its job: it goes when the job is deleted or removed by retention, a requeue clears it, and the next success replaces it.
+
+When there is no result to read, `GetResultAsync` says why with its exception:
+
+| Exception | Why |
+|---|---|
+| `JobNotFoundException` | no job has the id |
+| `JobNotFinishedException`, with the job's `State` | the job has not succeeded |
+| `JobResultNotStoredException` | the job succeeded without a stored result; it carries the `Size` and the `Limit` when the result was dropped |
+
+All three are `InvalidOperationException`s, so one catch takes them all. On a store that keeps no results the call throws `NotSupportedException`.
+
+### Waiting
+
+`WaitForCompletionAsync` returns the job once it has succeeded, been dead-lettered or been cancelled, or as it reads when the timeout passes, so its `State` tells a finish from a timeout. Null means no job has the id. A failed attempt that will be retried does not end the wait. A job that finishes on the waiting node ends it at once; one that finishes on another node is seen within one `PollInterval`:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/ShippingQuotes.cs#wait-and-read -->
+```csharp
+// Returns as soon as the quote has finished, on this node or another, or once a minute has passed.
+var job = await jobs.WaitForCompletionAsync(quote.JobId, TimeSpan.FromMinutes(1), ct);
+decimal? price = job?.State == JobState.Succeeded ? await jobs.GetResultAsync<decimal>(quote.JobId, ct) : null;
+```
+
+## Enqueueing inside the application's transaction
+
+A job can be created inside the application's own database transaction, so it exists exactly when the data saved with it does.
+
+- On the PostgreSQL store, pass the open transaction as `EnqueueOptions.Transaction` to `EnqueueAsync` or `ScheduleAsync`.
+- With the Bellhop.EntityFrameworkCore package, `dbContext.EnqueueAsync(job)` uses the context's current transaction.
+
+The job and its history are written in that transaction: no worker sees or claims the job until it commits, and a rollback leaves nothing. Bellhop never commits, rolls back or disposes the transaction.
+
+The transaction must be on the store's own database. These are refused:
+
+- A transaction of another provider, one that has completed, or one on another database, with `ArgumentException`. Nothing is written and the transaction stays usable.
+- Any transaction on a store without transactional enqueue, such as the in-memory store, with `NotSupportedException`.
+- A context with no current transaction, which includes a context enlisted in a `TransactionScope`. Bellhop refuses it instead of enqueueing outside the transaction.
+- A transaction passed to `ContinueWithAsync`, `ChainAsync` or, under inline execution, an enqueue.
+
+Writing in your transaction has consequences:
+
+- Bellhop cannot see the commit, so a job created this way raises no `OnEnqueued` and is not counted in `bellhop.jobs.enqueued`. It is logged at Debug instead, with event 2220.
+- Any database error inside the transaction aborts it, as PostgreSQL does, and the application rolls it back.
+- The application's database role needs USAGE on the Bellhop schema, SELECT, INSERT and UPDATE on its `jobs` and `job_transitions` tables, and USAGE on its sequences. Without them the write fails and aborts the transaction.
+- The job wakes workers with a NOTIFY sent on commit, so the transaction cannot be prepared for two-phase commit.
+- A unique key's holder is not locked while the transaction is open, but `ReplaceSchedule` moving a scheduled holder's time holds that job's row until the transaction ends.
+
+## Tags and correlation ids
+
+A tag files a job so it can be found later: by the dashboard's tag filter, or by a bulk requeue of dead letters with that tag. A tag is one string, `key` or `key:value`, such as `billing` or `tenant:acme`. A query matches the exact string, so `tenant` does not find `tenant:acme`.
+
+A job gets its tags from four places, all kept:
+
+- `EnqueueOptions.Tags`;
+- `[Tag("...")]` on the job type (once per tag);
+- an `IEnqueueMiddleware` registered in dependency injection, which runs for every job created through `IJobClient` and can also set typed parameters such as a tenant id;
+- the running handler, through `ctx.AddTagAsync`.
+
+The rules for tags:
+
+- A tag given twice is kept once, and a job carries at most 20.
+- A tag that is empty, has more than one `:`, an empty key or value, white space at either end or next to the `:`, or a control character fails the call with `ArgumentException`, and nothing is stored.
+- A job's tags are stored and indexed in the same write as the job, kept by a requeue, and removed with the job. A handler's tag is stored and indexed at once and kept whatever the attempt's outcome.
+- Enqueue middleware does not run for jobs Bellhop creates itself, such as recurring occurrences, which carry their job type's `[Tag]` tags only. Continuations, chain steps and batch jobs get only their own tags, never their parent's.
+
+### Correlation ids
+
+A correlation id ties together the jobs of one flow. Some jobs inherit theirs:
+
+- A job created during a job's execution, and every continuation and chain step, carries its parent's correlation id.
+- A batch continuation carries that of the call that created the batch.
+- Every job of one `EnqueueManyAsync`, `ChainAsync` or `CreateBatchAsync` call shares one.
+
+Any other job captures one when it is created, from the first source that has one:
+
+1. the application's `ICorrelationIdAccessor`;
+2. the request header that `Bellhop:CorrelationIdHeader` names, read through the application's `IRequestHeaders` (an ASP.NET Core application adapts `IHttpContextAccessor` in a few lines);
+3. the trace id of the caller's current `Activity`;
+4. a new random id of the same shape.
+
+A source that gives a value that is too long, padded or holds a control character is skipped with warning 2280, which never logs the value.
+
+Nothing can change a job's correlation id after it is created, so a handler cannot rewrite it: it is a field of the job, not a parameter. The handler reads it as `ctx.CorrelationId`, and the dashboard's jobs list filters by it.
 
 ## Continuations and chains
 
@@ -142,30 +306,6 @@ Retention keeps every member of a batch that is open or completed, so the batch 
 
 Under inline execution the call that creates a batch runs its members, then the batch continuations the last of them releases. On PostgreSQL, upgrade every node before creating batches (see [PostgreSQL](sql-stores.md#postgresql)).
 
-## Enqueueing inside the application's transaction
-
-A job can be created inside the application's own database transaction, so it exists exactly when the data saved with it does.
-
-- On the PostgreSQL store, pass the open transaction as `EnqueueOptions.Transaction` to `EnqueueAsync` or `ScheduleAsync`.
-- With the Bellhop.EntityFrameworkCore package, `dbContext.EnqueueAsync(job)` uses the context's current transaction.
-
-The job and its history are written in that transaction: no worker sees or claims the job until it commits, and a rollback leaves nothing. Bellhop never commits, rolls back or disposes the transaction.
-
-The transaction must be on the store's own database. These are refused:
-
-- A transaction of another provider, one that has completed, or one on another database, with `ArgumentException`. Nothing is written and the transaction stays usable.
-- Any transaction on a store without transactional enqueue, such as the in-memory store, with `NotSupportedException`.
-- A context with no current transaction, which includes a context enlisted in a `TransactionScope`. Bellhop refuses it instead of enqueueing outside the transaction.
-- A transaction passed to `ContinueWithAsync`, `ChainAsync` or, under inline execution, an enqueue.
-
-Writing in your transaction has consequences:
-
-- Bellhop cannot see the commit, so a job created this way raises no `OnEnqueued` and is not counted in `bellhop.jobs.enqueued`. It is logged at Debug instead, with event 2220.
-- Any database error inside the transaction aborts it, as PostgreSQL does, and the application rolls it back.
-- The application's database role needs USAGE on the Bellhop schema, SELECT, INSERT and UPDATE on its `jobs` and `job_transitions` tables, and USAGE on its sequences. Without them the write fails and aborts the transaction.
-- The job wakes workers with a NOTIFY sent on commit, so the transaction cannot be prepared for two-phase commit.
-- A unique key's holder is not locked while the transaction is open, but `ReplaceSchedule` moving a scheduled holder's time holds that job's row until the transaction ends.
-
 ## Throttles
 
 Throttles hold a job back at claim time, on every node at once, without failing it. A held-back job stays enqueued with its attempt number unchanged, and the worker claims the next job it is allowed to run, so it never stalls the queue.
@@ -179,96 +319,6 @@ A concurrency key such as `tenant:{TenantId}` is a template, filled from the job
 A Max or a rate limit lives in the store, so it holds for the whole cluster, applies to the next claim on every node without a redeploy, and survives restarts. Lowering one stops no running job: the next claim with the key waits until the jobs already running fall below it. A job counts towards its key while it is processing, until its run ends or its expired lease is recovered.
 
 By default a worker drains its queues in strict order. Give it `QueueWeights` to claim from them in proportion to their weights instead. A queue with nothing to claim gives its turns to the others.
-
-## Bulk enqueue, results and waiting
-
-`EnqueueManyAsync` stores many jobs in one call, each with the settings its options give it:
-
-<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/ShippingQuotes.cs#bulk-enqueue -->
-```csharp
-// One round-trip: every quote is stored, or none is.
-var quotes = await jobs.EnqueueManyAsync(parcelsPerOrder.Select(parcels => new QuoteShipping(parcels)), ct: ct);
-```
-
-### All or none, in one round-trip
-
-Every job is checked and serialized before the store is reached, so one that `EnqueueAsync` would refuse, such as a payload over `PayloadHardLimit`, fails the whole call with nothing stored. The store then writes every job in one step: no reader or worker sees part of a call, and jobs of equal priority are claimed in the call's order.
-
-A call that fails because the store failed or did not answer may have stored all of its jobs, never only some. A store may limit one call's size (PostgreSQL takes at most 1 GB of payloads in one statement), so split very large sets into several calls.
-
-### Duplicates in a bulk call
-
-- Under `Ignore`, a job whose unique key an active job holds is not created: its result is the holder's id with `WasDuplicate` set, and the rest of the call is stored. `ReplaceSchedule` does the same, as it has nothing to move when nothing is scheduled.
-- Under `Error` the whole call is refused with `DuplicateJobException` and stores none of its jobs.
-- Two jobs of one call may not have the same key.
-
-Under inline execution the call runs every job it created, in its order.
-
-### Results
-
-A job declared as `IJob<TResult>` keeps what its handler returns. The result is serialized when the job succeeds and stored in the same write, so `GetResultAsync<T>` reads it on any node from the moment the job reads as succeeded.
-
-A result larger than `ResultSizeLimit`, 1 MB (1,048,576 bytes of its UTF-8 JSON) by default, is not stored: the job still succeeds, keeps only the mark that its result was dropped, and a warning (event 2201, `JobResultDroppedForSize`) gives the size and the limit.
-
-A result is part of its job: it goes when the job is deleted or removed by retention, a requeue clears it, and the next success replaces it.
-
-When there is no result to read, `GetResultAsync` says why with its exception:
-
-| Exception | Why |
-|---|---|
-| `JobNotFoundException` | no job has the id |
-| `JobNotFinishedException`, with the job's `State` | the job has not succeeded |
-| `JobResultNotStoredException` | the job succeeded without a stored result; it carries the `Size` and the `Limit` when the result was dropped |
-
-All three are `InvalidOperationException`s, so one catch takes them all. On a store that keeps no results the call throws `NotSupportedException`.
-
-### Waiting
-
-`WaitForCompletionAsync` returns the job once it has succeeded, been dead-lettered or been cancelled, or as it reads when the timeout passes, so its `State` tells a finish from a timeout. Null means no job has the id. A failed attempt that will be retried does not end the wait. A job that finishes on the waiting node ends it at once; one that finishes on another node is seen within one `PollInterval`:
-
-<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/ShippingQuotes.cs#wait-and-read -->
-```csharp
-// Returns as soon as the quote has finished, on this node or another, or once a minute has passed.
-var job = await jobs.WaitForCompletionAsync(quote.JobId, TimeSpan.FromMinutes(1), ct);
-decimal? price = job?.State == JobState.Succeeded ? await jobs.GetResultAsync<decimal>(quote.JobId, ct) : null;
-```
-
-## Tags and correlation ids
-
-A tag files a job so it can be found later: by the dashboard's tag filter, or by a bulk requeue of dead letters with that tag. A tag is one string, `key` or `key:value`, such as `billing` or `tenant:acme`. A query matches the exact string, so `tenant` does not find `tenant:acme`.
-
-A job gets its tags from four places, all kept:
-
-- `EnqueueOptions.Tags`;
-- `[Tag("...")]` on the job type (once per tag);
-- an `IEnqueueMiddleware` registered in dependency injection, which runs for every job created through `IJobClient` and can also set typed parameters such as a tenant id;
-- the running handler, through `ctx.AddTagAsync`.
-
-The rules for tags:
-
-- A tag given twice is kept once, and a job carries at most 20.
-- A tag that is empty, has more than one `:`, an empty key or value, white space at either end or next to the `:`, or a control character fails the call with `ArgumentException`, and nothing is stored.
-- A job's tags are stored and indexed in the same write as the job, kept by a requeue, and removed with the job. A handler's tag is stored and indexed at once and kept whatever the attempt's outcome.
-- Enqueue middleware does not run for jobs Bellhop creates itself, such as recurring occurrences, which carry their job type's `[Tag]` tags only. Continuations, chain steps and batch jobs get only their own tags, never their parent's.
-
-### Correlation ids
-
-A correlation id ties together the jobs of one flow. Some jobs inherit theirs:
-
-- A job created during a job's execution, and every continuation and chain step, carries its parent's correlation id.
-- A batch continuation carries that of the call that created the batch.
-- Every job of one `EnqueueManyAsync`, `ChainAsync` or `CreateBatchAsync` call shares one.
-
-Any other job captures one when it is created, from the first source that has one:
-
-1. the application's `ICorrelationIdAccessor`;
-2. the request header that `Bellhop:CorrelationIdHeader` names, read through the application's `IRequestHeaders` (an ASP.NET Core application adapts `IHttpContextAccessor` in a few lines);
-3. the trace id of the caller's current `Activity`;
-4. a new random id of the same shape.
-
-A source that gives a value that is too long, padded or holds a control character is skipped with warning 2280, which never logs the value.
-
-Nothing can change a job's correlation id after it is created, so a handler cannot rewrite it: it is a field of the job, not a parameter. The handler reads it as `ctx.CorrelationId`, and the dashboard's jobs list filters by it.
 
 ## Captured logs and progress
 
@@ -300,83 +350,7 @@ The dashboard's job detail page shows the job's log, grouped by attempt and with
 
 ### Sensitive payload members
 
-Mark a payload member `[Sensitive]` (from `Bellhop.Attributes`) and Bellhop masks its value with `***` wherever it shows the job: in the dashboard's payload, and in the job's captured log lines. The handler still receives the value as it was enqueued, and Bellhop's spans never carry a payload, a parameter or an exception's message.
-
-In the payload:
-
-- Any JSON value of the member is masked, an object or array whole. A null stays null.
-- On a positional record the attribute works with or without `property:`.
-- Members of nested types, of collection elements, of dictionary values (never their keys) and of the derived types a polymorphic member declares with `[JsonDerivedType]` are covered too, matched by their JSON name in any letter case.
-
-Elsewhere than in the payload, a value is recognised by its text as stored in the payload: a string as it reads or as it is escaped in the JSON, a number as written. So:
-
-- The value is masked where a captured line logs the payload object or the value as a plain argument, or an exception quotes it.
-- It is masked in the dashboard's job detail wherever it shows text: the log, the attempts' failures, the progress message and the parameters.
-- A value the handler formats or transforms otherwise, such as a date in another format, is not masked.
-- A short value is masked wherever its text appears, even inside unrelated words or numbers.
-
-Masking happens when the text is stored:
-
-- Captured lines are masked as they are stored. The application's other logging providers receive its lines as written.
-- A failed attempt's exception message and text, and a progress message, are masked when they are stored, before they are cut to the store's limit, so a value cut at the end leaves no part of it behind. The job's events and the other logging providers still receive the application's exception as thrown.
-
-<details markdown="1">
-<summary>Where the marked members are read from, and when nothing can be masked</summary>
-
-The marked members are read from the System.Text.Json metadata of the job type: that of the registered `SystemTextJsonJobSerializer`, including a `JsonSerializerContext`'s, or, for another serializer, reflection-based metadata when reflection-based System.Text.Json is enabled. Without either, nothing is masked.
-
-A member written by a custom converter, or declared as `object`, is masked only when it is marked itself.
-
-The dashboard shows a notice instead of the payload in three cases:
-
-- the metadata of a type the payload reaches cannot be read;
-- such a type marks its `[JsonExtensionData]` member, whose entries are written as the type's own members and so cannot be told apart by name;
-- a payload with marked members is not valid JSON.
-
-For such a job it also shows a notice in place of each of its other texts, the parameters' values, the attempts' failures, the progress message and the log lines, as no value could be told apart to mask them.
-
-The dashboard knows a job's type from its own registrations, by name or alias, so the node that serves it should register the job types it shows: a job whose name it does not register is shown as stored.
-
-</details>
-
-## Retries
-
-A job has 5 attempts by default, the first included. After a handler throws, the job waits 10 seconds, 1 minute, 5 minutes and 30 minutes before its next attempts, each wait varied by up to 20%, and is dead-lettered after its last. Throw `PermanentJobFailureException` to dead-letter it at once.
-
-Failures, timeouts and recovered runs all use up the same attempts. Set `MaxAttempts` and `RetryDelays` per call, with `ConfigureJob`, with `[Retry]` or globally.
-
-## Timeouts
-
-> **Every job has a timeout of 5 minutes unless you give it another.** A job that ran for an hour under another library times out here after 5 minutes and is retried. Give long jobs their own timeout.
-
-When the timeout passes, the handler's cancellation token is signalled. A handler that honours it fails the attempt with reason Timeout, and the job is retried or dead-lettered like any failure.
-
-A handler that ignores its token is abandoned after `TimeoutGracePeriod`, 30 seconds: the attempt fails the same way and its worker slot is freed, but the handler keeps running in the process and whatever it does later is ignored. So pass `ct` on to everything a handler awaits.
-
-Set a job type's timeout with an attribute, in seconds:
-
-<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/RebuildSearchIndex.cs#timeout-attribute -->
-```csharp
-[JobName("rebuild-search-index")]
-[Timeout(3600)]
-public sealed record RebuildSearchIndex : IJob;
-```
-
-or for one job when you create it:
-
-<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/Timeouts.cs#timeout-per-enqueue -->
-```csharp
-await jobs.EnqueueAsync(new RebuildSearchIndex(), new EnqueueOptions { Timeout = TimeSpan.FromHours(2) }, ct);
-```
-
-or for every job that sets none:
-
-<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/Timeouts.cs#timeout-default -->
-```csharp
-builder.Services.AddBellhop(bellhop => bellhop.Configure(options => options.DefaultJobTimeout = TimeSpan.FromMinutes(30)));
-```
-
-The call's timeout wins over `ConfigureJob`, which wins over the attribute, which wins over `DefaultJobTimeout`. The result is stored with the job when it is created.
+A payload member marked `[Sensitive]` is masked with `***` in the job's captured lines, failures and progress message. [Masking sensitive values](masking.md) says what is masked and where.
 
 ## Misfire
 
@@ -513,147 +487,4 @@ The `IJobStore` and `IJobIndex` services, and every client and manager, work in 
 
 ## HTTP jobs
 
-An HTTP job sends one request when it runs, and its response decides the job. Register them with `AddHttpJobs`, list the hosts they may reach, and put credentials on a named HttpClient registration that you opt in with `UseForBellhopHttpJobs`:
-
-<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/HttpJobs.cs#http-jobs-register -->
-```csharp
-builder.Services.AddBellhop(bellhop => bellhop
-    .AddWorker()
-    .AddHttpJobs()
-    .Configure(options => options.DestinationAllowlist = ["api.partner.example", "*.hooks.example.com"]));
-
-// Credentials live on the registration, never in a job's payload, and go only to the hosts it lists.
-builder.Services.AddHttpClient("partner")
-    .ConfigureHttpClient(client => client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey))
-    .UseForBellhopHttpJobs("api.partner.example");
-```
-
-A job is an `HttpRequestJob`, stored under the job name `Bellhop.HttpRequest`:
-
-<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/HttpJobs.cs#http-jobs-enqueue -->
-```csharp
-var sync = await jobs.EnqueueAsync(new HttpRequestJob
-{
-    Method = "POST",
-    Url = new Uri("https://api.partner.example/orders/sync"),
-    ClientName = "partner",
-    Body = """{"since": "2026-11-01"}""",
-    ContentType = "application/json",
-    Headers = new Dictionary<string, string> { ["X-Request-Source"] = "bellhop" },
-    AcceptedStatusCodes = [200, 202],
-    SuccessPredicate = new HttpSuccessPredicate { Path = "$.status", EqualTo = "accepted" },
-    Timeout = TimeSpan.FromSeconds(10),
-}, ct: ct);
-```
-
-### The payload
-
-| Property | What it holds |
-|---|---|
-| `Url` | An absolute http or https URL. The only required property. |
-| `Method` | GET by default (also HEAD, POST, PUT, PATCH, DELETE and OPTIONS). |
-| `Body` | Sent as UTF-8, as `text/plain; charset=utf-8` unless `ContentType` says otherwise, so a `ContentType` with another charset is refused. |
-| `Headers` | May not set Host, Content-Length, Transfer-Encoding, Connection, Upgrade or Content-Type. A value holds only visible ASCII, spaces and tabs. |
-| `ClientName` | The registration the request goes through, `Bellhop` by default, which `AddHttpJobs` registers without credentials, redirects or cookies. A name that is not opted in fails the attempt. |
-| `Timeout` | 30 seconds by default and at most 1 day. It covers the whole exchange, redirects and reading the body included; the HttpClient's own timeout is not used. |
-
-The job's own attempt timeout (`DefaultJobTimeout`, or the job's, such as `EnqueueOptions.Timeout`) bounds the request too: when it ends first, the attempt ends with reason `Timeout`.
-
-In JSON the properties are camelCase whatever the serializer's naming policy: `method`, `url`, `headers`, `sensitiveHeaders`, `body`, `contentType`, `clientName`, `timeout`, `acceptedStatusCodes`, `successPredicate` and `responseCaptureLimit`.
-
-### The destination allowlist
-
-`DestinationAllowlist`, in section `Bellhop`, lists the hosts Bellhop's outbound calls may reach. It is empty by default, so nothing is sent until you add hosts.
-
-An entry is a host name, an IP address (IPv6 with or without brackets), or a wildcard `*.example.com`, which covers every subdomain at any depth but not `example.com` itself. It has no scheme, port or path, letter case does not matter, and an internationalized name matches in its punycode form.
-
-Each node reads its list at start, and the check is made when the request is sent, so a host removed from the list after a job was enqueued is refused. A refused request is never sent: the job is dead-lettered at once with `OutboundRequestRefusedException`, whose `Rule` names the rule and whose message names the host, and a warning (event 2240, `OutboundRequestRefused`) says the same.
-
-### Private addresses
-
-A host that only a wildcard entry covers is resolved first, and refused (rule `PrivateAddress`) when any of its addresses is not globally reachable:
-
-- private networks, loopback, and link-local (169.254.169.254, where clouds serve instance credentials, among them);
-- carrier-grade NAT, multicast and reserved ranges;
-- the local-use NAT64 (`64:ff9b:1::/48`) and discard-only (`100::/64`) IPv6 prefixes;
-- IPv6 addresses that carry one of those IPv4 addresses.
-
-A host that is itself an entry is permitted whatever it resolves to, so list an internal service by its own name. A name that does not resolve fails the attempt like a refused connection.
-
-<details markdown="1">
-<summary>DNS rebinding, and which handlers are checked again at connect time</summary>
-
-When the registration's primary handler is a SocketsHttpHandler, as for the `Bellhop` client and a plain `AddHttpClient(name)`, the rule is checked again when the connection is made: the host is resolved once more, refused if any address is now private, and the connection goes only to the addresses checked. A name that answers with a public address first and a private one when the connection is made (DNS rebinding) is refused too.
-
-With an HttpClientHandler or another primary handler, a ConnectCallback of your own on the SocketsHttpHandler, or a proxy, only the check before the request holds, and rebinding is not caught: keep the allowlist narrow, it is the main defence.
-
-</details>
-
-### Redirects
-
-`MaxRedirects` is 0 by default, so a 3xx is the response: it succeeds the job only when the job lists it among its accepted status codes. When it is raised (to at most 20):
-
-- A 301, 302, 303, 307 or 308 is followed only to the same scheme, host and port. Any other redirect is the response.
-- A 303, and a 301 or 302 after a POST, continue as a GET without the body.
-- Every hop passes the allowlist again and the registration's handlers run for it.
-
-`UseForBellhopHttpJobs` turns off the redirects a SocketsHttpHandler or HttpClientHandler would follow itself, so a plain `AddHttpClient(name)` registration keeps these limits.
-
-### Credentials
-
-A job whose payload sets an Authorization, Proxy-Authorization or Cookie header, in any letter case, or whose URL carries user information, is refused when it is created, with an error that points to named registrations, and nothing is stored:
-
-- Enqueue, schedule, bulk enqueue, continuations, chains and `IRecurringJobManager` throw an `ArgumentException`.
-- A recurring job declared with `AddRecurring` or in configuration is rejected when it is loaded, so it fails the start, and a configuration reload that holds it is refused (event 2173).
-- A stored job that carries one anyway is dead-lettered without being sent (rule `PayloadCredentials`).
-
-Other secrets, such as an X-Api-Key header, are not detected; put them on the registration too.
-
-> **A registration that carries credentials should always list its hosts**, as `UseForBellhopHttpJobs("api.partner.example")` does above, in the syntax of the allowlist. A payload names its URL and its registration separately, so a registration opted in without hosts can be used toward any host the allowlist permits, an attacker's subdomain under a wildcard entry included.
-
-A job whose URL host, or a followed redirect's, none of the registration's hosts covers is dead-lettered without a request to that host (rule `DestinationAllowlist`, with a message that names the registration). The allowlist must permit the host as well.
-
-### Masking
-
-Name the headers whose values are secret in `SensitiveHeaders`: the dashboard shows the job's payload with their values replaced by `***`, and the stored response masks them too, as it always masks Set-Cookie, Cookie, Authorization and Proxy-Authorization.
-
-The dashboard also shows a URL's user information as `***` (`https://***@host/...`), which a payload written straight into the store could carry, and does not show a payload it cannot read well enough to mask, one without a `url` property included. The stored response masks the user information of a Location or Content-Location URL the same way. Microsoft.Extensions.Http's own logging of an opted-in registration writes no header value.
-
-### Results and failures
-
-A response succeeds the job when its status is accepted (any 2xx when `AcceptedStatusCodes` is empty) and its body satisfies the success predicate, when one is set. An `HttpJobResponse` with its status, headers and body is then the job's result: read it with `GetResultAsync<HttpJobResponse>`. The body is cut so that its stored UTF-8 form is at most `ResponseCaptureLimit` bytes, 64 KiB by default and at most 1 MiB, and `BodyTruncated` says so. The result then meets `ResultSizeLimit` like any other.
-
-Any other response fails the attempt with `HttpRequestJobException`, so the retry policy decides between a retry and a dead letter. The response is kept in the job's `Bellhop.FailedResponse` parameter (`HttpRequestJob.FailedResponseParameter`), replaced by a later failed attempt's response.
-
-- It is the response of the last attempt that got one, not necessarily of the last attempt: an attempt that times out after an earlier one got a 503 leaves the 503 there.
-- A kept response whose serialized size exceeds `ResultSizeLimit` is kept without its body, marked `BodyTruncated`.
-
-A timeout fails the attempt with `TimeoutException`, and a refused connection, an unknown host or a failed TLS handshake with `HttpRequestException`. Neither stores a response.
-
-### Success predicates
-
-- `{"path": "$.status", "equals": "ok"}` holds when the value at the path is the string "ok", or a number, true, false or null written as that text.
-- `{"path": "$.id", "exists": true}` holds when the path is present, a JSON null included, and `false` when it is absent.
-
-A body that is not JSON satisfies neither. The path is `$` followed by `.name`, `['name']` and `[0]` segments only, and is judged on the body as it arrived, up to 1 MiB; a longer body fails the attempt.
-
-### HTTP jobs in configuration
-
-A recurring HTTP job is declared like any other, with the job's JSON as its `Payload`:
-
-```json
-{
-  "Bellhop": {
-    "DestinationAllowlist": [ "status.example.com" ],
-    "RecurringJobs": {
-      "status-ping": {
-        "Job": "Bellhop.HttpRequest",
-        "Schedule": "*/5 * * * *",
-        "Payload": "{\"url\": \"https://status.example.com/ping\", \"successPredicate\": {\"path\": \"$.status\", \"equals\": \"ok\"}}"
-      }
-    }
-  }
-}
-```
-
-A trimmed or Native AOT application adds `HttpRequestJob`, `HttpSuccessPredicate` and `HttpJobResponse` to the JsonSerializerContext its job serializer is built from. A registration whose primary handler keeps cookies, as the default handler of `AddHttpClient(name)` does, shares them among every job that uses it.
+An HTTP job sends one request when it runs, and its response decides the job. [HTTP jobs](http-jobs.md) covers registering them, the payload, the outbound rules and the stored response.
