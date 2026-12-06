@@ -319,7 +319,7 @@ Format: refiner-nfr/1
 ## NFR-29 — Recipe samples
 
 - **Category:** usability
-- **Statement:** The documentation shall show, as samples rather than packages, IDistributedLockProvider used from a handler, a [Lock("name")] execution middleware, a MediatR bridge through execution middleware and carbon-aware scheduling through ISchedule.
+- **Statement:** The documentation shall show, as samples rather than packages, IDistributedLockProvider used from a handler, a [Lock("name")] execution middleware, a Mediator bridge through execution middleware and carbon-aware scheduling through ISchedule.
 - **Measure:** each recipe present and compiled (NFR-28)
 - **Verification:** inspection
 - **Applies to:** TECH-51, TECH-28, TECH-25

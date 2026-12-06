@@ -23,7 +23,10 @@
   <ItemGroup>
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
     <PackageReference Include="OpenTelemetry.Exporter.Prometheus.AspNetCore" />
-    <PackageReference Include="MediatR" />
+    <PackageReference Include="Mediator.Abstractions" />
+    <!-- One project per application may run the generator; this one holds the recipe's registration, and the docs tests
+         get its AddMediator through their reference to it. -->
+    <PackageReference Include="Mediator.SourceGenerator" PrivateAssets="all" />
     <PackageReference Include="DistributedLock.Core" />
   </ItemGroup>
 

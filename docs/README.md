@@ -4,7 +4,7 @@ Start with [getting started](getting-started.md): a web application that runs jo
 
 1. [Getting started](getting-started.md)
 2. [Concepts](concepts.md): at-least-once delivery, leases and the duplicate window, retries and timeouts, misfire, overlap and time zones
-3. [Recipes](recipes.md): locks, a `[Lock]` middleware, a MediatR bridge and a carbon-aware schedule, as samples rather than packages
+3. [Recipes](recipes.md): locks, a `[Lock]` middleware, a Mediator bridge and a carbon-aware schedule, as samples rather than packages
 4. [Samples](../samples/README.md): a web app, a worker service, multi-tenancy, transactional enqueue and tests, each a project that builds with the code
 5. [Option reference](options.md): every option with its default and when to change it
 6. [Prometheus](prometheus.md): exporting Bellhop's metrics in two lines

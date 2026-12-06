@@ -1,16 +1,19 @@
 using Bellhop.Attributes;
 using Bellhop.Jobs;
-using MediatR;
+using Mediator;
 
 namespace Bellhop.Docs.Snippets.Recipes;
 
-#region mediatr-request
+#region mediator-request
 [JobName("send-invoice")]
 public sealed record SendInvoice(Guid InvoiceId) : IJob, IRequest;
 
 public sealed class SendInvoiceHandler(IInvoiceMailer mailer) : IRequestHandler<SendInvoice>
 {
-    public Task Handle(SendInvoice request, CancellationToken cancellationToken) =>
-        mailer.SendAsync(request.InvoiceId, cancellationToken);
+    public async ValueTask<Unit> Handle(SendInvoice request, CancellationToken cancellationToken)
+    {
+        await mailer.SendAsync(request.InvoiceId, cancellationToken);
+        return Unit.Value;
+    }
 }
 #endregion

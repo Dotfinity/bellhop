@@ -81,58 +81,63 @@ public sealed record RebuildReports : IJob;
 
 A run that cannot take the lock within its timeout fails with `TimeoutException` and is retried with the job's backoff, so the wait counts against the job's own timeout and attempts.
 
-## A MediatR bridge
+## A Mediator bridge
 
-Run MediatR requests as background jobs: the request is the job, and its MediatR handler does the work. The bridge is execution middleware that sends the job through MediatR and ends the execution there.
+Run [Mediator](https://github.com/martinothamar/Mediator) requests as background jobs: the request is the job, and its Mediator handler does the work. The bridge is execution middleware that sends the job through Mediator and ends the execution there.
 
-This compiles against MediatR 12.5.0, the last release under the Apache 2.0 licence; MediatR 13 and later need a commercial licence for many uses.
+This compiles against Mediator 3.0.2, which is MIT-licensed. If you use MediatR, the bridge is the same against MediatR's `ISender` and `IBaseRequest`; MediatR 13 and later need a commercial licence for many uses.
 
-<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/SendInvoice.cs#mediatr-request -->
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/SendInvoice.cs#mediator-request -->
 ```csharp
 [JobName("send-invoice")]
 public sealed record SendInvoice(Guid InvoiceId) : IJob, IRequest;
 
 public sealed class SendInvoiceHandler(IInvoiceMailer mailer) : IRequestHandler<SendInvoice>
 {
-    public Task Handle(SendInvoice request, CancellationToken cancellationToken) =>
-        mailer.SendAsync(request.InvoiceId, cancellationToken);
+    public async ValueTask<Unit> Handle(SendInvoice request, CancellationToken cancellationToken)
+    {
+        await mailer.SendAsync(request.InvoiceId, cancellationToken);
+        return Unit.Value;
+    }
 }
 ```
 
-<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/MediatRBridge.cs#mediatr-bridge -->
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/MediatorBridge.cs#mediator-bridge -->
 ```csharp
-public sealed class MediatRBridge(ISender sender) : IJobMiddleware
+public sealed class MediatorBridge(ISender sender) : IJobMiddleware
 {
     public async Task InvokeAsync(JobExecutionContext ctx, JobExecutionDelegate next)
     {
-        // Not calling next ends the execution and the job succeeds: the request's MediatR handler is the job's work.
+        // Not calling next ends the execution and the job succeeds: the request's Mediator handler is the job's work.
         await sender.Send(ctx.Job, ctx.CancellationToken);
     }
 }
 
 // Bellhop registers a job type only with a handler; the bridge ends every execution before it is reached.
-public sealed class SentThroughMediatR<TRequest> : IJobHandler<TRequest>
+public sealed class SentThroughMediator<TRequest> : IJobHandler<TRequest>
     where TRequest : IJob, IBaseRequest
 {
     public Task HandleAsync(TRequest job, JobContext ctx, CancellationToken ct) =>
         throw new InvalidOperationException(
-            $"{typeof(TRequest).Name} is sent through MediatR; add the {nameof(MediatRBridge)} middleware for it.");
+            $"{typeof(TRequest).Name} is sent through Mediator; add the {nameof(MediatorBridge)} middleware for it.");
 }
 ```
 
-<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/MediatRRegistration.cs#mediatr-registration -->
+Mediator generates `AddMediator` at compile time: reference `Mediator.SourceGenerator` from the application project only, and `Mediator.Abstractions` from every project that declares requests or handlers.
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/MediatorRegistration.cs#mediator-registration -->
 ```csharp
-builder.Services.AddMediatR(mediatr => mediatr.RegisterServicesFromAssemblyContaining<SendInvoice>());
+builder.Services.AddMediator();
 builder.Services.AddBellhop(bellhop => bellhop
-    .AddJob<SendInvoice, SentThroughMediatR<SendInvoice>>()
-    .UseMiddleware<MediatRBridge>(jobType => typeof(IBaseRequest).IsAssignableFrom(jobType))
+    .AddJob<SendInvoice, SentThroughMediator<SendInvoice>>()
+    .UseMiddleware<MediatorBridge>(jobType => typeof(IBaseRequest).IsAssignableFrom(jobType))
     .AddWorker());
 ```
 
-Enqueue the request like any job, `jobs.EnqueueAsync(new SendInvoice(invoiceId))`, from code that has `IJobClient`. An exception from the MediatR handler fails the attempt, which is retried as usual.
+Enqueue the request like any job, `jobs.EnqueueAsync(new SendInvoice(invoiceId))`, from code that has `IJobClient`. An exception from the Mediator handler fails the attempt, which is retried as usual.
 
 - Add the bridge after every other middleware: it ends the pipeline, so middleware added after it never runs for the requests it sends.
-- Authorize before you enqueue. The request runs in the background with no signed-in user, so a MediatR pipeline behavior that checks the current user sees none.
+- Authorize before you enqueue. The request runs in the background with no signed-in user, so a Mediator pipeline behavior that checks the current user sees none.
 
 ## Carbon-aware scheduling
 

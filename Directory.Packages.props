@@ -54,9 +54,10 @@
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
     <!-- Tests only: the DbContext the EF Core package is tested with runs on PostgreSQL; no first-party package references a provider. -->
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
-    <!-- Docs recipes only: the samples compile against them; no first-party package references them. MediatR stays on
-         12.5.0, its last Apache-2.0 release: 13 and later are commercially licensed. -->
-    <PackageVersion Include="MediatR" Version="12.5.0" />
+    <!-- Docs recipes only: the samples compile against them; no first-party package references them. The mediator recipe
+         uses Mediator (MIT) rather than MediatR, whose 13 and later releases are commercially licensed. -->
+    <PackageVersion Include="Mediator.Abstractions" Version="3.0.2" />
+    <PackageVersion Include="Mediator.SourceGenerator" Version="3.0.2" />
     <PackageVersion Include="DistributedLock.Core" Version="1.0.9" />
     <!-- Docs only: the Hangfire migration guide's "before" snippets compile against Hangfire.Core (LGPL-3.0), in their own
          snippet project; no first-party package, sample or test references it. Newtonsoft.Json is its dependency, pinned
