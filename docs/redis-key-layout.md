@@ -2,9 +2,20 @@
 
 **Layout version 1**
 
-This page is the contract between the Redis store (the Bellhop.Redis package) and the data it keeps on the server: every key the store writes, its Redis type and what it holds, the rules every script of the store follows, and the commands the store sends. Operators read it to inspect, back up or migrate a store; the store's tests check it, so a key the page does not list fails them.
+This page is the contract between the Redis store (the Bellhop.Redis package) and the data it keeps on the server. It gives:
 
-The layout has a version, which is the Redis store's schema version. The store keeps it in the `layout` field of the store hash (below). When a node starts with `Bellhop:AutoMigrate` on, its default, it records the version it expects, and migrates an older one; with it off, a layout more than one version behind fails the start with a message that points here, and so does a layout newer than the node knows. Until the first release of Bellhop.Redis, the layout-1 rows of the job lifecycle structures may still be refined by the changes that first write them; after it, a change to a row is a new layout version.
+- every key the store writes, its Redis type and what it holds;
+- the rules every script of the store follows;
+- the commands the store sends.
+
+Operators read it to inspect, back up or migrate a store. The store's tests check it, so a key the page does not list fails them.
+
+The layout has a version, which is the Redis store's schema version. The store keeps it in the `layout` field of the store hash (below). What a node does with it at start depends on `Bellhop:AutoMigrate`:
+
+- With it on, its default, the node records the version it expects, and migrates an older one.
+- With it off, a layout more than one version behind fails the start with a message that points here, and so does a layout newer than the node knows.
+
+From the first release of Bellhop.Redis on, a change to a row of the key table is a new layout version.
 
 ## Composing a key
 
@@ -15,19 +26,61 @@ Every key is the prefix, the hash tag `{_shared}`, the namespace in braces for a
 <prefix>{_shared}:<rest>                  a store-wide key, of no namespace
 ```
 
-- `<prefix>` is `RedisStoreOptions.KeyPrefix`, `bellhop:` by default: 1 to 64 printable ASCII characters with no space and no brace. Applications with different prefixes on one server do not see each other's keys.
-- `_shared` is the hash tag of every key of the store. Redis Cluster hashes a key by the text in its first braces, so all keys of a store, of every namespace and store-wide, are in one hash slot, and one script may touch any of them: the scripts that change a namespace's keys and store-wide state in one step (see "Spanning store-wide keys" below) stay atomic on a Cluster. The tag is the same on every topology, standalone, with Sentinel or a Cluster, so the key names are known before the store connects and a store's data moves between topologies as it is.
-- `<namespace>` is the node's `Bellhop:Namespace`, `default` by default, in the braces right after the tag. It is part of the name, not of the tag: two namespaces' keys never meet, as their names differ, but they share the slot. A namespace starts with a letter, so `_shared` is never one, and a key whose tag the colon follows is store-wide.
-- The tag has a cost on a Cluster: a store's keys, all its namespaces' included, are on the one shard that owns the slot of `_shared`. The prefix is outside the tag, so another `KeyPrefix` does not move a store to another shard: every Bellhop store on a Cluster is on that shard, and the other shards serve the Cluster's other data. Spreading one store over shards is the purpose of ShardByQueue, which a later version adds.
-- Every other part of a key name, such as a queue name, a node id, a job name, a tag, a unique key, a recurring job name or a dashboard's path, is encoded before it goes into the name: `%` becomes `%25`, `:` becomes `%3A`, `{` becomes `%7B` and `}` becomes `%7D`, and nothing else changes. A part then never holds a colon or a brace, so two parts cannot run into each other (a queue `a:working:b` is not the working list of queue `a`) and no part changes the hash tag. A namespace and a job id need no encoding, as they hold none of these characters. In the table below, a placeholder other than `<prefix>` stands for the encoded part.
+### The prefix
 
-The store uses database 0 only. A connection string that names another default database fails the host's start; on a multiplexer the application shares with the store, the store uses database 0 whatever its default. The store never sends SELECT. When an application shares its multiplexer with the store and uses another database on it, StackExchange.Redis itself sends SELECT on that connection to switch between the application's database and database 0 around the store's commands.
+`<prefix>` is `RedisStoreOptions.KeyPrefix`, `bellhop:` by default: 1 to 64 printable ASCII characters with no space and no brace. Applications with different prefixes on one server do not see each other's keys.
+
+### The hash tag
+
+`_shared` is the hash tag of every key of the store. Redis Cluster hashes a key by the text in its first braces, so:
+
+- all keys of a store, of every namespace and store-wide, are in one hash slot;
+- one script may touch any of them, and the scripts that change a namespace's keys and store-wide state in one step (see "Spanning store-wide keys" below) stay atomic on a Cluster.
+
+The tag is the same on every topology: standalone, with Sentinel or a Cluster. So the key names are known before the store connects, and a store's data moves between topologies as it is.
+
+### The namespace
+
+`<namespace>` is the node's `Bellhop:Namespace`, `default` by default, in the braces right after the tag. It is part of the name, not of the tag: two namespaces' keys never meet, as their names differ, but they share the slot.
+
+A namespace starts with a letter, so `_shared` is never one, and a key whose tag the colon follows is store-wide.
+
+### The cost of the one tag on a Cluster
+
+A store's keys, all its namespaces' included, are on the one shard that owns the slot of `_shared`. The prefix is outside the tag, so another `KeyPrefix` does not move a store to another shard: every Bellhop store on a Cluster is on that shard, and the other shards serve the Cluster's other data.
+
+Spreading one store over shards is the purpose of ShardByQueue, which a later version adds.
+
+### Encoded parts
+
+Every other part of a key name, such as a queue name, a node id, a job name, a tag, a unique key, a recurring job name or a dashboard's path, is encoded before it goes into the name:
+
+- `%` becomes `%25`;
+- `:` becomes `%3A`;
+- `{` becomes `%7B`;
+- `}` becomes `%7D`.
+
+Nothing else changes. A part then never holds a colon or a brace, so two parts cannot run into each other (a queue `a:working:b` is not the working list of queue `a`) and no part changes the hash tag.
+
+A namespace and a job id need no encoding, as they hold none of these characters. In the table below, a placeholder other than `<prefix>` stands for the encoded part.
+
+### Database 0
+
+The store uses database 0 only, and never sends SELECT.
+
+- A connection string that names another default database fails the host's start.
+- On a multiplexer the application shares with the store, the store uses database 0 whatever its default.
+- When an application shares its multiplexer with the store and uses another database on it, StackExchange.Redis itself sends SELECT on that connection, to switch between the application's database and database 0 around the store's commands.
 
 ## Keys
 
-Times are whole microseconds since the Unix epoch, from the server's clock, except the dashboard API keys' and launches' times, which the calling node gives ("Dashboard API keys" and "Dashboard launches" below), and the node samples' times, which the node that took each gives ("Node samples" below). A sorted-set score that is a time is exact: such numbers stay below 2^53. A job's sequence number is its place in its namespace's creation order, and every index of jobs is scored by it, so an index pages in creation order. Every member of a set, sorted set or list below is a job id, unless its row says otherwise. Placeholders are in angle brackets; the only braces are the hash tag's and the namespace's.
+The table follows these conventions:
 
-The rows of the job lifecycle structures were refined by the change that first writes them, within layout version 1, as this page allows: the ready list is one per queue and priority, the indexes are scored by sequence number, tags are entries of the secondary index, a sorted set, the NextRunAt set holds the Active recurring jobs only, the node records are kept 31 days for the rules that watch lost nodes, the finished batches are scored by when they finished rather than by sequence number, so retention reads only the batches that may have expired, and the rows from `sequence` to `alert-rate:<name>` below that the first page did not have were added, the dashboard API keys' three rows (`api-keys`, `api-key-names` and `api-keys:expiring`), the node samples' four (`node-samples`, `node-samples:by-time`, `node-samples:by-node` and `node-samples:node:<node>`), the dashboard launches' two (`launch-sequence` and `launches`), the tags in use's two (`tag-sequence` and `tags`), each job's set of children (`job:<id>:children`), the throttle keys' four (`concurrency-keys`, `concurrency:<key>:holders`, `concurrency:<key>:waiting` and `rate:<key>:waiting`) and the sets of names the dashboard pages by name (`recurring-jobs:by-name`, `api-keys:by-dashboard:<dashboard>` and `queues:by-name`) and the occurrence ids (`recurring:<name>:occurrence-ids`) among them. The keys of a namespace, first under the namespace as their hash tag, were moved under the store's one tag, with the namespace in braces after it, so the scripts that span store-wide keys run on a Cluster.
+- Times are whole microseconds since the Unix epoch, from the server's clock. The exceptions are the dashboard API keys' and launches' times, which the calling node gives ("Dashboard API keys" and "Dashboard launches" below), and the node samples' times, which the node that took each gives ("Node samples" below).
+- A sorted-set score that is a time is exact: such numbers stay below 2^53.
+- A job's sequence number is its place in its namespace's creation order. Every index of jobs is scored by it, so an index pages in creation order.
+- Every member of a set, sorted set or list below is a job id, unless its row says otherwise.
+- Placeholders are in angle brackets. The only braces are the hash tag's and the namespace's.
 
 | Pattern | Type | Score or value | Written by |
 |---|---|---|---|
@@ -163,123 +216,786 @@ A job's hash holds one field per value the job has; a missing field is one it do
 | `detached:<token>` | the detachment of the attempt the claim with the lease token started: 0 Abandoned, 1 LeaseLost |
 | `recurring`, `occurrence` | for a job a recurring job's occurrence started: the recurring job's name and the occurrence's id |
 
-A packed list is each text as its length in UTF-16 code units, a colon and the text, one after the other, with `~` for a missing text. A history entry is a packed list of the state the job went to, the state it came from, the time, the node, the reason (the decimal value of JobTransitionReason), the failure's exception type, message and stack trace, and, for a claim, the lease token. A captured log line is a packed list of its time as UTC ticks, its offset in minutes, its level (the decimal value of LogLevel), category, message and exception, its attempt, the number of its properties, and each property's key and value.
+A packed list is each text as its length in UTF-16 code units, a colon and the text, one after the other, with `~` for a missing text.
+
+A history entry is a packed list of:
+
+1. the state the job went to;
+2. the state it came from;
+3. the time;
+4. the node;
+5. the reason (the decimal value of JobTransitionReason);
+6. the failure's exception type;
+7. its message;
+8. its stack trace;
+9. for a claim, the lease token.
+
+A captured log line is a packed list of:
+
+1. its time as UTC ticks;
+2. its offset in minutes;
+3. its level (the decimal value of LogLevel);
+4. its category;
+5. its message;
+6. its exception;
+7. its attempt;
+8. the number of its properties;
+9. each property's key and value.
 
 A lease token is the job's id, a hyphen and the number of the claim, so no two claims of any job share one.
 
-A job's sequence number is taken by INCR of the namespace's sequence counter. Its id is the number as 19 digits in the default namespace, and the 19 digits, a hyphen and the namespace in any other, so ids are unique across the store and their ordinal order is creation order within a namespace.
+A job's sequence number is taken by INCR of the namespace's sequence counter. Its id is the number as 19 digits in the default namespace, and the 19 digits, a hyphen and the namespace in any other. So ids are unique across the store, and their ordinal order is creation order within a namespace.
 
 ### Retention
 
-When a job becomes Succeeded, Cancelled or DeadLettered, the script that moves it gives its hash, history, log and result the same expiry: the retention of that state plus a grace of one hour, in whole seconds, rounded up. The retention pass removes the job at its retention, so its removal is logged and counted and its awaiting continuations are cancelled on time; the expiry is only the safety net for a store that no worker cleans. Any later change of state sets them again, and none of them has an expiry while the hash has none. A requeue out of a finished state writes those keys anew without an expiry, in the same script, and removes the result. A member of a batch that is open or completed gets no expiry, as the batch may still need it; a member that finishes while its batch has succeeded, its last member among them, gets its state's. The members that finished before their batch succeeded keep none: the step that makes the batch succeed touches only the member it moves, and the retention pass removes the others. The job's entries set, its set of awaiting continuations and its entry in `finished:<state>` never expire. So a job whose hash has expired is still listed by the indexes until the retention pass trims it: the counts read from them with ZCARD (the jobs per state, an index value's jobs, a query's count) include it until then, while the pages of jobs leave it out, as they read each job's hash.
+When a job becomes Succeeded, Cancelled or DeadLettered, the script that moves it gives its hash, history, log and result the same expiry: the retention of that state plus a grace of one hour, in whole seconds, rounded up.
 
-The retention pass, RemoveExpiredJobsAsync, is the janitor: it never waits for an expiry to fire. It reads `finished:<state>` with `ZRANGEBYSCORE ... LIMIT`, 500 jobs a page that entered the state before the store's time minus that state's retention, reads their hashes and the states of their batches first, passes over the members of an open or completed batch, and removes each other job whole with the remove-jobs script, as a deletion does, cancelling its awaiting continuations, up to the call's count (the retention duty's CleanupBatchSize, 500). A job whose hash has already expired, which happens only when no worker cleaned for the grace after its retention, is found the same way: the script trims, with ZREM, the index and outcome sets its entries set lists, cancels the continuations that still await it, and deletes what is left of it; it is not returned, as it can no longer be read, and does not count against the call's count, so the call reads on past a page of them. A call ends when it has removed its count, when the sets hold no more expired jobs, or after 10 pages that trimmed jobs, the bound of one call's work; so a call that returns fewer than its count has found no more, unless it trimmed 10 pages, and the duty's next run goes on. RemoveExpiredBatchesAsync reads `batches:finished` with `ZRANGEBYSCORE ... LIMIT` up to the store's time minus the shortest retention, as a batch that finished later still holds a member within its retention; it checks each batch's state and unfinished count, then its members' states and times, stopping at the first member still within its retention, reads the members' entries sets and continuations only for a batch it removes, and removes that batch with all its members in one script call.
+The expiry is only the safety net for a store that no worker cleans. The retention pass removes the job at its retention, so its removal is logged and counted and its awaiting continuations are cancelled on time.
+
+The expiry follows the job's state:
+
+- Any later change of state sets the expiry of the four keys again, and none of them has an expiry while the hash has none.
+- A requeue out of a finished state writes those keys anew without an expiry, in the same script, and removes the result.
+- The job's entries set, its set of awaiting continuations and its entry in `finished:<state>` never expire.
+
+A member of a batch gets its expiry by the batch's state:
+
+- A member of a batch that is open or completed gets no expiry, as the batch may still need it.
+- A member that finishes while its batch has succeeded, its last member among them, gets its state's expiry.
+- The members that finished before their batch succeeded keep none: the step that makes the batch succeed touches only the member it moves, and the retention pass removes the others.
+
+A job whose hash has expired is still listed by the indexes until the retention pass trims it. Until then, the counts read from the indexes with ZCARD (the jobs per state, an index value's jobs, a query's count) include it, while the pages of jobs leave it out, as they read each job's hash.
+
+The retention pass, RemoveExpiredJobsAsync, is the janitor: it never waits for an expiry to fire. A call works in these steps:
+
+1. It reads `finished:<state>` with `ZRANGEBYSCORE ... LIMIT`, 500 jobs a page that entered the state before the store's time minus that state's retention.
+2. It reads their hashes and the states of their batches first, and passes over the members of an open or completed batch.
+3. It removes each other job whole with the remove-jobs script, as a deletion does, cancelling its awaiting continuations, up to the call's count (the retention duty's CleanupBatchSize, 500).
+
+A job whose hash has already expired is found the same way. This happens only when no worker cleaned for the grace after its retention. For such a job the script:
+
+- trims, with ZREM, the index and outcome sets its entries set lists;
+- cancels the continuations that still await it;
+- deletes what is left of it.
+
+The job is not returned, as it can no longer be read. It does not count against the call's count, so the call reads on past a page of them.
+
+A call ends when it has removed its count, when the sets hold no more expired jobs, or after 10 pages that trimmed jobs, which is the bound of one call's work. So a call that returns fewer than its count has found no more, unless it trimmed 10 pages, and the duty's next run goes on.
+
+RemoveExpiredBatchesAsync removes the finished batches:
+
+1. It reads `batches:finished` with `ZRANGEBYSCORE ... LIMIT` up to the store's time minus the shortest retention, as a batch that finished later still holds a member within its retention.
+2. It checks each batch's state and unfinished count, then its members' states and times, stopping at the first member still within its retention.
+3. It reads the members' entries sets and continuations only for a batch it removes, and removes that batch with all its members in one script call.
 
 ### Recurring jobs
 
-A recurring job's hash holds one field per value it has: `origin`, `state`, `before-orphan` (the state before it was orphaned), `misfire`, `overlap`, `orphan` and `time-mode` as the decimal values of their enums; `job` (the job name), `schedule`, `time-zone`, `payload` and `definition` (the definition hash) as they are; `run-all` and `max-queued` (MaxRunAllOccurrences and MaxQueuedOccurrences) and `override` ("1" or "0"); `active-from`, `active-until` and `next-run` as times; and `version`. Every write that lands replaces the hash whole in one script, with a new version from `recurring-version`, and a write lands only while the hash still has the version the writer read, so the version stands for its state, NextRunAt and definition together. A trigger also lands only while the maintenance pause is off and the NextRunAt it read has come. An add lands only while no namespace holds the name in `{_shared}:recurring-names`, and a removal takes the name out of it.
+A recurring job's hash holds one field per value it has:
 
-An occurrence's record is its state (0 Waiting, 1 Started, 2 Skipped), its time, its job's id and its skip reason (the decimal value of RecurringOccurrenceSkipReason), separated by colons, each empty when it has none. Occurrence ids come from `occurrence-sequence`, so they increase in the order the occurrences were created. A new occurrence is decided against the earlier ones the waiting set and the active set name, reading their jobs' states in the same script; the scripts that make an occurrence's job Succeeded, DeadLettered or Cancelled take its occurrence out of the active set and record its outcome, and a requeue puts it back. An occurrence that starts creates its job in the same script, as `create-jobs` creates one. Each namespace keeps the outcomes of its own occurrences, and reads none while another namespace holds the name in `{_shared}:recurring-names`: the name's last outcome is then that namespace's. The occurrences hash is never trimmed, so it grows by an entry with every occurrence, about 525,000 a year for a job that runs every minute. The recurring scripts enter each occurrence they create in `recurring:<name>:occurrence-ids` in the same step, scored by its id, and `recreate-run` enters the occurrence whose record it writes again; nothing removes them, as nothing removes the records. A read of the job's latest occurrences, which the dashboard's history makes on each refresh of the job's page, is one `ZRANGE` by rank of the newest ids and one HMGET of their records, never the whole hash. The ids came within layout version 1, after the hash: the occurrences an earlier build of the layout created are not in them, so the history leaves them out, and the store runs no backfill, as Bellhop.Redis was not released before them and a store of a released version never lacks them; the history shows every occurrence created after the upgrade. A full read of the occurrences, GetOccurrencesAsync, still loads the hash whole with HGETALL, as its contract asks for every occurrence; no dashboard page or duty makes it.
+- `origin`, `state`, `before-orphan` (the state before it was orphaned), `misfire`, `overlap`, `orphan` and `time-mode`, as the decimal values of their enums;
+- `job` (the job name), `schedule`, `time-zone`, `payload` and `definition` (the definition hash), as they are;
+- `run-all` and `max-queued` (MaxRunAllOccurrences and MaxQueuedOccurrences), and `override` ("1" or "0");
+- `active-from`, `active-until` and `next-run`, as times;
+- `version`.
 
-A miss record is the time it was recorded, its occurrences, each as its id, a colon and its record, separated by commas, and the recurring job's name, the first and last instants missed, how many were missed and dropped, and what dropped them (the decimal value of RecurringMissDropReason), packed, the three parts separated by semicolons. Miss ids come from `miss-sequence`. The retention pass of miss records reads `misses:recorded` with `ZRANGEBYSCORE ... LIMIT` and removes each record still there with the remove-misses script.
+Every write that lands replaces the hash whole in one script, with a new version from `recurring-version`.
+
+- A write lands only while the hash still has the version the writer read, so the version stands for its state, NextRunAt and definition together.
+- A trigger also lands only while the maintenance pause is off and the NextRunAt it read has come.
+- An add lands only while no namespace holds the name in `{_shared}:recurring-names`, and a removal takes the name out of it.
+
+An occurrence's record is its state (0 Waiting, 1 Started, 2 Skipped), its time, its job's id and its skip reason (the decimal value of RecurringOccurrenceSkipReason), separated by colons, each empty when it has none. Occurrence ids come from `occurrence-sequence`, so they increase in the order the occurrences were created.
+
+How an occurrence is decided and ended:
+
+- A new occurrence is decided against the earlier ones the waiting set and the active set name, reading their jobs' states in the same script.
+- An occurrence that starts creates its job in the same script, as `create-jobs` creates one.
+- The scripts that make an occurrence's job Succeeded, DeadLettered or Cancelled take its occurrence out of the active set and record its outcome. A requeue puts it back.
+- Each namespace keeps the outcomes of its own occurrences, and reads none while another namespace holds the name in `{_shared}:recurring-names`: the name's last outcome is then that namespace's.
+
+How the occurrences are kept and read:
+
+- The occurrences hash is never trimmed, so it grows by an entry with every occurrence, about 525,000 a year for a job that runs every minute.
+- The recurring scripts enter each occurrence they create in `recurring:<name>:occurrence-ids` in the same step, scored by its id, and `recreate-run` enters the occurrence whose record it writes again. Nothing removes the ids, as nothing removes the records.
+- A read of the job's latest occurrences is one `ZRANGE` by rank of the newest ids and one HMGET of their records, never the whole hash. The dashboard's history makes it on each refresh of the job's page.
+- A full read of the occurrences, GetOccurrencesAsync, still loads the hash whole with HGETALL, as its contract asks for every occurrence. No dashboard page or duty makes it.
+
+<details markdown="1">
+<summary>Occurrences on a store written by an earlier build of layout version 1</summary>
+
+The ids came within layout version 1, after the hash. The occurrences an earlier build of the layout created are not in them, so the history leaves them out. It shows every occurrence created after the upgrade.
+
+The store runs no backfill, as Bellhop.Redis was not released before the ids and a store of a released version never lacks them.
+
+</details>
+
+A miss record is three parts, separated by semicolons:
+
+1. the time it was recorded;
+2. its occurrences, each as its id, a colon and its record, separated by commas;
+3. the recurring job's name, the first and last instants missed, how many were missed and dropped, and what dropped them (the decimal value of RecurringMissDropReason), packed.
+
+Miss ids come from `miss-sequence`. The retention pass of miss records reads `misses:recorded` with `ZRANGEBYSCORE ... LIMIT` and removes each record still there with the remove-misses script.
 
 ### Notifications
 
-The notification lease, the published rules, the deliveries and their cooldowns belong to no namespace: they are store-wide keys, so a lease held through one namespace's store blocks every other. Every write under the lease is one script that checks the lease in the `notifications` hash in the same step: held while its `token` is the writer's and its `expires` is at or after the call's time. A take writes a new token, the next of the `tokens` counter zero-padded to 19 digits, which no job's lease token, holding a hyphen, can equal; a release deletes the three fields.
+The notification lease, the published rules, the deliveries and their cooldowns belong to no namespace. They are store-wide keys, so a lease held through one namespace's store blocks every other.
 
-The `rules` field of the rules hash is a packed list of the rules in name order, each a packed list of its name, trigger (the decimal value of NotificationTrigger), channel, threshold (the round-trip text of a double), window, tolerance (ticks), template, cooldown (ticks), origin (the decimal value of NotificationRuleOrigin) and "1" when it overrides configuration, a missing value as `~`.
+The lease is in the `notifications` hash:
 
-A delivery's field, its id zero-padded to 19 digits, holds its state (the decimal value of NotificationDeliveryState: 0 Pending, 1 Sent, 2 Suppressed, 3 Failed), attempts, creation time, time of its last write, time of its next attempt, flags (`t` a test, `d` a digest, `c` suppressed by the cap) and the id of the rule cooldown it was created Pending in, or nothing, separated by colons. Beside it are `<id>:rule`, `<id>:subject`, `<id>:node`, `<id>:error` (only once an update gave one) and, for a digest, `<id>:digest`: the deliveries the cap suppressed, their distinct subjects, then up to 100 of those subjects, in the order each was first suppressed, packed as the published rules are. No text a store keeps holds a NUL. Deliveries are kept for good, as the other stores keep them.
+- Every write under the lease is one script that checks the lease in the same step. The lease is held while its `token` is the writer's and its `expires` is at or after the call's time.
+- A take writes a new token, the next of the `tokens` counter zero-padded to 19 digits. No job's lease token can equal it, as a job's holds a hyphen.
+- A release deletes the three fields.
 
-A rule cooldown's field, its id from the `cooldowns` counter, holds its end, the deliveries created Pending in it, those of them still pending, the deliveries its cap suppressed and their distinct subjects, separated by colons; beside it are `<id>:rule`, `<id>:s:<n>` (the n-th distinct subject the cap suppressed) and `<id>:c:<subject>` (that subject's n), with the subject as it is. A digest pass reads up to 500 rule cooldowns whose end has come, ends those with nothing created in them still pending, oldest first, each with its digest, and removes their fields; it also drops up to 500 subject cooldowns past their end that are closed.
+The `rules` field of the rules hash is a packed list of the rules in name order. Each rule is a packed list of:
+
+1. its name;
+2. its trigger (the decimal value of NotificationTrigger);
+3. its channel;
+4. its threshold (the round-trip text of a double);
+5. its window;
+6. its tolerance (ticks);
+7. its template;
+8. its cooldown (ticks);
+9. its origin (the decimal value of NotificationRuleOrigin);
+10. "1" when it overrides configuration.
+
+A missing value is `~`.
+
+A delivery's field is its id, zero-padded to 19 digits. It holds these, separated by colons:
+
+1. its state (the decimal value of NotificationDeliveryState: 0 Pending, 1 Sent, 2 Suppressed, 3 Failed);
+2. its attempts;
+3. its creation time;
+4. the time of its last write;
+5. the time of its next attempt;
+6. its flags (`t` a test, `d` a digest, `c` suppressed by the cap);
+7. the id of the rule cooldown it was created Pending in, or nothing.
+
+Beside it are `<id>:rule`, `<id>:subject`, `<id>:node`, `<id>:error` (only once an update gave one) and, for a digest, `<id>:digest`. The digest field holds the deliveries the cap suppressed, their distinct subjects, then up to 100 of those subjects, in the order each was first suppressed, packed as the published rules are.
+
+No text a store keeps holds a NUL. Deliveries are kept for good, as the other stores keep them.
+
+A rule cooldown's field is its id, from the `cooldowns` counter. It holds these, separated by colons:
+
+1. its end;
+2. the deliveries created Pending in it;
+3. those of them still pending;
+4. the deliveries its cap suppressed;
+5. their distinct subjects.
+
+Beside it are `<id>:rule`, `<id>:s:<n>` (the n-th distinct subject the cap suppressed) and `<id>:c:<subject>` (that subject's n), with the subject as it is.
+
+A digest pass:
+
+- reads up to 500 rule cooldowns whose end has come;
+- ends those with nothing created in them still pending, oldest first, each with its digest, and removes their fields;
+- drops up to 500 subject cooldowns past their end that are closed.
 
 ### Alert events
 
-The events the alert rules watch are logged, store-wide, by the script whose transition makes them, in the same step: `end-runs` logs each transition into DeadLettered and each failed attempt (an end by `retry` or `dead`; a lease's expiry, a release and a cancellation fail no attempt) in the log of its attempt number; `write-recurring` each record of missed instants; and the recurring scripts each occurrence's start, with how long after its due time its job was created. An event's position is the next of the `events` counter. An event is logged only while a rule version reads its log, which its readers set says, and a log keeps at most its latest 100,000 events: a version that falls further behind, or that comes back after an edit or a removal that many events later, does not alert the oldest.
+The events the alert rules watch are logged, store-wide, by the script whose transition makes them, in the same step:
 
-A rule version's record is its id, its position among its events (dead-letters, failed attempts or misses), its position among occurrence starts, and the heartbeat and node it has read lost nodes up to (no node: every node at that heartbeat), separated by colons, the node last. Its first evaluation records it at the `events` counter's present and the heartbeat of a node lost by now, and enters it in the readers of its logs. A later evaluation reads its events after its positions, at most MaxFirings of each log, and whether each one's job, miss record and occurrence are still stored, across every namespace; the evaluate-notification-rule script then checks the lease and that the version's record is still the one read (`STALE` otherwise), fires each event not yet marked for the rule's name, marks it, and moves the version on: to the last event read when the page was full, else to the `events` counter as read before the events. It then drops from each log what every version reading it has read past, and the marks of events no longer logged. Versions are never removed.
+- `end-runs` logs each transition into DeadLettered, and each failed attempt in the log of its attempt number. A failed attempt is an end by `retry` or `dead`; a lease's expiry, a release and a cancellation fail no attempt.
+- `write-recurring` logs each record of missed instants.
+- The recurring scripts log each occurrence's start, with how long after its due time its job was created.
 
-Lost nodes have no log: an evaluation reads each namespace's `node-heartbeats` between the version's point and the store's time less NodeLostAfter, and leaves out a node whose record holds `stopped`. The heartbeat keeps those for 31 days after a node's last heartbeat, the longest NodeLostAfter and a day, long after the registry let the node go.
+An event's position is the next of the `events` counter.
 
-The conditions are read again at every evaluation, from every namespace `{_shared}:namespaces` names: the queues' ready lists; the throttles, `{_shared}:concurrency-keys` with each key's running count, and the starts of each rate-limit key with a rate limit, then, for each key at its limit, each namespace's `concurrency:<key>:waiting` or `rate:<key>:waiting` ("Throttle keys" above); the NextRunAt set and waiting occurrences; and the failure-rate counts. `end-runs` counts each success and failed attempt per job name and minute from the first evaluation of a failure rate on, so a window is counted in whole minutes and may start up to a minute late. A key at its limit is starved when a namespace's set of its waiting jobs holds one that entered Enqueued before the tolerance in a queue that is not paused: with no queue paused, one `ZRANGEBYSCORE ... LIMIT` of a single entry decides; with one paused, the store reads the oldest of those jobs' queues in steps of 1,000, up to 10,000 jobs of the key in each namespace, so a key whose late jobs all wait behind 10,000 of its own in paused queues is not seen as starved. The settings and the keys held bound the keys judged, never the jobs.
+An event is logged only while a rule version reads its log, which its readers set says. A log keeps at most its latest 100,000 events, so a version that falls further behind, or that comes back after an edit or a removal that many events later, does not alert the oldest.
+
+A rule version's record is these, separated by colons, the node last:
+
+1. its id;
+2. its position among its events (dead-letters, failed attempts or misses);
+3. its position among occurrence starts;
+4. the heartbeat it has read lost nodes up to;
+5. the node it has read them up to (no node: every node at that heartbeat).
+
+Its first evaluation records the version at the `events` counter's present and the heartbeat of a node lost by now, and enters it in the readers of its logs. Versions are never removed.
+
+A later evaluation works in these steps:
+
+1. It reads the version's events after its positions, at most MaxFirings of each log, and whether each one's job, miss record and occurrence are still stored, across every namespace.
+2. The evaluate-notification-rule script checks the lease and that the version's record is still the one read (`STALE` otherwise).
+3. The script fires each event not yet marked for the rule's name, and marks it.
+4. It moves the version on: to the last event read when the page was full, else to the `events` counter as read before the events.
+5. It drops from each log what every version reading it has read past, and the marks of events no longer logged.
+
+Lost nodes have no log. An evaluation reads each namespace's `node-heartbeats` between the version's point and the store's time less NodeLostAfter, and leaves out a node whose record holds `stopped`. The heartbeat keeps those for 31 days after a node's last heartbeat, the longest NodeLostAfter and a day, long after the registry let the node go.
+
+The conditions are read again at every evaluation, from every namespace `{_shared}:namespaces` names:
+
+- the queues' ready lists;
+- the throttles, `{_shared}:concurrency-keys` with each key's running count, and the starts of each rate-limit key with a rate limit; then, for each key at its limit, each namespace's `concurrency:<key>:waiting` or `rate:<key>:waiting` ("Throttle keys" below);
+- the NextRunAt set and waiting occurrences;
+- the failure-rate counts.
+
+`end-runs` counts each success and failed attempt per job name and minute, from the first evaluation of a failure rate on. So a window is counted in whole minutes and may start up to a minute late.
+
+A key at its limit is starved when a namespace's set of its waiting jobs holds one that entered Enqueued before the tolerance in a queue that is not paused:
+
+- With no queue paused, one `ZRANGEBYSCORE ... LIMIT` of a single entry decides.
+- With one paused, the store reads the oldest of those jobs' queues in steps of 1,000, up to 10,000 jobs of the key in each namespace. So a key whose late jobs all wait behind 10,000 of its own in paused queues is not seen as starved.
+
+The settings and the keys held bound the keys judged, never the jobs.
 
 ### Lists
 
-The jobs list and the dead letters to requeue are read from the index sets, never with KEYS or SCAN. A page reads one set, the one of the query's index criteria (state, names, queue, tag, correlation id, parent) with the fewest entries by ZCARD, or `jobs` when the query has none; the names of a query read as one set, the union of their indexes, and a parent as `job:<parent>:children`, so the dashboard's page of a job reads one page of its children whatever the namespace holds. It reads the set in bounded `ZRANGE ... BYSCORE [REV] LIMIT` steps of at most a page, from the sequence number of the page's cursor, reads the hashes of the jobs a step names, and checks every other criterion on them: the state, names, queue, parent and times on the hash, a tag or correlation id by the job's score in its set. Steps go on until the page is full or the set ends. A job id's ordinal order is its sequence order, so a cursor that is not a stored id still starts the page at the right place.
+The jobs list and the dead letters to requeue are read from the index sets, never with KEYS or SCAN.
 
-`job:<id>:children` came within layout version 1, after the jobs it lists: a child an earlier build of the layout created is not in its parent's set, so a query by its parent leaves it out. Bellhop.Redis was not released before the set, so a store of a released version never lacks it, and the store runs no backfill and no fallback to the hash check alone. A reset erases the sets with the jobs they list.
+A page reads one set:
+
+- the one of the query's index criteria (state, names, queue, tag, correlation id, parent) with the fewest entries by ZCARD;
+- or `jobs`, when the query has none.
+
+The names of a query read as one set, the union of their indexes. A parent reads as `job:<parent>:children`, so the dashboard's page of a job reads one page of its children whatever the namespace holds.
+
+The page is read in steps:
+
+1. It reads the set in bounded `ZRANGE ... BYSCORE [REV] LIMIT` steps of at most a page, from the sequence number of the page's cursor.
+2. It reads the hashes of the jobs a step names.
+3. It checks every other criterion on them: the state, names, queue, parent and times on the hash, a tag or correlation id by the job's score in its set.
+
+Steps go on until the page is full or the set ends. A job id's ordinal order is its sequence order, so a cursor that is not a stored id still starts the page at the right place.
+
+A reset erases the sets with the jobs they list.
+
+<details markdown="1">
+<summary>Children on a store written by an earlier build of layout version 1</summary>
+
+`job:<id>:children` came within layout version 1, after the jobs it lists. A child an earlier build of the layout created is not in its parent's set, so a query by its parent leaves it out.
+
+Bellhop.Redis was not released before the set, so a store of a released version never lacks it, and the store runs no backfill and no fallback to the hash check alone.
+
+</details>
 
 ### Tags in use
 
-The tags page reads the tags of a namespace from `tags`, not from the index sets, which the store never enumerates. A script that files a job under a tag, in `index:tag:<value>`, enters the tag in `tags` in the same step when it is not there, scored by the next number INCR of `tag-sequence` gives, so no two tags share a score and a tag keeps its score while it stays in use: the scripts that create jobs (`create-jobs`, and the recurring scripts that start occurrences), `add-job-tag`, `set-index-entry` for an entry of the index `tag`, and `recreate-run`, which files a re-created run under its tags again. A script that takes an entry out of `index:tag:<value>` takes the tag out of `tags` in the same step when the set is left empty: `remove-jobs`, for a deletion, retention's removal and trim, and a batch's removal, and `set-index-entry` for a removal from the index `tag`. No other script changes the tag sets. Both keys are the namespace's, so none of these scripts spans store-wide keys for them. A job filed under a tag takes the two keys in the script's KEYS; a job with no tag takes neither.
+The tags page reads the tags of a namespace from `tags`, not from the index sets, which the store never enumerates.
 
-`tags` and `tag-sequence` came within layout version 1, after the index sets they list: an index set that a node of an earlier build of the layout wrote holds tags that are not in `tags`, and the tags page leaves them out until a job created, tagged or filed under the tag after the upgrade enters it again, or their jobs go. Bellhop.Redis was not released before them, so a store of a released version never lacks them. A reset erases both with the index sets, and the counter starts again from 1 with the tags its first writes enter.
+A script that files a job under a tag, in `index:tag:<value>`, enters the tag in `tags` in the same step when it is not there. It scores the tag by the next number INCR of `tag-sequence` gives, so no two tags share a score and a tag keeps its score while it stays in use. These scripts enter tags:
 
-A page of tags is one `ZRANGEBYSCORE ... LIMIT` read of `tags` after the score of the page before's last tag, which is the page's cursor, a decimal number; a tag keeps its score while it stays in use, so a tag in use the whole time a caller pages is read once, and a tag that left and came back is read again under its new score. Each tag's jobs are one ZCARD of its set, and its succeeded and dead-lettered jobs are counted by reading the set in `ZRANGEBYSCORE ... LIMIT` steps of 100 entries, each followed by an HGET of every entry's job state: a tag's counts are not read from one consistent state, as a page of the jobs list is not, so a job that changes state, or comes or goes, while its tag is counted may be counted before its change, after it, or not at all. A job whose hash expired before retention removed it counts among the tag's jobs only, as it does in an index's ZCARD.
+- the scripts that create jobs (`create-jobs`, and the recurring scripts that start occurrences);
+- `add-job-tag`;
+- `set-index-entry`, for an entry of the index `tag`;
+- `recreate-run`, which files a re-created run under its tags again.
+
+A script that takes an entry out of `index:tag:<value>` takes the tag out of `tags` in the same step when the set is left empty. These scripts take tags out:
+
+- `remove-jobs`, for a deletion, retention's removal and trim, and a batch's removal;
+- `set-index-entry`, for a removal from the index `tag`.
+
+No other script changes the tag sets. Both keys are the namespace's, so none of these scripts spans store-wide keys for them. A job filed under a tag takes the two keys in the script's KEYS; a job with no tag takes neither.
+
+A page of tags is one `ZRANGEBYSCORE ... LIMIT` read of `tags` after the score of the page before's last tag. That score is the page's cursor, a decimal number. A tag keeps its score while it stays in use, so a tag in use the whole time a caller pages is read once, and a tag that left and came back is read again under its new score.
+
+The page counts each tag's jobs:
+
+- A tag's jobs are one ZCARD of its set.
+- Its succeeded and dead-lettered jobs are counted by reading the set in `ZRANGEBYSCORE ... LIMIT` steps of 100 entries, each followed by an HGET of every entry's job state.
+- A tag's counts are not read from one consistent state, as a page of the jobs list is not. So a job that changes state, or comes or goes, while its tag is counted may be counted before its change, after it, or not at all.
+- A job whose hash expired before retention removed it counts among the tag's jobs only, as it does in an index's ZCARD.
+
+A reset erases both keys with the index sets, and the counter starts again from 1 with the tags its first writes enter.
+
+<details markdown="1">
+<summary>Tags on a store written by an earlier build of layout version 1</summary>
+
+`tags` and `tag-sequence` came within layout version 1, after the index sets they list. An index set that a node of an earlier build of the layout wrote holds tags that are not in `tags`. The tags page leaves them out until a job created, tagged or filed under the tag after the upgrade enters it again, or their jobs go.
+
+Bellhop.Redis was not released before the two keys, so a store of a released version never lacks them.
+
+</details>
 
 ### Throttle keys
 
-The throttles page lists the keys of `{_shared}:throttles` and of `{_shared}:concurrency-keys`, the concurrency keys a Processing job of any namespace holds, each read whole with HGETALL and SMEMBERS: the operators' settings and the keys held right now bound them, as a Processing job holds at most one key. The store orders the keys ordinally and reads only the page's keys further, side by side: a key's running count is its counter `{_shared}:concurrency:<key>`; its holders are the first ranks of the store namespace's `concurrency:<key>:holders`, which is in id order; its waiting jobs are the ZCARD of the namespace's `concurrency:<key>:waiting`, and the time the longest-waiting of them entered Enqueued is the score of its first rank. The page reads no job and no other set. The reads are several round trips, so they are not one consistent state.
+The throttles page lists the keys of `{_shared}:throttles` and of `{_shared}:concurrency-keys`, the concurrency keys a Processing job of any namespace holds. Each is read whole, with HGETALL and SMEMBERS: the operators' settings and the keys held right now bound them, as a Processing job holds at most one key.
 
-The sets are kept by the scripts that change what they mirror, in the same step. `claim-job` takes a job it claims out of its keys' `waiting` sets and, as it increments the key's counter, enters the job in the key's `holders` and the key in `concurrency-keys`; `end-runs`, as it decrements the counter, takes the job out of `holders`, takes the key out of `concurrency-keys` when the counter reaches zero and is deleted, and enters a job it hands back or takes back from an expired lease in its keys' `waiting` sets; `recreate-run` enters a re-created run as a claim does. Every other script that moves a job into Enqueued enters it in its keys' `waiting` sets with the score it gives it in `enqueued`: the scripts that create jobs (through `Parts/create.lua`), `enqueue-jobs`, `requeue-job`, and `Parts/resolve.lua` for the continuations and batch continuations it releases; and every one that moves a job out of Enqueued takes it out: `Parts/cancel.lua`, `remove-jobs` and `mark-unroutable`. A job's concurrency key and rate-limit key never change, so the store reads them with the fields it reads to name the job's other keys and passes the sets' KEYS positions, `0` for a key the job lacks. A job without a key costs nothing more; a job with one costs a ZADD or ZREM per set it enters or leaves, each O(log n) in the size of its key's set: a claim adds a ZREM per waiting set, a ZADD and an SADD, an end of a run a ZREM, and an SREM as the key's last run ends, and every enqueue or dequeue a ZADD or ZREM per waiting set.
+The store orders the keys ordinally and reads only the page's keys further, side by side:
 
-The four sets came within layout version 1, after the jobs they list: on a store an earlier build of the layout wrote, a key held then is missing from `concurrency-keys` and a job enqueued or processing then is missing from its key's sets, until the job moves, so the page may leave out such a key, list it without its holders, or count fewer jobs waiting, until those jobs are claimed or their runs end. Bellhop.Redis was not released before them, so a store of a released version never lacks them, and the store runs no backfill. A reset erases them with the rest of the store, with the jobs they list.
+- A key's running count is its counter `{_shared}:concurrency:<key>`.
+- Its holders are the first ranks of the store namespace's `concurrency:<key>:holders`, which is in id order.
+- Its waiting jobs are the ZCARD of the namespace's `concurrency:<key>:waiting`, and the time the longest-waiting of them entered Enqueued is the score of its first rank.
+
+The page reads no job and no other set. The reads are several round trips, so they are not one consistent state.
+
+The four sets (`concurrency-keys`, `concurrency:<key>:holders`, `concurrency:<key>:waiting` and `rate:<key>:waiting`) are kept by the scripts that change what they mirror, in the same step:
+
+- `claim-job` takes a job it claims out of its keys' `waiting` sets. As it increments the key's counter, it enters the job in the key's `holders` and the key in `concurrency-keys`.
+- `end-runs`, as it decrements the counter, takes the job out of `holders`, and takes the key out of `concurrency-keys` when the counter reaches zero and is deleted. It enters a job it hands back or takes back from an expired lease in its keys' `waiting` sets.
+- `recreate-run` enters a re-created run as a claim does.
+- Every other script that moves a job into Enqueued enters it in its keys' `waiting` sets with the score it gives it in `enqueued`: the scripts that create jobs (through `Parts/create.lua`), `enqueue-jobs`, `requeue-job`, and `Parts/resolve.lua` for the continuations and batch continuations it releases.
+- Every one that moves a job out of Enqueued takes it out: `Parts/cancel.lua`, `remove-jobs` and `mark-unroutable`.
+
+A job's concurrency key and rate-limit key never change. So the store reads them with the fields it reads to name the job's other keys, and passes the sets' KEYS positions, `0` for a key the job lacks.
+
+A reset erases the four sets with the rest of the store, with the jobs they list.
+
+<details markdown="1">
+<summary>What the sets cost a script</summary>
+
+A job without a key costs nothing more. A job with one costs a ZADD or ZREM per set it enters or leaves, each O(log n) in the size of its key's set:
+
+- a claim adds a ZREM per waiting set, a ZADD and an SADD;
+- an end of a run adds a ZREM, and an SREM as the key's last run ends;
+- every enqueue or dequeue adds a ZADD or ZREM per waiting set.
+
+</details>
+
+<details markdown="1">
+<summary>Throttle keys on a store written by an earlier build of layout version 1</summary>
+
+The four sets came within layout version 1, after the jobs they list. On a store an earlier build of the layout wrote, a key held then is missing from `concurrency-keys`, and a job enqueued or processing then is missing from its key's sets, until the job moves. So the page may leave out such a key, list it without its holders, or count fewer jobs waiting, until those jobs are claimed or their runs end.
+
+Bellhop.Redis was not released before the sets, so a store of a released version never lacks them, and the store runs no backfill.
+
+</details>
 
 ### Pages by name
 
-The dashboard's recurring jobs, API keys and queues pages read the namespace's names from the sets of names, `recurring-jobs:by-name`, the dashboard's own `api-keys:by-dashboard:<dashboard>` and `queues:by-name`, whose members all score 0, so Redis keeps them in the byte order of their UTF-8 text, which is Unicode code point order: it differs from ordinal order only between a character from U+E000 to U+FFFF and one beyond U+FFFF. The store sends no ZRANGEBYLEX, so a page is read by rank, by the `page-names` script: a binary search over the set's ranks finds the first name after the page's cursor, each step one `ZRANGE` of a single member compared with the cursor byte by byte, and one `ZRANGE` by rank then reads the page. The search and the read are one script, so they see one state of the set: a name in the set the whole time a caller pages is read once, and a cursor need not be a name in the set. The store then reads the page's records in one more round trip: the recurring jobs' hashes, the keys' hashes from `api-key-names` and their records from `api-keys` with an HMGET each, or the queues' depths from their ready lists, as the queue depths read them. A name whose record is gone and a queue with no enqueued job and no setting are passed over, and the store reads on from the step's last name until the page is full or the set ends. The queues page merges into each step the queues that have a setting, read from `{_shared}:processing` with one HGETALL, which the operators' settings bound, as the processing controls are read.
+The dashboard's recurring jobs, API keys and queues pages read the namespace's names from the sets of names: `recurring-jobs:by-name`, the dashboard's own `api-keys:by-dashboard:<dashboard>` and `queues:by-name`. Their members all score 0, so Redis keeps them in the byte order of their UTF-8 text, which is Unicode code point order. It differs from ordinal order only between a character from U+E000 to U+FFFF and one beyond U+FFFF.
 
-Each set is kept by the script that keeps the set or hash it mirrors, in the same step: `write-recurring` adds and removes a job's name with `recurring-jobs`; `create-api-key` adds a key's name to its dashboard's `api-keys:by-dashboard:<dashboard>`, which no script removes, as keys are never removed; and the scripts that create jobs (`create-jobs`, and the recurring scripts that start occurrences) and `recreate-run` add a job's queue with `queues`. The samples of a page's nodes are read from each node's own `node-samples:node:<node>` (Node samples below), never from every node's. The nodes page pages the nodes seen in its window instead: it reads the namespace's `node-heartbeats` and `node-samples:by-node` from the window's start in `ZRANGEBYSCORE ... LIMIT` steps of at most 1,000, every node seen in the window, which the deployment's nodes bound, chooses the page among them by code point, and reads the page's node records. The overview's latest heartbeat is one `ZRANGE` of the registry's last rank.
+The store sends no ZRANGEBYLEX, so a page is read by rank, by the `page-names` script:
 
-The three sets came within layout version 1, after the keys they mirror: a store written by an earlier build of the layout lacks the names that build wrote until a later write enters them, a recurring job's next write (a trigger, an edit, a pause or a reconciliation) or the next job created in a queue; an API key created by such a build is never entered, as no script writes a key's name again. Bellhop.Redis was not released before them, so a store of a released version never lacks them, and the store runs no backfill. A reset erases them with the rest of the store, and the writes after it enter the names again.
+1. A binary search over the set's ranks finds the first name after the page's cursor. Each step is one `ZRANGE` of a single member, compared with the cursor byte by byte.
+2. One `ZRANGE` by rank then reads the page.
+
+The search and the read are one script, so they see one state of the set: a name in the set the whole time a caller pages is read once, and a cursor need not be a name in the set.
+
+The store then reads the page's records in one more round trip:
+
+- the recurring jobs' hashes;
+- the keys' hashes from `api-key-names` and their records from `api-keys`, with an HMGET each;
+- or the queues' depths from their ready lists, as the queue depths read them.
+
+A name whose record is gone and a queue with no enqueued job and no setting are passed over, and the store reads on from the step's last name until the page is full or the set ends.
+
+The queues page merges into each step the queues that have a setting. It reads them from `{_shared}:processing` with one HGETALL, which the operators' settings bound, as the processing controls are read.
+
+Each set is kept by the script that keeps the set or hash it mirrors, in the same step:
+
+- `write-recurring` adds and removes a job's name with `recurring-jobs`.
+- `create-api-key` adds a key's name to its dashboard's `api-keys:by-dashboard:<dashboard>`. No script removes it, as keys are never removed.
+- The scripts that create jobs (`create-jobs`, and the recurring scripts that start occurrences) and `recreate-run` add a job's queue with `queues`.
+
+The nodes page pages the nodes seen in its window instead:
+
+1. It reads the namespace's `node-heartbeats` and `node-samples:by-node` from the window's start in `ZRANGEBYSCORE ... LIMIT` steps of at most 1,000: every node seen in the window, which the deployment's nodes bound.
+2. It chooses the page among them by code point.
+3. It reads the page's node records.
+
+The samples of a page's nodes are read from each node's own `node-samples:node:<node>` ("Node samples" below), never from every node's. The overview's latest heartbeat is one `ZRANGE` of the registry's last rank.
+
+A reset erases the three sets of names with the rest of the store, and the writes after it enter the names again.
+
+<details markdown="1">
+<summary>Names on a store written by an earlier build of layout version 1</summary>
+
+The three sets came within layout version 1, after the keys they mirror. A store written by an earlier build of the layout lacks the names that build wrote until a later write enters them:
+
+- a recurring job's name, at its next write (a trigger, an edit, a pause or a reconciliation);
+- a queue's name, at the next job created in the queue;
+- an API key's name, never, as no script writes a key's name again.
+
+Bellhop.Redis was not released before the sets, so a store of a released version never lacks them, and the store runs no backfill.
+
+</details>
 
 ### Dashboard API keys
 
-A dashboard API key's record is its state (the decimal value of ApiKeyState: 0 Active, 1 Revoked, 2 Expired), its scope (the decimal value of ApiKeyScope: 0 View, 1 Operate), its creation time, its expiry (empty for a key that never expires), its name, its dashboard and its creator, separated by colons. The dashboard is the path of the dashboard the key was created on, the only one it authenticates on ("/jobs", or "/" at the root), percent-encoded as RFC 3986 encodes data (every character but the unreserved ones, UTF-8 bytes as `%XX`), so it holds no colon: "/jobs" is `%2Fjobs`. The creator comes last and is the rest of the record, colons included. The key itself is never stored, only its hash, the field the record is kept under. The times are the calling node's, as the store contract gives them, not the server's: whole microseconds since the Unix epoch, a finer part dropped, so an expiry is judged at that resolution.
+The store keeps each dashboard API key as a record under the key's hash. The key itself is never stored, only its hash, the field the record is kept under.
 
-`create-api-key` checks the names hash and the records hash and writes both, with the key's place in `api-keys:expiring` when it has an expiry, in one step, so of two creates with one name or one hash only one stores its key. `revoke-api-key` reads the name's hash and its record and replaces the record's state, Active to Revoked, in one step. `expire-api-keys` reads the members of `api-keys:expiring` scored up to the time the calling node gives, marks each Active one Expired and takes them out, in one step: the set holds only Active keys that expire, so the call reads neither a key that never expires nor a revoked or expired one. A lookup by hash is one HGET of the records hash, and the list one HGETALL of it, one consistent state, which the store orders by name, ordinally.
+A key's record is these, separated by colons:
 
-A reset takes the keys with the rest of the store: they stop authenticating, and operators create new ones; nodes keep no copy to write back. A rollback to an older copy brings the keys back as that copy holds them: a key revoked or created after the copy was taken is Active again, or gone.
+1. its state (the decimal value of ApiKeyState: 0 Active, 1 Revoked, 2 Expired);
+2. its scope (the decimal value of ApiKeyScope: 0 View, 1 Operate);
+3. its creation time;
+4. its expiry (empty for a key that never expires);
+5. its name;
+6. its dashboard;
+7. its creator.
+
+The dashboard is the path of the dashboard the key was created on, the only one it authenticates on ("/jobs", or "/" at the root). It is percent-encoded as RFC 3986 encodes data (every character but the unreserved ones, UTF-8 bytes as `%XX`), so it holds no colon: "/jobs" is `%2Fjobs`.
+
+The creator comes last and is the rest of the record, colons included.
+
+The times are the calling node's, as the store contract gives them, not the server's: whole microseconds since the Unix epoch, a finer part dropped, so an expiry is judged at that resolution.
+
+Each write is one step:
+
+- `create-api-key` checks the names hash and the records hash and writes both, with the key's place in `api-keys:expiring` when it has an expiry. So of two creates with one name or one hash, only one stores its key.
+- `revoke-api-key` reads the name's hash and its record, and replaces the record's state, Active to Revoked.
+- `expire-api-keys` reads the members of `api-keys:expiring` scored up to the time the calling node gives, marks each Active one Expired and takes them out. The set holds only Active keys that expire, so the call reads neither a key that never expires nor a revoked or expired one.
+
+A lookup by hash is one HGET of the records hash. The list is one HGETALL of it, one consistent state, which the store orders by name, ordinally.
+
+A reset takes the keys with the rest of the store. They stop authenticating, and operators create new ones; nodes keep no copy to write back.
+
+A rollback to an older copy brings the keys back as that copy holds them: a key revoked or created after the copy was taken is Active again, or gone.
 
 ### Node samples
 
-A node metrics sample is named by when its node took it, by that node's clock, and the node's id: `<time>:<node>`, the time first, as the node may hold colons. Its record is its processor share, its working set, its GC heap, its thread-pool queue length, its jobs in flight, its worker's concurrency and its worker utilisation, separated by colons, each a decimal integer: the two shares as the 64 bits of their IEEE 754 doubles, so they read back exactly, and the two worker figures empty for a node without the worker. The time is the node's, as the store contract gives it, not the server's: whole microseconds since the Unix epoch, a finer part dropped, so two samples of a node within one microsecond are one sample.
+A node metrics sample is named by when its node took it, by that node's clock, and the node's id: `<time>:<node>`, the time first, as the node may hold colons.
 
-`write-node-sample` checks the samples hash for the sample's name and writes its record, its place in `node-samples:by-time` and in its node's `node-samples:node:<node>`, and its node's score in `node-samples:by-node` when the sample is the node's latest, in one step, so a write retried after it landed, or two writes of one node and time at once, store it once. The store reads the names of `node-samples:by-time` scored before the time the calling node gives with `ZRANGEBYSCORE ... LIMIT`, at most 500, and passes each with its node's `node-samples:node:<node>` to `remove-node-samples`, which removes each still scored before the time from the three keys, and up to 500 nodes of `node-samples:by-node` whose latest sample was taken before the time, in one step: a sample another removal took meanwhile is passed over, so of removals at once each removes samples the others do not. The store reads and calls again until it has removed as many as it was asked or a read finds fewer. A read of every node's samples reads `node-samples:by-time` from its time in bounded `ZRANGEBYSCORE ... LIMIT` steps of at most 500, each followed by one HMGET of the records it names, and leaves out a sample a removal took between the two; a read of the samples of a page's nodes reads each node's `node-samples:node:<node>` in the same steps, side by side. The store orders the samples by node, ordinally, and then by time.
+Its record is these, separated by colons, each a decimal integer:
 
-The sets of each node's samples came within layout version 1, after the samples: a sample an earlier build of the layout wrote is not in its node's set, so the nodes page does not show it, while the removal still removes it by time. Bellhop.Redis was not released before them, so the store runs no backfill; such samples age out with the samples' retention, and the nodes' samples after the upgrade fill the page.
+1. its processor share;
+2. its working set;
+3. its GC heap;
+4. its thread-pool queue length;
+5. its jobs in flight;
+6. its worker's concurrency;
+7. its worker utilisation.
 
-A reset takes the samples with the rest of the store, and the nodes' next samples start the history again; a rollback brings them back as the copy holds them.
+The two shares are the 64 bits of their IEEE 754 doubles, so they read back exactly. The two worker figures are empty for a node without the worker.
+
+The time is the node's, as the store contract gives it, not the server's: whole microseconds since the Unix epoch, a finer part dropped. So two samples of a node within one microsecond are one sample.
+
+A write is one step. `write-node-sample` checks the samples hash, `node-samples`, for the sample's name and writes:
+
+- its record;
+- its place in `node-samples:by-time` and in its node's `node-samples:node:<node>`;
+- its node's score in `node-samples:by-node`, when the sample is the node's latest.
+
+So a write retried after it landed, or two writes of one node and time at once, store it once.
+
+A removal works in rounds:
+
+1. The store reads the names of `node-samples:by-time` scored before the time the calling node gives, with `ZRANGEBYSCORE ... LIMIT`, at most 500.
+2. It passes each with its node's `node-samples:node:<node>` to `remove-node-samples`. In one step, the script removes each still scored before the time from the three keys, and up to 500 nodes of `node-samples:by-node` whose latest sample was taken before the time.
+3. The store reads and calls again until it has removed as many as it was asked or a read finds fewer.
+
+A sample another removal took meanwhile is passed over, so of removals at once each removes samples the others do not.
+
+The samples are read in bounded steps:
+
+- A read of every node's samples reads `node-samples:by-time` from its time in bounded `ZRANGEBYSCORE ... LIMIT` steps of at most 500, each followed by one HMGET of the records it names. It leaves out a sample a removal took between the two.
+- A read of the samples of a page's nodes reads each node's `node-samples:node:<node>` in the same steps, side by side.
+- The store orders the samples by node, ordinally, and then by time.
+
+A reset takes the samples with the rest of the store, and the nodes' next samples start the history again. A rollback brings them back as the copy holds them.
+
+<details markdown="1">
+<summary>Samples on a store written by an earlier build of layout version 1</summary>
+
+The sets of each node's samples came within layout version 1, after the samples. A sample an earlier build of the layout wrote is not in its node's set, so the nodes page does not show it, while the removal still removes it by time.
+
+Bellhop.Redis was not released before the sets, so the store runs no backfill. Such samples age out with the samples' retention, and the nodes' samples after the upgrade fill the page.
+
+</details>
 
 ### Dashboard launches
 
-A dashboard launch's record is its kind (the decimal value of LaunchKind: 0 RunNow, 1 Schedule, 2 Recurring; a reader takes any integer, as a newer version may add a kind), its launch time, the id of the job it created (missing for a recurring launch), the name of the recurring job it added (missing for any other), the job type's name and the principal name of the operator who launched it, packed: each as its length in UTF-16 code units, a colon and the text, with `~` for a missing one, since names and principals may hold colons. The member of `launches` is the launch's id, a colon and the record, so two launches with the same record are two members. The launch time is the calling node's, as the store contract gives it, not the server's: whole microseconds since the Unix epoch, a finer part dropped.
+A dashboard launch's record is a packed list, as "The job hash" above defines one, since names and principals may hold colons:
 
-`record-launch` draws the id with INCR of `launch-sequence`, adds the member scored by the id, reads the newest launch past the number the call keeps with one `ZRANGE ... BYSCORE REV LIMIT`, whose offset is that number, and removes it and every older one with one ZREMRANGEBYSCORE, in one step, so what is left is the newest it keeps, whatever ids they hold. The list is one `ZRANGE ... BYSCORE REV LIMIT` read of `launches`, one consistent state, newest first. A launch names its job by id and nothing more: deleting the job or removing it by retention leaves the launch.
+1. its kind (the decimal value of LaunchKind: 0 RunNow, 1 Schedule, 2 Recurring; a reader takes any integer, as a newer version may add a kind);
+2. its launch time;
+3. the id of the job it created (missing for a recurring launch);
+4. the name of the recurring job it added (missing for any other);
+5. the job type's name;
+6. the principal name of the operator who launched it.
 
-A reset takes the launches and their counter with the rest of the store, so ids start again at 1; a rollback to an older copy brings both back as that copy holds them.
+The member of `launches` is the launch's id, a colon and the record, so two launches with the same record are two members.
+
+The launch time is the calling node's, as the store contract gives it, not the server's: whole microseconds since the Unix epoch, a finer part dropped.
+
+`record-launch` does all of this in one step:
+
+1. It draws the id with INCR of `launch-sequence`.
+2. It adds the member, scored by the id.
+3. It reads the newest launch past the number the call keeps with one `ZRANGE ... BYSCORE REV LIMIT`, whose offset is that number.
+4. It removes that launch and every older one with one ZREMRANGEBYSCORE.
+
+What is left is the newest it keeps, whatever ids they hold.
+
+The list is one `ZRANGE ... BYSCORE REV LIMIT` read of `launches`, one consistent state, newest first.
+
+A launch names its job by id and nothing more: deleting the job or removing it by retention leaves the launch.
+
+A reset takes the launches and their counter with the rest of the store, so ids start again at 1. A rollback to an older copy brings both back as that copy holds them.
 
 ## Script rules
 
 Every script of the store is a file under `src/Bellhop.Redis/Scripts`, embedded in the assembly, and follows these rules.
 
-- **Time from the caller.** ARGV[1] is the time of the store call, read with one TIME from the server that runs the script, as a decimal string of microseconds. A script never calls TIME and never uses a node's clock, so it is deterministic: run twice on the same data with the same KEYS and ARGV, it makes the same writes and returns the same reply. The one exception is the dashboard API keys, whose times the store contract has the calling node give, as that node's clock decides whether a key authenticates: `create-api-key` stores the creation and expiry it is given, and `expire-api-keys` judges the expiries by the time it is given in ARGV[2], each still with the call's time in ARGV[1]. So are the node samples, which carry the times their nodes took them: `write-node-sample` stores the time it is given as its score, and `remove-node-samples` judges the samples by the time it is given in ARGV[2]. Likewise `record-launch` stores the launch time it is given, inside a record it never reads.
-- **Declared keys.** Every key a script reads or writes is in its KEYS, and all KEYS of one call share one hash tag, `_shared`. They are the keys of one namespace or store-wide keys; a script that spans store-wide keys (below) may take both, and no call takes the keys of two namespaces. A script builds no key name of its own, so the store reads what it needs to name a call's keys first, and the script checks that what it was given still holds.
-- **Spanning store-wide keys.** A script that must check or change store-wide state atomically with a namespace's keys, such as a claim that counts a concurrency key's running jobs across every namespace, is declared to span store-wide keys where the store loads it: its KEYS hold one namespace's keys and store-wide keys, and no other script's may. Every key of the store has the one hash tag, so such a call is in one slot and atomic on every topology, a Cluster included. The spanning scripts are `claim-job`, which reads the processing controls, the queues' running counts, the throttles, the concurrency counters and the rate-limit starts, and enters the key it takes in the concurrency keys held, in the step that claims; `end-runs`, which frees a run's slot in the running counts and its concurrency counter, and takes the key out of the concurrency keys held as its last run ends, in the step that ends it; `write-recurring`, which reads and writes the register of recurring job names, unique across the store, in the step that adds or removes a recurring job, and reads the maintenance pause in the step that triggers one; `decide-occurrences`, which logs each occurrence it starts in the store-wide alert log of occurrence starts in the step that starts it; `recreate-run`, which counts a re-created run again in the running counts, its concurrency counter and the concurrency keys held in the step that writes its record; and `create-jobs` and `record-heartbeat`, which, like `write-recurring`, record the store's namespace in the register of namespaces in the step of its first create, heartbeat or recurring job write, so that write stays one script; a store's later calls of the three leave the register out of their KEYS. `end-runs` also logs the dead-letters and failed attempts it makes in the store-wide alert logs and counts the failure rates, and `write-recurring` the misses and occurrence starts it makes, in the same step. Every other script keeps to one side: the layout, control, throttle and notification scripts to store-wide keys, the rest to their namespace's.
-- **Reading first.** A script answers `STALE`, having changed nothing but the generation marker and the reset record (below), when what the store read to name its keys has changed, such as a unique key's holder, the sequence number a create named its id slots from, the tags a tag is added to, the live nodes, the continuations and batches a transition resolves, a recurring job's waiting and active occurrences, or the record of the alert rule version an evaluation read; the store then reads again and calls it again, in the same store call with the same time, and changes nothing in between.
-- **Resolution in the same step.** A script that makes a job Succeeded, DeadLettered or Cancelled, or removes one (`end-runs`, `cancel-job`, `remove-jobs`), resolves the job's awaiting continuations, all the way down a cancellation, and moves the batch of a member by its counts, releasing the batch continuations its new state releases, before it returns. The store reads first, a level of the tree at a time, each awaiting continuation's queue, priority, condition and unique key and its own awaiting continuations, and each batch's awaiting continuations, and passes them to the script, which checks every set it was told about still holds exactly what was read. `requeue-job` counts a requeued member as unfinished in its batch again; `create-jobs` decides a continuation's state from its parent's in the step that stores it, and creates a batch and its jobs in one call.
-- **Parts.** Code several scripts share is a part under `src/Bellhop.Redis/Scripts/Parts`, embedded in the assembly; a script that uses one begins with it, so what the server runs and the SHA1 it is called by are the part's source followed by the script's. `Parts/resolve.lua`, the resolution above, begins `cancel-job` and `remove-jobs`, and follows `Parts/generation.lua` in `end-runs`, `write-recurring`, `decide-occurrences` and `recreate-run`; `Parts/outcome.lua`, which records a recurring job's last outcome and keeps its active set, follows it in those that finish or cancel jobs and begins `requeue-job`; `Parts/cancel.lua`, which cancels a job from a record of its keys as `cancel-job` does, follows them in `cancel-job`, the two recurring scripts and `recreate-run`; `Parts/create.lua`, which writes a new job from its create record, begins `create-jobs` and follows them in the recurring scripts; `Parts/alert.lua`, which logs the events alert rules watch and counts the failure rates, follows them in `end-runs` and comes before `Parts/occur.lua` in the recurring scripts; `Parts/occur.lua`, which decides a recurring job's occurrences, comes last in the recurring scripts; `Parts/notify.lua`, which checks the notification lease and writes deliveries as their cooldowns decide, begins `publish-notification-rules`, `write-notification-delivery` and `evaluate-notification-rule`; and `Parts/generation.lua`, which reads the generation marker, comes first in `claim-job`, `renew-lease`, `end-runs`, `write-recurring`, `decide-occurrences`, `generation` and `recreate-run`.
-- **The generation marker.** A script that begins with `Parts/generation.lua` takes its four arguments last: the KEYS positions of the namespace's generation hash and of its reset record, the last marker value the node saw (`''` for none) and `1` when the node runs the worker (`''` otherwise); it reads the marker before its own effect and answers `{the generation read, its own reply}`, where the read is the marker, the reconciling value and the last reset (`''` when absent) and what it wrote: `initialised`, `reset` or `''`. Only for a worker does it write, in the same step as the read: a missing marker of a node that saw none becomes the first marker, 0, flagged as reconciling, with the call's time as `last-reset`; a missing marker, or one older than the value seen, flagged or not, becomes the call's time, or one more than the value seen when the server's clock is behind it, as the marker, the reconciling value and `last-reset`, and in the same step records the reset as unacknowledged in the reset record (`state` `unacknowledged`, `reset` the new value, `acknowledged-at` removed), so a reply lost after the script ran cannot hide it; the first marker and a join record nothing. The part's `resetSince` tells a script that acts on a run whether the store was reset since the run's claim, on its own read: the marker missing or flagged, replaced or written by that read, older than the marker the claim read, with a `last-reset` later than the one the claim read, or the node reporting that it detected, joined or initialised a reconciliation since the claim. While the marker is missing or flagged, `claim-job` claims nothing (for one given job it answers `RECONCILING`), a trigger of `write-recurring` loses as it does to another write, and `decide-occurrences` answers `RECONCILING` and starts, creates and skips nothing; `renew-lease`, `end-runs` and the other recurring writes act as usual. `renew-lease` answers `MISSING` in place of a deadline, and `set-job-progress` answers `MISSING` in place of 0, when the job's hash does not exist: the only answers after which the store may run `recreate-run`. The `generation` script reads the marker (`read`), moves an unflagged marker that still holds the value the node saw to the call's time, leaving `last-reset` (`advance`), or removes the flag while the marker still holds the value the node reconciles (`clear`). The node decides by the server's clock: a worker clears once it has re-seeded and `LeaseDuration` has passed since its re-seeding started, and advances a marker unchanged for `RecurringReconcileInterval`. A reset also erases the layout version in `{_shared}:store`, which no other write records again before a start migrates, so every node would report the store's schema as version 0 until then: when a reply starts a reconciliation on a worker node (a reset, a first marker or a join), the node runs `restore-layout` before the call returns, which records the version the node expects only where the field is missing and leaves a present one, older or newer, for a migration to judge (the command baseline has no HSETNX, so the script reads it first). A restore that fails is logged (`LayoutVersionNotRestored`) and runs again with the node's next duties, at a claim or a heartbeat; once one succeeds, the node runs it no more until its next reconciliation starts.
-- **The reset record.** `reset-record` keeps `{_shared}{<namespace>}:reset` once the generation part wrote it. `check`, run after each node heartbeat by a worker node that remembers a reset it detected, with that reset's value, writes the record again as unacknowledged when it is missing or holds an older reset (a loss no node detected), and answers `rewritten`; answers `acknowledged` when the record holds that reset or a later one, acknowledged, and the node forgets the reset; and `unacknowledged` otherwise. `acknowledge`, run by the dashboard's acknowledgement (`POST {path}/api/store/reset/acknowledge`, from any node) with the reset the operator saw, answers `none` without a record, `other` when the record holds another reset and `already` when it is acknowledged; otherwise it sets `state` to `acknowledged` and `acknowledged-at` to the call's time and answers `acknowledged`. Every answer carries the record's `state`, `reset` and `acknowledged-at` as the call read or left them. An acknowledgement covers every reset recorded before it, as the record is one per namespace.
-- **Re-creating a run's record.** A node remembers every run it claimed, by lease token: the job's hash as the claim script left it, the marker and `last-reset` the claim read, and the lease deadline as last renewed, until an end of the run gets a reply. When a lease renewal or a progress write of such a run answers `MISSING`, the store runs `recreate-run` in mode `run`. While the hash is still missing, the marker is missing or flagged, `resetSince` holds and the run's lease deadline has not passed by the call's time, it writes the hash again from the claim, Processing under the run's token with its lease renewed (a progress write keeps the deadline) and `changed` the call's time, and puts the job back in every structure a Processing job is in: `leases`, `state:processing`, the node's working list, `{_shared}:running`, its concurrency counter, `long-running`, `queues`, the index entries the create script files a job under (`jobs`, its queue's and its name's index, its tags and its correlation id, with its entries set), and, for an occurrence's job, its record in the occurrences hash (`1:<the job's creation>:<id>:`, as the hash does not keep the occurrence's time) and the active set. It needs no counter: a counter the reset erased starts again above every number given before (`sequence`), so no job created later takes the run's id and no later occurrence counts as earlier than its own. It leaves out what the reset erased with nothing to restore it from, or what is stale: the history (empty until the run ends), `batch`, `parent`, `condition`, the progress fields, `cancel`, the `detached:` fields, the rate-limit start and the secondary index entries other than tags and correlation id. A run with a unique key takes it back: a holder that is Scheduled, Enqueued, Awaiting or Unroutable was created during the pause and never ran, and is cancelled in the same script, with reason `DuplicateAfterReset`, through `Parts/cancel.lua` with the cancel record and resolution block `cancel-job` builds; a finished or missing holder gives the key up; a Processing or Failed holder, still active and not one to cancel, keeps it, and the script refuses the re-creation (`REFUSED`), writing nothing but the generation marker and the reset record, so the run is treated as any run whose record is gone and two active jobs never hold one key. Such a holder was claimed while the store was Ready, after an erasure outside a reset (a delete by hand or an eviction) took the run's hash, before the reset that let the run re-assert. The store reads the holder first and passes it; the script answers `STALE` when the key's holder or what the cancellation resolves changed since, and the store reads again. Its answer is `PRESENT` when the hash exists (the store renews or writes once more), `REFUSED` when the conditions do not hold or an active holder keeps the unique key (the renewal answers no deadline and the progress write false, as for a run that no longer holds the job), or `{the new deadline, {} or {the cancelled holder's id, cancel.job's reply}}`. Mode `outcome` runs when such a run ends by success, failure or cancellation and finds the hash missing (a hand-back at shutdown writes nothing): while the hash is still missing and `resetSince` holds, it writes a minimal record from the claim, with the end's parameters: Succeeded, DeadLettered for any failure, never retried, or Cancelled; one history entry from Processing that names the finishing node and reason `RecreatedAfterReset` with a failure's details; the state's index and finished set; the index entries above; and the state's expiry on the hash and history. It holds no unique key or concurrency slot and keeps no lease fields, result, continuation, batch, occurrence outcome, alert event or failure-rate count. It answers `PRESENT`, after which the run ends as usual, `REFUSED`, after which the end is refused as for a stale token, or the record's fields and values.
-- **Loading.** The store calls a script with EVALSHA and the SHA1 of its source. When the server answers NOSCRIPT, after a restart, a failover or SCRIPT FLUSH, the store sends EVAL with the source, which caches it on that server again, and goes back to EVALSHA on the next call.
-- **Lua.** The common subset of Lua 5.1 and 5.4: no `bit`, `cjson`, `cmsgpack`, `redis.replicate_commands` or `redis.setresp`, no `unpack` or `table.unpack`, `setfenv`, `getfenv`, `loadstring` or `load`, no `goto`, `//`, bitwise operators, `utf8` or `string.pack`. A command name is a string literal in `redis.call('NAME', ...)` or `redis.pcall`.
-- **Numbers as strings.** Every number passed to a script is a decimal string in ARGV, and a script stores and returns numbers as decimal integer strings, never floats: Lua 5.1 and 5.4 print a float differently.
-- **Short.** A call touches a bounded number of entries, never one proportional to the store's size: no loop over a whole set or list, and a loop is bounded by a count passed in ARGV, at most 500. Some loops are bounded by what one job, one batch or one call holds instead, as the contract makes each one step: a bulk create, a chain or a batch stores all of its jobs in one call, as the contract makes it all or nothing; a requeue writes a finished job's hash, history and log anew without their expiry; a run that replaces a job's parameters removes the old ones from its hash; a transition resolves every awaiting continuation of the job it finishes or removes, all the way down, and every batch continuation its batch releases or cancels; a batch's removal removes all of its members; a trigger decides all of its occurrences, up to a RunAll job's MaxRunAllOccurrences, as the contract makes the write one step; a recurring script reads the recurring job's waiting occurrences and its started ones whose job is unfinished, which its jobs in flight bound; an evaluation of an alert rule fires at most MaxFirings (up to 1,000) events or lost nodes of each kind it reads and the condition's subjects the store read; a digest pass removes the capped subjects of each rule cooldown it ends; `mark-unroutable` compares every live node of the namespace the store read, which the deployment's nodes bound; `expire-api-keys` marks every Active dashboard API key of the namespace whose expiry has come, read with ZRANGEBYSCORE without LIMIT, as the contract makes the marking one step, which the keys operators created bound; `page-names` searches a set of names in as many steps as the count of its members has bits, each comparing the cursor with one name byte by byte; and `record-launch` finds the launches past the newest it keeps with one ZRANGE whose LIMIT offset is the number it keeps, at most 10,000, and removes them with one ZREMRANGEBYSCORE, one launch when every call keeps the same number, and at most the 10,000 a call may keep when a call keeps fewer than the one before.
+### Time from the caller
+
+ARGV[1] is the time of the store call, read with one TIME from the server that runs the script, as a decimal string of microseconds. A script never calls TIME and never uses a node's clock, so it is deterministic: run twice on the same data with the same KEYS and ARGV, it makes the same writes and returns the same reply.
+
+The exceptions are times the store contract has a node give:
+
+- The dashboard API keys' times come from the calling node, as that node's clock decides whether a key authenticates. `create-api-key` stores the creation and expiry it is given, and `expire-api-keys` judges the expiries by the time it is given in ARGV[2], each still with the call's time in ARGV[1].
+- The node samples carry the times their nodes took them. `write-node-sample` stores the time it is given as its score, and `remove-node-samples` judges the samples by the time it is given in ARGV[2].
+- `record-launch` stores the launch time it is given, inside a record it never reads.
+
+### Declared keys
+
+- Every key a script reads or writes is in its KEYS, and all KEYS of one call share one hash tag, `_shared`.
+- The KEYS are the keys of one namespace or store-wide keys. A script that spans store-wide keys (below) may take both, and no call takes the keys of two namespaces.
+- A script builds no key name of its own. So the store reads what it needs to name a call's keys first, and the script checks that what it was given still holds.
+
+### Spanning store-wide keys
+
+Some scripts must check or change store-wide state atomically with a namespace's keys, such as a claim that counts a concurrency key's running jobs across every namespace. Such a script is declared to span store-wide keys where the store loads it: its KEYS hold one namespace's keys and store-wide keys, and no other script's may.
+
+Every key of the store has the one hash tag, so such a call is in one slot and atomic on every topology, a Cluster included.
+
+These are the spanning scripts:
+
+- `claim-job` reads the processing controls, the queues' running counts, the throttles, the concurrency counters and the rate-limit starts, and enters the key it takes in the concurrency keys held, in the step that claims.
+- `end-runs` frees a run's slot in the running counts and its concurrency counter, and takes the key out of the concurrency keys held as its last run ends, in the step that ends it. In the same step it also logs the dead-letters and failed attempts it makes in the store-wide alert logs, and counts the failure rates.
+- `write-recurring` reads and writes the register of recurring job names, unique across the store, in the step that adds or removes a recurring job, and reads the maintenance pause in the step that triggers one. In the same step it also logs the misses and occurrence starts it makes in the store-wide alert logs.
+- `decide-occurrences` logs each occurrence it starts in the store-wide alert log of occurrence starts, in the step that starts it.
+- `recreate-run` counts a re-created run again in the running counts, its concurrency counter and the concurrency keys held, in the step that writes its record.
+- `create-jobs` and `record-heartbeat`, like `write-recurring`, record the store's namespace in the register of namespaces in the step of its first create, heartbeat or recurring job write, so that write stays one script. A store's later calls of the three leave the register out of their KEYS.
+
+Every other script keeps to one side: the layout, control, throttle and notification scripts to store-wide keys, the rest to their namespace's.
+
+### Reading first
+
+A script answers `STALE` when what the store read to name its keys has changed, such as:
+
+- a unique key's holder;
+- the sequence number a create named its id slots from;
+- the tags a tag is added to;
+- the live nodes;
+- the continuations and batches a transition resolves;
+- a recurring job's waiting and active occurrences;
+- the record of the alert rule version an evaluation read.
+
+The script has then changed nothing but the generation marker and the reset record (below). The store reads again and calls it again, in the same store call with the same time, and changes nothing in between.
+
+### Resolution in the same step
+
+A script that makes a job Succeeded, DeadLettered or Cancelled, or removes one (`end-runs`, `cancel-job`, `remove-jobs`), does this before it returns:
+
+- It resolves the job's awaiting continuations, all the way down a cancellation.
+- It moves the batch of a member by its counts, releasing the batch continuations its new state releases.
+
+The store reads first, a level of the tree at a time: each awaiting continuation's queue, priority, condition and unique key and its own awaiting continuations, and each batch's awaiting continuations. It passes them to the script, which checks every set it was told about still holds exactly what was read.
+
+`requeue-job` counts a requeued member as unfinished in its batch again. `create-jobs` decides a continuation's state from its parent's in the step that stores it, and creates a batch and its jobs in one call.
+
+### Parts
+
+Code several scripts share is a part under `src/Bellhop.Redis/Scripts/Parts`, embedded in the assembly. A script that uses one begins with it, so what the server runs and the SHA1 it is called by are the part's source followed by the script's.
+
+<details markdown="1">
+<summary>Each part, and the scripts that begin with it</summary>
+
+A script that uses several of these parts begins with them in this order:
+
+1. `Parts/generation.lua` reads the generation marker. It comes first in `claim-job`, `renew-lease`, `end-runs`, `write-recurring`, `decide-occurrences`, `generation` and `recreate-run`.
+2. `Parts/resolve.lua` is the resolution above. It begins `cancel-job` and `remove-jobs`, and follows `Parts/generation.lua` in `end-runs`, `write-recurring`, `decide-occurrences` and `recreate-run`.
+3. `Parts/outcome.lua` records a recurring job's last outcome and keeps its active set. It follows `Parts/resolve.lua` in the scripts that finish or cancel jobs, and begins `requeue-job`.
+4. `Parts/cancel.lua` cancels a job from a record of its keys, as `cancel-job` does. It follows the parts before it in `cancel-job`, the two recurring scripts and `recreate-run`.
+5. `Parts/create.lua` writes a new job from its create record. It begins `create-jobs`, and follows the parts before it in the recurring scripts.
+6. `Parts/alert.lua` logs the events alert rules watch and counts the failure rates. It follows the parts before it in `end-runs`, and comes before `Parts/occur.lua` in the recurring scripts.
+7. `Parts/occur.lua` decides a recurring job's occurrences. It comes last in the recurring scripts.
+
+`Parts/notify.lua` checks the notification lease and writes deliveries as their cooldowns decide. It begins `publish-notification-rules`, `write-notification-delivery` and `evaluate-notification-rule`.
+
+</details>
+
+### The generation marker
+
+The generation marker reveals a flush or a rollback. A script that begins with `Parts/generation.lua` reads it before its own effect, and takes the part's four arguments last:
+
+1. the KEYS position of the namespace's generation hash;
+2. the KEYS position of its reset record;
+3. the last marker value the node saw (`''` for none);
+4. `1` when the node runs the worker (`''` otherwise).
+
+It answers `{the generation read, its own reply}`. The read is the marker, the reconciling value and the last reset (`''` when absent), and what the part wrote: `initialised`, `reset` or `''`.
+
+The part writes only for a worker, in the same step as the read:
+
+- A missing marker of a node that saw none becomes the first marker, 0, flagged as reconciling, with the call's time as `last-reset`.
+- A missing marker, or one older than the value seen, flagged or not, becomes the call's time, or one more than the value seen when the server's clock is behind it. That value is written as the marker, the reconciling value and `last-reset`. In the same step the part records the reset as unacknowledged in the reset record (`state` `unacknowledged`, `reset` the new value, `acknowledged-at` removed), so a reply lost after the script ran cannot hide it.
+- The first marker and a join record nothing.
+
+While the marker is missing or flagged:
+
+- `claim-job` claims nothing (for one given job it answers `RECONCILING`);
+- a trigger of `write-recurring` loses as it does to another write;
+- `decide-occurrences` answers `RECONCILING` and starts, creates and skips nothing;
+- `renew-lease`, `end-runs` and the other recurring writes act as usual.
+
+`renew-lease` answers `MISSING` in place of a deadline, and `set-job-progress` answers `MISSING` in place of 0, when the job's hash does not exist. These are the only answers after which the store may run `recreate-run`.
+
+The `generation` script does one of three things:
+
+- `read` reads the marker.
+- `advance` moves an unflagged marker that still holds the value the node saw to the call's time, leaving `last-reset`.
+- `clear` removes the flag while the marker still holds the value the node reconciles.
+
+The node decides by the server's clock: a worker clears once it has re-seeded and `LeaseDuration` has passed since its re-seeding started, and advances a marker unchanged for `RecurringReconcileInterval`.
+
+<details markdown="1">
+<summary>How a script tells that the store was reset since a run's claim</summary>
+
+The part's `resetSince` tells a script that acts on a run whether the store was reset since the run's claim, on its own read. It holds when:
+
+- the marker is missing or flagged;
+- the marker was replaced or written by that read;
+- the marker is older than the marker the claim read;
+- the marker has a `last-reset` later than the one the claim read;
+- or the node reports that it detected, joined or initialised a reconciliation since the claim.
+
+</details>
+
+<details markdown="1">
+<summary>Restoring the layout version after a reset</summary>
+
+A reset also erases the layout version in `{_shared}:store`. No other write records it again before a start migrates, so every node would report the store's schema as version 0 until then.
+
+So when a reply starts a reconciliation on a worker node (a reset, a first marker or a join), the node runs `restore-layout` before the call returns. The script records the version the node expects only where the field is missing, and leaves a present one, older or newer, for a migration to judge. The command baseline has no HSETNX, so the script reads the field first.
+
+A restore that fails is logged (`LayoutVersionNotRestored`) and runs again with the node's next duties, at a claim or a heartbeat. Once one succeeds, the node runs it no more until its next reconciliation starts.
+
+</details>
+
+### The reset record
+
+`reset-record` keeps `{_shared}{<namespace>}:reset` once the generation part wrote it.
+
+`check` is run after each node heartbeat by a worker node that remembers a reset it detected, with that reset's value. It answers:
+
+- `rewritten`, after it wrote the record again as unacknowledged, when the record is missing or holds an older reset (a loss no node detected);
+- `acknowledged`, when the record holds that reset or a later one, acknowledged, and the node forgets the reset;
+- `unacknowledged` otherwise.
+
+`acknowledge` is run by the dashboard's acknowledgement (`POST {path}/api/store/reset/acknowledge`, from any node) with the reset the operator saw. It answers:
+
+- `none` without a record;
+- `other` when the record holds another reset;
+- `already` when it is acknowledged;
+- `acknowledged` otherwise, after it set `state` to `acknowledged` and `acknowledged-at` to the call's time.
+
+Every answer carries the record's `state`, `reset` and `acknowledged-at` as the call read or left them. An acknowledgement covers every reset recorded before it, as the record is one per namespace.
+
+### Re-creating a run's record
+
+A node remembers every run it claimed, by lease token, until an end of the run gets a reply. It remembers:
+
+- the job's hash as the claim script left it;
+- the marker and `last-reset` the claim read;
+- the lease deadline as last renewed.
+
+When a lease renewal or a progress write of such a run answers `MISSING`, the store runs `recreate-run` in mode `run`. The script re-creates the run while all of these hold:
+
+- the hash is still missing;
+- the marker is missing or flagged;
+- `resetSince` holds;
+- the run's lease deadline has not passed by the call's time.
+
+It writes the hash again from the claim: Processing under the run's token, with its lease renewed (a progress write keeps the deadline) and `changed` the call's time. It puts the job back in every structure a Processing job is in:
+
+- `leases`, `state:processing` and the node's working list;
+- `{_shared}:running`, its concurrency counter and `long-running`;
+- `queues`;
+- the index entries the create script files a job under (`jobs`, its queue's and its name's index, its tags and its correlation id, with its entries set);
+- for an occurrence's job, its record in the occurrences hash (`1:<the job's creation>:<id>:`, as the hash does not keep the occurrence's time) and the active set.
+
+Its answer is one of:
+
+- `PRESENT` when the hash exists. The store renews or writes once more.
+- `REFUSED` when the conditions do not hold or an active holder keeps the unique key. The renewal answers no deadline and the progress write false, as for a run that no longer holds the job.
+- `{the new deadline, {} or {the cancelled holder's id, cancel.job's reply}}`.
+
+<details markdown="1">
+<summary>What a re-created run leaves out, and why it needs no counter</summary>
+
+The script leaves out what the reset erased with nothing to restore it from, or what is stale:
+
+- the history (empty until the run ends);
+- `batch`, `parent` and `condition`;
+- the progress fields, `cancel` and the `detached:` fields;
+- the rate-limit start;
+- the secondary index entries other than tags and correlation id.
+
+It needs no counter. A counter the reset erased starts again above every number given before (`sequence`), so no job created later takes the run's id, and no later occurrence counts as earlier than its own.
+
+</details>
+
+<details markdown="1">
+<summary>A re-created run that has a unique key</summary>
+
+A run with a unique key takes it back. What the script does depends on the key's holder:
+
+- A holder that is Scheduled, Enqueued, Awaiting or Unroutable was created during the pause and never ran. It is cancelled in the same script, with reason `DuplicateAfterReset`, through `Parts/cancel.lua` with the cancel record and resolution block `cancel-job` builds.
+- A finished or missing holder gives the key up.
+- A Processing or Failed holder, still active and not one to cancel, keeps it. The script refuses the re-creation (`REFUSED`), writing nothing but the generation marker and the reset record. So the run is treated as any run whose record is gone, and two active jobs never hold one key.
+
+A Processing or Failed holder was claimed while the store was Ready, after an erasure outside a reset (a delete by hand or an eviction) took the run's hash, before the reset that let the run re-assert.
+
+The store reads the holder first and passes it. The script answers `STALE` when the key's holder or what the cancellation resolves changed since, and the store reads again.
+
+</details>
+
+Mode `outcome` runs when such a run ends by success, failure or cancellation and finds the hash missing. A hand-back at shutdown writes nothing. While the hash is still missing and `resetSince` holds, the script writes a minimal record from the claim, with the end's parameters:
+
+- the state: Succeeded, DeadLettered for any failure, never retried, or Cancelled;
+- one history entry from Processing that names the finishing node and reason `RecreatedAfterReset`, with a failure's details;
+- the state's index and finished set;
+- the index entries above;
+- the state's expiry on the hash and history.
+
+The record holds no unique key or concurrency slot, and keeps no lease fields, result, continuation, batch, occurrence outcome, alert event or failure-rate count.
+
+Its answer is one of:
+
+- `PRESENT`, after which the run ends as usual;
+- `REFUSED`, after which the end is refused as for a stale token;
+- the record's fields and values.
+
+### Loading
+
+The store calls a script with EVALSHA and the SHA1 of its source. When the server answers NOSCRIPT, after a restart, a failover or SCRIPT FLUSH, the store sends EVAL with the source, which caches it on that server again, and goes back to EVALSHA on the next call.
+
+### Lua
+
+Scripts use the common subset of Lua 5.1 and 5.4:
+
+- no `bit`, `cjson`, `cmsgpack`, `redis.replicate_commands` or `redis.setresp`;
+- no `unpack` or `table.unpack`, `setfenv`, `getfenv`, `loadstring` or `load`;
+- no `goto`, `//`, bitwise operators, `utf8` or `string.pack`.
+
+A command name is a string literal in `redis.call('NAME', ...)` or `redis.pcall`.
+
+### Numbers as strings
+
+Every number passed to a script is a decimal string in ARGV, and a script stores and returns numbers as decimal integer strings, never floats: Lua 5.1 and 5.4 print a float differently.
+
+### Short
+
+A call touches a bounded number of entries, never one proportional to the store's size. A script has no loop over a whole set or list, and a loop is bounded by a count passed in ARGV, at most 500.
+
+Some loops are bounded by what one job, one batch or one call holds instead, as the contract makes each one step.
+
+<details markdown="1">
+<summary>The loops bounded by what one job, one batch or one call holds</summary>
+
+- A bulk create, a chain or a batch stores all of its jobs in one call, as the contract makes it all or nothing.
+- A requeue writes a finished job's hash, history and log anew without their expiry.
+- A run that replaces a job's parameters removes the old ones from its hash.
+- A transition resolves every awaiting continuation of the job it finishes or removes, all the way down, and every batch continuation its batch releases or cancels.
+- A batch's removal removes all of its members.
+- A trigger decides all of its occurrences, up to a RunAll job's MaxRunAllOccurrences, as the contract makes the write one step.
+- A recurring script reads the recurring job's waiting occurrences and its started ones whose job is unfinished, which its jobs in flight bound.
+- An evaluation of an alert rule fires at most MaxFirings (up to 1,000) events or lost nodes of each kind it reads and the condition's subjects the store read.
+- A digest pass removes the capped subjects of each rule cooldown it ends.
+- `mark-unroutable` compares every live node of the namespace the store read, which the deployment's nodes bound.
+- `expire-api-keys` marks every Active dashboard API key of the namespace whose expiry has come, read with ZRANGEBYSCORE without LIMIT, as the contract makes the marking one step, which the keys operators created bound.
+- `page-names` searches a set of names in as many steps as the count of its members has bits, each comparing the cursor with one name byte by byte.
+- `record-launch` finds the launches past the newest it keeps with one ZRANGE whose LIMIT offset is the number it keeps, at most 10,000, and removes them with one ZREMRANGEBYSCORE. That is one launch when every call keeps the same number, and at most the 10,000 a call may keep when a call keeps fewer than the one before.
+
+</details>
 
 ## Channels
 
-The store publishes on these channels and its nodes subscribe to them, with SUBSCRIBE only: a node that waits for work still polls, so a lost message costs one poll at most.
+The store publishes on these channels and its nodes subscribe to them, with SUBSCRIBE only. A node that waits for work still polls, so a lost message costs one poll at most.
 
 | Channel | Published when |
 |---|---|
@@ -289,7 +1005,7 @@ The store publishes on these channels and its nodes subscribe to them, with SUBS
 
 A node subscribes to the wake channels of the queues it has claimed from, or, until its first claim, to its namespace's, and to the controls channel.
 
-Every channel carries the `{_shared}` hash tag, so on a Redis Cluster a node sends its SUBSCRIBE and PUBLISH to the primary that holds the store's keys, as it does its scripts, rather than to whichever primary the client picks.
+Every channel carries the `{_shared}` hash tag. So on a Redis Cluster a node sends its SUBSCRIBE and PUBLISH to the primary that holds the store's keys, as it does its scripts, rather than to whichever primary the client picks.
 
 ## Notifications for SQL stores
 
@@ -300,15 +1016,36 @@ Every channel carries the `{_shared}` hash tag, so on a Redis Cluster a node sen
 | `<prefix>{_shared}{<namespace>}:wake` | a store write made a job Enqueued: a job created, promoted, handed back at shutdown, requeued, returned from Unroutable or taken back from an expired lease, or a continuation, batch continuation or recurring occurrence the write released or started |
 | `<prefix>{_shared}:controls` | a queue resumed, a queue's concurrency limit changed, the maintenance pause turned off, or a concurrency key's Max or a rate limit changed |
 
-The message is `1`, and receivers ignore what it holds: a message only makes a node claim from its store at once rather than at its next poll, and the claim reads the store as a poll does. A job created in the application's own transaction publishes nothing, as Bellhop does not see the commit, so the next poll finds it; nor does a run that ends while holding a concurrency key or a slot of a queue's limit, as the PostgreSQL store's NOTIFY does not either. Queue channels are not used: a node does not know the queues of every job a write moved.
+The message is `1`, and receivers ignore what it holds. A message only makes a node claim from its store at once rather than at its next poll, and the claim reads the store as a poll does.
 
-On Redis the mode sends only PUBLISH, SUBSCRIBE and UNSUBSCRIBE, besides StackExchange.Redis's own commands when it connects: no TIME, no script, and no key is ever read or written. A multiplexer Bellhop opens from a connection string has no tie-breaker key, so its connect sends no GET either; a multiplexer the application gives is used as the application configured it. Pub/sub belongs to no database, so the connection string's `defaultDatabase` does not matter.
+Two changes publish nothing:
 
-The channels are the Redis store's, so an installation that keeps its jobs in Redis under the same prefix can wake the nodes of this mode, and they its nodes, each such wake costing one claim that finds nothing. The controls channel carries both ways, whatever the namespaces. On the wake channel of a shared namespace, every enqueue of the Redis store wakes this mode's nodes, but this mode's signals reach a Redis-store node only until its first claim, after which it listens on its queues' channels instead. A distinct `KeyPrefix` keeps them apart.
+- A job created in the application's own transaction, as Bellhop does not see the commit. The next poll finds it.
+- A run that ends while holding a concurrency key or a slot of a queue's limit, as the PostgreSQL store's NOTIFY does not either.
+
+Queue channels are not used: a node does not know the queues of every job a write moved.
+
+On Redis the mode sends only PUBLISH, SUBSCRIBE and UNSUBSCRIBE, besides StackExchange.Redis's own commands when it connects: no TIME, no script, and no key is ever read or written.
+
+- A multiplexer Bellhop opens from a connection string has no tie-breaker key, so its connect sends no GET either.
+- A multiplexer the application gives is used as the application configured it.
+- Pub/sub belongs to no database, so the connection string's `defaultDatabase` does not matter.
+
+<details markdown="1">
+<summary>When a Redis store uses the same prefix</summary>
+
+The channels are the Redis store's. So an installation that keeps its jobs in Redis under the same prefix can wake the nodes of this mode, and they its nodes, each such wake costing one claim that finds nothing:
+
+- The controls channel carries both ways, whatever the namespaces.
+- On the wake channel of a shared namespace, every enqueue of the Redis store wakes this mode's nodes. This mode's signals reach a Redis-store node only until its first claim, after which it listens on its queues' channels instead.
+
+A distinct `KeyPrefix` keeps them apart.
+
+</details>
 
 ## Commands
 
-The store sends no command outside this list, directly or inside its scripts, and only on database 0. The list is the ceiling its tests enforce, not what it sends today: it sends no RPOP, LMOVE, BLMOVE, SCRIPT LOAD, MULTI or EXEC (below); "An ACL user for the store" lists the commands it does send.
+The store sends no command outside this list, directly or inside its scripts, and only on database 0. The list is the ceiling its tests enforce, not what it sends today: it sends no RPOP, LMOVE, BLMOVE, SCRIPT LOAD, MULTI or EXEC (below). "An ACL user for the store" lists the commands it does send.
 
 | Kind | Commands |
 |---|---|
@@ -321,17 +1058,68 @@ The store sends no command outside this list, directly or inside its scripts, an
 | Scripts and transactions | EVAL, EVALSHA, SCRIPT LOAD, MULTI and EXEC with no EVAL or EVALSHA between them |
 | Server | TIME, once per store call; HELLO, INFO, `EVAL "return 1" 0` and CONFIG GET, for checking the server (below) |
 
-StackExchange.Redis also sends commands of its own when it connects, to keep the connection alive, to discover the topology and to follow a Cluster's redirects: AUTH, HELLO, CLIENT SETNAME, CLIENT SETINFO, CLIENT ID, PING, ECHO, INFO, CONFIG GET, CLUSTER NODES, CLUSTER SLOTS, CLUSTER SHARDS, ASKING before a command it sends again to the server an ASK redirect names, READONLY to a Cluster's replicas, SENTINEL, ROLE, SUBSCRIBE to its own configuration channel and UNSUBSCRIBE, GET of its tie-breaker key, and QUIT. Of these, the store's own code sends only TIME, HELLO with no argument, INFO and CONFIG GET as below, and UNSUBSCRIBE of its wake channels: of the namespace's once a claim's queues are subscribed, of a channel whose SUBSCRIBE failed, and of every one at dispose.
-
-The store checks the server on every connection before its first call on it, and again after a lost connection or a change of roles; on a Cluster, the server it checks is the primary that owns the slot of `_shared`, where its scripts run: the server the client routes the slot to, once a CLUSTER NODES reply the client holds names it the slot's primary, since the client routes a slot whose owner it cannot reach to another primary; until then the store is in an outage and checks no other server. A slot that moves to another server is a new connection. The check: HELLO with no argument and INFO with no argument identify the family and version and read the persistence, eviction policy and replicas, and the trivial script `return 1`, sent as EVAL and never EVALSHA, probes scripting. CONFIG GET maxmemory-policy and CONFIG GET appendonly follow only when INFO lacks `maxmemory_policy` or `aof_enabled`. When the HELLO shows the connection an earlier check already ran on, unchanged (the same server, connection id, role and client socket), nothing else follows: the client can report one reconnection several times. A server that answers HELLO or INFO as a replica stops the check, as an outage. Each health-check run sends one INFO, and CONFIG GET appendonly when INFO lacks `aof_enabled`. StackExchange.Redis sends INFO and CONFIG only with allowAdmin, which the store sets on the multiplexer it opens; on a multiplexer the application gives it without allowAdmin, the store sends INFO as `EVAL "return redis.call('INFO')" 0` and no CONFIG GET.
-
 The store sends no MULTI: StackExchange.Redis sends SELECT with every transaction, so reads that must agree are made in one script or checked by the script that acts on them.
 
-The store never uses modules, FUNCTION or FCALL, Streams, keyspace notifications, hash-field expiry (HEXPIRE and its family), CLIENT TRACKING, KEYS, ZRANGEBYLEX, SELECT, WAIT, MSET, or any command only Redis 8 has, so it runs on Redis 7.2, Valkey and other Redis-compatible servers with no module loaded.
+The store never uses modules, FUNCTION or FCALL, Streams, keyspace notifications, hash-field expiry (HEXPIRE and its family), CLIENT TRACKING, KEYS, ZRANGEBYLEX, SELECT, WAIT, MSET, or any command only Redis 8 has. So it runs on Redis 7.2, Valkey and other Redis-compatible servers with no module loaded.
+
+### Commands StackExchange.Redis sends on its own
+
+StackExchange.Redis also sends commands of its own when it connects, to keep the connection alive, to discover the topology and to follow a Cluster's redirects:
+
+- AUTH, HELLO, CLIENT SETNAME, CLIENT SETINFO, CLIENT ID, PING, ECHO, INFO, CONFIG GET;
+- CLUSTER NODES, CLUSTER SLOTS, CLUSTER SHARDS;
+- ASKING, before a command it sends again to the server an ASK redirect names;
+- READONLY, to a Cluster's replicas;
+- SENTINEL, ROLE;
+- SUBSCRIBE to its own configuration channel, and UNSUBSCRIBE;
+- GET of its tie-breaker key;
+- QUIT.
+
+Of these, the store's own code sends only TIME, HELLO with no argument, INFO and CONFIG GET as below, and UNSUBSCRIBE of its wake channels:
+
+- of the namespace's, once a claim's queues are subscribed;
+- of a channel whose SUBSCRIBE failed;
+- of every one at dispose.
+
+### Checking the server
+
+The store checks the server on every connection before its first call on it, and again after a lost connection or a change of roles. A slot that moves to another server is a new connection.
+
+The check sends:
+
+- HELLO with no argument and INFO with no argument, which identify the family and version and read the persistence, eviction policy and replicas;
+- the trivial script `return 1`, sent as EVAL and never EVALSHA, which probes scripting;
+- CONFIG GET maxmemory-policy and CONFIG GET appendonly, only when INFO lacks `maxmemory_policy` or `aof_enabled`.
+
+Two answers end the check early:
+
+- When the HELLO shows the connection an earlier check already ran on, unchanged (the same server, connection id, role and client socket), nothing else follows: the client can report one reconnection several times.
+- A server that answers HELLO or INFO as a replica stops the check, as an outage.
+
+Each health-check run sends one INFO, and CONFIG GET appendonly when INFO lacks `aof_enabled`.
+
+StackExchange.Redis sends INFO and CONFIG only with allowAdmin, which the store sets on the multiplexer it opens. On a multiplexer the application gives it without allowAdmin, the store sends INFO as `EVAL "return redis.call('INFO')" 0` and no CONFIG GET.
+
+<details markdown="1">
+<summary>Which server is checked on a Cluster</summary>
+
+On a Cluster, the server the store checks is the primary that owns the slot of `_shared`, where its scripts run. That is the server the client routes the slot to, once a CLUSTER NODES reply the client holds names it the slot's primary, since the client routes a slot whose owner it cannot reach to another primary. Until then the store is in an outage and checks no other server.
+
+</details>
 
 ### An ACL user for the store
 
-The store can connect as an ACL user other than `default` (the `user=` and `password=` of its connection string). The user needs the keys and channels under the store's prefix, the commands the store and its scripts send, and the few StackExchange.Redis sends to connect; nothing else. Its key and channel patterns end with `{_shared}`, the tag every key and channel of a store carries right after the prefix, so that a grant for one prefix never matches the keys of another prefix that starts with it (`app` and `apple:`); a prefix holding `*`, `?`, `[`, `]` or `\` needs those escaped with `\` in the pattern. For the prefix `bellhop:`, create it on every server of a standalone setup:
+The store can connect as an ACL user other than `default` (the `user=` and `password=` of its connection string). The user needs:
+
+- the keys and channels under the store's prefix;
+- the commands the store and its scripts send;
+- the few StackExchange.Redis sends to connect.
+
+It needs nothing else.
+
+Its key and channel patterns end with `{_shared}`, the tag every key and channel of a store carries right after the prefix. So a grant for one prefix never matches the keys of another prefix that starts with it (`app` and `apple:`). A prefix holding `*`, `?`, `[`, `]` or `\` needs those escaped with `\` in the pattern.
+
+For the prefix `bellhop:`, create the user on every server of a standalone setup:
 
 ```
 ACL SETUSER bellhop reset on >password ~bellhop:{_shared}* &bellhop:{_shared}* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname
@@ -343,29 +1131,50 @@ On the primary and every replica of a Sentinel set, the same with ROLE, which St
 ACL SETUSER bellhop reset on >password ~bellhop:{_shared}* &bellhop:{_shared}* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname +role
 ```
 
-and on every Sentinel, which the client asks for the primary and listens to for a new one (`+switch-master`) and for other Sentinels (`+sentinel`), with the same password, as the client connects to the Sentinels with the user and password of its connection string:
+On every Sentinel, create the user with the same password, as the client connects to the Sentinels with the user and password of its connection string. The client asks a Sentinel for the primary, and listens to it for a new one (`+switch-master`) and for other Sentinels (`+sentinel`):
 
 ```
 ACL SETUSER bellhop reset on >password &+switch-master &+sentinel +sentinel|get-master-addr-by-name +sentinel|masters +sentinel|replicas +subscribe +ping +info
 ```
 
-On every server of a Cluster (ACL users are not shared between a Cluster's servers), the same as standalone with CLUSTER NODES, which the client reads the slot map with, and ASKING, which it sends before a command it sends again to the server an ASK redirect names while a slot moves: every key of a store is in one slot, so while a resharding moves that slot, a user without ASKING is refused every call on a key already moved.
+On every server of a Cluster (ACL users are not shared between a Cluster's servers), the same as standalone with CLUSTER NODES and ASKING:
+
+- CLUSTER NODES is what the client reads the slot map with.
+- ASKING is what the client sends before a command it sends again to the server an ASK redirect names while a slot moves. Every key of a store is in one slot, so while a resharding moves that slot, a user without ASKING is refused every call on a key already moved.
 
 ```
 ACL SETUSER bellhop reset on >password ~bellhop:{_shared}* &bellhop:{_shared}* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname +cluster|nodes +asking
 ```
 
-The list is what the store sends today, narrower than the baseline above: no RPOP, LMOVE, BLMOVE, MULTI, EXEC or SCRIPT LOAD. A script's commands are checked against the user too, so its data commands are on the list though the store sends them only inside EVALSHA. ECHO is required: StackExchange.Redis refuses a connection whose ECHO fails. CLIENT SETNAME gives the connection the `name=` of the connection string; without it the store runs, but its connections are unnamed in CLIENT LIST and MONITOR.
+The list is what the store sends today, narrower than the baseline above: no RPOP, LMOVE, BLMOVE, MULTI, EXEC or SCRIPT LOAD.
 
-StackExchange.Redis also sends commands the store does not need, which the user above is refused, with no effect on the store: CLIENT SETINFO and CLIENT ID; CONFIG GET; CLUSTER SLOTS, and CLUSTER NODES off a Cluster; READONLY to a Cluster's replicas, which the store never reads from; GET of its tie-breaker key `__Booksleeve_TieBreak`, which only picks between primaries a connection string names side by side; and SUBSCRIBE to its own `__Booksleeve_MasterChanged`, a broadcast of role changes made with the client's own primary-switching call, which the store never makes. A server records each refusal in `ACL LOG`. CONFIG GET is left out on purpose: the store reads the eviction policy and the persistence from INFO, and CONFIG GET would let the user read every setting, `requirepass` and `masterauth` among them. Grant `+config|get` only on a server whose INFO lacks `maxmemory_policy` or `aof_enabled`, where the store needs it to check those.
+- A script's commands are checked against the user too, so its data commands are on the list though the store sends them only inside EVALSHA.
+- ECHO is required: StackExchange.Redis refuses a connection whose ECHO fails.
+- CLIENT SETNAME gives the connection the `name=` of the connection string. Without it the store runs, but its connections are unnamed in CLIENT LIST and MONITOR.
+
+StackExchange.Redis also sends commands the store does not need. The user above is refused them, with no effect on the store, and a server records each refusal in `ACL LOG`:
+
+- CLIENT SETINFO and CLIENT ID;
+- CONFIG GET;
+- CLUSTER SLOTS, and CLUSTER NODES off a Cluster;
+- READONLY to a Cluster's replicas, which the store never reads from;
+- GET of its tie-breaker key `__Booksleeve_TieBreak`, which only picks between primaries a connection string names side by side;
+- SUBSCRIBE to its own `__Booksleeve_MasterChanged`, a broadcast of role changes made with the client's own primary-switching call, which the store never makes.
+
+> **CONFIG GET is left out on purpose.** The store reads the eviction policy and the persistence from INFO, and CONFIG GET would let the user read every setting, `requirepass` and `masterauth` among them. Grant `+config|get` only on a server whose INFO lacks `maxmemory_policy` or `aof_enabled`, where the store needs it to check those.
 
 ## The migration lock
 
-A node migrates the layout while it holds `<prefix>{_shared}:migration-lock`, which it sets to a token of its own with SET NX PX 30000. While another node holds the lock, the node logs `LayoutMigrationLockWaiting` (event 4300) once and tries again every 200 ms; once it has the lock, it reads the stored version again and applies only what is still missing. Each migration's script records its version only while the lock still holds the node's token, so a node that held the lock past its expiry writes nothing, and its start fails; the next start migrates. The node releases the lock with a script that deletes it only while it holds the node's token, also when its migration failed or was cancelled; when the release itself fails, the node logs `LayoutMigrationLockNotReleased` (event 4301) and the lock expires on its own. A node that dies holding the lock leaves it for at most 30 seconds.
+A node migrates the layout while it holds `<prefix>{_shared}:migration-lock`, which it sets to a token of its own with SET NX PX 30000.
+
+- While another node holds the lock, the node logs `LayoutMigrationLockWaiting` (event 4300) once and tries again every 200 ms. Once it has the lock, it reads the stored version again and applies only what is still missing.
+- Each migration's script records its version only while the lock still holds the node's token. So a node that held the lock past its expiry writes nothing, and its start fails; the next start migrates.
+- The node releases the lock with a script that deletes it only while it holds the node's token, also when its migration failed or was cancelled. When the release itself fails, the node logs `LayoutMigrationLockNotReleased` (event 4301) and the lock expires on its own.
+- A node that dies holding the lock leaves it for at most 30 seconds.
 
 ## Migrating by hand
 
-With `Bellhop:AutoMigrate` off, an operator records each layout version from the stored one up to the expected one, in order, while no node is migrating. Replace `bellhop:` with the store's prefix; a store with no `layout` field is at version 0.
+With `Bellhop:AutoMigrate` off, an operator records each layout version from the stored one up to the expected one, in order, while no node is migrating. Replace `bellhop:` with the store's prefix. A store with no `layout` field is at version 0.
 
 | Version | What it changes | Command |
 |---|---|---|

@@ -16,7 +16,27 @@ The pages under `docs/` are accurate and checked against the code, but hard to r
 
 ## Notes
 
-Status: in progress.
+Status: done; the owner reviews the wording.
+
+### What changed
+
+- `production.md` is a hub. Its sections are `health-checks.md`, `dashboard-access.md`, `dashboard.md`, `sql-stores.md` and `alerts.md`.
+- Every page but `diagnostics.md` was restructured. No paragraph outside a table is longer than 90 words; before, 23 paragraphs of the production page and 35 of the Redis key layout page were over 120.
+- The pages are not shorter in words. Their sentences were already terse, and lists, headings and collapsed blocks add markup. What a reader meets before opening a collapsed block is shorter: the SQL stores page shows about 2,100 words of 3,400.
+- Removed as repetition or history: the second statement of the oldest schema an alerts node starts on (alerts), the account of how the layout-1 rows were refined before release and a second description of the packed-list encoding (Redis key layout).
+- Fixed in passing: two links to the unpublished `snippets/` folder that were broken on the site, and a JSON block indented inside a list on the alerts page, which the snippet check did not read.
+
+### Found, not changed
+
+The rewrite did not correct facts. These looked wrong or unclear and are the owner's to settle:
+
+- `store-conformance.md` says "each of the 27 suites"; its table has 30 rows.
+- `sql-stores.md` lists the stores that keep namespaces without Redis, and later says how Redis keeps them.
+- `alerts.md` says a node on schema version 4 starts with `AutoMigrate` off, beside the rule that this release refuses to start below version 19, without saying the first is a node of an older release.
+- `dashboard-access.md` describes the JSON API's key-creation endpoint beside "a key never creates or revokes a key", without saying the endpoint needs a signed-in operator.
+- `dashboard.md` lists "Notification deliveries" among the lists, but no section describes a notifications page.
+- `event-ids.md` gives the core package 1000 to 2499; `EventIdCatalogueTests` allows it 1000 to 2999.
+- `redis-key-layout.md`, under Commands: "Of these, the store's own code sends only TIME, ..." but TIME is not in the list "these" refers to.
 
 ### Decisions
 
