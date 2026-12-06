@@ -14,31 +14,36 @@ snippets/
 Directory.Build.props
 """
 
+# The groups and their order are those of the index in docs/README.md.
 nav = [
   { "Home" = "README.md" },
-  { "Getting started" = "getting-started.md" },
-  { "Concepts" = "concepts.md" },
-  { "Recipes" = "recipes.md" },
-  { "Option reference" = "options.md" },
-  { "Operations" = [
+  { "Learn" = [
+    { "Getting started" = "getting-started.md" },
+    { "Concepts" = "concepts.md" },
+    { "Recipes" = "recipes.md" },
+    { "Testing your jobs" = "testing.md" },
+    { "Migrating from Hangfire" = "migrating-from-hangfire.md" },
+  ] },
+  { "Run it in production" = [
     { "Running in production" = "production.md" },
     { "Health checks" = "health-checks.md" },
     { "Dashboard access" = "dashboard-access.md" },
     { "The dashboard" = "dashboard.md" },
     { "The SQL stores" = "sql-stores.md" },
+    { "The Redis store" = "redis.md" },
     { "Alerts" = "alerts.md" },
     { "Prometheus" = "prometheus.md" },
+  ] },
+  { "Look things up" = [
+    { "Option reference" = "options.md" },
     { "Event ids" = "event-ids.md" },
     { "Diagnostics" = "diagnostics.md" },
-  ] },
-  { "Testing your jobs" = "testing.md" },
-  { "Migrating from Hangfire" = "migrating-from-hangfire.md" },
-  { "Redis" = [
-    { "The Redis store" = "redis.md" },
     { "Redis key layout" = "redis-key-layout.md" },
+    { "Upgrading" = "upgrading/README.md" },
   ] },
-  { "Store conformance" = "store-conformance.md" },
-  { "Upgrading" = "upgrading/README.md" },
+  { "Write a store" = [
+    { "Store conformance" = "store-conformance.md" },
+  ] },
 ]
 
 [project.theme]
