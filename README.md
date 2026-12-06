@@ -79,7 +79,7 @@ A job is a plain record with a stable name. The handler is an ordinary class bui
 
 ## Documents
 
-- [docs/](docs/README.md): the documentation, starting with getting started
+- [docs/](docs/README.md): the documentation, starting with getting started; published at [bellhop.dotfinity.eu](https://bellhop.dotfinity.eu)
 - [.claude/skills/bellhop/](.claude/skills/bellhop/SKILL.md): a skill that teaches an AI coding agent to use Bellhop; copy the folder into your application's `.claude/skills/` or `.agents/skills/` ([AGENTS.md](AGENTS.md) points other agents to it)
 - [ROADMAP.md](ROADMAP.md): the public roadmap, milestone by milestone
 - [specs/](specs/): the requirements, technical specifications and non-functional requirements, with their formal models

@@ -355,3 +355,7 @@ specs/model/**/states/
 # Only .tla and .cfg files are kept under specs/model.
 specs/model/**/*.json
 specs/model/**/*.md
+
+# Zensical docs site output and cache.
+site/
+.cache/

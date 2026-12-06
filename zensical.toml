@@ -1,0 +1,85 @@
+[project]
+site_name = "Bellhop"
+site_description = "Background jobs for .NET: delayed, recurring and batched jobs on PostgreSQL, SQL Server, SQLite or Redis."
+site_url = "https://bellhop.dotfinity.eu/"
+repo_url = "https://github.com/Dotfinity/bellhop"
+repo_name = "Dotfinity/bellhop"
+edit_uri = "edit/main/docs/"
+docs_dir = "docs"
+site_dir = "site"
+strict = true
+# The snippet projects and their build props are C# that the build compiles; the pages inline them already.
+exclude_docs = """
+snippets/
+Directory.Build.props
+"""
+
+nav = [
+  { "Home" = "README.md" },
+  { "Getting started" = "getting-started.md" },
+  { "Concepts" = "concepts.md" },
+  { "Recipes" = "recipes.md" },
+  { "Option reference" = "options.md" },
+  { "Operations" = [
+    { "Running in production" = "production.md" },
+    { "Prometheus" = "prometheus.md" },
+    { "Event ids" = "event-ids.md" },
+    { "Diagnostics" = "diagnostics.md" },
+  ] },
+  { "Testing your jobs" = "testing.md" },
+  { "Migrating from Hangfire" = "migrating-from-hangfire.md" },
+  { "Redis" = [
+    { "The Redis store" = "redis.md" },
+    { "Redis key layout" = "redis-key-layout.md" },
+  ] },
+  { "Store conformance" = "store-conformance.md" },
+  { "Upgrading" = "upgrading/README.md" },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.action.edit",
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true
