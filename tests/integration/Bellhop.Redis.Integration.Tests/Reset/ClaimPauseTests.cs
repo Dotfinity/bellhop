@@ -22,12 +22,12 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
 {
-    private const string Recurring = "nightly-sync";
-    private const string Queued = "queued-sync";
-    private const int Jobs = 6;
+    private const string _recurring = "nightly-sync";
+    private const string _queued = "queued-sync";
+    private const int _jobs = 6;
 
-    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _leaseDuration = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     [Theory]
     [Trait("Req", "REQ-526")]
@@ -39,19 +39,19 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
     [InlineData("older")]
     public async Task WorkersPollingThroughALoss_ClaimNothing_AndCreateNoOccurrence_UntilTheFlagIsCleared_ThenBothResume(string loss)
     {
-        var stores = Enumerable.Range(0, 3).Select(_ => Scope.CreateStore(bellhop: new BellhopOptions { LeaseDuration = LeaseDuration })).ToList();
+        var stores = Enumerable.Range(0, 3).Select(_ => Scope.CreateStore(bellhop: new BellhopOptions { LeaseDuration = _leaseDuration })).ToList();
         foreach (var store in stores)
         {
             store.WorkerStarting();
-            await store.ClaimJobAsync(new JobClaim("seeing", ["idle"], ["PlainJob"], Lease), Ct);
+            await store.ClaimJobAsync(new JobClaim("seeing", ["idle"], ["PlainJob"], _lease), Ct);
         }
 
         // A waiting occurrence that could start: its earlier occurrence's job finished.
         var later = (await stores[0].GetUtcNowAsync(Ct)).AddDays(1);
-        (await stores[0].AddRecurringJobAsync(RecurringJob(Queued, Whole(later), OverlapPolicy.Queue), Ct)).Should().BeTrue();
-        var earlier = (await stores[0].CreateOccurrenceAsync(Occurrence(Queued, null, OverlapPolicy.Queue), "setup", Ct)).Job!;
-        (await stores[0].CreateOccurrenceAsync(Occurrence(Queued, null, OverlapPolicy.Queue), "setup", Ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting);
-        var token = (await stores[0].ClaimJobByIdAsync(earlier.Id, "setup", Lease, Ct)).Claimed!.LeaseToken;
+        (await stores[0].AddRecurringJobAsync(RecurringJob(_queued, Whole(later), OverlapPolicy.Queue), Ct)).Should().BeTrue();
+        var earlier = (await stores[0].CreateOccurrenceAsync(Occurrence(_queued, null, OverlapPolicy.Queue), "setup", Ct)).Job!;
+        (await stores[0].CreateOccurrenceAsync(Occurrence(_queued, null, OverlapPolicy.Queue), "setup", Ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting);
+        var token = (await stores[0].ClaimJobByIdAsync(earlier.Id, "setup", _lease, Ct)).Claimed!.LeaseToken;
         (await stores[0].MarkJobSucceededAsync(earlier.Id, token, "setup", null, Ct)).Should().NotBeNull();
 
         var seen = (await Scope.GenerationAsync()).Marker!.Value;
@@ -59,19 +59,19 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
         if (loss == "older")
         {
             // Until a worker detects a rollback, a client's claims go on against the restored data.
-            await stores[0].ClaimJobAsync(new JobClaim("seeing", ["idle"], ["PlainJob"], Lease), Ct);
+            await stores[0].ClaimJobAsync(new JobClaim("seeing", ["idle"], ["PlainJob"], _lease), Ct);
             (await Scope.GenerationAsync()).IsFlagged.Should().BeTrue();
         }
 
         var enqueued = await stores[0].CreateJobsAsync(
-            [.. Enumerable.Range(0, Jobs).Select(i => new NewJob("PlainJob", "{}", "default", uniqueKey: i % 2 == 0 ? $"unique-{i}" : null))], "client", Ct);
+            [.. Enumerable.Range(0, _jobs).Select(i => new NewJob("PlainJob", "{}", "default", uniqueKey: i % 2 == 0 ? $"unique-{i}" : null))], "client", Ct);
         enqueued.Should().AllSatisfy(c => c.Outcome.Should().Be(JobCreationOutcome.Created), "enqueues are never held by the pause");
         var now = await stores[0].GetUtcNowAsync(Ct);
-        (await stores[0].AddRecurringJobAsync(RecurringJob(Recurring, Whole(now).AddMinutes(-1), OverlapPolicy.Allow), Ct)).Should().BeTrue();
+        (await stores[0].AddRecurringJobAsync(RecurringJob(_recurring, Whole(now).AddMinutes(-1), OverlapPolicy.Allow), Ct)).Should().BeTrue();
         var clientConnection = Scope.ConnectionString();
         var client = Scope.Own(new RedisJobStore(
             new RedisConnection(clientConnection), Scope.Options(), new FakeTimeProvider(), NullLoggerFactory.Instance, StoreNamespace.Default,
-            new BellhopOptions { LeaseDuration = LeaseDuration }, Scope.TimeOffset));
+            new BellhopOptions { LeaseDuration = _leaseDuration }, Scope.TimeOffset));
 
         var polls = new Polls();
         using var done = CancellationTokenSource.CreateLinkedTokenSource(Ct);
@@ -82,14 +82,14 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
 
         var claimed = polls.Claimed;
         var triggers = polls.Triggers;
-        claimed.Should().HaveCount(Jobs, "claims resumed after the clear");
+        claimed.Should().HaveCount(_jobs, "claims resumed after the clear");
         claimed.Should().OnlyHaveUniqueItems();
         triggers.Should().ContainSingle("the trigger resumed after the clear, and one node's write won").Which.Occurrences.Should().ContainSingle();
         var generation = Scope.GenerationKey().ToString();
         var clear = Index(lines, l => l.IsLua && l.Command == "HDEL" && l.Arguments[1] == generation);
         clear.Should().BeGreaterThanOrEqualTo(0, "a worker cleared the flag");
         var claims = Indexes(lines, l => l.IsLua && l.Command == "HSET" && l.Arguments.Skip(2).Take(2).SequenceEqual(["state", "2"]));
-        claims.Should().HaveCount(Jobs).And.OnlyContain(i => i > clear, "no job moved to Processing before the flag was cleared");
+        claims.Should().HaveCount(_jobs).And.OnlyContain(i => i > clear, "no job moved to Processing before the flag was cleared");
         var jobKey = new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(Scope.Prefix + "{_shared}{default}:job:") + "[^:]+$");
         var created = Enumerable.Range(0, lines.Count).Where(i => lines[i].Line is { IsLua: true, Command: "HSET" } line && jobKey.IsMatch(line.Arguments[1])
             && lines[i].Parent >= 0 && CallRecording.ScriptName(lines[lines[i].Parent].Line) == "write-recurring").Select(i => lines[i].Parent).Distinct().ToList();
@@ -125,7 +125,7 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
                 store.Reseeded(pass);
             }
 
-            if (await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], Lease), ct) is { } job)
+            if (await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], _lease), ct) is { } job)
             {
                 polls.Claimed.Add(job.Job.Id);
             }
@@ -144,12 +144,12 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
         while (!polls.Over(workers))
         {
             ct.ThrowIfCancellationRequested();
-            if (await client.ClaimJobAsync(new JobClaim("client", ["default"], ["PlainJob"], Lease), ct) is { } job)
+            if (await client.ClaimJobAsync(new JobClaim("client", ["default"], ["PlainJob"], _lease), ct) is { } job)
             {
                 polls.Claimed.Add(job.Job.Id);
             }
 
-            if ((await client.ClaimJobByIdAsync(target, "client", Lease, ct)).Claimed is { } byId)
+            if ((await client.ClaimJobByIdAsync(target, "client", _lease, ct)).Claimed is { } byId)
             {
                 polls.Claimed.Add(byId.Job.Id);
             }
@@ -175,7 +175,7 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
         var due = await store.GetDueRecurringJobsAsync(10, ct);
         foreach (var read in due)
         {
-            var write = RecurringJobWrite.Trigger(read, read.NextRunAt!.Value.AddHours(1), null, [Occurrence(Recurring, read.NextRunAt, OverlapPolicy.Allow)], null);
+            var write = RecurringJobWrite.Trigger(read, read.NextRunAt!.Value.AddHours(1), null, [Occurrence(_recurring, read.NextRunAt, OverlapPolicy.Allow)], null);
             if (await store.WriteRecurringJobAsync(write, node, ct) is { } written)
             {
                 polls.Triggers.Add(written);
@@ -254,6 +254,6 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
 
         /// <summary>Every job claimed, the trigger landed, the waiting occurrence started and every worker Ready.</summary>
         public bool Over(IReadOnlyList<RedisJobStore> workers) =>
-            Claimed.Count >= Jobs && !Triggers.IsEmpty && !Started.IsEmpty && workers.All(w => w.Readiness.State == RedisStoreState.Ready);
+            Claimed.Count >= _jobs && !Triggers.IsEmpty && !Started.IsEmpty && workers.All(w => w.Readiness.State == RedisStoreState.Ready);
     }
 }

@@ -25,7 +25,7 @@ internal sealed class RedisConformanceStore : ConformanceStore
     // Moves an enqueued job out of its ready list and the enqueued set into another state, keeping the indexes right.
     // KEYS: the job hash, its ready list, the queue's priorities, the enqueued set, the Enqueued index, the new state's
     // index, the Unroutable set of its name. ARGV: the id, its priority, its sequence number, the new state.
-    private const string MoveOutOfEnqueued = """
+    private const string _moveOutOfEnqueued = """
         redis.call('LREM', KEYS[2], 1, ARGV[1])
         if redis.call('LLEN', KEYS[2]) == 0 then
           redis.call('ZREM', KEYS[3], ARGV[2])
@@ -40,7 +40,7 @@ internal sealed class RedisConformanceStore : ConformanceStore
         return 1
         """;
 
-    private static readonly TimeSpan StaleNodeAge = TimeSpan.FromDays(1);
+    private static readonly TimeSpan _staleNodeAge = TimeSpan.FromDays(1);
 
     private readonly RedisTestScope _scope;
     private readonly RedisJobStore _store;
@@ -63,7 +63,7 @@ internal sealed class RedisConformanceStore : ConformanceStore
     /// <summary>A store in the test's scope, which the test disposes.</summary>
     public static async Task<RedisConformanceStore> CreateAsync(RedisTestScope scope)
     {
-        var store = scope.CreateStore(clock: TimeProvider.System, staleNodeAge: StaleNodeAge);
+        var store = scope.CreateStore(clock: TimeProvider.System, staleNodeAge: _staleNodeAge);
         await store.MigrateAsync(TestContext.Current.CancellationToken);
         return new RedisConformanceStore(scope, store, ownsScope: false);
     }
@@ -77,7 +77,7 @@ internal sealed class RedisConformanceStore : ConformanceStore
         var scope = await RedisTestScope.CreateAsync(server);
         try
         {
-            var store = scope.CreateStore(clock: TimeProvider.System, staleNodeAge: StaleNodeAge);
+            var store = scope.CreateStore(clock: TimeProvider.System, staleNodeAge: _staleNodeAge);
             await store.MigrateAsync(TestContext.Current.CancellationToken);
             return new RedisConformanceStore(scope, store, ownsScope: true);
         }
@@ -88,12 +88,12 @@ internal sealed class RedisConformanceStore : ConformanceStore
         }
     }
 
-    public override Task<IJobStore> OpenNodeAsync(CancellationToken ct) => Task.FromResult<IJobStore>(_scope.CreateStore(clock: TimeProvider.System, staleNodeAge: StaleNodeAge));
+    public override Task<IJobStore> OpenNodeAsync(CancellationToken ct) => Task.FromResult<IJobStore>(_scope.CreateStore(clock: TimeProvider.System, staleNodeAge: _staleNodeAge));
 
     public override async Task<IJobStore> ForNamespaceAsync(string namespaceName, CancellationToken ct)
     {
         await _scope.SeedGenerationAsync(namespaceName);
-        return _scope.CreateStore(namespaceName, TimeProvider.System, staleNodeAge: StaleNodeAge);
+        return _scope.CreateStore(namespaceName, TimeProvider.System, staleNodeAge: _staleNodeAge);
     }
 
     public override Task PassTimeAsync(TimeSpan time, CancellationToken ct)
@@ -125,7 +125,7 @@ internal sealed class RedisConformanceStore : ConformanceStore
 
         var (queue, priority, name, sequence) = ((string)fields[1]!, (string)fields[2]!, (string)fields[3]!, (string)fields[4]!);
         await Admin.ScriptEvaluateAsync(
-            MoveOutOfEnqueued,
+            _moveOutOfEnqueued,
             [job, keys.Ready(queue, int.Parse(priority, CultureInfo.InvariantCulture)), keys.Priorities(queue), keys.Enqueued,
                 keys.State(JobState.Enqueued), keys.State(state), keys.Unroutable(name)],
             [id.Value, priority, sequence, ((int)state).ToString(CultureInfo.InvariantCulture)]);

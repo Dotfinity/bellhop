@@ -17,17 +17,17 @@ public sealed class BasicAuthPropertyTests
 {
     // A failed check costs one PBKDF2 at 600,000 iterations, so runs are few and short; a verified password is
     // remembered for 5 minutes of the fake clock, so a run mostly pays for its failures.
-    private const int Runs = 4;
-    private const int Steps = 30;
+    private const int _runs = 4;
+    private const int _steps = 30;
 
-    private static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _window = TimeSpan.FromMinutes(5);
 
-    private static readonly string[] Addresses = ["192.0.2.1", "192.0.2.2", "198.51.100.3"];
+    private static readonly string[] _addresses = ["192.0.2.1", "192.0.2.2", "198.51.100.3"];
 
-    private static readonly TimeSpan[] ClockSteps =
+    private static readonly TimeSpan[] _clockSteps =
         [TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(6)];
 
-    public static TheoryData<int> Seeds => [.. Enumerable.Range(0, Runs)];
+    public static TheoryData<int> Seeds => [.. Enumerable.Range(0, _runs)];
 
     [Theory]
     [MemberData(nameof(Seeds))]
@@ -47,20 +47,20 @@ public sealed class BasicAuthPropertyTests
             o =>
             {
                 o.MaxFailedLogins = maxFailures;
-                o.LoginLockoutWindow = Window;
+                o.LoginLockoutWindow = _window;
             },
             apiKeys: true);
         var operateKey = await app.Keys.SeedKeyAsync("ci", ApiKeyScope.Operate);
         var viewKey = await app.Keys.SeedKeyAsync("reports", ApiKeyScope.View);
-        var model = new Model(maxFailures, Window);
+        var model = new Model(maxFailures, _window);
         var written = 0L;
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        for (var step = 0; step < Steps; step++)
+        for (var step = 0; step < _steps; step++)
         {
-            app.Clock.Advance(ClockSteps[random.Next(ClockSteps.Length)]);
+            app.Clock.Advance(_clockSteps[random.Next(_clockSteps.Length)]);
             var now = app.Clock.GetUtcNow();
-            var address = Addresses[random.Next(Addresses.Length)];
+            var address = _addresses[random.Next(_addresses.Length)];
             var operate = random.Next(3) == 0;
             var because = $"seed {seed}, step {step}, {now:O}, from {address}";
 

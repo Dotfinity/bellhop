@@ -12,17 +12,17 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     // The answer of a lease renewal or progress write that found no hash of the job.
-    private const string MissingReply = "MISSING";
+    private const string _missingReply = "MISSING";
 
     // The answer of recreate-run when the job's hash exists after all.
-    private const string PresentReply = "PRESENT";
+    private const string _presentReply = "PRESENT";
 
     // The answer of recreate-run when the run may not re-create its record.
-    private const string RefusedReply = "REFUSED";
+    private const string _refusedReply = "REFUSED";
 
     // The claim's fields a re-created record leaves out: the script writes them anew, or what they refer to is gone. The
     // log's size would charge the capture limit for lines the reset erased with the log.
-    private static readonly FrozenSet<string> NotRecreated = new[]
+    private static readonly FrozenSet<string> _notRecreated = new[]
     {
         RedisJobFields.State, RedisJobFields.ChangedAt, RedisJobFields.LeaseExpiresAt, RedisJobFields.BatchId, RedisJobFields.ParentId,
         RedisJobFields.Condition, RedisJobFields.CancellationRequested, RedisJobFields.Progress, RedisJobFields.ProgressMessage,
@@ -59,7 +59,7 @@ internal sealed partial class RedisJobStore
                 holder = (string?)await database.StringGetAsync(_keys.Unique(unique)).ConfigureAwait(false);
                 if (holder is not null && holder != run.JobId)
                 {
-                    var fields = await database.HashGetAsync(_keys.Job(holder), RedisJobFields.Read(KeyFields)).ConfigureAwait(false);
+                    var fields = await database.HashGetAsync(_keys.Job(holder), RedisJobFields.Read(_keyFields)).ConfigureAwait(false);
                     if (!fields[0].IsNull)
                     {
                         holderFields = KeyFieldsOf(fields);
@@ -86,12 +86,12 @@ internal sealed partial class RedisJobStore
                 continue;
             }
 
-            if (IsReply(reply, PresentReply))
+            if (IsReply(reply, _presentReply))
             {
                 return new RunRecreation(null, Present: true);
             }
 
-            if (IsReply(reply, RefusedReply))
+            if (IsReply(reply, _refusedReply))
             {
                 return new RunRecreation(null, Present: false);
             }
@@ -151,7 +151,7 @@ internal sealed partial class RedisJobStore
         call.Add(recurring is null ? 0 : call.Key(_keys.OccurrenceIds(recurring)));
         call.AddHolding(_keys, claim[RedisJobFields.ConcurrencyKey]);
 
-        AddRecreateFields(call, fields, claim.Fields.Where(f => !NotRecreated.Contains(f.Key) && !f.Key.StartsWith(RedisJobFields.DetachmentPrefix, StringComparison.Ordinal)));
+        AddRecreateFields(call, fields, claim.Fields.Where(f => !_notRecreated.Contains(f.Key) && !f.Key.StartsWith(RedisJobFields.DetachmentPrefix, StringComparison.Ordinal)));
         call.Set(entries, RedisText.Integer(call.NextArgument));
         AddIndexEntries(call, queue, claim.Name, TagsOf(claim), claim[RedisJobFields.CorrelationId], parent: null);
         if (other is not null && holderFields is not null)
@@ -200,7 +200,7 @@ internal sealed partial class RedisJobStore
         }));
 
         // The run's parameters replace the job's, as they would at the end of a run that kept its record.
-        var kept = claim.Fields.Where(f => !NotRecreated.Contains(f.Key) && f.Key is not (RedisJobFields.LeaseOwner or RedisJobFields.LeaseToken)
+        var kept = claim.Fields.Where(f => !_notRecreated.Contains(f.Key) && f.Key is not (RedisJobFields.LeaseOwner or RedisJobFields.LeaseToken)
             && !f.Key.StartsWith(RedisJobFields.DetachmentPrefix, StringComparison.Ordinal)
             && !(parameters is not null && f.Key.StartsWith(RedisJobFields.ParameterPrefix, StringComparison.Ordinal)));
         var replaced = parameters?.Select(p => KeyValuePair.Create(RedisJobFields.ParameterPrefix + p.Key, p.Value)) ?? [];
@@ -210,12 +210,12 @@ internal sealed partial class RedisJobStore
         AddGeneration(call);
 
         var (_, reply) = await EvaluateObservedAsync(RedisScripts.RecreateRun, database, call, now).ConfigureAwait(false);
-        if (IsReply(reply, PresentReply))
+        if (IsReply(reply, _presentReply))
         {
             return null;
         }
 
-        if (IsReply(reply, RefusedReply))
+        if (IsReply(reply, _refusedReply))
         {
             return false;
         }

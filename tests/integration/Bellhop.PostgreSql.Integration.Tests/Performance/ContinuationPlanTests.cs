@@ -13,9 +13,9 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 [Collection(Measurements.Name)]
 public sealed class ContinuationPlanTests(PostgresServer server)
 {
-    private const int Jobs = 100_000;
+    private const int _jobs = 100_000;
 
-    private static readonly StoreSql Sql = new("bellhop");
+    private static readonly StoreSql _sql = new("bellhop");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -40,7 +40,7 @@ public sealed class ContinuationPlanTests(PostgresServer server)
                 '{"{}"}', now(), 5, ARRAY[]::bigint[], 0,
                 lpad(({PostgresJobs.Number(parent)} + g + 1)::text, 19, '0'),
                 CASE WHEN g % 2 = 0 THEN NULL ELSE g % 3 END
-            FROM generate_series(1, {Jobs}) AS g;
+            FROM generate_series(1, {_jobs}) AS g;
             ANALYZE bellhop.jobs;
             """);
 
@@ -48,7 +48,7 @@ public sealed class ContinuationPlanTests(PostgresServer server)
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         var plan = await QueryPlan.ExplainAsync(
             connection,
-            Sql.ResolveContinuations,
+            _sql.ResolveContinuations,
             "ANALYZE, BUFFERS",
             p =>
             {

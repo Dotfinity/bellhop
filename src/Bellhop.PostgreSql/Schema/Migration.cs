@@ -10,7 +10,7 @@ namespace Bellhop.PostgreSql.Schema;
 /// <param name="Template">The migration's SQL, with <c>{schema}</c> where the quoted schema name goes.</param>
 internal sealed record Migration(int Version, string Description, string Template)
 {
-    private const string SchemaPlaceholder = "{schema}";
+    private const string _schemaPlaceholder = "{schema}";
 
     /// <summary>
     /// The exact SQL a node runs for this migration inside one transaction, and that the DBA script holds: the
@@ -24,7 +24,7 @@ internal sealed record Migration(int Version, string Description, string Templat
     public string Render(string schema)
     {
         var quoted = SchemaName.Quote(schema);
-        var migration = Template.Replace(SchemaPlaceholder, quoted, StringComparison.Ordinal).TrimEnd();
+        var migration = Template.Replace(_schemaPlaceholder, quoted, StringComparison.Ordinal).TrimEnd();
         var stamp = string.Create(
             CultureInfo.InvariantCulture,
             $"UPDATE {quoted}.store_state SET schema_version = {Version} WHERE schema_version < {Version};");

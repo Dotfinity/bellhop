@@ -9,9 +9,9 @@ namespace Bellhop.Benchmarks.Tests.Harness;
 /// </summary>
 public sealed class PostgresScope : IAsyncDisposable
 {
-    private static readonly TimeSpan ServerWait = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan RetryStep = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan CleanupWait = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _serverWait = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _retryStep = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _cleanupWait = TimeSpan.FromSeconds(30);
 
     private readonly NpgsqlDataSource _dataSource;
 
@@ -80,7 +80,7 @@ public sealed class PostgresScope : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         // Bounded, and apart from the test's token, so a cancelled or failed measure still drops its schema.
-        using var cleanup = new CancellationTokenSource(CleanupWait, BenchmarkRun.Time);
+        using var cleanup = new CancellationTokenSource(_cleanupWait, BenchmarkRun.Time);
         try
         {
             await using var command = _dataSource.CreateCommand($"DROP SCHEMA IF EXISTS \"{Schema}\" CASCADE");
@@ -108,14 +108,14 @@ public sealed class PostgresScope : IAsyncDisposable
                 await using var command = dataSource.CreateCommand("SHOW server_version");
                 return (string?)await command.ExecuteScalarAsync(ct) ?? "unknown";
             }
-            catch (NpgsqlException exception) when (exception.IsTransient && time.GetElapsedTime(waitStarted) < ServerWait)
+            catch (NpgsqlException exception) when (exception.IsTransient && time.GetElapsedTime(waitStarted) < _serverWait)
             {
-                await Task.Delay(RetryStep, time, ct);
+                await Task.Delay(_retryStep, time, ct);
             }
             catch (NpgsqlException exception) when (exception.IsTransient)
             {
                 throw new InvalidOperationException(
-                    $"The PostgreSQL server of {BenchmarkSettings.PostgresVariable} accepted no connection within {ServerWait.TotalSeconds:0} s.", exception);
+                    $"The PostgreSQL server of {BenchmarkSettings.PostgresVariable} accepted no connection within {_serverWait.TotalSeconds:0} s.", exception);
             }
             catch (NpgsqlException exception)
             {

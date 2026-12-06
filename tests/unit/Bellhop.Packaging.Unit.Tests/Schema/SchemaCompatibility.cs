@@ -57,7 +57,7 @@ namespace Bellhop.Packaging.Tests.Schema;
 /// </remarks>
 public static partial class SchemaCompatibility
 {
-    private static readonly Dictionary<string, int> IntegerRanks = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, int> _integerRanks = new(StringComparer.Ordinal)
     {
         ["tinyint"] = 1,
         ["smallint"] = 2,
@@ -69,16 +69,16 @@ public static partial class SchemaCompatibility
         ["int8"] = 4,
     };
 
-    private static readonly HashSet<string> VariableLength = new(StringComparer.Ordinal) { "varchar", "character varying", "nvarchar", "varbinary", "bit varying" };
+    private static readonly HashSet<string> _variableLength = new(StringComparer.Ordinal) { "varchar", "character varying", "nvarchar", "varbinary", "bit varying" };
 
-    private static readonly HashSet<string> FractionalSeconds = new(StringComparer.Ordinal) { "datetime2", "datetimeoffset", "time" };
+    private static readonly HashSet<string> _fractionalSeconds = new(StringComparer.Ordinal) { "datetime2", "datetimeoffset", "time" };
 
-    private static readonly HashSet<string> Decimal = new(StringComparer.Ordinal) { "numeric", "decimal" };
+    private static readonly HashSet<string> _decimal = new(StringComparer.Ordinal) { "numeric", "decimal" };
 
-    private static readonly string[] FilledBy = ["identity", "generated", "computed", "autoincrement", "rowversion"];
+    private static readonly string[] _filledBy = ["identity", "generated", "computed", "autoincrement", "rowversion"];
 
     // The kinds whose names start with their table's.
-    private static readonly HashSet<string> TableParts = new(StringComparer.Ordinal) { "column", "index", "constraint", "trigger" };
+    private static readonly HashSet<string> _tableParts = new(StringComparer.Ordinal) { "column", "index", "constraint", "trigger" };
 
     /// <summary>
     /// Every way the build's schema breaks the baseline's, one readable line each, naming the object; empty when the build
@@ -112,7 +112,7 @@ public static partial class SchemaCompatibility
             if (!after.TryGetValue(KeyOf(old), out var now))
             {
                 // A dropped table is one violation, not one more for each of its columns, indexes and constraints.
-                if (old.Kind == "table" || !TableParts.Contains(old.Kind) || !droppedTables.Contains(TableOf(old.Name)))
+                if (old.Kind == "table" || !_tableParts.Contains(old.Kind) || !droppedTables.Contains(TableOf(old.Name)))
                 {
                     violations.Add($"drops {old.Kind} {old.Name}");
                 }
@@ -138,7 +138,7 @@ public static partial class SchemaCompatibility
                     $"adds foreign key {added.Name} referencing {referenced} without ON DELETE CASCADE or SET NULL, which refuses the baseline's deletes of its rows");
             }
 
-            if (!TableParts.Contains(added.Kind) || !baselineTables.Contains(TableOf(added.Name)))
+            if (!_tableParts.Contains(added.Kind) || !baselineTables.Contains(TableOf(added.Name)))
             {
                 continue;
             }
@@ -183,14 +183,14 @@ public static partial class SchemaCompatibility
             return true;
         }
 
-        if (IntegerRanks.TryGetValue(from, out var fromRank) && IntegerRanks.TryGetValue(to, out var toRank))
+        if (_integerRanks.TryGetValue(from, out var fromRank) && _integerRanks.TryGetValue(to, out var toRank))
         {
             return toRank >= fromRank;
         }
 
         var (fromName, fromArguments) = Parse(from);
         var (toName, toArguments) = Parse(to);
-        if (VariableLength.Contains(fromName) && fromArguments.Length == 1)
+        if (_variableLength.Contains(fromName) && fromArguments.Length == 1)
         {
             var unbounded = toName == fromName && (toArguments.Length == 0 || toArguments is ["max"]);
             var stringToText = toName == "text" && fromName is "varchar" or "character varying";
@@ -198,14 +198,14 @@ public static partial class SchemaCompatibility
                 && Number(toArguments[0]) >= Number(fromArguments[0]));
         }
 
-        if (Decimal.Contains(fromName) && toName == fromName && fromArguments.Length == 2 && toArguments.Length == 2)
+        if (_decimal.Contains(fromName) && toName == fromName && fromArguments.Length == 2 && toArguments.Length == 2)
         {
             var (fromPrecision, fromScale) = (Number(fromArguments[0]), Number(fromArguments[1]));
             var (toPrecision, toScale) = (Number(toArguments[0]), Number(toArguments[1]));
             return toScale >= fromScale && toPrecision - toScale >= fromPrecision - fromScale;
         }
 
-        return FractionalSeconds.Contains(fromName) && toName == fromName && fromArguments.Length == 1 && toArguments.Length == 1
+        return _fractionalSeconds.Contains(fromName) && toName == fromName && fromArguments.Length == 1 && toArguments.Length == 1
             && Number(toArguments[0]) >= Number(fromArguments[0]);
     }
 
@@ -258,7 +258,7 @@ public static partial class SchemaCompatibility
     }
 
     private static bool FilledByDatabase(Item column) =>
-        column.Fields.Length > 3 && FilledBy.Any(f => column.Fields[3].Contains(f, StringComparison.OrdinalIgnoreCase));
+        column.Fields.Length > 3 && _filledBy.Any(f => column.Fields[3].Contains(f, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsUniqueKey(Item constraint) => UniqueKeyDefinition().IsMatch(constraint.Fields[1]);
 
@@ -327,7 +327,7 @@ public static partial class SchemaCompatibility
         var parts = line[(space + 1)..].Split(" | ");
         Item item = (line[..space], parts[0], parts[1..]);
         var needed = item.Kind switch { "column" => 3, "index" => 3, "constraint" => 2, _ => 0 };
-        if (item.Fields.Length < needed || (TableParts.Contains(item.Kind) && !item.Name.Contains('.', StringComparison.Ordinal)))
+        if (item.Fields.Length < needed || (_tableParts.Contains(item.Kind) && !item.Name.Contains('.', StringComparison.Ordinal)))
         {
             throw new InvalidDataException($"\"{line}\" is no {item.Kind} line: it needs <table>.<name> and {needed} fields.");
         }

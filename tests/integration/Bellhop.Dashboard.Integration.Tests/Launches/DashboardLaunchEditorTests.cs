@@ -16,7 +16,7 @@ namespace Bellhop.Dashboard.Tests.Launches;
 /// </summary>
 public sealed class DashboardLaunchEditorTests
 {
-    private const string Module = "/js/report-editor.js?v=3";
+    private const string _module = "/js/report-editor.js?v=3";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -24,11 +24,11 @@ public sealed class DashboardLaunchEditorTests
     [Trait("Req", "REQ-324")]
     public async Task ARegisteredEditor_IsNamedForItsJobTypeOnly_AndEveryOtherTypeKeepsTheGeneratedForm()
     {
-        await using var app = await StartAsync(d => d.AddLaunchEditor<LaunchForm>(Module));
+        await using var app = await StartAsync(d => d.AddLaunchEditor<LaunchForm>(_module));
 
         var editors = await EditorsAsync(app);
 
-        editors[LaunchForm.StoredName].Should().Be(Module);
+        editors[LaunchForm.StoredName].Should().Be(_module);
         editors.Where(e => e.Key != LaunchForm.StoredName).Should().NotBeEmpty().And.OnlyContain(e => e.Value == null);
     }
 
@@ -46,7 +46,7 @@ public sealed class DashboardLaunchEditorTests
     [Trait("Req", "REQ-319")]
     public async Task ALaunchOfATypeWithAnEditor_IsCheckedAgainstThePayloadsRules_AsAnyOther()
     {
-        await using var app = await StartAsync(d => d.AddLaunchEditor<LaunchForm>(Module));
+        await using var app = await StartAsync(d => d.AddLaunchEditor<LaunchForm>(_module));
         var payload = JsonNode.Parse(LaunchForm.ValidJson)!.AsObject();
         payload["day"] = 99;
         var body = new JsonObject { ["jobName"] = LaunchForm.StoredName, ["payload"] = payload, ["mode"] = "now" }.ToJsonString();
@@ -93,11 +93,11 @@ public sealed class DashboardLaunchEditorTests
     {
         await using var app = Create(out var dashboard);
 
-        ((Action)(() => dashboard().AddLaunchEditor<OpenJob>(Module))).Should().Throw<InvalidOperationException>().WithMessage("*not registered on this node*");
-        dashboard().AddLaunchEditor<LaunchForm>(Module);
+        ((Action)(() => dashboard().AddLaunchEditor<OpenJob>(_module))).Should().Throw<InvalidOperationException>().WithMessage("*not registered on this node*");
+        dashboard().AddLaunchEditor<LaunchForm>(_module);
         ((Action)(() => dashboard().AddLaunchEditor<LaunchForm>("/js/other.js"))).Should().Throw<InvalidOperationException>().WithMessage("*called twice*");
         await app.StartAsync();
-        ((Action)(() => dashboard().AddLaunchEditor<SendWelcomeEmail>(Module))).Should().Throw<InvalidOperationException>().WithMessage("*before the host starts*");
+        ((Action)(() => dashboard().AddLaunchEditor<SendWelcomeEmail>(_module))).Should().Throw<InvalidOperationException>().WithMessage("*before the host starts*");
     }
 
     private static Task<OverviewApp> StartAsync(Func<BellhopDashboardConventionBuilder, BellhopDashboardConventionBuilder> editors) =>

@@ -17,16 +17,16 @@ public partial class RedisServer
     /// issuer to trust beside the machine's: the throwaway authority, so every multiplexer of the run trusts the servers
     /// without each store and test being given a check.
     /// </summary>
-    private const string IssuerPathVariable = "SERedis_IssuerCertPath";
+    private const string _issuerPathVariable = "SERedis_IssuerCertPath";
 
     /// <summary>The name the Sentinel watches the primary under.</summary>
     public const string ServiceName = "bellhop";
 
-    private const string TlsDirectory = "/data/tls";
-    private const int ClusterServers = 6;
+    private const string _tlsDirectory = "/data/tls";
+    private const int _clusterServers = 6;
 
     // The Cluster bus stays inside the container, on ports of its own: port + 10000, the default, may pass 65535.
-    private const int FirstBusPort = 20000;
+    private const int _firstBusPort = 20000;
 
     private string _cli = "";
 
@@ -35,8 +35,8 @@ public partial class RedisServer
         if (Target.Tls)
         {
             _certificates = TestCertificates.Create();
-            _issuerPathBefore = Environment.GetEnvironmentVariable(IssuerPathVariable);
-            Environment.SetEnvironmentVariable(IssuerPathVariable, _certificates.AuthorityPath);
+            _issuerPathBefore = Environment.GetEnvironmentVariable(_issuerPathVariable);
+            Environment.SetEnvironmentVariable(_issuerPathVariable, _certificates.AuthorityPath);
         }
 
         var (container, ports, data) = await StartTopologyContainerAsync(ct);
@@ -90,7 +90,7 @@ public partial class RedisServer
         const int Attempts = 3;
         for (var attempt = 1; ; attempt++)
         {
-            var servers = Target.Topology switch { RedisTopology.Cluster => ClusterServers, RedisTopology.Sentinel => 3, _ => 1 };
+            var servers = Target.Topology switch { RedisTopology.Cluster => _clusterServers, RedisTopology.Sentinel => 3, _ => 1 };
             var dataServers = Target.Topology == RedisTopology.Sentinel ? 2 : servers;
             var ports = FreePorts(servers + (Target.Tls ? dataServers : 0));
             var data = ports[..dataServers];
@@ -115,7 +115,7 @@ public partial class RedisServer
                 ct)).Trim();
                 if (_certificates is not null)
                 {
-                    await Docker.RunAsync(["cp", Path.Combine(_certificates.Directory, "."), $"{_container}:{TlsDirectory}"], null, ct);
+                    await Docker.RunAsync(["cp", Path.Combine(_certificates.Directory, "."), $"{_container}:{_tlsDirectory}"], null, ct);
                 }
 
                 starting = true;
@@ -149,8 +149,8 @@ public partial class RedisServer
         .. Target.Tls
             ?
             [
-                "--port", Text(_recorderPorts[port]), "--tls-port", Text(port), "--tls-cert-file", $"{TlsDirectory}/{TestCertificates.CertificateFile}",
-                "--tls-key-file", $"{TlsDirectory}/{TestCertificates.KeyFile}", "--tls-ca-cert-file", $"{TlsDirectory}/{TestCertificates.AuthorityFile}",
+                "--port", Text(_recorderPorts[port]), "--tls-port", Text(port), "--tls-cert-file", $"{_tlsDirectory}/{TestCertificates.CertificateFile}",
+                "--tls-key-file", $"{_tlsDirectory}/{TestCertificates.KeyFile}", "--tls-ca-cert-file", $"{_tlsDirectory}/{TestCertificates.AuthorityFile}",
                 "--tls-auth-clients", "no", "--tls-replication", "yes",
             ]
             : (string[])["--port", Text(port)],
@@ -159,7 +159,7 @@ public partial class RedisServer
             ?
             [
                 "--cluster-enabled", "yes", "--cluster-config-file", $"nodes-{Text(port)}.conf", "--cluster-node-timeout", "5000",
-                "--cluster-announce-ip", "127.0.0.1", "--cluster-port", Text(FirstBusPort + index), .. Target.Tls ? ["--tls-cluster", "yes"] : (string[])[],
+                "--cluster-announce-ip", "127.0.0.1", "--cluster-port", Text(_firstBusPort + index), .. Target.Tls ? ["--tls-cluster", "yes"] : (string[])[],
             ]
             : (string[])[],
     ];
@@ -194,8 +194,8 @@ public partial class RedisServer
         configuration.AddRange(Target.Tls
             ?
             [
-                "port 0", $"tls-port {Text(sentinel)}", $"tls-cert-file {TlsDirectory}/{TestCertificates.CertificateFile}",
-                $"tls-key-file {TlsDirectory}/{TestCertificates.KeyFile}", $"tls-ca-cert-file {TlsDirectory}/{TestCertificates.AuthorityFile}",
+                "port 0", $"tls-port {Text(sentinel)}", $"tls-cert-file {_tlsDirectory}/{TestCertificates.CertificateFile}",
+                $"tls-key-file {_tlsDirectory}/{TestCertificates.KeyFile}", $"tls-ca-cert-file {_tlsDirectory}/{TestCertificates.AuthorityFile}",
                 "tls-auth-clients no", "tls-replication yes",
             ]
             : [$"port {Text(sentinel)}"]);
@@ -223,7 +223,7 @@ public partial class RedisServer
         Docker.RunAsync(
         [
             "exec", _container!, _cli,
-            .. Target.Tls ? ["--tls", "--cacert", $"{TlsDirectory}/{TestCertificates.AuthorityFile}"] : (string[])[],
+            .. Target.Tls ? ["--tls", "--cacert", $"{_tlsDirectory}/{TestCertificates.AuthorityFile}"] : (string[])[],
             "--no-auth-warning", "-a", SecretScan.CanaryPassword, .. port is { } p ? ["-h", "127.0.0.1", "-p", Text(p)] : (string[])[], .. arguments,
         ],
         null,

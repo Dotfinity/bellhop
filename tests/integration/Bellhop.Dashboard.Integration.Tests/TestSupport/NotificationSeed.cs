@@ -14,14 +14,14 @@ internal static class NotificationSeed
     public const string Node = "alerts-seed";
 
     // Far past every move of the clock a test makes, so the lease never ends between two writes.
-    private static readonly TimeSpan LeaseDuration = TimeSpan.FromDays(1);
+    private static readonly TimeSpan _leaseDuration = TimeSpan.FromDays(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>Runs <paramref name="write"/> with the token of a lease taken for it.</summary>
     public static async Task<T> AsHolderAsync<T>(IJobStore store, Func<string, Task<T>> write, string node = Node)
     {
-        var lease = await store.TakeNotificationLeaseAsync(node, LeaseDuration, Ct)
+        var lease = await store.TakeNotificationLeaseAsync(node, _leaseDuration, Ct)
             ?? throw new InvalidOperationException("Another node holds the notification lease, so nothing can be seeded.");
         try
         {

@@ -11,15 +11,15 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     /// <summary>The most candidates one claim script call is handed, and how many ready-list entries one read takes.</summary>
-    private const int ClaimWindow = 100;
+    private const int _claimWindow = 100;
 
     /// <summary>
     /// The most ready-list entries one claim reads, over every script call it makes: the bound of one claim's work.
     /// </summary>
-    private const int MaxClaimEntries = 10 * ClaimWindow;
+    private const int _maxClaimEntries = 10 * _claimWindow;
 
     /// <summary>How long past its remembered lease deadline the store keeps a run that never got an end call.</summary>
-    private static readonly TimeSpan ForgottenRunAge = TimeSpan.FromDays(1);
+    private static readonly TimeSpan _forgottenRunAge = TimeSpan.FromDays(1);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -94,19 +94,19 @@ internal sealed partial class RedisJobStore
 
         var longRunningFull = longRunning is not null && RedisText.ParseInteger((string?)await longRunning.ConfigureAwait(false) ?? "0") >= claim.LongRunningLimit;
         var ready = new ReadyLists(database, _keys, lists);
-        while (ready.Read < MaxClaimEntries && !ready.Ended)
+        while (ready.Read < _maxClaimEntries && !ready.Ended)
         {
             var candidates = new List<Candidate>();
             var keys = new HashSet<string>(StringComparer.Ordinal);
-            while (candidates.Count < ClaimWindow && ready.Read < MaxClaimEntries && !ready.Ended)
+            while (candidates.Count < _claimWindow && ready.Read < _maxClaimEntries && !ready.Ended)
             {
-                var entries = await ready.NextAsync(Math.Min(ClaimWindow - candidates.Count, MaxClaimEntries - ready.Read)).ConfigureAwait(false);
-                var reads = entries.Select(e => database.HashGetAsync(_keys.Job(e.Id), RedisJobFields.Read(CandidateFields))).ToList();
+                var entries = await ready.NextAsync(Math.Min(_claimWindow - candidates.Count, _maxClaimEntries - ready.Read)).ConfigureAwait(false);
+                var reads = entries.Select(e => database.HashGetAsync(_keys.Job(e.Id), RedisJobFields.Read(_candidateFields))).ToList();
                 for (var i = 0; i < entries.Count; i++)
                 {
                     var fields = await reads[i].ConfigureAwait(false);
                     var candidate = new Candidate(entries[i].Id, entries[i].Queue, entries[i].Priority, (string?)fields[2], (string?)fields[3], fields[4] == "1");
-                    if (fields[0] == Enqueued && claim.Names.Contains((string)fields[1]!)
+                    if (fields[0] == _enqueued && claim.Names.Contains((string)fields[1]!)
                         && !(candidate.IsLongRunning && longRunningFull)
                         && (candidate.ConcurrencyKey is not { } key || keys.Add(key)))
                     {
@@ -152,7 +152,7 @@ internal sealed partial class RedisJobStore
         RequireRepresentable(now, leaseDuration, nameof(leaseDuration));
         var fields = await database.HashGetAsync(
             _keys.Job(jobId), [RedisJobFields.State, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey, RedisJobFields.RateLimitKey, RedisJobFields.LongRunning]).ConfigureAwait(false);
-        if (fields[0] != Enqueued)
+        if (fields[0] != _enqueued)
         {
             return new JobClaimById(JobClaimByIdOutcome.NotEnqueued);
         }
@@ -170,17 +170,17 @@ internal sealed partial class RedisJobStore
         return new JobClaimById((string?)reply switch
         {
             "NOT_ENQUEUED" => JobClaimByIdOutcome.NotEnqueued,
-            ReconcilingReply or "CONTROLS" => JobClaimByIdOutcome.ProcessingControls,
+            _reconcilingReply or "CONTROLS" => JobClaimByIdOutcome.ProcessingControls,
             "KEY_HELD" => JobClaimByIdOutcome.ConcurrencyKeyHeld,
             "RATE_REACHED" => JobClaimByIdOutcome.RateLimitReached,
             var other => throw new InvalidOperationException($"The claim script answered \"{other}\", which is no claim's outcome."),
         });
     }
 
-    private static readonly ImmutableArray<RedisValue> CandidateFields =
+    private static readonly ImmutableArray<RedisValue> _candidateFields =
         [RedisJobFields.State, RedisJobFields.Name, RedisJobFields.ConcurrencyKey, RedisJobFields.RateLimitKey, RedisJobFields.LongRunning];
 
-    private static readonly RedisValue Enqueued = ((int)JobState.Enqueued).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private static readonly RedisValue _enqueued = ((int)JobState.Enqueued).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private ScriptCall ClaimCall(string mode, string node, TimeSpan leaseDuration, int? longRunningLimit, long now, IReadOnlyList<Candidate> candidates)
     {
@@ -247,7 +247,7 @@ internal sealed partial class RedisJobStore
         // memory would stay: a run a day past its lease is let go. Its outcome is then no longer kept after a reset.
         if (_runs.PruneDue(now))
         {
-            _runs.ForgetLeasesEndedBefore(now - RedisText.Microseconds(ForgottenRunAge));
+            _runs.ForgetLeasesEndedBefore(now - RedisText.Microseconds(_forgottenRunAge));
         }
 
         _runs.Remember(

@@ -7,7 +7,7 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// <summary>What the tests of a run whose record a reset erased read of the server and of its recording.</summary>
 internal static partial class ResetRuns
 {
-    private static readonly JobState[] Active =
+    private static readonly JobState[] _active =
         [JobState.Scheduled, JobState.Enqueued, JobState.Processing, JobState.Failed, JobState.Awaiting, JobState.Unroutable];
 
     /// <summary>
@@ -32,7 +32,7 @@ internal static partial class ResetRuns
             }
 
             var fields = await scope.Server.AdminDatabase.HashGetAsync(key, ["state", "unique"]);
-            if (!fields[0].IsNull && fields[1] == uniqueKey && Active.Contains((JobState)int.Parse((string)fields[0]!, System.Globalization.CultureInfo.InvariantCulture)))
+            if (!fields[0].IsNull && fields[1] == uniqueKey && _active.Contains((JobState)int.Parse((string)fields[0]!, System.Globalization.CultureInfo.InvariantCulture)))
             {
                 holders.Add(match.Groups[1].Value);
             }

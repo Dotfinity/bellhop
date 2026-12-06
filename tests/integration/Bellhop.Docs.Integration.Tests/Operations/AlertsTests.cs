@@ -15,7 +15,7 @@ namespace Bellhop.Docs.Tests.Operations;
 /// </summary>
 public sealed class AlertsTests
 {
-    private const string Section = "# Alerts";
+    private const string _section = "# Alerts";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -26,7 +26,7 @@ public sealed class AlertsTests
     public async Task TheSnippetAndTheConfigurationOnThePage_LoadBothRules_TheCodesBacklogReplacingTheConfigurations()
     {
         var page = Repository.Read("docs/alerts.md");
-        var json = DocSnippets.ReadBlocks(page[page.IndexOf(Section, StringComparison.Ordinal)..])
+        var json = DocSnippets.ReadBlocks(page[page.IndexOf(_section, StringComparison.Ordinal)..])
             .First(block => block.Language == "json").Text;
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Development" });
         builder.Configuration.AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json)));

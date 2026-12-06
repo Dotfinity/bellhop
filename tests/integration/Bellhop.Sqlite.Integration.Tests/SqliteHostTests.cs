@@ -15,7 +15,7 @@ namespace Bellhop.Sqlite.Tests;
 /// </summary>
 public sealed class SqliteHostTests
 {
-    private static readonly DateTimeOffset Start = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _start = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -27,7 +27,7 @@ public sealed class SqliteHostTests
     public async Task AHostWithUseSqliteAndAutoMigrate_OnANewFile_CreatesTheBellhopTables_RunsAndRunsAJobToSucceeded()
     {
         await using var db = SqliteTestDatabase.Create();
-        var clock = new FakeTimeProvider(Start);
+        var clock = new FakeTimeProvider(_start);
         var logs = new CapturingLoggerProvider();
         using var host = BuildHost(db, clock, logs);
 
@@ -54,7 +54,7 @@ public sealed class SqliteHostTests
     public async Task JobsEnqueuedInTheApplicationsTransaction_RunOnlyWhenItCommits()
     {
         await using var db = SqliteTestDatabase.Create();
-        var clock = new FakeTimeProvider(Start);
+        var clock = new FakeTimeProvider(_start);
         using var host = BuildHost(db, clock, new CapturingLoggerProvider());
         await host.StartAsync(Ct);
         var client = host.Services.GetRequiredService<IJobClient>();

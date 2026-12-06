@@ -19,12 +19,12 @@ public sealed record ReleaseBaseline(string Reference, string Commit, string Ver
 
     public const string PropsPath = "src/Directory.Build.props";
 
-    private static readonly Lazy<ReleaseBaseline> Configured = new(Read);
+    private static readonly Lazy<ReleaseBaseline> _configured = new(Read);
 
-    private static readonly TimeSpan GitTimeout = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan _gitTimeout = TimeSpan.FromMinutes(2);
 
     /// <summary>The baseline the repository's setting names, resolved once per process.</summary>
-    public static ReleaseBaseline Current => Configured.Value;
+    public static ReleaseBaseline Current => _configured.Value;
 
     /// <summary>The repository's root: the nearest folder above the test's output that holds Bellhop.slnx.</summary>
     public static string RepositoryRoot { get; } = FindRoot();
@@ -138,10 +138,10 @@ public sealed record ReleaseBaseline(string Reference, string Commit, string Ver
         var stderr = process.StandardError.ReadToEndAsync();
         var stdout = process.StandardOutput.ReadToEndAsync();
         // A git waiting on a credential prompt or a lock would otherwise hang every check that reads the baseline.
-        if (!process.WaitForExit(GitTimeout))
+        if (!process.WaitForExit(_gitTimeout))
         {
             process.Kill(entireProcessTree: true);
-            throw new TimeoutException($"git {string.Join(' ', arguments)} did not finish within {GitTimeout.TotalMinutes} minutes, and was stopped.");
+            throw new TimeoutException($"git {string.Join(' ', arguments)} did not finish within {_gitTimeout.TotalMinutes} minutes, and was stopped.");
         }
 
         process.WaitForExit();

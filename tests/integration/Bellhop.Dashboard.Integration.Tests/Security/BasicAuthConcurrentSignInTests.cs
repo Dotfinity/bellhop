@@ -16,30 +16,30 @@ namespace Bellhop.Dashboard.Tests.Security;
 public sealed class BasicAuthConcurrentSignInTests
 {
     // More than the limit, and more than the limit's worth of threads start together on any machine that runs the suite.
-    private const int Parallel = 12;
-    private const int MaxFailedLogins = 5;
-    private const string User = "alice";
-    private const string Password = "alice's password";
+    private const int _parallel = 12;
+    private const int _maxFailedLogins = 5;
+    private const string _user = "alice";
+    private const string _password = "alice's password";
 
-    private static readonly Lazy<string> Hash = new(() => DashboardPasswordHash.Create(Password));
+    private static readonly Lazy<string> _hash = new(() => DashboardPasswordHash.Create(_password));
 
     [Fact]
     [Trait("Req", "REQ-304")]
     public async Task ManyWrongSignInsAtOnce_ForOneUser_FromOneAddress_CheckAtMostMaxFailedLogins()
     {
-        var signIns = await SignInAtOnceAsync(Create(new FakeTimeProvider()), i => (User, $"wrong {i}", IPAddress.Parse("203.0.113.7")));
+        var signIns = await SignInAtOnceAsync(Create(new FakeTimeProvider()), i => (_user, $"wrong {i}", IPAddress.Parse("203.0.113.7")));
 
-        Checked(signIns).Should().BeLessThanOrEqualTo(MaxFailedLogins, "only the reserved sign-ins reach the password check");
-        signIns.Should().HaveCount(Parallel).And.OnlyContain(s => s.User == null, "no wrong password signs in");
+        Checked(signIns).Should().BeLessThanOrEqualTo(_maxFailedLogins, "only the reserved sign-ins reach the password check");
+        signIns.Should().HaveCount(_parallel).And.OnlyContain(s => s.User == null, "no wrong password signs in");
     }
 
     [Fact]
     [Trait("Req", "REQ-304")]
     public async Task ManyWrongSignInsAtOnce_ForOneUser_FromManyAddresses_CheckAtMostMaxFailedLogins()
     {
-        var signIns = await SignInAtOnceAsync(Create(new FakeTimeProvider()), i => (User, $"wrong {i}", IPAddress.Parse($"203.0.113.{i + 1}")));
+        var signIns = await SignInAtOnceAsync(Create(new FakeTimeProvider()), i => (_user, $"wrong {i}", IPAddress.Parse($"203.0.113.{i + 1}")));
 
-        Checked(signIns).Should().BeLessThanOrEqualTo(MaxFailedLogins, "the user name's reservations bound the checks");
+        Checked(signIns).Should().BeLessThanOrEqualTo(_maxFailedLogins, "the user name's reservations bound the checks");
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public sealed class BasicAuthConcurrentSignInTests
     {
         var signIns = await SignInAtOnceAsync(Create(new FakeTimeProvider()), i => ($"nobody{i}", "wrong", IPAddress.Parse("203.0.113.7")));
 
-        Checked(signIns).Should().BeLessThanOrEqualTo(MaxFailedLogins, "the address's reservations bound the checks");
+        Checked(signIns).Should().BeLessThanOrEqualTo(_maxFailedLogins, "the address's reservations bound the checks");
     }
 
     [Fact]
@@ -58,31 +58,31 @@ public sealed class BasicAuthConcurrentSignInTests
     {
         var clock = new FakeTimeProvider();
         var basicAuth = Create(clock);
-        (await SignInAtOnceAsync(basicAuth, _ => (User, Password, IPAddress.Parse("203.0.113.7")), parallel: 1))
+        (await SignInAtOnceAsync(basicAuth, _ => (_user, _password, IPAddress.Parse("203.0.113.7")), parallel: 1))
             .Should().ContainSingle().Which.User.Should().NotBeNull();
         clock.Advance(DashboardBasicAuth.VerificationLifetime);
         var before = basicAuth.ChecksRun;
 
-        var signIns = await SignInAtOnceAsync(basicAuth, _ => (User, Password, IPAddress.Parse("203.0.113.7")));
+        var signIns = await SignInAtOnceAsync(basicAuth, _ => (_user, _password, IPAddress.Parse("203.0.113.7")));
 
-        signIns.Should().OnlyContain(s => s.User != null && s.User.Name == User, "a burst with the right password takes no slot of its own");
+        signIns.Should().OnlyContain(s => s.User != null && s.User.Name == _user, "a burst with the right password takes no slot of its own");
         (basicAuth.ChecksRun - before).Should().Be(1, "identical sign-ins at once share one check");
     }
 
     // The sign-ins whose own password check ran and found it wrong, by the Debug reason each refusal gives.
     private static int Checked(IReadOnlyList<BasicAuthSignIn> signIns) =>
-        signIns.Count(s => s.Refusal is "the request's user name is no user's" || s.Refusal == $"the password of the user \"{User}\" is wrong");
+        signIns.Count(s => s.Refusal is "the request's user name is no user's" || s.Refusal == $"the password of the user \"{_user}\" is wrong");
 
     private static DashboardBasicAuth Create(TimeProvider clock)
     {
-        var options = new DashboardBasicAuthOptions { MaxFailedLogins = MaxFailedLogins };
-        options.Users.Add(new DashboardBasicAuthUser { Name = User, PasswordHash = Hash.Value, Permission = DashboardPermission.Operate });
+        var options = new DashboardBasicAuthOptions { MaxFailedLogins = _maxFailedLogins };
+        options.Users.Add(new DashboardBasicAuthUser { Name = _user, PasswordHash = _hash.Value, Permission = DashboardPermission.Operate });
         return DashboardBasicAuth.Create(options, "/jobs", clock, NullLogger.Instance);
     }
 
     // Dedicated threads released together, so every sign-in starts before any check can end.
     private static async Task<List<BasicAuthSignIn>> SignInAtOnceAsync(
-        DashboardBasicAuth basicAuth, Func<int, (string Name, string Password, IPAddress Address)> attempt, int parallel = Parallel)
+        DashboardBasicAuth basicAuth, Func<int, (string Name, string Password, IPAddress Address)> attempt, int parallel = _parallel)
     {
         var signIns = new Task<BasicAuthSignIn>[parallel];
         using var start = new Barrier(parallel);

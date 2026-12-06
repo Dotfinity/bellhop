@@ -25,10 +25,10 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </remarks>
 public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
 {
-    private const string ResetReason = "was reset at";
-    private const string Reconciling = "reconciling after a reset";
+    private const string _resetReason = "was reset at";
+    private const string _reconciling = "reconciling after a reset";
 
-    private static readonly TimeSpan StaleNodeAge = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _staleNodeAge = TimeSpan.FromMinutes(5);
 
     [Fact]
     [Trait("Req", "REQ-524")]
@@ -51,7 +51,7 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
         unacknowledged.Should().AllSatisfy(r =>
         {
             r.Status.Should().Be(HealthStatus.Degraded, "the reset is unacknowledged although the reconciliation ended");
-            r.Description.Should().Contain(ResetReason).And.NotContain(Reconciling);
+            r.Description.Should().Contain(_resetReason).And.NotContain(_reconciling);
             r.Data[RedisJobStore.UnacknowledgedResetKey].Should().Be(reset.ResetAt.ToString("O", CultureInfo.InvariantCulture));
         });
         acknowledged.Select(r => r.Status).Should().Equal([HealthStatus.Degraded, HealthStatus.Healthy], "two passing runs, HealthyAfterPasses, make the node Healthy");
@@ -83,9 +83,9 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
 
         degraded.Status.Should().Be(HealthStatus.Degraded);
         down.Status.Should().Be(HealthStatus.Unhealthy, "a check that reports Unhealthy wins on the same run");
-        down.Description.Should().Contain("could not be reached").And.NotContain(ResetReason);
+        down.Description.Should().Contain("could not be reached").And.NotContain(_resetReason);
         back.Status.Should().Be(HealthStatus.Degraded, "from Unhealthy a node whose reset is unacknowledged drops to Degraded");
-        back.Description.Should().Contain(ResetReason);
+        back.Description.Should().Contain(_resetReason);
     }
 
     [Fact]
@@ -104,7 +104,7 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
 
         host.Logged("StoreInitialised").Should().ContainSingle();
         (await Scope.ResetAsync()).Should().Be(ResetHash.None, "a new server records no reset");
-        runs.Should().AllSatisfy(r => r.Description.Should().NotContain(ResetReason));
+        runs.Should().AllSatisfy(r => r.Description.Should().NotContain(_resetReason));
         runs[^1].Status.Should().Be(HealthStatus.Healthy, "nothing waits for an acknowledgement");
     }
 
@@ -136,7 +136,7 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
         back.Should().AllSatisfy(r =>
         {
             r.Status.Should().Be(HealthStatus.Degraded, "the record is back");
-            r.Description.Should().Contain(ResetReason);
+            r.Description.Should().Contain(_resetReason);
         });
     }
 
@@ -268,7 +268,7 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
         unacknowledged.Should().AllSatisfy(r =>
         {
             r.Status.Should().Be(HealthStatus.Degraded, "the record alone keeps every node Degraded");
-            r.Description.Should().Contain(ResetReason);
+            r.Description.Should().Contain(_resetReason);
         });
         acknowledged.Select(r => r.Status).Should().AllBeEquivalentTo(HealthStatus.Healthy, "once acknowledged every node recovers");
     }
@@ -298,7 +298,7 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
     private void StoreOptions(RedisStoreOptions options)
     {
         options.KeyPrefix = Scope.Prefix;
-        options.StaleNodeAge = StaleNodeAge;
+        options.StaleNodeAge = _staleNodeAge;
     }
 
     private static Task HealthyAsync(RedisHost host) =>

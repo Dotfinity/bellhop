@@ -6,7 +6,7 @@ namespace Bellhop.Analyzers.Tests;
 
 public sealed class JobHandlerAnalyzerTests
 {
-    private const string Jobs = """
+    private const string _jobs = """
         [JobName("send-email")]
         public sealed record SendEmail(string To) : IJob;
 
@@ -28,7 +28,7 @@ public sealed class JobHandlerAnalyzerTests
     [Trait("Req", "TECH-108")]
     public async Task JobTypeWithAHandlerInTheProject_IsNotFlagged()
     {
-        var diagnostics = await AnalyzerRun.DiagnosticsAsync(Jobs, Startup("b.AddJobsFromAssemblyContaining<SendEmail>()"));
+        var diagnostics = await AnalyzerRun.DiagnosticsAsync(_jobs, Startup("b.AddJobsFromAssemblyContaining<SendEmail>()"));
 
         diagnostics.Should().BeEmpty();
     }
@@ -37,7 +37,7 @@ public sealed class JobHandlerAnalyzerTests
     [Trait("Req", "TECH-108")]
     public async Task JobTypeWithNoHandler_IsFlaggedAtItsDeclaration()
     {
-        var diagnostics = await AnalyzerRun.DiagnosticsAsync(Jobs, Startup("b.AddJobsFromAssemblyContaining<SendEmail>()"), """
+        var diagnostics = await AnalyzerRun.DiagnosticsAsync(_jobs, Startup("b.AddJobsFromAssemblyContaining<SendEmail>()"), """
             [JobName("archive")]
             public sealed record Archive(Guid Id) : IJob;
 
@@ -98,7 +98,7 @@ public sealed class JobHandlerAnalyzerTests
     [Trait("Req", "TECH-109")]
     public async Task ProjectThatDoesNotConfigureBellhop_IsNotJudged_AsAContractsProjectWouldBeWronglyFlagged()
     {
-        var diagnostics = await AnalyzerRun.DiagnosticsAsync(Jobs, """
+        var diagnostics = await AnalyzerRun.DiagnosticsAsync(_jobs, """
             [JobName("archive")]
             public sealed record Archive(Guid Id) : IJob;
             """);
@@ -110,7 +110,7 @@ public sealed class JobHandlerAnalyzerTests
     [Trait("Req", "TECH-109")]
     public async Task HandlerRegisteredWithAddJob_IsNotFlagged()
     {
-        var diagnostics = await AnalyzerRun.DiagnosticsAsync(Jobs, Startup("b.AddJob<SendEmail, SendEmailHandler>().AddJob<Resize, ResizeHandler>()"));
+        var diagnostics = await AnalyzerRun.DiagnosticsAsync(_jobs, Startup("b.AddJob<SendEmail, SendEmailHandler>().AddJob<Resize, ResizeHandler>()"));
 
         diagnostics.Should().BeEmpty();
     }
@@ -119,7 +119,7 @@ public sealed class JobHandlerAnalyzerTests
     [Trait("Req", "TECH-109")]
     public async Task HandlerOfAScannedAssembly_IsNotFlagged()
     {
-        var diagnostics = await AnalyzerRun.DiagnosticsAsync(Jobs, Startup("b.AddJob<SendEmail, SendEmailHandler>().AddJobsFromAssemblyContaining<ResizeHandler>()"));
+        var diagnostics = await AnalyzerRun.DiagnosticsAsync(_jobs, Startup("b.AddJob<SendEmail, SendEmailHandler>().AddJobsFromAssemblyContaining<ResizeHandler>()"));
 
         diagnostics.Should().BeEmpty();
     }
@@ -128,7 +128,7 @@ public sealed class JobHandlerAnalyzerTests
     [Trait("Req", "TECH-109")]
     public async Task HandlerWhoseJobTypeNoRegistrationAdds_IsFlaggedAtItsDeclaration()
     {
-        var diagnostics = await AnalyzerRun.DiagnosticsAsync(Jobs, Startup("b.AddJob<SendEmail, SendEmailHandler>()"));
+        var diagnostics = await AnalyzerRun.DiagnosticsAsync(_jobs, Startup("b.AddJob<SendEmail, SendEmailHandler>()"));
 
         var flagged = diagnostics.Should().ContainSingle().Subject;
         flagged.Id.Should().Be("BELLHOP003");
@@ -144,7 +144,7 @@ public sealed class JobHandlerAnalyzerTests
     {
         var diagnostics = await AnalyzerRun.DiagnosticsAsync(
             OutputKind.ConsoleApplication,
-            Jobs,
+            _jobs,
             """
             var services = new ServiceCollection();
             services.AddBellhop(b => b.UseInMemoryStore().AddJob<Resize, ResizeHandler>().AddWorker());
@@ -158,7 +158,7 @@ public sealed class JobHandlerAnalyzerTests
     [Trait("Req", "TECH-109")]
     public async Task AddJobOverTypeParameters_LeavesEveryJobAndHandlerUnjudged_SinceItCouldAddAny()
     {
-        var diagnostics = await AnalyzerRun.DiagnosticsAsync(Jobs, Startup("Registrations.Add<Resize, ResizeHandler>(b)"), """
+        var diagnostics = await AnalyzerRun.DiagnosticsAsync(_jobs, Startup("Registrations.Add<Resize, ResizeHandler>(b)"), """
             [JobName("archive")]
             public sealed record Archive(Guid Id) : IJob;
 
@@ -186,7 +186,7 @@ public sealed class JobHandlerAnalyzerTests
                 public Task HandleAsync(SharedJob job, JobContext ctx, CancellationToken ct) => Task.CompletedTask;
             }
             """);
-        var application = AnalyzerRun.Compile("Application", OutputKind.DynamicallyLinkedLibrary, [library], Jobs, Startup("b.AddJobsFromAssemblyContaining<SharedJob>().AddJob<SendEmail, SendEmailHandler>()"), """
+        var application = AnalyzerRun.Compile("Application", OutputKind.DynamicallyLinkedLibrary, [library], _jobs, Startup("b.AddJobsFromAssemblyContaining<SharedJob>().AddJob<SendEmail, SendEmailHandler>()"), """
             public sealed class LocalSharedJobHandler : IJobHandler<SharedJob>
             {
                 public Task HandleAsync(SharedJob job, JobContext ctx, CancellationToken ct) => Task.CompletedTask;
@@ -202,7 +202,7 @@ public sealed class JobHandlerAnalyzerTests
     [Trait("Req", "TECH-109")]
     public async Task ScanOverATypeParameter_LeavesHandlersUnjudged_ButNotJobTypes()
     {
-        var diagnostics = await AnalyzerRun.DiagnosticsAsync(Jobs, Startup("Registrations.Scan<Resize>(b)"), """
+        var diagnostics = await AnalyzerRun.DiagnosticsAsync(_jobs, Startup("Registrations.Scan<Resize>(b)"), """
             [JobName("archive")]
             public sealed record Archive(Guid Id) : IJob;
 
@@ -226,7 +226,7 @@ public sealed class JobHandlerAnalyzerTests
                 public static BellhopBuilder AddModule<TMarker>(this BellhopBuilder builder) => builder.AddJobsFromAssemblyContaining<TMarker>();
             }
             """);
-        var application = AnalyzerRun.Compile("Application", OutputKind.DynamicallyLinkedLibrary, [library], Jobs, Startup("b.AddModule<SendEmail>()"), """
+        var application = AnalyzerRun.Compile("Application", OutputKind.DynamicallyLinkedLibrary, [library], _jobs, Startup("b.AddModule<SendEmail>()"), """
             [JobName("archive")]
             public sealed record Archive(Guid Id) : IJob;
             """);
@@ -244,7 +244,7 @@ public sealed class JobHandlerAnalyzerTests
                 public static BellhopBuilder AddOrders(this BellhopBuilder builder) => builder.UseInMemoryStore();
             }
             """);
-        var application = AnalyzerRun.Compile("Application", OutputKind.DynamicallyLinkedLibrary, [library], Jobs, Startup("b.AddOrders().AddJob<SendEmail, SendEmailHandler>()"));
+        var application = AnalyzerRun.Compile("Application", OutputKind.DynamicallyLinkedLibrary, [library], _jobs, Startup("b.AddOrders().AddJob<SendEmail, SendEmailHandler>()"));
 
         var diagnostics = await AnalyzerRun.DiagnosticsAsync(application);
 
@@ -262,7 +262,7 @@ public sealed class JobHandlerAnalyzerTests
                 public static readonly Action<BellhopBuilder> Configure = builder => builder.UseInMemoryStore();
             }
             """);
-        var application = AnalyzerRun.Compile("Application", OutputKind.DynamicallyLinkedLibrary, [library], Jobs, """
+        var application = AnalyzerRun.Compile("Application", OutputKind.DynamicallyLinkedLibrary, [library], _jobs, """
             public static class Startup
             {
                 public static IServiceCollection Configure(IServiceCollection services) => services.AddBellhop(Shared.Configure);

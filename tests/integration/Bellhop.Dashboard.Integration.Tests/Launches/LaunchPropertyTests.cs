@@ -25,18 +25,18 @@ namespace Bellhop.Dashboard.Tests.Launches;
 /// </summary>
 public sealed class LaunchPropertyTests
 {
-    private const int FormSeeds = 20;
-    private const int SubmissionsPerSeed = 30;
-    private const int RegistrationSeeds = 25;
+    private const int _formSeeds = 20;
+    private const int _submissionsPerSeed = 30;
+    private const int _registrationSeeds = 25;
 
-    private static readonly Principal Operator = OperateApi.Operator;
+    private static readonly Principal _operator = OperateApi.Operator;
 
-    private static readonly Type[] AlphaJobs = [typeof(AlphaJob), typeof(AlphaReportJob), typeof(AttributedAlphaJob)];
+    private static readonly Type[] _alphaJobs = [typeof(AlphaJob), typeof(AlphaReportJob), typeof(AttributedAlphaJob)];
 
-    private static readonly Type[] BetaJobs = [typeof(BetaJob), typeof(CrossAssemblyJob), typeof(BetaPing), typeof(BetaPong)];
+    private static readonly Type[] _betaJobs = [typeof(BetaJob), typeof(CrossAssemblyJob), typeof(BetaPing), typeof(BetaPong)];
 
     /// <summary>The job types a run may register one by one with AddJob, none carrying any launch attribute or switch.</summary>
-    private static readonly IReadOnlyList<(Type Type, Action<BellhopBuilder> Register)> Registerable =
+    private static readonly IReadOnlyList<(Type Type, Action<BellhopBuilder> Register)> _registerable =
     [
         (typeof(LaunchForm), b => b.AddJob<LaunchForm, NoopHandler<LaunchForm>>()),
         (typeof(SendWelcomeEmail), b => b.AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>()),
@@ -50,7 +50,7 @@ public sealed class LaunchPropertyTests
         (typeof(NoteForm), b => b.AddJob<NoteForm, NoopHandler<NoteForm>>()),
     ];
 
-    private static readonly IReadOnlyList<Form> Forms = [new OrderFormDraw(), new NoteFormDraw(), new ShipmentFormDraw()];
+    private static readonly IReadOnlyList<Form> _forms = [new OrderFormDraw(), new NoteFormDraw(), new ShipmentFormDraw()];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -64,7 +64,7 @@ public sealed class LaunchPropertyTests
     {
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
 
-        for (var seed = 1; seed <= FormSeeds; seed++)
+        for (var seed = 1; seed <= _formSeeds; seed++)
         {
             await FormRunAsync(seed, seen);
         }
@@ -75,7 +75,7 @@ public sealed class LaunchPropertyTests
             seen.GetValueOrDefault(outcome).Should().BeGreaterThanOrEqualTo(10, "the runs cover each outcome often ({0})", counts);
         }
 
-        foreach (var form in Forms)
+        foreach (var form in _forms)
         {
             foreach (var outcome in new[] { "created", "broke a rule" })
             {
@@ -106,9 +106,9 @@ public sealed class LaunchPropertyTests
             shared: app);
         var names = app.App.App.Services.GetRequiredService<JobRegistry>();
 
-        for (var i = 1; i <= SubmissionsPerSeed; i++)
+        for (var i = 1; i <= _submissionsPerSeed; i++)
         {
-            var form = Forms[random.Next(Forms.Count)];
+            var form = _forms[random.Next(_forms.Count)];
             var drawn = form.Draw(random, aimValid: random.Next(3) == 0);
             var mode = new[] { LaunchRequest.Now, LaunchRequest.Schedule, LaunchRequest.Recurring }[random.Next(3)];
             var jobName = names.TryGet(form.Type, out var registration) ? registration.Name : throw new InvalidOperationException(form.Name);
@@ -116,9 +116,9 @@ public sealed class LaunchPropertyTests
             var (who, node, principal) = random.Next(10) switch
             {
                 0 => ("no operate permission", app, OperateApi.Viewer),
-                1 => ("read-only", readOnly, Operator),
+                1 => ("read-only", readOnly, _operator),
                 2 => ("anonymous", app, Principal.Anonymous),
-                _ => ("operator", app, Operator),
+                _ => ("operator", app, _operator),
             };
             var context = $"seed {seed}, submission {i}: {who} launching {form.Name} with {mode}, {drawn.Payload}";
             var before = await StoreSnapshot.TakeAsync(app.Memory);
@@ -187,7 +187,7 @@ public sealed class LaunchPropertyTests
     {
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
 
-        for (var seed = 1; seed <= RegistrationSeeds; seed++)
+        for (var seed = 1; seed <= _registrationSeeds; seed++)
         {
             await RegistrationRunAsync(seed, seen);
         }
@@ -206,19 +206,19 @@ public sealed class LaunchPropertyTests
         // Some runs register nothing at all; the others register each way at a density of their own.
         var nothing = random.Next(8) == 0;
         var density = random.Next(1, 4);
-        var chosen = nothing ? [] : Registerable.Where(_ => random.Next(4) < density).ToList();
+        var chosen = nothing ? [] : _registerable.Where(_ => random.Next(4) < density).ToList();
         var alpha = !nothing && random.Next(2) == 0;
         var beta = !nothing && random.Next(2) == 0;
         var http = !nothing && random.Next(3) == 0;
         var expected = chosen.Select(c => c.Type).ToList();
         if (alpha)
         {
-            expected.AddRange(AlphaJobs);
+            expected.AddRange(_alphaJobs);
         }
 
         if (beta)
         {
-            expected.AddRange(BetaJobs);
+            expected.AddRange(_betaJobs);
         }
 
         if (http)
@@ -268,11 +268,11 @@ public sealed class LaunchPropertyTests
                 .Should().Be(HttpStatusCode.Forbidden, "an offered type still needs operate permission to launch ({0})", context);
         }
 
-        foreach (var (type, _) in Registerable.Except(chosen))
+        foreach (var (type, _) in _registerable.Except(chosen))
         {
             // The name the type has where it is registered.
             var name = new JobRegistry().Register(type, typeof(NoopHandler<>).MakeGenericType(type)).Name;
-            var (status, problem) = await PostAsync(app, Body(name, "{}", LaunchRequest.Now, "unused"), Operator);
+            var (status, problem) = await PostAsync(app, Body(name, "{}", LaunchRequest.Now, "unused"), _operator);
             (status, problem.GetProperty("detail").GetString()).Should().Be((HttpStatusCode.BadRequest, DashboardLaunches.UnknownJobType), "{0} is not offered ({1})", type.Name, context);
         }
 
@@ -440,7 +440,7 @@ public sealed class LaunchPropertyTests
     /// </summary>
     private sealed class Drawing(Random random, bool aimValid)
     {
-        private const string Letters = "abcdefghij";
+        private const string _letters = "abcdefghij";
 
         public Random Random { get; } = random;
 
@@ -484,7 +484,7 @@ public sealed class LaunchPropertyTests
                     var length = aimValid
                         ? Random.Next(Math.Max(minLength, required ? 1 : 0), (maxLength ?? 12) + 1)
                         : Random.Next(0, (maxLength ?? 12) + 3);
-                    value = new string([.. Enumerable.Range(0, length).Select(_ => Letters[Random.Next(Letters.Length)])]);
+                    value = new string([.. Enumerable.Range(0, length).Select(_ => _letters[Random.Next(_letters.Length)])]);
                     parent[name] = value;
                     break;
                 default:

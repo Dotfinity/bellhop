@@ -9,10 +9,10 @@ namespace Bellhop.Redis.Tests.Notifications;
 /// </summary>
 public sealed class ThrottleStarvationReadTests(RedisServer server) : RedisTest(server)
 {
-    private const string Queue = "default";
+    private const string _queue = "default";
 
     // More older jobs of no key than the enqueued set's read of the earlier design took, 10,000.
-    private const int Older = 10_200;
+    private const int _older = 10_200;
 
     [Fact]
     [Trait("Req", "NFR-16")]
@@ -21,15 +21,15 @@ public sealed class ThrottleStarvationReadTests(RedisServer server) : RedisTest(
     public async Task AKeyAtItsLimit_IsStarvedFromItsOwnWaitingJobs_BehindAnyNumberOfOlderJobs_ReadingNoOtherJob()
     {
         var store = Scope.CreateStore();
-        for (var created = 0; created < Older; created += 500)
+        for (var created = 0; created < _older; created += 500)
         {
-            await store.CreateJobsAsync([.. Enumerable.Range(0, Math.Min(500, Older - created)).Select(_ => new NewJob("PlainJob", "{}", Queue))], "client", Ct);
+            await store.CreateJobsAsync([.. Enumerable.Range(0, Math.Min(500, _older - created)).Select(_ => new NewJob("PlainJob", "{}", _queue))], "client", Ct);
         }
 
-        var holder = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, concurrencyKey: "mutex"), "client", Ct)).JobId;
+        var holder = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, concurrencyKey: "mutex"), "client", Ct)).JobId;
         (await store.ClaimJobByIdAsync(holder, "runner", TimeSpan.FromDays(1), Ct)).Claimed.Should().NotBeNull();
-        await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, concurrencyKey: "mutex"), "client", Ct);
-        await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, concurrencyKey: "free"), "client", Ct);
+        await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, concurrencyKey: "mutex"), "client", Ct);
+        await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, concurrencyKey: "free"), "client", Ct);
         Scope.PassTime(TimeSpan.FromMinutes(2));
         var lease = (await store.TakeNotificationLeaseAsync("a1", TimeSpan.FromDays(1), Ct))!;
         var evaluation = new NotificationEvaluation

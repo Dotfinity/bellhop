@@ -17,8 +17,8 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class DashboardApiKeyBindingTests
 {
-    private const string Ops = "/ops";
-    private const string Support = "/support";
+    private const string _ops = "/ops";
+    private const string _support = "/support";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,14 +33,14 @@ public sealed class DashboardApiKeyBindingTests
     {
         await using var app = await StartAsync(supportReadOnly);
         var store = app.App.Services.GetRequiredService<IJobStore>();
-        var ci = await CreateKeyAsync(app, Ops, "ci");
+        var ci = await CreateKeyAsync(app, _ops, "ci");
 
-        (await AccessAsync(app, Ops, ci)).GetProperty("principal").GetString().Should().Be("apikey:ci");
-        (await SendAsync(app, HttpMethod.Post, Ops + Probes.OperateRoute, key: ci)).Status.Should().Be(HttpStatusCode.NoContent);
+        (await AccessAsync(app, _ops, ci)).GetProperty("principal").GetString().Should().Be("apikey:ci");
+        (await SendAsync(app, HttpMethod.Post, _ops + Probes.OperateRoute, key: ci)).Status.Should().Be(HttpStatusCode.NoContent);
         (await app.WrittenAsync()).Should().Be(1);
 
-        var read = await SendAsync(app, HttpMethod.Get, Support + "/api/access", key: ci);
-        var operate = await SendAsync(app, HttpMethod.Post, Support + Probes.OperateRoute, key: ci);
+        var read = await SendAsync(app, HttpMethod.Get, _support + "/api/access", key: ci);
+        var operate = await SendAsync(app, HttpMethod.Post, _support + Probes.OperateRoute, key: ci);
 
         (read.Status, ApiKeyApp.Detail(read.Body)).Should().Be(
             (HttpStatusCode.Unauthorized, MappedDashboard.ApiKeyNotValid), "a key of another dashboard is answered as an unknown key");
@@ -49,10 +49,10 @@ public sealed class DashboardApiKeyBindingTests
         app.Logged("DashboardRequestRefused").Select(e => e.Value("Reason")).Should().HaveCount(2)
             .And.AllBeEquivalentTo("the API key \"ci\" was created on another dashboard", "only the Debug log says why, naming the key by its name");
 
-        (await ListedNamesAsync(app, Support)).Should().BeEmpty("the other dashboard lists only its own keys");
-        (await ListedNamesAsync(app, Ops)).Should().Equal("ci");
+        (await ListedNamesAsync(app, _support)).Should().BeEmpty("the other dashboard lists only its own keys");
+        (await ListedNamesAsync(app, _ops)).Should().Equal("ci");
 
-        var revoke = await SendAsync(app, HttpMethod.Post, Support + "/api/keys/revoke", ApiKeyApp.Operator, body: OperateApiChecks.Body(("name", "ci")));
+        var revoke = await SendAsync(app, HttpMethod.Post, _support + "/api/keys/revoke", ApiKeyApp.Operator, body: OperateApiChecks.Body(("name", "ci")));
         if (supportReadOnly)
         {
             (revoke.Status, ApiKeyApp.Detail(revoke.Body)).Should().Be((HttpStatusCode.Forbidden, MappedDashboard.ReadOnlyRefusal));
@@ -64,9 +64,9 @@ public sealed class DashboardApiKeyBindingTests
         }
 
         (await store.GetApiKeysAsync(Ct)).Should().ContainSingle().Which.Should().Match<ApiKeyInfo>(
-            k => k.Name == "ci" && k.State == ApiKeyState.Active && k.Dashboard == Ops, "the other dashboard changed nothing");
-        (await AccessAsync(app, Ops, ci)).GetProperty("permission").GetString().Should().Be("operate", "the key still works where it was created");
-        (await SendAsync(app, HttpMethod.Post, Ops + Probes.OperateRoute, key: ci)).Status.Should().Be(HttpStatusCode.NoContent);
+            k => k.Name == "ci" && k.State == ApiKeyState.Active && k.Dashboard == _ops, "the other dashboard changed nothing");
+        (await AccessAsync(app, _ops, ci)).GetProperty("permission").GetString().Should().Be("operate", "the key still works where it was created");
+        (await SendAsync(app, HttpMethod.Post, _ops + Probes.OperateRoute, key: ci)).Status.Should().Be(HttpStatusCode.NoContent);
         (await app.WrittenAsync()).Should().Be(2);
     }
 
@@ -81,12 +81,12 @@ public sealed class DashboardApiKeyBindingTests
         await using var app = await StartAsync(supportReadOnly);
         // A read-only dashboard creates no key, so its key is stored directly, as one created there before it was made
         // read-only.
-        var helpdesk = supportReadOnly ? await SeedAsync(app, "helpdesk", Support) : await CreateKeyAsync(app, Support, "helpdesk");
+        var helpdesk = supportReadOnly ? await SeedAsync(app, "helpdesk", _support) : await CreateKeyAsync(app, _support, "helpdesk");
 
-        var access = await AccessAsync(app, Support, helpdesk);
+        var access = await AccessAsync(app, _support, helpdesk);
         (access.GetProperty("principal").GetString(), access.GetProperty("permission").GetString(), access.GetProperty("readOnly").GetBoolean())
             .Should().Be(("apikey:helpdesk", "operate", supportReadOnly));
-        var probe = await SendAsync(app, HttpMethod.Post, Support + Probes.OperateRoute, key: helpdesk);
+        var probe = await SendAsync(app, HttpMethod.Post, _support + Probes.OperateRoute, key: helpdesk);
         if (supportReadOnly)
         {
             (probe.Status, ApiKeyApp.Detail(probe.Body)).Should().Be(
@@ -99,10 +99,10 @@ public sealed class DashboardApiKeyBindingTests
             (await app.WrittenAsync()).Should().Be(1);
         }
 
-        (await SendAsync(app, HttpMethod.Get, Ops + "/api/access", key: helpdesk)).Status.Should().Be(HttpStatusCode.Unauthorized);
-        (await SendAsync(app, HttpMethod.Post, Ops + Probes.OperateRoute, key: helpdesk)).Status.Should().Be(HttpStatusCode.Unauthorized);
-        (await ListedNamesAsync(app, Ops)).Should().BeEmpty();
-        (await ListedNamesAsync(app, Support)).Should().Equal("helpdesk");
+        (await SendAsync(app, HttpMethod.Get, _ops + "/api/access", key: helpdesk)).Status.Should().Be(HttpStatusCode.Unauthorized);
+        (await SendAsync(app, HttpMethod.Post, _ops + Probes.OperateRoute, key: helpdesk)).Status.Should().Be(HttpStatusCode.Unauthorized);
+        (await ListedNamesAsync(app, _ops)).Should().BeEmpty();
+        (await ListedNamesAsync(app, _support)).Should().Equal("helpdesk");
     }
 
     [Fact]
@@ -111,14 +111,14 @@ public sealed class DashboardApiKeyBindingTests
     public async Task ANameHeldOnOneDashboard_CannotBeCreatedOnTheOther_SoApikeyAndANameStillMeanOneKey()
     {
         await using var app = await StartAsync(supportReadOnly: false);
-        await CreateKeyAsync(app, Ops, "ci");
+        await CreateKeyAsync(app, _ops, "ci");
 
         var (status, body) = await SendAsync(
-            app, HttpMethod.Post, Support + "/api/keys/create", ApiKeyApp.Operator, body: ApiKeyApp.CreateBody("ci", "operate"));
+            app, HttpMethod.Post, _support + "/api/keys/create", ApiKeyApp.Operator, body: ApiKeyApp.CreateBody("ci", "operate"));
 
         (status, ApiKeyApp.Detail(body)).Should().Be((HttpStatusCode.Conflict, DashboardApiKeys.NameTaken));
         (await app.App.Services.GetRequiredService<IJobStore>().GetApiKeysAsync(Ct)).Should().ContainSingle()
-            .Which.Dashboard.Should().Be(Ops);
+            .Which.Dashboard.Should().Be(_ops);
     }
 
     /// <summary>
@@ -133,15 +133,15 @@ public sealed class DashboardApiKeyBindingTests
     public async Task OverAStoreThatIgnoresTheDashboardOfAKeysPage_EachDashboardListsOnlyItsOwnKeys_AndNoNextNamesAnothers()
     {
         await using var app = await StartAsync(supportReadOnly: false, ignoreTheDashboard: true);
-        await SeedAsync(app, "ci", Ops);
-        await SeedAsync(app, "release", Ops);
+        await SeedAsync(app, "ci", _ops);
+        await SeedAsync(app, "release", _ops);
         for (var i = 0; i < DashboardApiKeys.PageSize; i++)
         {
-            await SeedAsync(app, $"support-{i:D3}", Support);
+            await SeedAsync(app, $"support-{i:D3}", _support);
         }
 
-        var ops = await ListAsync(app, Ops);
-        var support = await ListAsync(app, Support);
+        var ops = await ListAsync(app, _ops);
+        var support = await ListAsync(app, _support);
 
         ops.Names.Should().Equal(["ci", "release"], "the other dashboard's keys are dropped whatever the store returns");
         ops.Next.Should().BeNull("the store's page ended on another dashboard's key, which the list never names");
@@ -163,7 +163,7 @@ public sealed class DashboardApiKeyBindingTests
     }
 
     /// <summary>
-    /// One host, one in-memory store: the dashboard at <see cref="Ops"/> and the one at <see cref="Support"/>, each behind
+    /// One host, one in-memory store: the dashboard at <see cref="_ops"/> and the one at <see cref="_support"/>, each behind
     /// the view and operate policies, accepting keys, with the operate probe.
     /// </summary>
     private static async Task<TestApp> StartAsync(bool supportReadOnly, bool ignoreTheDashboard = false)
@@ -172,8 +172,8 @@ public sealed class DashboardApiKeyBindingTests
             "Production",
             a =>
             {
-                ApiKeyApp.Protected(a.MapBellhopDashboard(Ops)).WithOperateProbe();
-                var support = ApiKeyApp.Protected(a.MapBellhopDashboard(Support)).WithOperateProbe();
+                ApiKeyApp.Protected(a.MapBellhopDashboard(_ops)).WithOperateProbe();
+                var support = ApiKeyApp.Protected(a.MapBellhopDashboard(_support)).WithOperateProbe();
                 return supportReadOnly ? support.ReadOnly() : support;
             },
             bellhop: ignoreTheDashboard

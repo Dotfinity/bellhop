@@ -13,13 +13,13 @@ namespace Bellhop.Docs.Tests.Pages;
 /// </summary>
 public sealed partial class EventIdCatalogueTests
 {
-    private const string Page = "docs/event-ids.md";
-    private const string Begin = "<!-- event-ids:begin -->";
-    private const string End = "<!-- event-ids:end -->";
+    private const string _page = "docs/event-ids.md";
+    private const string _begin = "<!-- event-ids:begin -->";
+    private const string _end = "<!-- event-ids:end -->";
 
     // Each package logs in a range of its own, so ids picked in parallel by two packages cannot clash. Bellhop.Testing
     // logs nothing of its own: its harness runs the core's node.
-    private static readonly (string Package, int First, int Last)[] Ranges =
+    private static readonly (string Package, int First, int Last)[] _ranges =
     [
         ("Bellhop", 1000, 2999),
         ("Bellhop.Dashboard", 3000, 3999),
@@ -29,16 +29,16 @@ public sealed partial class EventIdCatalogueTests
         ("Bellhop.Redis", 4300, 4399),
     ];
 
-    private static readonly Lazy<(IReadOnlyList<Assembly> Assemblies, IReadOnlyList<Event> Events)> Read = new(ReadEvents);
+    private static readonly Lazy<(IReadOnlyList<Assembly> Assemblies, IReadOnlyList<Event> Events)> _read = new(ReadEvents);
 
-    private static IReadOnlyList<Event> Events => Read.Value.Events;
+    private static IReadOnlyList<Event> Events => _read.Value.Events;
 
     [Fact]
     [Trait("Req", "NFR-51")]
     public void TheCataloguePublishedOnThePage_IsTheOneTheCodeDefines()
     {
         var generated = Catalogue(Events);
-        if (Difference(Section(Repository.Read(Page)), generated) is not { } difference)
+        if (Difference(Section(Repository.Read(_page)), generated) is not { } difference)
         {
             return;
         }
@@ -46,7 +46,7 @@ public sealed partial class EventIdCatalogueTests
         var output = Path.Combine(Repository.Root, "artifacts", "docs", "event-ids.generated.md");
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
         File.WriteAllText(output, generated + "\n");
-        Assert.Fail($"{difference} The catalogue the code defines is in {output}: paste it between {Begin} and {End}.");
+        Assert.Fail($"{difference} The catalogue the code defines is in {output}: paste it between {_begin} and {_end}.");
     }
 
     [Fact]
@@ -54,7 +54,7 @@ public sealed partial class EventIdCatalogueTests
     public void TheEventsRead_AreThoseOfExactlyThePackagesUnderSrc()
     {
         SourcePackages.Names.Should().Contain(["Bellhop", "Bellhop.Dashboard", "Bellhop.PostgreSql", "Bellhop.Redis", "Bellhop.SqlServer", "Bellhop.Sqlite", "Bellhop.Testing"]);
-        Read.Value.Assemblies.Select(assembly => assembly.GetName().Name).Should().Equal(SourcePackages.Names);
+        _read.Value.Assemblies.Select(assembly => assembly.GetName().Name).Should().Equal(SourcePackages.Names);
     }
 
     [Fact]
@@ -73,10 +73,10 @@ public sealed partial class EventIdCatalogueTests
     [Trait("Req", "NFR-51")]
     public void EachPackage_LogsOnlyInItsOwnRange()
     {
-        Events.Where(e => !Ranges.Any(r => r.Package == e.Package && e.Id >= r.First && e.Id <= r.Last))
+        Events.Where(e => !_ranges.Any(r => r.Package == e.Package && e.Id >= r.First && e.Id <= r.Last))
             .Select(e => $"{e.Package} {e.Id} {e.Name}")
             .Should().BeEmpty("each package logs in its range, and a package with no range logs nothing");
-        Events.Select(e => e.Package).Distinct().Should().BeEquivalentTo(Ranges.Select(r => r.Package), "Bellhop.Testing defines no event of its own");
+        Events.Select(e => e.Package).Distinct().Should().BeEquivalentTo(_ranges.Select(r => r.Package), "Bellhop.Testing defines no event of its own");
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public sealed partial class EventIdCatalogueTests
 
         Difference(code, code).Should().BeNull();
         Difference(page, code).Should().Be(
-            $"The event id catalogue on {Page} is not the code's. In the code but not on the page: [1002]; on the page but not in " +
+            $"The event id catalogue on {_page} is not the code's. In the code but not on the page: [1002]; on the page but not in " +
             "the code: [1003]; changed: [1001]; listed more than once on the page: [1000].");
     }
 
@@ -116,7 +116,7 @@ public sealed partial class EventIdCatalogueTests
         var added = code.Keys.Except(page.Keys).Order().ToList();
         var removed = page.Keys.Except(code.Keys).Order().ToList();
         var changed = code.Keys.Intersect(page.Keys).Where(id => code[id] != page[id]).Order().ToList();
-        return $"The event id catalogue on {Page} is not the code's. In the code but not on the page: [{string.Join(", ", added)}]; " +
+        return $"The event id catalogue on {_page} is not the code's. In the code but not on the page: [{string.Join(", ", added)}]; " +
             $"on the page but not in the code: [{string.Join(", ", removed)}]; changed: [{string.Join(", ", changed)}]" +
             (twice.Count > 0 ? $"; listed more than once on the page: [{string.Join(", ", twice)}]" : string.Empty) +
             (added.Count + removed.Count + changed.Count + twice.Count == 0 ? " (only the layout differs)" : string.Empty) + ".";
@@ -146,11 +146,11 @@ public sealed partial class EventIdCatalogueTests
     private static string Section(string page)
     {
         var text = page.Replace("\r\n", "\n", StringComparison.Ordinal);
-        var begin = text.IndexOf(Begin, StringComparison.Ordinal);
-        var end = text.IndexOf(End, StringComparison.Ordinal);
-        begin.Should().BeGreaterThanOrEqualTo(0, $"{Page} marks where the catalogue begins with {Begin}");
-        end.Should().BeGreaterThan(begin, $"{Page} marks where the catalogue ends with {End}, after its beginning");
-        return text[(begin + Begin.Length)..end].Trim('\n');
+        var begin = text.IndexOf(_begin, StringComparison.Ordinal);
+        var end = text.IndexOf(_end, StringComparison.Ordinal);
+        begin.Should().BeGreaterThanOrEqualTo(0, $"{_page} marks where the catalogue begins with {_begin}");
+        end.Should().BeGreaterThan(begin, $"{_page} marks where the catalogue ends with {_end}, after its beginning");
+        return text[(begin + _begin.Length)..end].Trim('\n');
     }
 
     /// <summary>The catalogue's rows by event id, the first of each; <paramref name="twice"/> lists the ids with more than one.</summary>

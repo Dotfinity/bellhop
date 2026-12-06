@@ -16,12 +16,12 @@ namespace Bellhop.Redis.Tests.Storage;
 /// </summary>
 public sealed class RetentionTests(RedisServer server) : RedisTest(server)
 {
-    private const string Node = "node-a";
+    private const string _node = "node-a";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
-    private static readonly string[] FieldTtlCommands =
+    private static readonly string[] _fieldTtlCommands =
         ["HEXPIRE", "HPEXPIRE", "HEXPIREAT", "HPEXPIREAT", "HTTL", "HPTTL", "HPERSIST", "HEXPIRETIME", "HPEXPIRETIME", "HGETEX", "HSETEX"];
 
     private IDatabase Admin => Server.AdminDatabase;
@@ -40,9 +40,9 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         var store = Scope.CreateStore(bellhop: retention);
         var before = (await Scope.AllRecordedAsync()).Count;
         var succeeded = await ClaimNewAsync(store);
-        (await store.MarkJobSucceededAsync(succeeded.Id, succeeded.Token, Node, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(succeeded.Id, succeeded.Token, _node, null, Ct)).Should().NotBeNull();
         var deadLettered = await ClaimNewAsync(store);
-        (await store.MarkJobFailedAsync(deadLettered.Id, deadLettered.Token, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(deadLettered.Id, deadLettered.Token, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         var cancelled = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         (await store.CancelJobAsync(cancelled, "operator", Ct))!.Job.State.Should().Be(JobState.Cancelled);
 
@@ -51,7 +51,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         await ShouldExpireInAsync(store, cancelled, retention.RetentionCancelled);
         (await Scope.AllRecordedAsync()).Skip(before)
             .Where(l => l.Name?.StartsWith(Scope.Stem + "-", StringComparison.Ordinal) == true)
-            .Select(l => l.Line.Command).Should().NotContain(FieldTtlCommands);
+            .Select(l => l.Line.Command).Should().NotContain(_fieldTtlCommands);
     }
 
     [Fact]
@@ -64,18 +64,18 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
             new NewBatch("nightly", [new NewJob("PlainJob", "{}", "default"), new NewJob("PlainJob", "{}", "default")], []), "client", Ct);
         var (first, second) = (batch.Members[0].JobId, batch.Members[1].JobId);
 
-        var firstClaim = (await store.ClaimJobByIdAsync(first, Node, Lease, Ct)).Claimed!;
-        (await store.MarkJobSucceededAsync(first, firstClaim.LeaseToken, Node, null, Ct)).Should().NotBeNull();
+        var firstClaim = (await store.ClaimJobByIdAsync(first, _node, _lease, Ct)).Claimed!;
+        (await store.MarkJobSucceededAsync(first, firstClaim.LeaseToken, _node, null, Ct)).Should().NotBeNull();
         (await store.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(BatchState.Open);
         (await Admin.KeyTimeToLiveAsync(store.Keys.Job(first))).Should().BeNull("a member of an open batch is kept for the batch");
 
-        var secondClaim = (await store.ClaimJobByIdAsync(second, Node, Lease, Ct)).Claimed!;
-        (await store.MarkJobFailedAsync(second, secondClaim.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        var secondClaim = (await store.ClaimJobByIdAsync(second, _node, _lease, Ct)).Claimed!;
+        (await store.MarkJobFailedAsync(second, secondClaim.LeaseToken, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         (await store.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(BatchState.Completed);
         (await Admin.KeyTimeToLiveAsync(store.Keys.Job(second))).Should().BeNull("a member of a completed batch is kept for the batch");
 
         Scope.PassTime(TimeSpan.FromHours(2));
-        (await store.RemoveExpiredJobsAsync(TimeSpan.FromHours(1), TimeSpan.FromHours(1), TimeSpan.FromHours(1), 500, Node, Ct)).Jobs.Should().BeEmpty();
+        (await store.RemoveExpiredJobsAsync(TimeSpan.FromHours(1), TimeSpan.FromHours(1), TimeSpan.FromHours(1), 500, _node, Ct)).Jobs.Should().BeEmpty();
         (await store.GetJobAsync(first, Ct)).Should().NotBeNull();
         (await store.GetJobAsync(second, Ct)).Should().NotBeNull();
     }
@@ -144,7 +144,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
 
         IReadOnlyList<BatchRemoval>? removals = null;
         var hour = TimeSpan.FromHours(1);
-        var lines = await CallRecording.RecordAsync(Scope, async () => removals = await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, Node, Ct));
+        var lines = await CallRecording.RecordAsync(Scope, async () => removals = await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, _node, Ct));
 
         removals.Should().BeEmpty();
         var sent = CallRecording.Sent(lines);
@@ -170,7 +170,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
 
         IReadOnlyList<BatchRemoval>? removals = null;
         var hour = TimeSpan.FromHours(1);
-        var lines = await CallRecording.RecordAsync(Scope, async () => removals = await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, Node, Ct));
+        var lines = await CallRecording.RecordAsync(Scope, async () => removals = await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, _node, Ct));
 
         removals!.Select(r => r.Batch.Id).Should().Equal([expired.BatchId], "the other batch has a member that succeeded again an hour ago");
         (await store.GetBatchAsync(kept.BatchId!, Ct)).Should().NotBeNull();
@@ -191,7 +191,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         (await store.DeleteJobAsync(batch.Members[1].JobId, "operator", Ct)).Should().NotBeNull();
 
         var hour = TimeSpan.FromHours(1);
-        var removals = await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, Node, Ct);
+        var removals = await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, _node, Ct);
 
         removals.Select(r => r.Batch.Id).Should().Equal([batch.BatchId], "the member left succeeded two hours ago, though the batch finished just now");
     }
@@ -236,7 +236,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         Scope.PassTime(TimeSpan.FromHours(2));
 
         var hour = TimeSpan.FromHours(1);
-        (await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, Node, Ct)).Select(r => r.Batch.Id).Should().Equal([batch.BatchId]);
+        (await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, _node, Ct)).Select(r => r.Batch.Id).Should().Equal([batch.BatchId]);
 
         await TagRegistry.ShouldHoldAsync(Admin, store.Keys, ("shared", 2));
         (await store.GetTagSummariesAsync(new TagSummaryPage(10), Ct)).Tags.Select(t => (t.Tag, t.Jobs)).Should().Equal([("shared", 1L)]);
@@ -329,7 +329,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
     {
         JobRemoval? removal = null;
         var retention = TimeSpan.FromSeconds(1);
-        var lines = await CallRecording.RecordAsync(Scope, async () => removal = await store.RemoveExpiredJobsAsync(retention, retention, retention, maxCount, Node, Ct));
+        var lines = await CallRecording.RecordAsync(Scope, async () => removal = await store.RemoveExpiredJobsAsync(retention, retention, retention, maxCount, _node, Ct));
         var sent = CallRecording.Sent(lines);
         sent.Select(l => l.Command).Should().NotContain(["KEYS", "SCAN", "SSCAN", "HSCAN", "ZSCAN"]);
         if (trims)
@@ -349,8 +349,8 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
     {
         foreach (var id in ids)
         {
-            var claim = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
-            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, Ct)).Should().NotBeNull();
+            var claim = (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
+            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, Ct)).Should().NotBeNull();
         }
     }
 
@@ -379,8 +379,8 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
 
         foreach (var id in ids)
         {
-            var claim = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
-            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, Ct)).Should().NotBeNull();
+            var claim = (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
+            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, Ct)).Should().NotBeNull();
         }
 
         return ids;
@@ -424,6 +424,6 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
     private static async Task<(JobId Id, string Token)> ClaimNewAsync(RedisJobStore store)
     {
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        return (id, (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!.LeaseToken);
+        return (id, (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!.LeaseToken);
     }
 }

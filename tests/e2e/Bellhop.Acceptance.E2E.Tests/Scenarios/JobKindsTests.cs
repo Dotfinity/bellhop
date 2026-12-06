@@ -10,10 +10,10 @@ namespace Bellhop.Acceptance.Tests.Scenarios;
 public sealed class JobKindsTests(DemoApps apps)
 {
     // Every two seconds: the run waits for a few occurrences, not for minutes.
-    private const string EveryTwoSeconds = "@every 00:00:02";
+    private const string _everyTwoSeconds = "@every 00:00:02";
 
-    private static readonly DateTimeOffset WindowEnded = new(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
-    private static readonly DateTimeOffset WindowAhead = new(2099, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _windowEnded = new(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _windowAhead = new(2099, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(ScenarioStores.Selected), MemberType = typeof(ScenarioStores))]
@@ -66,7 +66,7 @@ public sealed class JobKindsTests(DemoApps apps)
             observed.Add($"scenario-tick: {tick.Origin}, {tick.State}, {tick.Schedule}, next run {tick.NextRunAt:O}; created by {Logged(cluster, 2100, "scenario-tick")}");
             tick.Origin.Should().Be("Code");
             tick.State.Should().Be("Active");
-            tick.Schedule.Should().Be(EveryTwoSeconds);
+            tick.Schedule.Should().Be(_everyTwoSeconds);
             var occurrences = await OccurrencesRunAsync(cluster, "scenario-tick", 2);
             observed.Add($"occurrences {string.Join(", ", occurrences.Select(o => $"{o.ScheduledFor:HH:mm:ss}→{o.JobId}"))}; started (2117) by {Logged(cluster, 2117, "scenario-tick")}");
             occurrences.Select(o => o.ScheduledFor).Should().OnlyHaveUniqueItems("one occurrence per due instant");
@@ -88,11 +88,11 @@ public sealed class JobKindsTests(DemoApps apps)
             observed.Add(
                 $"scenario-window-ended (until {ended.ActiveUntil:O}): next run {ended.NextRunAt?.ToString("O") ?? "none"}, {endedOccurrences.Count} occurrences; " +
                 $"scenario-window-ahead (from {ahead.ActiveFrom:O}): next run {ahead.NextRunAt:O}, {aheadOccurrences.Count} occurrences");
-            ended.ActiveUntil.Should().Be(WindowEnded);
+            ended.ActiveUntil.Should().Be(_windowEnded);
             ended.NextRunAt.Should().BeNull("a window that has ended leaves no next run");
             endedOccurrences.Should().BeEmpty();
-            ahead.ActiveFrom.Should().Be(WindowAhead);
-            ahead.NextRunAt.Should().Be(WindowAhead, "the first instant of the schedule in the window");
+            ahead.ActiveFrom.Should().Be(_windowAhead);
+            ahead.NextRunAt.Should().Be(_windowAhead, "the first instant of the schedule in the window");
             aheadOccurrences.Should().BeEmpty();
         });
 
@@ -118,8 +118,8 @@ public sealed class JobKindsTests(DemoApps apps)
         var jobs = new Dictionary<string, object>
         {
             ["scenario-configured"] = Entry("configured"),
-            ["scenario-window-ended"] = new Dictionary<string, string>(Entry("ended")) { ["ActiveUntil"] = WindowEnded.ToString("O") },
-            ["scenario-window-ahead"] = new Dictionary<string, string>(Entry("ahead")) { ["ActiveFrom"] = WindowAhead.ToString("O") },
+            ["scenario-window-ended"] = new Dictionary<string, string>(Entry("ended")) { ["ActiveUntil"] = _windowEnded.ToString("O") },
+            ["scenario-window-ahead"] = new Dictionary<string, string>(Entry("ahead")) { ["ActiveFrom"] = _windowAhead.ToString("O") },
         };
         if (added)
         {
@@ -131,7 +131,7 @@ public sealed class JobKindsTests(DemoApps apps)
         static Dictionary<string, string> Entry(string tag) => new()
         {
             ["Job"] = "scenario-step",
-            ["Schedule"] = EveryTwoSeconds,
+            ["Schedule"] = _everyTwoSeconds,
             ["Payload"] = JsonSerializer.Serialize(new { Tag = tag }),
         };
     }

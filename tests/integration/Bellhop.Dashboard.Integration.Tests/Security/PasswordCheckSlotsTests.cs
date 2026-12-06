@@ -16,11 +16,11 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class PasswordCheckSlotsTests
 {
-    private const int Flood = 12;
-    private const string User = "alice";
-    private const string Password = "alice's password";
+    private const int _flood = 12;
+    private const string _user = "alice";
+    private const string _password = "alice's password";
 
-    private static readonly Lazy<string> Hash = new(() => DashboardPasswordHash.Create(Password));
+    private static readonly Lazy<string> _hash = new(() => DashboardPasswordHash.Create(_password));
 
     [Fact]
     [Trait("Req", "REQ-303")]
@@ -29,9 +29,9 @@ public sealed class PasswordCheckSlotsTests
         var slots = new PasswordCheckSlots(2, TimeSpan.FromMinutes(10));
         var basicAuth = Create(new FakeTimeProvider(), slots);
 
-        var signIns = new Task<BasicAuthSignIn>[Flood];
-        using var start = new Barrier(Flood);
-        var threads = Enumerable.Range(0, Flood).Select(i => new Thread(() =>
+        var signIns = new Task<BasicAuthSignIn>[_flood];
+        using var start = new Barrier(_flood);
+        var threads = Enumerable.Range(0, _flood).Select(i => new Thread(() =>
         {
             var context = Context($"nobody{i}", "wrong", $"203.0.113.{i + 1}");
             start.SignalAndWait(TestContext.Current.CancellationToken);
@@ -41,7 +41,7 @@ public sealed class PasswordCheckSlotsTests
         threads.ForEach(t => t.Join());
         var results = await Task.WhenAll(signIns);
 
-        basicAuth.ChecksRun.Should().Be(Flood, "each check waited for a slot rather than being refused");
+        basicAuth.ChecksRun.Should().Be(_flood, "each check waited for a slot rather than being refused");
         slots.Peak.Should().BeInRange(1, 2, "no more checks ran at once than the slots allow");
         results.Should().OnlyContain(r => r.User == null);
     }
@@ -59,7 +59,7 @@ public sealed class PasswordCheckSlotsTests
         // More refused sign-ins than the limit, each with a different wrong password, from one name and address.
         for (var i = 0; i < 6; i++)
         {
-            var pending = basicAuth.SignInAsync(Context(User, $"wrong {i}", "203.0.113.7")).AsTask();
+            var pending = basicAuth.SignInAsync(Context(_user, $"wrong {i}", "203.0.113.7")).AsTask();
             pending.IsCompleted.Should().BeFalse("a check waits for a slot");
             clock.Advance(wait);
             var refused = await pending;
@@ -70,7 +70,7 @@ public sealed class PasswordCheckSlotsTests
         basicAuth.ChecksRun.Should().Be(0);
         slots.Exit();
 
-        var signIn = await basicAuth.SignInAsync(Context(User, Password, "203.0.113.7"));
+        var signIn = await basicAuth.SignInAsync(Context(_user, _password, "203.0.113.7"));
         signIn.User.Should().NotBeNull("sign-ins refused for want of a slot count against neither the name nor the address");
     }
 
@@ -112,7 +112,7 @@ public sealed class PasswordCheckSlotsTests
     private static DashboardBasicAuth Create(TimeProvider clock, PasswordCheckSlots slots)
     {
         var options = new DashboardBasicAuthOptions();
-        options.Users.Add(new DashboardBasicAuthUser { Name = User, PasswordHash = Hash.Value, Permission = DashboardPermission.Operate });
+        options.Users.Add(new DashboardBasicAuthUser { Name = _user, PasswordHash = _hash.Value, Permission = DashboardPermission.Operate });
         return DashboardBasicAuth.Create(options, "/jobs", clock, NullLogger.Instance, slots);
     }
 

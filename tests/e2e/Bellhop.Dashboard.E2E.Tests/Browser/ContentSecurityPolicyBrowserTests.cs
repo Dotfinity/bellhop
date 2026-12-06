@@ -9,7 +9,7 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// </summary>
 public sealed class ContentSecurityPolicyBrowserTests(BrowserFixture browser)
 {
-    private const string CollectViolations =
+    private const string _collectViolations =
         """
         window.__cspViolations = [];
         document.addEventListener("securitypolicyviolation", e => window.__cspViolations.push(e.violatedDirective + " " + e.blockedURI));
@@ -22,7 +22,7 @@ public sealed class ContentSecurityPolicyBrowserTests(BrowserFixture browser)
     {
         await using var host = await BrowserHost.StartAsync();
         await using var context = await browser.NewContextAsync();
-        await context.AddInitScriptAsync(CollectViolations);
+        await context.AddInitScriptAsync(_collectViolations);
 
         foreach (var url in await DashboardPages.CheckedAsync(context, host, host.DashboardUrl))
         {
@@ -54,7 +54,7 @@ public sealed class ContentSecurityPolicyBrowserTests(BrowserFixture browser)
     {
         await using var host = await BrowserHost.StartAsync();
         await using var context = await browser.NewContextAsync();
-        await context.AddInitScriptAsync(CollectViolations);
+        await context.AddInitScriptAsync(_collectViolations);
         var page = await context.NewPageAsync();
         await page.GotoAsync(host.DashboardUrl.ToString());
         await DashboardPages.LoadedAsync(page, "stream");

@@ -13,7 +13,7 @@ namespace Bellhop.PostgreSql.Tests.Schema;
 /// </summary>
 public sealed class LaunchMigrationTests(PostgresServer server)
 {
-    private static readonly DateTimeOffset LaunchedAt = new(2026, 12, 3, 9, 30, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _launchedAt = new(2026, 12, 3, 9, 30, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -44,7 +44,7 @@ public sealed class LaunchMigrationTests(PostgresServer server)
 
         var id = await store.RecordLaunchAsync(Launch(old), keep: 10, Ct);
         (await store.GetLaunchesAsync(10, Ct)).Should().ContainSingle().Which.Should().BeEquivalentTo(
-            new { Id = id, Kind = LaunchKind.RunNow, JobName = "PlainJob", JobId = old, LaunchedBy = "operator", LaunchedAt },
+            new { Id = id, Kind = LaunchKind.RunNow, JobName = "PlainJob", JobId = old, LaunchedBy = "operator", _launchedAt },
             "a launch naming the job of the release before is recorded and read back");
         (await store.ForNamespace("billing").GetLaunchesAsync(10, Ct)).Should().BeEmpty("another namespace lists none of the default's launches");
         (await store.ForNamespace("billing").RecordLaunchAsync(Launch(old), keep: 1, Ct)).Should().BeGreaterThan(id);
@@ -58,7 +58,7 @@ public sealed class LaunchMigrationTests(PostgresServer server)
         JobName = "PlainJob",
         JobId = job,
         LaunchedBy = "operator",
-        LaunchedAt = LaunchedAt,
+        LaunchedAt = _launchedAt,
     };
 
     private static JobId Id(long id) => new(id.ToString("D19", CultureInfo.InvariantCulture));

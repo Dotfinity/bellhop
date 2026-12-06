@@ -21,11 +21,11 @@ internal sealed partial class ClockedPostgres : IAsyncDisposable
 {
     public const string DefaultImage = "postgres:18-alpine";
 
-    private const string Image = "bellhop-acceptance-postgres:local";
-    private const string User = "tester";
-    private const string OffsetFile = "/var/lib/postgresql/faketime.rc";
+    private const string _image = "bellhop-acceptance-postgres:local";
+    private const string _user = "tester";
+    private const string _offsetFile = "/var/lib/postgresql/faketime.rc";
 
-    private static readonly SemaphoreSlim ImageBuild = new(1, 1);
+    private static readonly SemaphoreSlim _imageBuild = new(1, 1);
     private static bool _imageBuilt;
 
     private ClockedPostgres(string container, int port, string password)
@@ -60,18 +60,18 @@ internal sealed partial class ClockedPostgres : IAsyncDisposable
                 "--name", server.Container,
                 "--label", "bellhop-tests=acceptance",
                 "--publish", $"127.0.0.1:{server.Port}:5432",
-                "--env", $"POSTGRES_USER={User}",
+                "--env", $"POSTGRES_USER={_user}",
                 // Named only: docker reads the value from its own environment, so it is on no command line or message.
             "--env", "POSTGRES_PASSWORD",
                 "--env", "LD_PRELOAD=/usr/lib/faketime/libfaketime.so.1",
-                "--env", $"FAKETIME_TIMESTAMP_FILE={OffsetFile}",
+                "--env", $"FAKETIME_TIMESTAMP_FILE={_offsetFile}",
                 // Read the offset at every clock read, so a change applies at once to every PostgreSQL process.
                 "--env", "FAKETIME_NO_CACHE=1",
                 // Only the wall clock moves: PostgreSQL's timeouts and waits run on the monotonic clock, as on a host whose
                 // clock is set wrong.
                 "--env", "FAKETIME_DONT_FAKE_MONOTONIC=1",
                 "--env", "FAKETIME_DISABLE_SHM=1",
-                Image,
+                _image,
                 "-c", "max_connections=300",
                 "-c", "fsync=off");
             await server.WaitUntilReadyAsync();
@@ -94,7 +94,7 @@ internal sealed partial class ClockedPostgres : IAsyncDisposable
             Host = "127.0.0.1",
             Port = Port,
             Database = database,
-            Username = User,
+            Username = _user,
             Password = Password,
             Timeout = 5,
         }.ConnectionString;
@@ -130,7 +130,7 @@ internal sealed partial class ClockedPostgres : IAsyncDisposable
     {
         var seconds = (long)Math.Round(offset.TotalSeconds);
         var text = seconds >= 0 ? "+" + seconds.ToString(CultureInfo.InvariantCulture) : seconds.ToString(CultureInfo.InvariantCulture);
-        await DockerAsync("exec", Container, "sh", "-c", $"echo \"$1\" > {OffsetFile}", "sh", text);
+        await DockerAsync("exec", Container, "sh", "-c", $"echo \"$1\" > {_offsetFile}", "sh", text);
 
         var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(30);
         while (true)
@@ -191,21 +191,21 @@ internal sealed partial class ClockedPostgres : IAsyncDisposable
 
     private static async Task BuildImageAsync()
     {
-        await ImageBuild.WaitAsync(AcceptanceRun.Ct);
+        await _imageBuild.WaitAsync(AcceptanceRun.Ct);
         try
         {
             if (!_imageBuilt)
             {
                 await CommandLine.RunAsync(
                     "docker",
-                    ["build", "--quiet", "--tag", Image, "--build-arg", $"POSTGRES_IMAGE={BaseImage}", Path.Combine(DemoApps.AppsSource, "Postgres")],
+                    ["build", "--quiet", "--tag", _image, "--build-arg", $"POSTGRES_IMAGE={BaseImage}", Path.Combine(DemoApps.AppsSource, "Postgres")],
                     timeout: TimeSpan.FromMinutes(10));
                 _imageBuilt = true;
             }
         }
         finally
         {
-            ImageBuild.Release();
+            _imageBuild.Release();
         }
     }
 

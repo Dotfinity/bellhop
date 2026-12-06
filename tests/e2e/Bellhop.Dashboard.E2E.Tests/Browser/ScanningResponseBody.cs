@@ -11,7 +11,7 @@ namespace Bellhop.Dashboard.Tests.Browser;
 internal sealed class ScanningResponseBody(Stream inner, string source, ConcurrentQueue<string> findings) : Stream
 {
     // Enough for any page, asset or overview; a long stream keeps its latest part, where a leak would show again.
-    private const int MaxKept = 4 * 1024 * 1024;
+    private const int _maxKept = 4 * 1024 * 1024;
 
     private readonly MemoryStream _written = new();
 
@@ -73,7 +73,7 @@ internal sealed class ScanningResponseBody(Stream inner, string source, Concurre
     {
         lock (_written)
         {
-            if (_written.Length + bytes.Length > MaxKept)
+            if (_written.Length + bytes.Length > _maxKept)
             {
                 Scan();
                 _written.SetLength(0);

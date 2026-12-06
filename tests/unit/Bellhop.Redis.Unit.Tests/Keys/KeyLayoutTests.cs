@@ -14,7 +14,7 @@ public sealed class KeyLayoutTests
 {
     private static KeyLayout Layout => KeyLayout.Document;
 
-    private static readonly object[] AlertLogs = ["dead-letters", "failures:3", "misses", "starts"];
+    private static readonly object[] _alertLogs = ["dead-letters", "failures:3", "misses", "starts"];
 
     [Fact]
     [Trait("Req", "TECH-56")]
@@ -167,7 +167,7 @@ public sealed class KeyLayoutTests
                 object[] samples = type.IsEnum ? [.. Enum.GetValues(type).Cast<object>()]
                     : type == typeof(JobId) ? [new JobId("0000000000000000042")]
                     : type == typeof(string) && parameter.Name == "id" ? ["0000000000000000042"]
-                    : type == typeof(string) && parameter.Name == "log" ? method.Name == nameof(RedisKeys.AlertMarks) ? [.. AlertLogs, "nodes"] : AlertLogs
+                    : type == typeof(string) && parameter.Name == "log" ? method.Name == nameof(RedisKeys.AlertMarks) ? [.. _alertLogs, "nodes"] : _alertLogs
                     : type == typeof(string) ? ["0000000000000000042", "a:b{c}"]
                     : type == typeof(int) ? [0, -7]
                     : throw new InvalidOperationException($"{method.Name} takes a {type}, which the test has no sample of.");

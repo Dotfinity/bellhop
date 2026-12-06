@@ -20,7 +20,7 @@ internal static class JsonText
     public const string EmptyObject = "{}";
 
     // Only what JSON requires is escaped: the text is never put into HTML, and OPENJSON reads either form.
-    private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly JsonWriterOptions _writerOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>A JSON array of the texts, in order.</summary>
     public static string Array(IEnumerable<string> texts) => Write(writer => WriteArray(writer, texts));
@@ -66,7 +66,7 @@ internal static class JsonText
     public static string Write(Action<Utf8JsonWriter> write)
     {
         var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
+        using (var writer = new Utf8JsonWriter(buffer, _writerOptions))
         {
             write(writer);
         }

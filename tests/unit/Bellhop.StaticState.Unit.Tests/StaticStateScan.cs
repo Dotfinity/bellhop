@@ -12,8 +12,8 @@ namespace Bellhop.StaticState.Tests;
 /// </summary>
 public static class StaticStateScan
 {
-    private const BindingFlags StaticFields = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-    private const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+    private const BindingFlags _staticFields = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+    private const BindingFlags _instanceFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
     /// <summary>Each offending static field of the assembly's types, nested ones included, as "Assembly: Type.Field — reason".</summary>
     public static IReadOnlyList<string> Scan(Assembly assembly) => Scan(assembly.GetTypes());
@@ -97,7 +97,7 @@ public static class StaticStateScan
     private static IReadOnlyList<string> Scan(IEnumerable<Type> types) =>
     [
         .. from type in types
-           from field in type.GetFields(StaticFields)
+           from field in type.GetFields(_staticFields)
            let reason = Judge(field)
            where reason is not null
            select $"{type.Assembly.GetName().Name}: {type.FullName?.Replace('+', '.')}.{field.Name} — {reason}",
@@ -198,7 +198,7 @@ public static class StaticStateScan
 
         for (var declaring = type; declaring is not null; declaring = declaring.BaseType)
         {
-            foreach (var field in declaring.GetFields(InstanceFields))
+            foreach (var field in declaring.GetFields(_instanceFields))
             {
                 // A struct reached through readonly fields is a copy nobody can write back.
                 if (!type.IsValueType && !field.IsInitOnly)

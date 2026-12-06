@@ -58,17 +58,17 @@ namespace Bellhop.Sqlite.Storage;
 /// </remarks>
 internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 {
-    private const int IdLength = 19;
+    private const int _idLength = 19;
 
     // SQLite's result code for a database whose lock another connection holds.
-    private const int SqliteBusy = 5;
+    private const int _sqliteBusy = 5;
 
     // How long one attempt at SQLite's write lock waits, in seconds, the least Microsoft.Data.Sqlite's busy handling
     // takes. It waits synchronously and ignores ct, so the attempts are kept short and ct is checked between them.
-    private const int WriteLockAttemptSeconds = 1;
+    private const int _writeLockAttemptSeconds = 1;
 
     // The savepoint a transactional enqueue writes its job under, in the application's transaction.
-    private const string CreateJobSavepoint = "bellhop_create_job";
+    private const string _createJobSavepoint = "bellhop_create_job";
 
     // Pooled, with foreign keys on, which the schema's ON DELETE CASCADE needs.
     private readonly string _connectionString;
@@ -372,19 +372,19 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
         // The job is several statements: a failure or a cancellation between them must not leave part of a job in the
         // application's transaction, which the application may still commit.
-        sqlite.Save(CreateJobSavepoint);
+        sqlite.Save(_createJobSavepoint);
         try
         {
             var created = await CreateAsync(new Scope(this, connection, sqlite, Now()), job, node, ct).ConfigureAwait(false);
-            sqlite.Release(CreateJobSavepoint);
+            sqlite.Release(_createJobSavepoint);
             return created;
         }
         catch (Exception failure)
         {
             try
             {
-                sqlite.Rollback(CreateJobSavepoint);
-                sqlite.Release(CreateJobSavepoint);
+                sqlite.Rollback(_createJobSavepoint);
+                sqlite.Release(_createJobSavepoint);
             }
             catch (SqliteException rollbackFailure)
             {
@@ -2936,7 +2936,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     /// <summary>
     /// Runs <paramref name="take"/>, which needs SQLite's write lock (beginning a write transaction, or turning on
-    /// write-ahead logging), in attempts of <see cref="WriteLockAttemptSeconds"/> each while another connection holds the
+    /// write-ahead logging), in attempts of <see cref="_writeLockAttemptSeconds"/> each while another connection holds the
     /// lock, checking <paramref name="ct"/> between them: Microsoft.Data.Sqlite's own wait for the lock is a synchronous
     /// loop that ignores it.
     /// </summary>
@@ -2950,7 +2950,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     {
         // Commands take the connection's timeout as their own; the caller's statements keep the configured one.
         var timeout = connection.DefaultTimeout;
-        connection.DefaultTimeout = WriteLockAttemptSeconds;
+        connection.DefaultTimeout = _writeLockAttemptSeconds;
         try
         {
             for (var attempt = 1; ; attempt++)
@@ -2960,7 +2960,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                 {
                     return take(connection);
                 }
-                catch (SqliteException exception) when (exception.SqliteErrorCode == SqliteBusy && (attempts == 0 || attempt < attempts))
+                catch (SqliteException exception) when (exception.SqliteErrorCode == _sqliteBusy && (attempts == 0 || attempt < attempts))
                 {
                     waiting?.Invoke();
                 }
@@ -2977,7 +2977,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// Timeout, the busy wait its owner configured; 0, no limit, when that is 0.
     /// </summary>
     private static int WriteLockAttempts(SqliteConnection connection) =>
-        connection.DefaultTimeout <= 0 ? 0 : (connection.DefaultTimeout + WriteLockAttemptSeconds - 1) / WriteLockAttemptSeconds;
+        connection.DefaultTimeout <= 0 ? 0 : (connection.DefaultTimeout + _writeLockAttemptSeconds - 1) / _writeLockAttemptSeconds;
 
     private static int Execute(SqliteConnection connection, string sql)
     {
@@ -3253,7 +3253,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     private static bool TryParseId(JobId jobId, out long id)
     {
         id = 0;
-        return jobId.Value.Length == IdLength
+        return jobId.Value.Length == _idLength
             && long.TryParse(jobId.Value, NumberStyles.None, CultureInfo.InvariantCulture, out id);
     }
 
@@ -3266,7 +3266,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     private static bool TryParseBatchId(string batchId, out long id)
     {
         id = 0;
-        return batchId.Length == IdLength && long.TryParse(batchId, NumberStyles.None, CultureInfo.InvariantCulture, out id);
+        return batchId.Length == _idLength && long.TryParse(batchId, NumberStyles.None, CultureInfo.InvariantCulture, out id);
     }
 
     /// <summary>The row id of a job this store read: its ids are always 19 digits.</summary>

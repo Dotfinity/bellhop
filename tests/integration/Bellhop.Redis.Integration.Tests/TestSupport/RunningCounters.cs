@@ -13,9 +13,9 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// </summary>
 internal static partial class RunningCounters
 {
-    private const string Processing = "2";
+    private const string _processing = "2";
 
-    private static readonly RedisValue[] Fields = ["state", "queue", "concurrency", "long-running", "lease-owner"];
+    private static readonly RedisValue[] _fields = ["state", "queue", "concurrency", "long-running", "lease-owner"];
 
     /// <summary>One line per counter that differs from what the job hashes say; reads only.</summary>
     /// <param name="keys">Every key under the prefix, with its type as TYPE names it.</param>
@@ -31,8 +31,8 @@ internal static partial class RunningCounters
                 continue;
             }
 
-            var values = await admin.HashGetAsync(key, Fields);
-            if ((string?)values[0] != Processing)
+            var values = await admin.HashGetAsync(key, _fields);
+            if ((string?)values[0] != _processing)
             {
                 continue;
             }

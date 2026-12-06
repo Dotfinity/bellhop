@@ -9,7 +9,7 @@ namespace Bellhop.Redis.Tests.TestSupport;
 internal static class LuaLexer
 {
     // Longest first, so "~=" is never read as the bitwise "~", nor "..." as "..".
-    private static readonly string[] Symbols =
+    private static readonly string[] _symbols =
     [
         "...", "..", "==", "~=", "<=", ">=", "//", "::", "<<", ">>",
         "+", "-", "*", "/", "%", "^", "#", "&", "~", "|", "<", ">", "=", "(", ")", "{", "}", "[", "]", ";", ":", ",", ".",
@@ -81,7 +81,7 @@ internal static class LuaLexer
             }
             else
             {
-                var symbol = Symbols.FirstOrDefault(s => source.AsSpan(i).StartsWith(s))
+                var symbol = _symbols.FirstOrDefault(s => source.AsSpan(i).StartsWith(s))
                     ?? throw new FormatException($"Line {line}: '{c}' is not a Lua character.");
                 tokens.Add(new LuaToken(LuaToken.Symbol, symbol, line));
                 i += symbol.Length;

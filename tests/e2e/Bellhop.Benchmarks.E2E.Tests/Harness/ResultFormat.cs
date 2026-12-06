@@ -9,10 +9,10 @@ namespace Bellhop.Benchmarks.Tests.Harness;
 /// <summary>Writes a result as JSON and as a Markdown fragment, and words the message of a run that did not pass.</summary>
 public static class ResultFormat
 {
-    private const double BytesPerGibibyte = 1024.0 * 1024 * 1024;
+    private const double _bytesPerGibibyte = 1024.0 * 1024 * 1024;
 
     // Relaxed escaping keeps "≥" and "×" readable in the file; the JSON is never embedded in HTML.
-    private static readonly JsonSerializerOptions Json = new()
+    private static readonly JsonSerializerOptions _json = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -23,7 +23,7 @@ public static class ResultFormat
     public static string ToJson(MeasureResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
-        return JsonSerializer.Serialize(result, Json);
+        return JsonSerializer.Serialize(result, _json);
     }
 
     public static string ToMarkdown(MeasureResult result)
@@ -62,7 +62,7 @@ public static class ResultFormat
     public static string ToJson(AbortedMeasure aborted)
     {
         ArgumentNullException.ThrowIfNull(aborted);
-        return JsonSerializer.Serialize(aborted, Json);
+        return JsonSerializer.Serialize(aborted, _json);
     }
 
     public static string ToMarkdown(AbortedMeasure aborted)
@@ -150,8 +150,8 @@ public static class ResultFormat
     {
         Row(text, "Machine", Invariant(
             $"{(machine.ReferenceMachine ? "reference" : "indicative")}: {machine.Os}, {machine.Architecture}, {machine.ProcessorCount} processors, ") +
-            Invariant($"{machine.CpuModel}, {machine.MemoryLimitBytes / BytesPerGibibyte:0.0} GiB memory limit ({machine.MemoryLimitSource}), ") +
-            Invariant($"{machine.AvailableMemoryBytes / BytesPerGibibyte:0.0} GiB available to the GC, {machine.Runtime}, ") +
+            Invariant($"{machine.CpuModel}, {machine.MemoryLimitBytes / _bytesPerGibibyte:0.0} GiB memory limit ({machine.MemoryLimitSource}), ") +
+            Invariant($"{machine.AvailableMemoryBytes / _bytesPerGibibyte:0.0} GiB available to the GC, {machine.Runtime}, ") +
             Invariant($"{(machine.InContainer ? "in a container" : "not in a container")}"));
         Row(text, "Environment", machine.Environment.Count == 0
             ? "none described"

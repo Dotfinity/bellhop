@@ -16,30 +16,30 @@ namespace Bellhop.PostgreSql.Tests.Continuations;
 /// </summary>
 public sealed class ContinuationRaceTests(PostgresServer server)
 {
-    private const int Rounds = 20;
-    private const string Parents = "parents";
-    private const string Children = "continuations";
+    private const int _rounds = 20;
+    private const string _parents = "parents";
+    private const string _children = "continuations";
 
     // The most a side spins after the start gate. Where one side nearly always came first, it spins longer, so that each
     // race goes both ways in a good share of its rounds.
-    private const int Spin = 4_000;
-    private const int RemovalSpin = 20_000;
-    private const int CancelRaceAddSpin = 100_000;
-    private const int MiddleCancelSpin = 100_000;
+    private const int _spin = 4_000;
+    private const int _removalSpin = 20_000;
+    private const int _cancelRaceAddSpin = 100_000;
+    private const int _middleCancelSpin = 100_000;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
     // Far longer than any round takes; reaching it means two writes waited on each other.
-    private static readonly TimeSpan NoDeadlock = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _noDeadlock = TimeSpan.FromSeconds(30);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static NewJob Parent(int maxAttempts = 5) => new("PlainJob", "{}", Parents, maxAttempts: maxAttempts);
+    private static NewJob Parent(int maxAttempts = 5) => new("PlainJob", "{}", _parents, maxAttempts: maxAttempts);
 
     private static NewJob Child(JobId? parentId = null, string payload = "{}", string? uniqueKey = null) =>
-        new("PlainJob", payload, Children, parentId: parentId, uniqueKey: uniqueKey);
+        new("PlainJob", payload, _children, parentId: parentId, uniqueKey: uniqueKey);
 
     [Theory]
     [Trait("Req", "REQ-175")]
@@ -60,12 +60,12 @@ public sealed class ContinuationRaceTests(PostgresServer server)
         await using var nodeA = await db.CreateMigratedStoreAsync();
         await using var nodeB = db.CreateStore();
         var (resolvedAtAdd, resolvedByParent) = (0, 0);
-        for (var round = 0; round < Rounds; round++)
+        for (var round = 0; round < _rounds; round++)
         {
             var (parent, finish) = await PrepareAsync(db, nodeA, outcome);
-            var addSpin = outcome == "CancelledByOperator" ? CancelRaceAddSpin : Spin;
+            var addSpin = outcome == "CancelledByOperator" ? _cancelRaceAddSpin : _spin;
             var random = new Random(round);
-            var spins = new[] { random.Next(addSpin), random.Next(addSpin), random.Next(addSpin), random.Next(Spin) };
+            var spins = new[] { random.Next(addSpin), random.Next(addSpin), random.Next(addSpin), random.Next(_spin) };
             using var start = new ManualResetEventSlim();
 
             var adds = Conditions.Select((condition, i) => Task.Run(
@@ -85,7 +85,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
                 },
                 Ct);
             start.Set();
-            await Task.WhenAll([.. adds, finishing]).WaitAsync(NoDeadlock, Ct);
+            await Task.WhenAll([.. adds, finishing]).WaitAsync(_noDeadlock, Ct);
 
             if ((await nodeA.GetJobAsync(parent, Ct))!.State == JobState.Processing)
             {
@@ -138,12 +138,12 @@ public sealed class ContinuationRaceTests(PostgresServer server)
         await using var nodeA = await db.CreateMigratedStoreAsync();
         await using var nodeB = db.CreateStore();
         var (addedBefore, addedAfter) = (0, 0);
-        for (var round = 0; round < Rounds; round++)
+        for (var round = 0; round < _rounds; round++)
         {
             var steps = (await nodeA.CreateChainAsync([Child(), Child(), Child(), Child()], "client", Ct)).Select(c => c.JobId).ToList();
             var target = steps[1 + (round % 3)];
             var random = new Random(round);
-            var spins = new[] { random.Next(CancelRaceAddSpin), random.Next(CancelRaceAddSpin), random.Next(CancelRaceAddSpin), random.Next(Spin) };
+            var spins = new[] { random.Next(_cancelRaceAddSpin), random.Next(_cancelRaceAddSpin), random.Next(_cancelRaceAddSpin), random.Next(_spin) };
             using var start = new ManualResetEventSlim();
 
             var adds = Conditions.Select((condition, i) => Task.Run(
@@ -163,7 +163,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
                 },
                 Ct);
             start.Set();
-            await Task.WhenAll([.. adds, cancel]).WaitAsync(NoDeadlock, Ct);
+            await Task.WhenAll([.. adds, cancel]).WaitAsync(_noDeadlock, Ct);
 
             (await cancel)!.Changed.Should().BeTrue($"round {round}");
             var added = new List<JobId>();
@@ -205,7 +205,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
         var day = TimeSpan.FromDays(1);
         var answers = new List<(JobId Parent, ContinuationCondition Condition, JobCreation? Creation)>();
         var refused = 0;
-        for (var round = 0; round < Rounds; round++)
+        for (var round = 0; round < _rounds; round++)
         {
             var parent = await PostgresJobs.InStateAsync(db, nodeA, JobState.Succeeded);
             if (byRetention)
@@ -216,7 +216,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
             }
 
             var random = new Random(round);
-            var spins = new[] { random.Next(Spin), random.Next(Spin), random.Next(Spin), random.Next(RemovalSpin) };
+            var spins = new[] { random.Next(_spin), random.Next(_spin), random.Next(_spin), random.Next(_removalSpin) };
             using var start = new ManualResetEventSlim();
 
             var adds = Conditions.Select((condition, i) => Task.Run(
@@ -238,7 +238,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
                 },
                 Ct);
             start.Set();
-            await Task.WhenAll([.. adds, removal]).WaitAsync(NoDeadlock, Ct);
+            await Task.WhenAll([.. adds, removal]).WaitAsync(_noDeadlock, Ct);
 
             if (!(await removal).Contains(parent))
             {
@@ -273,7 +273,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
             foreach (var (_, condition, creation) in group.Where(a => a.Creation is not null))
             {
                 var job = stored.Single(j => j.Id == creation!.JobId);
-                (job.ContinuationCondition, job.Queue).Should().Be(((ContinuationCondition?)condition, Children));
+                (job.ContinuationCondition, job.Queue).Should().Be(((ContinuationCondition?)condition, _children));
             }
         }
 
@@ -298,7 +298,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
 
         async Task ClaimAsync(PostgreSqlJobStore store, string node)
         {
-            var claim = new JobClaim(node, [Children], ["PlainJob"], Lease);
+            var claim = new JobClaim(node, [_children], ["PlainJob"], _lease);
             while (true)
             {
                 var stopping = stop.IsCancellationRequested;
@@ -354,7 +354,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
         }
 
         var workers = new[] { Task.Run(() => ClaimAsync(nodeA, "node-a"), Ct), Task.Run(() => ClaimAsync(nodeB, "node-b"), Ct), Task.Run(ReadAsync, Ct) };
-        await firstRead.Task.WaitAsync(NoDeadlock, Ct);
+        await firstRead.Task.WaitAsync(_noDeadlock, Ct);
         for (var chain = 0; chain < chains; chain++)
         {
             var payload = string.Create(CultureInfo.InvariantCulture, $"{{\"Chain\":{chain}}}");
@@ -363,7 +363,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
         }
 
         await stop.CancelAsync();
-        await Task.WhenAll(workers).WaitAsync(NoDeadlock, Ct);
+        await Task.WhenAll(workers).WaitAsync(_noDeadlock, Ct);
 
         violations.Should().BeEmpty();
         claimed.Should().BeEquivalentTo(created, "each chain's first step is claimed once, by one node, and no later step before it succeeds");
@@ -421,10 +421,10 @@ public sealed class ContinuationRaceTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var holder = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Parents, uniqueKey: "k"), "client", Ct)).JobId;
+        var holder = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _parents, uniqueKey: "k"), "client", Ct)).JobId;
         var ended = holderEnds == "Cancelled" ? JobState.Cancelled : JobState.Succeeded;
         var steps = Enumerable.Range(0, 3)
-            .Select(i => new NewJob("PlainJob", "{}", Children, uniqueKey: i == keyedStep ? "k" : null, duplicatePolicy: DuplicatePolicy.Ignore))
+            .Select(i => new NewJob("PlainJob", "{}", _children, uniqueKey: i == keyedStep ? "k" : null, duplicatePolicy: DuplicatePolicy.Ignore))
             .ToList();
         Task<IReadOnlyList<JobCreation>> chain;
         await using (var session = await db.OpenAsync())
@@ -447,7 +447,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
             await holding.CommitAsync(Ct);
         }
 
-        var creations = await chain.WaitAsync(NoDeadlock, Ct);
+        var creations = await chain.WaitAsync(_noDeadlock, Ct);
 
         creations.Select(c => c.Outcome).Should().AllBeEquivalentTo(JobCreationOutcome.Created, "the key was free once the holder finished, so no step is a duplicate");
         creations.Select(c => c.JobId).Should().NotContain(holder);
@@ -482,12 +482,12 @@ public sealed class ContinuationRaceTests(PostgresServer server)
         await using var nodeA = await db.CreateMigratedStoreAsync();
         await using var nodeB = db.CreateStore();
         var (middleByOperator, middleByCascade) = (0, 0);
-        for (var round = 0; round < Rounds; round++)
+        for (var round = 0; round < _rounds; round++)
         {
             var steps = (await nodeA.CreateChainAsync([.. Enumerable.Range(0, length).Select(_ => Child())], "client", Ct)).Select(c => c.JobId).ToList();
             var middle = 1 + (round % (length - 2));
             var random = new Random(round);
-            var (rootSpin, middleSpin) = (random.Next(Spin), random.Next(MiddleCancelSpin));
+            var (rootSpin, middleSpin) = (random.Next(_spin), random.Next(_middleCancelSpin));
             using var start = new ManualResetEventSlim();
 
             var root = Task.Run(
@@ -507,7 +507,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
                 },
                 Ct);
             start.Set();
-            await Task.WhenAll(root, operatorCancel).WaitAsync(NoDeadlock, Ct);
+            await Task.WhenAll(root, operatorCancel).WaitAsync(_noDeadlock, Ct);
 
             (await root)!.Changed.Should().BeTrue($"round {round}");
             for (var i = 1; i < length; i++)
@@ -546,7 +546,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
         return blocked!.Value;
     }
 
-    /// <summary>Puts a parent in <see cref="Parents"/> where the outcome starts from; the call that brings it about, on node A.</summary>
+    /// <summary>Puts a parent in <see cref="_parents"/> where the outcome starts from; the call that brings it about, on node A.</summary>
     private static async Task<(JobId Parent, Func<Task> Finish)> PrepareAsync(TestDatabase db, PostgreSqlJobStore store, string outcome)
     {
         var deadLetters = outcome.StartsWith("DeadLettered", StringComparison.Ordinal);
@@ -556,14 +556,14 @@ public sealed class ContinuationRaceTests(PostgresServer server)
             return (parent, () => store.CancelJobAsync(parent, "node-a", Ct));
         }
 
-        var claim = (await store.ClaimJobByIdAsync(parent, "node-a", Lease, Ct)).Claimed!;
+        var claim = (await store.ClaimJobByIdAsync(parent, "node-a", _lease, Ct)).Claimed!;
         switch (outcome)
         {
             case "Succeeded":
                 return (parent, () => store.MarkJobSucceededAsync(parent, claim.LeaseToken, "node-a", null, Ct));
             case "DeadLettered":
                 return (parent, () => store.MarkJobFailedAsync(
-                    parent, claim.LeaseToken, "node-a", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct));
+                    parent, claim.LeaseToken, "node-a", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct));
             case "DeadLetteredByRecovery":
                 await db.MoveBackAsync(parent, "lease_expires_at", 120);
                 return (parent, () => store.RecoverExpiredLeasesAsync(10, "node-a", Ct));

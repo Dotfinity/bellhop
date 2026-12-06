@@ -11,11 +11,11 @@ namespace Bellhop.Testing.Tests.Inline;
 /// </summary>
 public sealed class InlineKeyTests
 {
-    private const string Unique = "report";
+    private const string _unique = "report";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static EnqueueOptions UniqueUnder(DuplicatePolicy policy) => new() { UniqueKey = Unique, DuplicatePolicy = policy };
+    private static EnqueueOptions UniqueUnder(DuplicatePolicy policy) => new() { UniqueKey = _unique, DuplicatePolicy = policy };
 
     [Theory]
     [Trait("Req", "INV-134")]
@@ -49,7 +49,7 @@ public sealed class InlineKeyTests
         var thrown = await FluentActions.Awaiting(() => harness.Client.EnqueueAsync(new ScriptedJob(2), UniqueUnder(DuplicatePolicy.Error), Ct))
             .Should().ThrowAsync<DuplicateJobException>();
 
-        (thrown.Which.ExistingJobId, thrown.Which.UniqueKey).Should().Be((holder, Unique));
+        (thrown.Which.ExistingJobId, thrown.Which.UniqueKey).Should().Be((holder, _unique));
         script.Runs.Should().BeEmpty();
         harness.Jobs<ScriptedJob>().Should().ContainSingle();
     }

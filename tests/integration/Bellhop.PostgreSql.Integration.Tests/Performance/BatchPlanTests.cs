@@ -18,12 +18,12 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 [Collection(Measurements.Name)]
 public sealed class BatchPlanTests(PostgresServer server)
 {
-    private const int OtherJobs = 100_000;
-    private const int Batches = 10_000;
-    private const int BatchSize = 5;
-    private const int LargeBatch = 100_000;
+    private const int _otherJobs = 100_000;
+    private const int _batches = 10_000;
+    private const int _batchSize = 5;
+    private const int _largeBatch = 100_000;
 
-    private static readonly StoreSql Sql = new("bellhop");
+    private static readonly StoreSql _sql = new("bellhop");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -53,10 +53,10 @@ public sealed class BatchPlanTests(PostgresServer server)
             }
 
             var locks = await QueryPlan.ExplainAsync(
-                connection, Sql.LockMemberBatches, "ANALYZE, BUFFERS", p => p.AddWithValue("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, new[] { id }), transaction);
+                connection, _sql.LockMemberBatches, "ANALYZE, BUFFERS", p => p.AddWithValue("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, new[] { id }), transaction);
             var move = await QueryPlan.ExplainAsync(
                 connection,
-                Sql.MoveMemberBatches,
+                _sql.MoveMemberBatches,
                 "ANALYZE, BUFFERS",
                 p =>
                 {
@@ -153,14 +153,14 @@ public sealed class BatchPlanTests(PostgresServer server)
         await db.ExecuteAsync(FormattableString.Invariant(
             $"""
             INSERT INTO bellhop.batches (name, state, member_count, created_at)
-            SELECT 'batch-' || g, g % 3, {BatchSize}, now() - (g % 20) * interval '1 day' FROM generate_series(1, {Batches}) AS g;
+            SELECT 'batch-' || g, g % 3, {_batchSize}, now() - (g % 20) * interval '1 day' FROM generate_series(1, {_batches}) AS g;
 
             INSERT INTO bellhop.jobs ({Columns}, batch_id)
             SELECT 'PlainJob', 'members', 0, s.state, '{"{}"}', b.created_at,
                 CASE WHEN s.state = {enqueued} THEN now() END, CASE WHEN s.state = {enqueued} THEN nextval('bellhop.enqueue_order') END,
                 5, ARRAY[]::bigint[], 0, b.id
             FROM bellhop.batches AS b
-            CROSS JOIN generate_series(1, {BatchSize}) AS k
+            CROSS JOIN generate_series(1, {_batchSize}) AS k
             CROSS JOIN LATERAL (SELECT CASE
                 WHEN b.state = {open} THEN CASE WHEN k % 2 = 0 THEN {enqueued} ELSE {succeeded} END
                 WHEN b.state = {batchSucceeded} THEN {succeeded}
@@ -175,22 +175,22 @@ public sealed class BatchPlanTests(PostgresServer server)
             SELECT 'PlainJob', 'other', 0, s.state, '{"{}"}', now() - (g % 20) * interval '1 day',
                 CASE WHEN s.state = {enqueued} THEN now() END, CASE WHEN s.state = {enqueued} THEN nextval('bellhop.enqueue_order') END,
                 5, ARRAY[]::bigint[], 0
-            FROM generate_series(1, {OtherJobs}) AS g
+            FROM generate_series(1, {_otherJobs}) AS g
             CROSS JOIN LATERAL (SELECT CASE g % 10 WHEN 0 THEN {enqueued} WHEN 1 THEN {enqueued} WHEN 2 THEN {deadLettered} WHEN 3 THEN {cancelled} ELSE {succeeded} END AS state) AS s;
 
             INSERT INTO bellhop.jobs ({Columns}, parent_id, continuation_condition)
             SELECT 'PlainJob', 'other', 0, {awaiting}, '{"{}"}', now(), NULL, NULL, 5, ARRAY[]::bigint[], 0, lpad(g::text, 19, '0'), g % 3
-            FROM generate_series(1, {OtherJobs / 5}) AS g;
+            FROM generate_series(1, {_otherJobs / 5}) AS g;
             """));
         var large = await db.ScalarAsync<long>(FormattableString.Invariant(
-            $"INSERT INTO bellhop.batches (name, state, member_count, created_at) VALUES ('large', {open}, {LargeBatch}, now()) RETURNING id"));
+            $"INSERT INTO bellhop.batches (name, state, member_count, created_at) VALUES ('large', {open}, {_largeBatch}, now()) RETURNING id"));
         await db.ExecuteAsync(FormattableString.Invariant(
             $"""
             INSERT INTO bellhop.jobs ({Columns}, batch_id)
             SELECT 'PlainJob', 'members', 0, CASE WHEN g % 2 = 0 THEN {enqueued} ELSE {succeeded} END, '{"{}"}', now(),
                 CASE WHEN g % 2 = 0 THEN now() END, CASE WHEN g % 2 = 0 THEN nextval('bellhop.enqueue_order') END,
                 5, ARRAY[]::bigint[], 0, {large}
-            FROM generate_series(1, {LargeBatch}) AS g;
+            FROM generate_series(1, {_largeBatch}) AS g;
 
             INSERT INTO bellhop.jobs ({Columns}, batch_id, continuation_condition)
             VALUES ('PlainJob', 'continuations', 0, {awaiting}, '{"{}"}', now(), NULL, NULL, 5, ARRAY[]::bigint[], 0, {large}, {onBatchSucceeded}),
@@ -223,30 +223,30 @@ public sealed class BatchPlanTests(PostgresServer server)
         await using var connection = await db.OpenAsync();
         await using (var transaction = await connection.BeginTransactionAsync(Ct))
         {
-            var expired = await ReadIdsAsync(connection, transaction, Sql.LockExpiredJobs, p => Retention(p, maxCount: 500));
+            var expired = await ReadIdsAsync(connection, transaction, _sql.LockExpiredJobs, p => Retention(p, maxCount: 500));
             expired.Should().HaveCount(500, "the seed has many jobs past their retention");
-            plans.Add(("LockExpiredJobs", await QueryPlan.ExplainAsync(connection, Sql.LockExpiredJobs, "ANALYZE, BUFFERS", p => Retention(p, maxCount: 500), transaction)));
+            plans.Add(("LockExpiredJobs", await QueryPlan.ExplainAsync(connection, _sql.LockExpiredJobs, "ANALYZE, BUFFERS", p => Retention(p, maxCount: 500), transaction)));
             plans.Add(("RemoveExpiredJobs", await QueryPlan.ExplainAsync(
-                connection, Sql.RemoveExpiredJobs, "ANALYZE, BUFFERS", p => Retention(p, ids: expired), transaction)));
+                connection, _sql.RemoveExpiredJobs, "ANALYZE, BUFFERS", p => Retention(p, ids: expired), transaction)));
             plans.Add(("CancelOrphanedContinuations (jobs)", await QueryPlan.ExplainAsync(
-                connection, Sql.CancelOrphanedContinuations, "ANALYZE, BUFFERS", p => Orphans(p, expired, []), transaction)));
+                connection, _sql.CancelOrphanedContinuations, "ANALYZE, BUFFERS", p => Orphans(p, expired, []), transaction)));
             await transaction.RollbackAsync(Ct);
         }
 
         await using (var transaction = await connection.BeginTransactionAsync(Ct))
         {
-            var taken = await ReadIdsAsync(connection, transaction, Sql.LockRemovableBatches, Pick);
+            var taken = await ReadIdsAsync(connection, transaction, _sql.LockRemovableBatches, Pick);
             taken.Should().NotBeEmpty("the seed has finished batches past their members' retention");
             plans.Add(("LockRemovableBatches", await QueryPlan.ExplainAsync(
-                connection, Sql.LockRemovableBatches, "ANALYZE, BUFFERS", Pick, transaction)));
+                connection, _sql.LockRemovableBatches, "ANALYZE, BUFFERS", Pick, transaction)));
             plans.Add(("LockBatchContinuations", await QueryPlan.ExplainAsync(
-                connection, Sql.LockBatchContinuations, "ANALYZE, BUFFERS", p => p.AddWithValue("batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, taken), transaction)));
+                connection, _sql.LockBatchContinuations, "ANALYZE, BUFFERS", p => p.AddWithValue("batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, taken), transaction)));
             var members = await ReadIdsAsync(
                 connection, transaction, "SELECT id FROM bellhop.jobs WHERE batch_id = ANY(@batch_ids) AND continuation_condition IS NULL",
                 p => p.AddWithValue("batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, taken));
             plans.Add(("RemoveBatches", await QueryPlan.ExplainAsync(
                 connection,
-                Sql.RemoveBatches,
+                _sql.RemoveBatches,
                 "ANALYZE, BUFFERS",
                 p =>
                 {
@@ -255,7 +255,7 @@ public sealed class BatchPlanTests(PostgresServer server)
                 },
                 transaction)));
             plans.Add(("CancelOrphanedContinuations (batches)", await QueryPlan.ExplainAsync(
-                connection, Sql.CancelOrphanedContinuations, "ANALYZE, BUFFERS", p => Orphans(p, members, taken), transaction)));
+                connection, _sql.CancelOrphanedContinuations, "ANALYZE, BUFFERS", p => Orphans(p, members, taken), transaction)));
             await transaction.RollbackAsync(Ct);
         }
 

@@ -17,7 +17,7 @@ public sealed class LockRecipeTests
 {
     // The recipe registers the middleware through a WebApplicationBuilder, which the harness has none of, so the harness
     // tests register it with the recipe's own predicate; TheRecipesRegistration_WrapsOnlyTheJobTypesWithTheAttribute runs the recipe's registration.
-    private static readonly Func<Type, bool> LockedJobTypes = jobType => jobType.IsDefined(typeof(LockAttribute), inherit: false);
+    private static readonly Func<Type, bool> _lockedJobTypes = jobType => jobType.IsDefined(typeof(LockAttribute), inherit: false);
 
     private readonly FakeDistributedLockProvider _locks = new();
     private readonly LockObservations _seen = new();
@@ -38,7 +38,7 @@ public sealed class LockRecipeTests
         StartAsync(bellhop => bellhop
             .AddJob<RebuildReports, ObservingReportsHandler>()
             .AddJob<UnlockedReport, ObservingUnlockedHandler>()
-            .UseMiddleware<LockMiddleware>(LockedJobTypes));
+            .UseMiddleware<LockMiddleware>(_lockedJobTypes));
 
     private static async Task<JobFailure?> LastFailureAsync(BellhopTestHarness harness, JobId id) =>
         (await harness.Store.GetJobHistoryAsync(id, Ct))!.Last(transition => transition.To == JobState.Failed).Failure;

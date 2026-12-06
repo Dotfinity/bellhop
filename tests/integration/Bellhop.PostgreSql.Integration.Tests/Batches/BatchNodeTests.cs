@@ -13,9 +13,9 @@ namespace Bellhop.PostgreSql.Tests.Batches;
 /// </summary>
 public sealed class BatchNodeTests(PostgresServer server)
 {
-    private static readonly EnqueueOptions InElsewhere = new() { Queue = "elsewhere" };
+    private static readonly EnqueueOptions _inElsewhere = new() { Queue = "elsewhere" };
 
-    private static readonly EnqueueOptions OneAttempt = new() { MaxAttempts = 1 };
+    private static readonly EnqueueOptions _oneAttempt = new() { MaxAttempts = 1 };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -35,7 +35,7 @@ public sealed class BatchNodeTests(PostgresServer server)
         var batch = await nodes.Client.Client.CreateBatchAsync(
             "scn-114",
             [new BatchJob(new ContinuationStepJob("j1")), new BatchJob(new ContinuationStepJob("j2"))],
-            [new BatchContinuation(new ContinuationStepJob("c"), ContinuationCondition.OnBatchSucceeded, InElsewhere)],
+            [new BatchContinuation(new ContinuationStepJob("c"), ContinuationCondition.OnBatchSucceeded, _inElsewhere)],
             Ct);
         var (j1, j2, c) = (batch.Jobs[0].JobId, batch.Jobs[1].JobId, batch.Continuations[0].JobId);
 
@@ -75,8 +75,8 @@ public sealed class BatchNodeTests(PostgresServer server)
         await using var nodes = await ContinuationNodes.CreateAsync(server);
         var batch = await nodes.Client.Client.CreateBatchAsync(
             "scn-119",
-            [new BatchJob(new ContinuationStepJob("j1"), OneAttempt), new BatchJob(new ContinuationStepJob("j2", FailTimes: 1), OneAttempt)],
-            [new BatchContinuation(new ContinuationStepJob("c"), ContinuationCondition.OnBatchSucceeded, InElsewhere)],
+            [new BatchJob(new ContinuationStepJob("j1"), _oneAttempt), new BatchJob(new ContinuationStepJob("j2", FailTimes: 1), _oneAttempt)],
+            [new BatchContinuation(new ContinuationStepJob("c"), ContinuationCondition.OnBatchSucceeded, _inElsewhere)],
             Ct);
         var (j2, c) = (batch.Jobs[1].JobId, batch.Continuations[0].JobId);
         await nodes.StartWorkerAsync(concurrency: 1);
@@ -108,7 +108,7 @@ public sealed class BatchNodeTests(PostgresServer server)
         var batch = await nodes.Client.Client.CreateBatchAsync(
             "with-results",
             [new BatchJob(new PointResultJob(1, 2)), new BatchJob(new PointResultJob(3, 4))],
-            [new BatchContinuation(new ContinuationStepJob("c"), ContinuationCondition.OnBatchCompleted, InElsewhere)],
+            [new BatchContinuation(new ContinuationStepJob("c"), ContinuationCondition.OnBatchCompleted, _inElsewhere)],
             Ct);
         var c = batch.Continuations[0].JobId;
         await nodes.StartWorkerAsync();
@@ -136,12 +136,12 @@ public sealed class BatchNodeTests(PostgresServer server)
         var batch = await client.CreateBatchAsync(
             "deleted",
             [new BatchJob(new ContinuationStepJob("m"))],
-            [new BatchContinuation(new ContinuationStepJob("on-succeeded"), ContinuationCondition.OnBatchSucceeded, InElsewhere),
-                new BatchContinuation(new ContinuationStepJob("on-completed"), ContinuationCondition.OnBatchCompleted, InElsewhere)],
+            [new BatchContinuation(new ContinuationStepJob("on-succeeded"), ContinuationCondition.OnBatchSucceeded, _inElsewhere),
+                new BatchContinuation(new ContinuationStepJob("on-completed"), ContinuationCondition.OnBatchCompleted, _inElsewhere)],
             Ct);
         var (member, onSucceeded, onCompleted) = (batch.Jobs[0].JobId, batch.Continuations[0].JobId, batch.Continuations[1].JobId);
-        var own = (await client.ContinueWithAsync(member, new ContinuationStepJob("own"), ContinuationCondition.OnSuccess, InElsewhere, Ct)).JobId;
-        var below = (await client.ContinueWithAsync(own, new ContinuationStepJob("below"), ContinuationCondition.OnCompletion, InElsewhere, Ct)).JobId;
+        var own = (await client.ContinueWithAsync(member, new ContinuationStepJob("own"), ContinuationCondition.OnSuccess, _inElsewhere, Ct)).JobId;
+        var below = (await client.ContinueWithAsync(own, new ContinuationStepJob("below"), ContinuationCondition.OnCompletion, _inElsewhere, Ct)).JobId;
 
         (await client.DeleteAsync(member, Ct)).Should().BeTrue();
 
@@ -172,11 +172,11 @@ public sealed class BatchNodeTests(PostgresServer server)
         var client = nodes.Client.Client;
         var batch = await client.CreateBatchAsync(
             "removed",
-            [new BatchJob(new ContinuationStepJob("m", FailTimes: 1), OneAttempt)],
-            [new BatchContinuation(new ContinuationStepJob("on-succeeded"), ContinuationCondition.OnBatchSucceeded, InElsewhere)],
+            [new BatchJob(new ContinuationStepJob("m", FailTimes: 1), _oneAttempt)],
+            [new BatchContinuation(new ContinuationStepJob("on-succeeded"), ContinuationCondition.OnBatchSucceeded, _inElsewhere)],
             Ct);
         var (member, onSucceeded) = (batch.Jobs[0].JobId, batch.Continuations[0].JobId);
-        var own = (await client.ContinueWithAsync(member, new ContinuationStepJob("own"), ContinuationCondition.OnSuccess, InElsewhere, Ct)).JobId;
+        var own = (await client.ContinueWithAsync(member, new ContinuationStepJob("own"), ContinuationCondition.OnSuccess, _inElsewhere, Ct)).JobId;
         var worker = await nodes.StartWorkerAsync();
         await nodes.RunUntilAsync(
             async () => (await nodes.Reader.GetBatchAsync(batch.BatchId, Ct))!.State == BatchState.Completed, "m was dead-lettered and the batch completed");

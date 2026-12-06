@@ -18,17 +18,17 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 [Collection(Measurements.Name)]
 public sealed class EvaluationPlanTests(PostgresServer server)
 {
-    private const int Rows = 50_000;
+    private const int _rows = 50_000;
 
-    private const int Page = 100;
+    private const int _page = 100;
 
     // The evaluator holds its statements in fields; the delivery decision it would call is never reached by EXPLAIN.
-    private static readonly PostgreSqlRuleEvaluator Evaluator = new("bellhop", (_, _, _, _, _) => throw new InvalidOperationException("EXPLAIN creates no delivery."));
+    private static readonly PostgreSqlRuleEvaluator _evaluator = new("bellhop", (_, _, _, _, _) => throw new InvalidOperationException("EXPLAIN creates no delivery."));
 
-    private static readonly string[] JobTables = ["jobs", "job_transitions"];
+    private static readonly string[] _jobTables = ["jobs", "job_transitions"];
 
     // Before every heartbeat the lost-node read is given: the database's clock decides the rest.
-    private static readonly DateTimeOffset LongAgo = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _longAgo = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -65,8 +65,8 @@ public sealed class EvaluationPlanTests(PostgresServer server)
             p.AddWithValue("attempt", NpgsqlDbType.Integer, attempt);
         });
 
-        ExpectIndexBound(plan, JobTables, maxBuffers: 60);
-        plan.ActualRows.Should().BeLessThanOrEqualTo(Page + 1, "one row for the horizon, at most a page of events");
+        ExpectIndexBound(plan, _jobTables, maxBuffers: 60);
+        plan.ActualRows.Should().BeLessThanOrEqualTo(_page + 1, "one row for the horizon, at most a page of events");
     }
 
     [Fact]
@@ -82,7 +82,7 @@ public sealed class EvaluationPlanTests(PostgresServer server)
             INSERT INTO bellhop.recurring_misses (name, first_missed, last_missed, missed_count, dropped_count, dropped_by, recorded_at,
                 occurrence_ids, occurrence_states, occurrence_skip_reasons, occurrence_scheduled_for, occurrence_job_ids)
             SELECT 'r-' || (g % 500), now(), now(), 1, 1, {(int)RecurringMissDropReason.Paused}, now(), '{"{}"}', '{"{}"}', '{"{}"}', '{"{}"}', '{"{}"}'
-            FROM generate_series(1, {Rows}) AS g;
+            FROM generate_series(1, {_rows}) AS g;
             ANALYZE bellhop.recurring_misses;
             """));
 
@@ -103,7 +103,7 @@ public sealed class EvaluationPlanTests(PostgresServer server)
             $"""
             INSERT INTO bellhop.recurring_occurrences (name, state, scheduled_for)
             SELECT 'r-' || (g % 500), {(int)RecurringOccurrenceState.Started}, now() - interval '1 hour'
-            FROM generate_series(1, {Rows}) AS g;
+            FROM generate_series(1, {_rows}) AS g;
             {InsertJobs("g % 50", JobState.Succeeded)};
             UPDATE bellhop.jobs SET occurrence_id = id - (SELECT min(id) FROM bellhop.jobs) + (SELECT min(id) FROM bellhop.recurring_occurrences) WHERE id % 2 = 0;
             ANALYZE bellhop.jobs;
@@ -130,20 +130,20 @@ public sealed class EvaluationPlanTests(PostgresServer server)
             $"""
             INSERT INTO bellhop.nodes (node, names, recurring_jobs, last_heartbeat_at)
             SELECT 'node-' || g, '{"{PlainJob}"}', '{"{}"}', now() - g * interval '1 second'
-            FROM generate_series(1, {Rows}) AS g;
+            FROM generate_series(1, {_rows}) AS g;
             ANALYZE bellhop.nodes;
             """));
 
         var plan = await ExplainAsync(db, "_lostNodes", p =>
         {
             p.AddWithValue("lost_after_us", NpgsqlDbType.Bigint, 300_000_000L);
-            p.AddWithValue("after_at", NpgsqlDbType.TimestampTz, LongAgo);
+            p.AddWithValue("after_at", NpgsqlDbType.TimestampTz, _longAgo);
             p.AddWithValue("after_node", NpgsqlDbType.Text, DBNull.Value);
-            p.AddWithValue("max_count", NpgsqlDbType.Integer, Page);
+            p.AddWithValue("max_count", NpgsqlDbType.Integer, _page);
         });
 
         ExpectIndexBound(plan, ["nodes"], maxBuffers: 30);
-        plan.ActualRows.Should().Be(Page, "most nodes are lost, and a page of them is read");
+        plan.ActualRows.Should().Be(_page, "most nodes are lost, and a page of them is read");
     }
 
     [Fact]
@@ -163,12 +163,12 @@ public sealed class EvaluationPlanTests(PostgresServer server)
         var plan = await ExplainAsync(db, "_deepQueues", p =>
         {
             p.AddWithValue("rule", NpgsqlDbType.Text, "depth");
-            p.AddWithValue("max_count", NpgsqlDbType.Integer, Page);
+            p.AddWithValue("max_count", NpgsqlDbType.Integer, _page);
             p.AddWithValue("depth", NpgsqlDbType.Bigint, 100L);
         });
 
         // Each probe reads the threshold's entries of its queue's index, 25,000 deep or 2,500.
-        ExpectIndexBound(plan, JobTables, maxBuffers: 800);
+        ExpectIndexBound(plan, _jobTables, maxBuffers: 800);
         plan.ActualRows.Should().Be(11, "deep and the ten odd queues hold more than 100 jobs each");
     }
 
@@ -199,12 +199,12 @@ public sealed class EvaluationPlanTests(PostgresServer server)
         var plan = await ExplainAsync(db, "_starvedKeys", p =>
         {
             p.AddWithValue("rule", NpgsqlDbType.Text, "throttles");
-            p.AddWithValue("max_count", NpgsqlDbType.Integer, Page);
+            p.AddWithValue("max_count", NpgsqlDbType.Integer, _page);
             p.AddWithValue("tolerance_us", NpgsqlDbType.Bigint, 60_000_000L);
         });
 
         // Each key at its limit costs a few probes: the throttles and their starts are read per key, not per job.
-        ExpectIndexBound(plan, JobTables, maxBuffers: 600);
+        ExpectIndexBound(plan, _jobTables, maxBuffers: 600);
         plan.ActualRows.Should().Be(40, "20 concurrency keys are full and 20 rate-limit keys used up, each with a job waiting an hour");
     }
 
@@ -221,11 +221,11 @@ public sealed class EvaluationPlanTests(PostgresServer server)
                 allow_runtime_override, next_run_at, version)
             SELECT 'r-' || g, 0, {(int)RecurringJobState.Active}, 'PlainJob', '0 * * * *', 0, 0, 0, 0, false,
                 CASE WHEN g <= 5 THEN now() - interval '1 hour' ELSE now() + interval '1 hour' END, 1
-            FROM generate_series(1, {Rows}) AS g;
+            FROM generate_series(1, {_rows}) AS g;
             INSERT INTO bellhop.recurring_occurrences (name, state, scheduled_for)
             SELECT 'r-' || g, CASE WHEN g <= 5 THEN {(int)RecurringOccurrenceState.Waiting} ELSE {(int)RecurringOccurrenceState.Started} END,
                 now() - interval '2 hours'
-            FROM generate_series(1, {Rows}) AS g;
+            FROM generate_series(1, {_rows}) AS g;
             ANALYZE bellhop.recurring_jobs;
             ANALYZE bellhop.recurring_occurrences;
             """));
@@ -233,7 +233,7 @@ public sealed class EvaluationPlanTests(PostgresServer server)
         var plan = await ExplainAsync(db, "_lateRecurringJobs", p =>
         {
             p.AddWithValue("rule", NpgsqlDbType.Text, "late");
-            p.AddWithValue("max_count", NpgsqlDbType.Integer, Page);
+            p.AddWithValue("max_count", NpgsqlDbType.Integer, _page);
             p.AddWithValue("tolerance_us", NpgsqlDbType.Bigint, 300_000_000L);
         });
 
@@ -250,7 +250,7 @@ public sealed class EvaluationPlanTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         await db.ExecuteAsync(Invariant(
             $"""
-            {InsertJobs("g % 50", JobState.Succeeded, rows: 4 * Rows)};
+            {InsertJobs("g % 50", JobState.Succeeded, rows: 4 * _rows)};
             INSERT INTO bellhop.job_transitions (job_id, from_state, to_state, at, node, reason)
             SELECT j.id, {(int)JobState.Processing}, {(int)JobState.Succeeded}, now(), 'runner', {(int)JobTransitionReason.Succeeded}
             FROM bellhop.jobs AS j;
@@ -262,7 +262,7 @@ public sealed class EvaluationPlanTests(PostgresServer server)
 
         var plan = await ExplainAsync(db, "_countRates", _ => { });
 
-        ExpectIndexBound(plan, JobTables, maxBuffers: 3_000);
+        ExpectIndexBound(plan, _jobTables, maxBuffers: 3_000);
     }
 
     [Theory]
@@ -288,7 +288,7 @@ public sealed class EvaluationPlanTests(PostgresServer server)
         var plan = await ExplainAsync(db, statement, p =>
         {
             p.AddWithValue("rule", NpgsqlDbType.Text, "rate");
-            p.AddWithValue("max_count", NpgsqlDbType.Integer, Page);
+            p.AddWithValue("max_count", NpgsqlDbType.Integer, _page);
             p.AddWithValue("threshold", NpgsqlDbType.Double, 0.25);
             p.AddWithValue("window_us", NpgsqlDbType.Bigint, 3_600_000_000L);
         });
@@ -297,7 +297,7 @@ public sealed class EvaluationPlanTests(PostgresServer server)
     }
 
     private static string Statement(string field) =>
-        (string)(typeof(PostgreSqlRuleEvaluator).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(Evaluator)
+        (string)(typeof(PostgreSqlRuleEvaluator).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(_evaluator)
             ?? throw new InvalidOperationException($"The evaluator has no statement {field}."));
 
     private static async Task<QueryPlan> ExplainAsync(TestDatabase db, string statement, Action<NpgsqlParameterCollection> parameters)
@@ -322,11 +322,11 @@ public sealed class EvaluationPlanTests(PostgresServer server)
     {
         p.AddWithValue("after_xact", NpgsqlDbType.Bigint, 0L);
         p.AddWithValue("after_id", NpgsqlDbType.Bigint, 0L);
-        p.AddWithValue("max_count", NpgsqlDbType.Integer, Page);
+        p.AddWithValue("max_count", NpgsqlDbType.Integer, _page);
     }
 
     private static string InsertJobs(
-        string name, JobState state, string queue = "'work'", string concurrencyKey = "NULL", string rateLimitKey = "NULL", int rows = Rows) => Invariant(
+        string name, JobState state, string queue = "'work'", string concurrencyKey = "NULL", string rateLimitKey = "NULL", int rows = _rows) => Invariant(
         $"""
         INSERT INTO bellhop.jobs (name, queue, priority, state, payload, created_at, max_attempts, retry_delay_ticks, timeout_ticks,
             enqueued_at, enqueue_order, concurrency_key, rate_limit_key)

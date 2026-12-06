@@ -14,14 +14,14 @@ namespace Bellhop.SqlServer.Tests.Storage;
 /// </summary>
 public sealed class UniqueKeyStoreTests(SqlServerServer server)
 {
-    private const string Key = "order-42";
+    private const string _key = "order-42";
 
     // SQL Server's error for a duplicate key in a unique index.
-    private const int DuplicateKeyRow = 2601;
+    private const int _duplicateKeyRow = 2601;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static NewJob Keyed(string key = Key, TimeSpan? delay = null) =>
+    private static NewJob Keyed(string key = _key, TimeSpan? delay = null) =>
         new("PlainJob", "{\"To\":\"p2\",\"Count\":2}", "default", delay: delay, uniqueKey: key);
 
     [Theory]
@@ -183,10 +183,10 @@ public sealed class UniqueKeyStoreTests(SqlServerServer server)
                 $"UPDATE bellhop.jobs SET state = {(int)JobState.Enqueued} WHERE id = {Number(finished)}"))
             .Should().ThrowAsync<SqlException>();
 
-        refused.Which.Number.Should().Be(DuplicateKeyRow);
+        refused.Which.Number.Should().Be(_duplicateKeyRow);
         refused.Which.Message.Should().Contain("jobs_unique_key");
         holder.Should().NotBe(finished, "a finished job's key is free");
-        (await db.ScalarAsync<int>($"SELECT COUNT(*) FROM bellhop.jobs WHERE unique_key = N'{Key}' AND state = {(int)JobState.Enqueued}")).Should().Be(1);
+        (await db.ScalarAsync<int>($"SELECT COUNT(*) FROM bellhop.jobs WHERE unique_key = N'{_key}' AND state = {(int)JobState.Enqueued}")).Should().Be(1);
         (await store.GetJobAsync(finished, Ct))!.State.Should().Be(JobState.Succeeded);
     }
 

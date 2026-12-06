@@ -8,19 +8,19 @@ namespace Bellhop.Redis.Tests.TestSupport;
 internal static class LuaScriptChecks
 {
     /// <summary>Names a script never uses: libraries one of the Lua versions or servers lacks, and functions that differ between them.</summary>
-    private static readonly HashSet<string> ForbiddenNames = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> _forbiddenNames = new(StringComparer.Ordinal)
     {
         "bit", "bit32", "cjson", "cmsgpack", "utf8", "unpack", "setfenv", "getfenv", "loadstring", "load", "loadfile", "dofile", "goto",
     };
 
     /// <summary>Members of a library a script never uses, as library.member.</summary>
-    private static readonly HashSet<string> ForbiddenMembers = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> _forbiddenMembers = new(StringComparer.Ordinal)
     {
         "redis.replicate_commands", "redis.setresp", "string.pack", "string.unpack", "string.packsize", "math.tointeger", "math.type",
     };
 
     /// <summary>Operators only Lua 5.3 and later have: integer division, the bitwise operators, and goto's labels.</summary>
-    private static readonly HashSet<string> ForbiddenSymbols = new(StringComparer.Ordinal) { "//", "&", "|", "~", "<<", ">>", "::" };
+    private static readonly HashSet<string> _forbiddenSymbols = new(StringComparer.Ordinal) { "//", "&", "|", "~", "<<", ">>", "::" };
 
     /// <summary>Everything the source breaks, each naming the item; empty when it keeps every rule.</summary>
     public static IReadOnlyList<string> Violations(string source)
@@ -39,7 +39,7 @@ internal static class LuaScriptChecks
         for (var i = 0; i < tokens.Count; i++)
         {
             var token = tokens[i];
-            if (token.Kind == LuaToken.Symbol && ForbiddenSymbols.Contains(token.Text))
+            if (token.Kind == LuaToken.Symbol && _forbiddenSymbols.Contains(token.Text))
             {
                 violations.Add($"TECH-60: line {token.Line} uses '{token.Text}', which Lua 5.1 does not have.");
             }
@@ -52,11 +52,11 @@ internal static class LuaScriptChecks
             var member = i + 2 < tokens.Count && tokens[i + 1].IsSymbol(".") && tokens[i + 2].Kind == LuaToken.Name
                 ? $"{token.Text}.{tokens[i + 2].Text}"
                 : null;
-            if (ForbiddenNames.Contains(token.Text))
+            if (_forbiddenNames.Contains(token.Text))
             {
                 violations.Add($"TECH-60: line {token.Line} uses {token.Text}, outside the common subset of Lua 5.1 and 5.4 and the servers' libraries.");
             }
-            else if (member is not null && ForbiddenMembers.Contains(member))
+            else if (member is not null && _forbiddenMembers.Contains(member))
             {
                 violations.Add($"TECH-60: line {token.Line} uses {member}, outside the common subset of Lua 5.1 and 5.4 and the servers' libraries.");
             }

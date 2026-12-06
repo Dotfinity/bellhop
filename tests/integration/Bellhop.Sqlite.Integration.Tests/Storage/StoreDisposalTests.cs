@@ -10,7 +10,7 @@ namespace Bellhop.Sqlite.Tests.Storage;
 /// </summary>
 public sealed class StoreDisposalTests
 {
-    private static readonly TimeSpan Prompt = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _prompt = TimeSpan.FromSeconds(10);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -71,7 +71,7 @@ public sealed class StoreDisposalTests
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         trace.StartRecording();
         var write = Task.Run(() => store.CreateJobAsync(Plain(), "client", cancel.Token), Ct);
-        await Eventually.Async(() => trace.HasRun("BEGIN"), "the write, holding the store's write gate, waits for SQLite's write lock", timeout: Prompt);
+        await Eventually.Async(() => trace.HasRun("BEGIN"), "the write, holding the store's write gate, waits for SQLite's write lock", timeout: _prompt);
 
         await store.DisposeAsync();
         if (cancelled)
@@ -85,12 +85,12 @@ public sealed class StoreDisposalTests
 
         if (cancelled)
         {
-            await FluentActions.Awaiting(() => write.WaitAsync(Prompt, Ct)).Should().ThrowExactlyAsync<OperationCanceledException>(
+            await FluentActions.Awaiting(() => write.WaitAsync(_prompt, Ct)).Should().ThrowExactlyAsync<OperationCanceledException>(
                 "the write's own cancellation, not the store's disposal, ends it");
         }
         else
         {
-            (await write.WaitAsync(Prompt, Ct)).Outcome.Should().Be(JobCreationOutcome.Created, "the write began before the dispose");
+            (await write.WaitAsync(_prompt, Ct)).Outcome.Should().Be(JobCreationOutcome.Created, "the write began before the dispose");
         }
     }
 }

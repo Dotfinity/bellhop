@@ -19,22 +19,22 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const string Node = "node-1";
-    private const string Queue = "mail";
-    private const string Unique = "invoice-7";
-    private const string Recurring = "nightly-cleanup";
-    private const long Earlier = 60_000_000;
+    private const string _node = "node-1";
+    private const string _queue = "mail";
+    private const string _unique = "invoice-7";
+    private const string _recurring = "nightly-cleanup";
+    private const long _earlier = 60_000_000;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
-    private static readonly string[] WriteKinds = ["renew", "progress"];
+    private static readonly string[] _writeKinds = ["renew", "progress"];
 
-    private static readonly string[] HolderStates = ["Scheduled", "Enqueued", "Awaiting", "Unroutable", "Cancelled", "gone", "none", "Processing", "Failed"];
+    private static readonly string[] _holderStates = ["Scheduled", "Enqueued", "Awaiting", "Unroutable", "Cancelled", "gone", "none", "Processing", "Failed"];
 
     private readonly CapturingLoggerProvider _logs = new();
     private ILoggerFactory? _factory;
 
-    public static TheoryData<string> Writes => new(WriteKinds);
+    public static TheoryData<string> Writes => new(_writeKinds);
 
     /// <summary>
     /// What the store finds of the marker after the run's record was erased, and whether the write re-creates the record:
@@ -50,10 +50,10 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
             ("a later last reset, unflagged", false),
             ("learned by the node, unflagged", false),
             ("unchanged, the record deleted by an operator", false),
-        }.SelectMany(c => WriteKinds.Select(w => (w, c.Marker, c.Recreates))));
+        }.SelectMany(c => _writeKinds.Select(w => (w, c.Marker, c.Recreates))));
 
     /// <summary>The state of the job that holds the run's unique key when the run's record is re-created.</summary>
-    public static TheoryData<string, string> Holders => new(HolderStates.SelectMany(h => WriteKinds.Select(w => (w, h))));
+    public static TheoryData<string, string> Holders => new(_holderStates.SelectMany(h => _writeKinds.Select(w => (w, h))));
 
     private ILoggerFactory Factory => _factory ??= LoggerFactory.Create(b => b.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
 
@@ -66,14 +66,14 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     {
         var store = Worker();
         var occurrence = new NewOccurrence(
-            Recurring,
-            new NewJob("PlainJob", "{}", Queue, concurrencyKey: "tenant-42", isLongRunning: true, tags: ["billing"], correlationId: "order-9"),
+            _recurring,
+            new NewJob("PlainJob", "{}", _queue, concurrencyKey: "tenant-42", isLongRunning: true, tags: ["billing"], correlationId: "order-9"),
             OverlapPolicy.Skip);
-        var job = (await store.CreateOccurrenceAsync(occurrence, Node, Ct)).Job!.Id;
+        var job = (await store.CreateOccurrenceAsync(occurrence, _node, Ct)).Job!.Id;
 
         // The size an earlier attempt's captured log leaves on the job.
         await Server.AdminDatabase.HashSetAsync(store.Keys.Job(job), "log-size", "120");
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         var claim = await HashAsync(store.Keys.Job(job));
         claim.Should().ContainKey("log-size");
         var entries = await EntriesAsync(store, job.Value);
@@ -85,7 +85,7 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
 
         result.Written.Should().BeTrue();
         var callTime = CallRecording.Time(LastCall(lines, "recreate-run"));
-        var deadline = write == "renew" ? callTime + RedisText.Microseconds(Lease) : long.Parse(claim["lease-expires"], CultureInfo.InvariantCulture);
+        var deadline = write == "renew" ? callTime + RedisText.Microseconds(_lease) : long.Parse(claim["lease-expires"], CultureInfo.InvariantCulture);
         if (write == "renew")
         {
             result.Deadline.Should().Be(RedisText.Time(deadline), "the renewal answers the re-created lease");
@@ -99,14 +99,14 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
         var seq = double.Parse(claim["seq"], CultureInfo.InvariantCulture);
         (await database.SortedSetScoreAsync(store.Keys.Leases, id)).Should().Be(deadline);
         (await database.SortedSetScoreAsync(store.Keys.State(JobState.Processing), id)).Should().Be(seq);
-        (await database.ListRangeAsync(store.Keys.Working(Queue, Node))).Select(v => (string)v!).Should().Equal(id);
-        (await database.HashGetAsync(store.Keys.Running, Queue)).Should().Be(1, "the queue's limit counts the run again");
+        (await database.ListRangeAsync(store.Keys.Working(_queue, _node))).Select(v => (string)v!).Should().Equal(id);
+        (await database.HashGetAsync(store.Keys.Running, _queue)).Should().Be(1, "the queue's limit counts the run again");
         (await database.StringGetAsync(store.Keys.Concurrency("tenant-42"))).Should().Be(1, "the concurrency key counts the run again");
-        (await database.HashGetAsync(store.Keys.LongRunning, Node)).Should().Be(1);
-        (await database.SetContainsAsync(store.Keys.Queues, Queue)).Should().BeTrue();
+        (await database.HashGetAsync(store.Keys.LongRunning, _node)).Should().Be(1);
+        (await database.SetContainsAsync(store.Keys.Queues, _queue)).Should().BeTrue();
         var occurrenceId = claim["occurrence"];
-        (await database.HashGetAsync(store.Keys.Occurrences(Recurring), occurrenceId)).Should().Be($"1:{claim["created"]}:{id}:");
-        (await database.SortedSetScoreAsync(store.Keys.ActiveOccurrences(Recurring), occurrenceId)).Should().Be(double.Parse(occurrenceId, CultureInfo.InvariantCulture), "overlap counts the occurrence as active");
+        (await database.HashGetAsync(store.Keys.Occurrences(_recurring), occurrenceId)).Should().Be($"1:{claim["created"]}:{id}:");
+        (await database.SortedSetScoreAsync(store.Keys.ActiveOccurrences(_recurring), occurrenceId)).Should().Be(double.Parse(occurrenceId, CultureInfo.InvariantCulture), "overlap counts the occurrence as active");
         (await EntriesAsync(store, id)).Should().BeEquivalentTo(entries, "the job is back in its index entries");
         (await database.ListLengthAsync(store.Keys.History(id))).Should().Be(0, "the history stays empty until the run ends");
         if (write == "progress")
@@ -121,7 +121,7 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
         logged.Value("Namespace").Should().Be(StoreNamespace.Default);
         store.Runs.TryGet(token, out var run).Should().BeTrue();
         run!.LeaseExpiresAt.Should().Be(deadline, "the store remembers the re-created lease");
-        (await store.RenewLeaseAsync(job, token, Lease, Ct)).Should().NotBeNull("the run goes on");
+        (await store.RenewLeaseAsync(job, token, _lease, Ct)).Should().NotBeNull("the run goes on");
     }
 
     [Theory]
@@ -131,15 +131,15 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     public async Task ARecreatedRecord_LeavesOutTheBatchAndParentThatTheResetErased(string write)
     {
         var store = Worker();
-        var member = (await store.CreateBatchAsync(new NewBatch("invoices", [new NewJob("PlainJob", "{}", Queue)], []), "client", Ct)).Members.Single().JobId;
-        var steps = await store.CreateChainAsync([new NewJob("PlainJob", "{}", Queue), new NewJob("PlainJob", "{}", Queue)], "client", Ct);
-        var first = (await store.ClaimJobByIdAsync(steps[0].JobId, Node, Lease, Ct)).Claimed!.LeaseToken;
-        (await store.MarkJobSucceededAsync(steps[0].JobId, first, Node, null, Ct)).Should().NotBeNull();
+        var member = (await store.CreateBatchAsync(new NewBatch("invoices", [new NewJob("PlainJob", "{}", _queue)], []), "client", Ct)).Members.Single().JobId;
+        var steps = await store.CreateChainAsync([new NewJob("PlainJob", "{}", _queue), new NewJob("PlainJob", "{}", _queue)], "client", Ct);
+        var first = (await store.ClaimJobByIdAsync(steps[0].JobId, _node, _lease, Ct)).Claimed!.LeaseToken;
+        (await store.MarkJobSucceededAsync(steps[0].JobId, first, _node, null, Ct)).Should().NotBeNull();
         var continuation = steps[1].JobId;
         var tokens = new Dictionary<JobId, string>();
         foreach (var job in new[] { member, continuation })
         {
-            tokens[job] = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+            tokens[job] = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         }
 
         (await HashAsync(store.Keys.Job(member))).Should().ContainKey("batch");
@@ -163,8 +163,8 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     {
         var learned = marker.StartsWith("learned", StringComparison.Ordinal);
         var store = learned ? Worker() : Scope.CreateStore(loggerFactory: Factory);
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         var seen = (await Scope.GenerationAsync()).Marker!.Value;
         await EraseAsync(store, job, marker, seen);
 
@@ -195,13 +195,13 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     {
         var store = Worker();
         var client = Scope.CreateStore();
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Unique), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: _unique), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
-        var duplicate = (await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Unique), "client", Ct)).JobId;
+        var duplicate = (await client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: _unique), "client", Ct)).JobId;
         await IdleClaimAsync(store);
         (await Scope.GenerationAsync()).IsFlagged.Should().BeTrue();
-        Scope.PassTime(Lease + TimeSpan.FromSeconds(1));
+        Scope.PassTime(_lease + TimeSpan.FromSeconds(1));
 
         (bool Written, DateTimeOffset? Deadline) result = default;
         var lines = await CallRecording.RecordAsync(Scope, async () => result = await WriteAsync(write, store, job, token));
@@ -211,7 +211,7 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
         ResetRuns.DataWrites(Scope, lines).Should().BeEmpty();
         (await Server.AdminDatabase.KeyExistsAsync(store.Keys.Job(job))).Should().BeFalse();
         (await client.GetJobAsync(duplicate, Ct))!.State.Should().Be(JobState.Enqueued, "nothing is cancelled");
-        (await Server.AdminDatabase.StringGetAsync(store.Keys.Unique(Unique))).Should().Be(duplicate.Value, "the other job keeps the key");
+        (await Server.AdminDatabase.StringGetAsync(store.Keys.Unique(_unique))).Should().Be(duplicate.Value, "the other job keeps the key");
     }
 
     [Theory]
@@ -222,8 +222,8 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     {
         var claimer = Worker();
         var other = Worker();
-        var job = (await claimer.CreateJobAsync(new NewJob("PlainJob", "{}", Queue), "client", Ct)).JobId;
-        var token = (await claimer.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await claimer.CreateJobAsync(new NewJob("PlainJob", "{}", _queue), "client", Ct)).JobId;
+        var token = (await claimer.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         await IdleClaimAsync(other);
         await Scope.FlushAsync();
 
@@ -246,8 +246,8 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     {
         var store = Scope.CreateStore(loggerFactory: Factory);
         var client = Scope.CreateStore();
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Unique), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: _unique), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
         var other = await HolderAsync(client, holder);
         var before = other is null ? null : await client.GetJobAsync(other, Ct);
@@ -258,20 +258,20 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
 
         var state = (await store.GetJobAsync(job, Ct))?.State;
         state.Should().Be(keeps ? null : JobState.Processing, "an active holder refuses the run's re-creation");
-        (await Server.AdminDatabase.StringGetAsync(store.Keys.Unique(Unique))).Should().Be(keeps ? other!.Value : job.Value, holder);
+        (await Server.AdminDatabase.StringGetAsync(store.Keys.Unique(_unique))).Should().Be(keeps ? other!.Value : job.Value, holder);
         var duplicates = _logs.Entries.Where(e => e.EventId.Name == "DuplicateCancelledAfterReset").ToList();
         if (cancels)
         {
             (await client.GetJobAsync(other!, Ct))!.State.Should().Be(JobState.Cancelled);
             var cancelled = (await client.GetJobHistoryAsync(other!, Ct))![^1];
             (cancelled.From, cancelled.To, cancelled.Reason, cancelled.Node).Should().Be(
-                (before!.State, JobState.Cancelled, JobTransitionReason.DuplicateAfterReset, Node), "the holder never ran and gives the key back to the run");
+                (before!.State, JobState.Cancelled, JobTransitionReason.DuplicateAfterReset, _node), "the holder never ran and gives the key back to the run");
             var logged = duplicates.Should().ContainSingle().Which;
             (logged.EventId.Id, logged.Level).Should().Be((4324, LogLevel.Warning));
             logged.Value("CancelledJobId").Should().Be(other!.Value);
             logged.Value("JobId").Should().Be(job.Value);
-            logged.Message.Should().NotContain(Unique, "the unique key is application data");
-            logged.State!.Values.Should().NotContain(Unique);
+            logged.Message.Should().NotContain(_unique, "the unique key is application data");
+            logged.State!.Values.Should().NotContain(_unique);
         }
         else
         {
@@ -282,7 +282,7 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
             }
         }
 
-        (await ResetRuns.ActiveHoldersAsync(Scope, Unique)).Should().Equal([keeps ? other!.Value : job.Value], "no two active jobs hold one unique key");
+        (await ResetRuns.ActiveHoldersAsync(Scope, _unique)).Should().Equal([keeps ? other!.Value : job.Value], "no two active jobs hold one unique key");
         _logs.Entries.Where(e => e.EventId.Name == "RunRecordRecreated").Should().HaveCount(keeps ? 0 : 1);
     }
 
@@ -301,11 +301,11 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     {
         var first = Scope.CreateStore(loggerFactory: Factory);
         var second = Scope.CreateStore(loggerFactory: Factory);
-        var deleted = (await first.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Unique), "client", Ct)).JobId;
-        var deletedToken = (await first.ClaimJobByIdAsync(deleted, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var deleted = (await first.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: _unique), "client", Ct)).JobId;
+        var deletedToken = (await first.ClaimJobByIdAsync(deleted, _node, _lease, Ct)).Claimed!.LeaseToken;
         await Server.AdminDatabase.KeyDeleteAsync(first.Keys.Job(deleted));
-        var later = (await second.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Unique), "client", Ct)).JobId;
-        var laterToken = (await second.ClaimJobByIdAsync(later, "node-2", Lease, Ct)).Claimed!.LeaseToken;
+        var later = (await second.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: _unique), "client", Ct)).JobId;
+        var laterToken = (await second.ClaimJobByIdAsync(later, "node-2", _lease, Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
         (RedisJobStore Store, JobId Job, string Token)[] runs = [(first, deleted, deletedToken), (second, later, laterToken)];
         if (!deletedRunFirst)
@@ -313,15 +313,15 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
             Array.Reverse(runs);
         }
 
-        var renewed = await runs[0].Store.RenewLeaseAsync(runs[0].Job, runs[0].Token, Lease, Ct);
-        var refused = await runs[1].Store.RenewLeaseAsync(runs[1].Job, runs[1].Token, Lease, Ct);
+        var renewed = await runs[0].Store.RenewLeaseAsync(runs[0].Job, runs[0].Token, _lease, Ct);
+        var refused = await runs[1].Store.RenewLeaseAsync(runs[1].Job, runs[1].Token, _lease, Ct);
 
         renewed.Should().NotBeNull("the first run to re-assert re-creates its record and takes the key");
         refused.Should().BeNull("the key is held by a Processing job, so the second run is treated as one whose record is gone");
         (await runs[0].Store.GetJobAsync(runs[0].Job, Ct))!.State.Should().Be(JobState.Processing);
         (await runs[1].Store.GetJobAsync(runs[1].Job, Ct)).Should().BeNull("a refused re-creation writes nothing");
-        (await Server.AdminDatabase.StringGetAsync(first.Keys.Unique(Unique))).Should().Be(runs[0].Job.Value);
-        (await ResetRuns.ActiveHoldersAsync(Scope, Unique)).Should().Equal([runs[0].Job.Value], "no two active jobs hold one unique key");
+        (await Server.AdminDatabase.StringGetAsync(first.Keys.Unique(_unique))).Should().Be(runs[0].Job.Value);
+        (await ResetRuns.ActiveHoldersAsync(Scope, _unique)).Should().Equal([runs[0].Job.Value], "no two active jobs hold one unique key");
         _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "RunRecordRecreated").Which.Value("JobId").Should().Be(runs[0].Job.Value);
     }
 
@@ -341,25 +341,25 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
             {
                 watched = null;
                 (await client.CancelJobAsync(duplicate!, "operator", Ct)).Should().NotBeNull();
-                replacement = (await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Unique), "client", Ct)).JobId;
+                replacement = (await client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: _unique), "client", Ct)).JobId;
             }
         });
         var store = Scope.CreateStore(hooked, loggerFactory: Factory);
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Unique), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: _unique), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
-        duplicate = (await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Unique), "client", Ct)).JobId;
+        duplicate = (await client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: _unique), "client", Ct)).JobId;
         watched = store.Keys.Job(job);
 
-        var lines = await CallRecording.RecordAsync(Scope, async () => (await store.RenewLeaseAsync(job, token, Lease, Ct)).Should().NotBeNull());
+        var lines = await CallRecording.RecordAsync(Scope, async () => (await store.RenewLeaseAsync(job, token, _lease, Ct)).Should().NotBeNull());
 
         CallRecording.ScriptCalls(CallRecording.Sent(lines)).Where(s => s == "recreate-run").Should().HaveCount(2, "the first call found another holder than the store read and answered STALE");
         replacement.Should().NotBeNull();
         (await client.GetJobHistoryAsync(duplicate, Ct))![^1].Reason.Should().Be(JobTransitionReason.Cancelled, "the operator cancelled it");
         (await client.GetJobHistoryAsync(replacement!, Ct))![^1].Reason.Should().Be(JobTransitionReason.DuplicateAfterReset, "the holder read again is cancelled");
-        (await Server.AdminDatabase.StringGetAsync(store.Keys.Unique(Unique))).Should().Be(job.Value);
+        (await Server.AdminDatabase.StringGetAsync(store.Keys.Unique(_unique))).Should().Be(job.Value);
         _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "DuplicateCancelledAfterReset").Which.Value("CancelledJobId").Should().Be(replacement!.Value);
-        (await ResetRuns.ActiveHoldersAsync(Scope, Unique)).Should().Equal([job.Value]);
+        (await ResetRuns.ActiveHoldersAsync(Scope, _unique)).Should().Equal([job.Value]);
     }
 
     [Theory]
@@ -372,10 +372,10 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     {
         var store = Worker();
         var client = Scope.CreateStore();
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, tags: ["billing", "team:ops"]), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, tags: ["billing", "team:ops"]), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
-        await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, tags: ["team:ops"]), "client", Ct);
+        await client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, tags: ["team:ops"]), "client", Ct);
 
         (await WriteAsync(write, store, job, token)).Written.Should().BeTrue();
 
@@ -398,14 +398,14 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     }
 
     private static Task IdleClaimAsync(RedisJobStore store) =>
-        store.ClaimJobAsync(new JobClaim(Node, ["idle"], ["PlainJob"], Lease), TestContext.Current.CancellationToken);
+        store.ClaimJobAsync(new JobClaim(_node, ["idle"], ["PlainJob"], _lease), TestContext.Current.CancellationToken);
 
     private static async Task<(bool Written, DateTimeOffset? Deadline)> WriteAsync(string write, RedisJobStore store, JobId job, string token)
     {
         var ct = TestContext.Current.CancellationToken;
         if (write == "renew")
         {
-            var deadline = await store.RenewLeaseAsync(job, token, Lease, ct);
+            var deadline = await store.RenewLeaseAsync(job, token, _lease, ct);
             return (deadline is not null, deadline);
         }
 
@@ -423,7 +423,7 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
         {
             // The job's hash and its count in the queue's running jobs, which the after-test checks compare.
             await Server.AdminDatabase.KeyDeleteAsync(store.Keys.Job(job));
-            await Server.AdminDatabase.HashDeleteAsync(store.Keys.Running, Queue);
+            await Server.AdminDatabase.HashDeleteAsync(store.Keys.Running, _queue);
             return;
         }
 
@@ -442,13 +442,13 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
                 await Scope.WriteGenerationAsync(seen, seen, seen);
                 break;
             case "older, flagged":
-                await Scope.WriteGenerationAsync(seen - Earlier, seen - Earlier, seen - Earlier);
+                await Scope.WriteGenerationAsync(seen - _earlier, seen - _earlier, seen - _earlier);
                 break;
             case "older, unflagged":
-                await Scope.WriteGenerationAsync(seen - Earlier, null, seen - Earlier);
+                await Scope.WriteGenerationAsync(seen - _earlier, null, seen - _earlier);
                 break;
             case "a later last reset, unflagged":
-                await Scope.WriteGenerationAsync(seen + Earlier, null, seen + Earlier);
+                await Scope.WriteGenerationAsync(seen + _earlier, null, seen + _earlier);
                 break;
             case "learned by the node, unflagged":
                 await Scope.WriteGenerationAsync(seen, null, seen);
@@ -462,16 +462,16 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     /// </summary>
     private async Task<JobId?> HolderAsync(RedisJobStore client, string holder)
     {
-        var unique = new NewJob("PlainJob", "{}", Queue, uniqueKey: Unique);
+        var unique = new NewJob("PlainJob", "{}", _queue, uniqueKey: _unique);
         switch (holder)
         {
             case "none":
                 return null;
             case "Scheduled":
-                return (await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, delay: TimeSpan.FromHours(1), uniqueKey: Unique), "client", Ct)).JobId;
+                return (await client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, delay: TimeSpan.FromHours(1), uniqueKey: _unique), "client", Ct)).JobId;
             case "Awaiting":
-                var parent = (await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue), "client", Ct)).JobId;
-                return (await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, parentId: parent, uniqueKey: Unique), "client", Ct)).JobId;
+                var parent = (await client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue), "client", Ct)).JobId;
+                return (await client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, parentId: parent, uniqueKey: _unique), "client", Ct)).JobId;
             case "Unroutable":
                 var parked = (await client.CreateJobAsync(unique, "client", Ct)).JobId;
                 Scope.PassTime(TimeSpan.FromSeconds(2));
@@ -480,16 +480,16 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
             case "Cancelled":
                 var finished = (await client.CreateJobAsync(unique, "client", Ct)).JobId;
                 (await client.CancelJobAsync(finished, "operator", Ct)).Should().NotBeNull();
-                await Server.AdminDatabase.StringSetAsync(client.Keys.Unique(Unique), finished.Value);
+                await Server.AdminDatabase.StringSetAsync(client.Keys.Unique(_unique), finished.Value);
                 return finished;
             case "gone":
-                await Server.AdminDatabase.StringSetAsync(client.Keys.Unique(Unique), "0000000000000000999");
+                await Server.AdminDatabase.StringSetAsync(client.Keys.Unique(_unique), "0000000000000000999");
                 return null;
             case "Processing" or "Failed":
                 var now = await Server.ServerMicrosecondsAsync();
                 await Scope.WriteGenerationAsync(now, null, now);
                 var ran = (await client.CreateJobAsync(unique, "client", Ct)).JobId;
-                var token = (await client.ClaimJobByIdAsync(ran, "node-2", Lease, Ct)).Claimed!.LeaseToken;
+                var token = (await client.ClaimJobByIdAsync(ran, "node-2", _lease, Ct)).Claimed!.LeaseToken;
                 if (holder == "Failed")
                 {
                     (await client.MarkJobFailedAsync(

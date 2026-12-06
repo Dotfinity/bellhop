@@ -10,7 +10,7 @@ namespace Bellhop.Dashboard.Tests.TestSupport;
 /// </summary>
 internal static class TaggedJobs
 {
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -43,8 +43,8 @@ internal static class TaggedJobs
                 {
                     JobState.Processing => true,
                     JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", null, Ct) is not null,
-                    JobState.Failed => await store.MarkJobFailedAsync(id, token, "node-a", Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
-                    JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "node-a", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
+                    JobState.Failed => await store.MarkJobFailedAsync(id, token, "node-a", _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
+                    JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "node-a", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
                     _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
                 };
                 ended.Should().BeTrue();

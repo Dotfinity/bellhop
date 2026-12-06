@@ -10,8 +10,8 @@ namespace Bellhop.PostgreSql.Tests.Schema;
 /// </summary>
 public sealed class NotificationSendingMigrationTests(PostgresServer server)
 {
-    private const int Pending = (int)NotificationDeliveryState.Pending;
-    private const int Sent = (int)NotificationDeliveryState.Sent;
+    private const int _pending = (int)NotificationDeliveryState.Pending;
+    private const int _sent = (int)NotificationDeliveryState.Sent;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,8 +25,8 @@ public sealed class NotificationSendingMigrationTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await ApplyUpToAsync(db, 10);
-        var oldPending = await InsertInTheOldShapeAsync(db, Pending, "job-1");
-        var oldSent = await InsertInTheOldShapeAsync(db, Sent, "job-2");
+        var oldPending = await InsertInTheOldShapeAsync(db, _pending, "job-1");
+        var oldSent = await InsertInTheOldShapeAsync(db, _sent, "job-2");
         await using var store = db.CreateStore();
 
         (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(11, 12, 13, 14, 15, 16, 17, 18, 19, 20);
@@ -60,7 +60,7 @@ public sealed class NotificationSendingMigrationTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
 
-        var inserted = await InsertInTheOldShapeAsync(db, Pending, "job-1");
+        var inserted = await InsertInTheOldShapeAsync(db, _pending, "job-1");
 
         var due = await store.GetDueNotificationDeliveriesAsync(10, Ct);
         due.Select(d => d.Id).Should().Equal([inserted], "an insert without a due time is due at once");
@@ -71,7 +71,7 @@ public sealed class NotificationSendingMigrationTests(PostgresServer server)
             lease.Token,
             new() { Id = inserted, State = NotificationDeliveryState.Pending, Attempts = 2, RetryAfter = TimeSpan.FromHours(1), LastError = "The channel answered 503." },
             Ct))!;
-        await db.ExecuteAsync(FormattableString.Invariant($"UPDATE bellhop.notification_deliveries SET state = {Sent}, attempts = 3, updated_at = now(), node = 'old-node' WHERE id = {inserted}"));
+        await db.ExecuteAsync(FormattableString.Invariant($"UPDATE bellhop.notification_deliveries SET state = {_sent}, attempts = 3, updated_at = now(), node = 'old-node' WHERE id = {inserted}"));
 
         var read = (await store.GetNotificationDeliveriesAsync(0, 10, Ct)).Single();
         read.Should().BeEquivalentTo(new { State = NotificationDeliveryState.Sent, Attempts = 3, Node = "old-node" });

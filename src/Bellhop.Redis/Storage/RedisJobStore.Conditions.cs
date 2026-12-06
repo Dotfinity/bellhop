@@ -12,7 +12,7 @@ internal sealed partial class RedisJobStore
     /// while a queue is paused: a key whose jobs that waited past the tolerance are all in paused queues, behind that many
     /// of them, is not seen as starved.
     /// </summary>
-    private const int MaxStarvedReads = 10_000;
+    private const int _maxStarvedReads = 10_000;
 
     /// <summary>The subjects the rule's condition holds for now, across every namespace, in ordinal order.</summary>
     private async Task<IReadOnlyList<string>> ConditionSubjectsAsync(IDatabase database, IReadOnlyList<string> namespaces, NotificationRule rule, long now)
@@ -82,7 +82,7 @@ internal sealed partial class RedisJobStore
     /// holds as many starts as the limit: the settings and the keys held bound them, not the jobs. Each is judged from
     /// each namespace's set of the key's waiting jobs, oldest first: with no queue paused, one ZRANGEBYSCORE ... LIMIT of
     /// a single entry decides; with a queue paused, the jobs' queues are read too, in steps of
-    /// <see cref="AlertPageSize"/>, up to <see cref="MaxStarvedReads"/> jobs of the key in each namespace.
+    /// <see cref="_alertPageSize"/>, up to <see cref="_maxStarvedReads"/> jobs of the key in each namespace.
     /// </remarks>
     private async Task AddStarvedKeysAsync(IDatabase database, IReadOnlyList<string> namespaces, SortedSet<string> subjects, NotificationRule rule, long now)
     {
@@ -152,10 +152,10 @@ internal sealed partial class RedisJobStore
     /// </summary>
     private static async Task<bool> WaitsInAQueueNotPausedAsync(IDatabase database, RedisKeys keys, RedisKey waiting, long waitedSince, HashSet<string> paused)
     {
-        var take = paused.Count == 0 ? 1 : AlertPageSize;
+        var take = paused.Count == 0 ? 1 : _alertPageSize;
         double min = double.NegativeInfinity;
         var skip = 0;
-        for (var read = 0; read < MaxStarvedReads;)
+        for (var read = 0; read < _maxStarvedReads;)
         {
             var entries = await database.SortedSetRangeByScoreWithScoresAsync(waiting, min, waitedSince, Exclude.Stop, skip: skip, take: take).ConfigureAwait(false);
             if (entries.Length == 0)

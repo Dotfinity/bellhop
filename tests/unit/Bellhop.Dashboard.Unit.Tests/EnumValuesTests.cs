@@ -10,7 +10,7 @@ namespace Bellhop.Dashboard.Tests;
 /// </summary>
 public sealed class EnumValuesTests
 {
-    private static readonly Dictionary<Type, string> Pinned = new()
+    private static readonly Dictionary<Type, string> _pinned = new()
     {
         [typeof(DashboardPermission)] = "None=0 View=1 Operate=2",
     };
@@ -18,13 +18,13 @@ public sealed class EnumValuesTests
     [Fact]
     [Trait("Req", "NFR-20")]
     public void EveryEnumInTheDashboard_IsPinned() =>
-        typeof(DashboardPermission).Assembly.GetTypes().Where(type => type.IsEnum).Select(type => type.FullName).Should().BeEquivalentTo(Pinned.Keys.Select(type => type.FullName));
+        typeof(DashboardPermission).Assembly.GetTypes().Where(type => type.IsEnum).Select(type => type.FullName).Should().BeEquivalentTo(_pinned.Keys.Select(type => type.FullName));
 
     [Fact]
     [Trait("Req", "NFR-20")]
     public void EnumNamesAndValues_NeverChange()
     {
-        foreach (var (type, expected) in Pinned)
+        foreach (var (type, expected) in _pinned)
         {
             Describe(type).Should().Be(expected, $"{type.Name}'s names and values are a contract");
         }

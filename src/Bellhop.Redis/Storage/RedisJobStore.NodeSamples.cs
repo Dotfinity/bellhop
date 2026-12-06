@@ -10,13 +10,13 @@ internal sealed partial class RedisJobStore
 {
     // Processor share, working set, GC heap, thread-pool queue, in flight, concurrency and utilisation; the two worker
     // figures empty for a node without the worker.
-    private const int NodeSampleRecordParts = 7;
+    private const int _nodeSampleRecordParts = 7;
 
     // The most samples one removal script removes, the bound on every script's loop; a larger count takes several calls.
-    private const int NodeSampleRemovalStep = 500;
+    private const int _nodeSampleRemovalStep = 500;
 
     // The most samples one step of a read names.
-    private const int NodeSamplePage = 500;
+    private const int _nodeSamplePage = 500;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -102,7 +102,7 @@ internal sealed partial class RedisJobStore
         {
             ct.ThrowIfCancellationRequested();
             var page = await database.SortedSetRangeByScoreWithScoresAsync(
-                times, from, double.PositiveInfinity, skip: skip, take: NodeSamplePage).ConfigureAwait(false);
+                times, from, double.PositiveInfinity, skip: skip, take: _nodeSamplePage).ConfigureAwait(false);
             if (page.Length == 0)
             {
                 break;
@@ -125,7 +125,7 @@ internal sealed partial class RedisJobStore
                 }
             }
 
-            if (page.Length < NodeSamplePage)
+            if (page.Length < _nodeSamplePage)
             {
                 break;
             }
@@ -149,7 +149,7 @@ internal sealed partial class RedisJobStore
     /// <inheritdoc/>
     /// <remarks>
     /// Each step reads the oldest samples before <paramref name="before"/>, kept as whole microseconds, at most
-    /// <see cref="NodeSampleRemovalStep"/> of them, with one ZRANGEBYSCORE ... LIMIT of the samples by time, and removes
+    /// <see cref="_nodeSampleRemovalStep"/> of them, with one ZRANGEBYSCORE ... LIMIT of the samples by time, and removes
     /// them with one script, which names each sample's node's set of samples from the read; the script passes over a sample
     /// another removal took meanwhile, so of removals at once each removes its own. A larger <paramref name="maxCount"/>
     /// takes further steps while every step reads as many as it may remove.
@@ -165,7 +165,7 @@ internal sealed partial class RedisJobStore
         while (removed < maxCount)
         {
             ct.ThrowIfCancellationRequested();
-            var step = Math.Min(maxCount - removed, NodeSampleRemovalStep);
+            var step = Math.Min(maxCount - removed, _nodeSampleRemovalStep);
             var old = await database.SortedSetRangeByScoreAsync(
                 _keys.NodeSampleTimes, double.NegativeInfinity, RedisText.Microseconds(before), Exclude.Stop, skip: 0, take: step).ConfigureAwait(false);
             var call = new ScriptCall();
@@ -208,7 +208,7 @@ internal sealed partial class RedisJobStore
     {
         var separator = name.IndexOf(':', StringComparison.Ordinal);
         var parts = record.Split(':');
-        if (separator < 1 || separator == name.Length - 1 || parts.Length != NodeSampleRecordParts || (parts[5].Length == 0) != (parts[6].Length == 0))
+        if (separator < 1 || separator == name.Length - 1 || parts.Length != _nodeSampleRecordParts || (parts[5].Length == 0) != (parts[6].Length == 0))
         {
             throw new FormatException(
                 $"A sample in the Redis hash {_keys.NodeSamples} is not a node sample's as docs/redis-key-layout.md lays it out.");

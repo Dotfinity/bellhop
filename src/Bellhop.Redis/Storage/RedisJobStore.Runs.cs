@@ -14,16 +14,16 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     /// <summary>The most jobs one script call takes back from expired leases; a call with more makes several.</summary>
-    private const int MaxJobsPerScript = 500;
+    private const int _maxJobsPerScript = 500;
 
-    private static readonly ImmutableArray<RedisValue> RunFields =
+    private static readonly ImmutableArray<RedisValue> _runFields =
     [
         RedisJobFields.State, RedisJobFields.LeaseToken, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey,
         RedisJobFields.UniqueKey, RedisJobFields.LeaseOwner, RedisJobFields.LongRunning, RedisJobFields.BatchId, RedisJobFields.Condition,
         RedisJobFields.Recurring, RedisJobFields.Attempt, RedisJobFields.Name, RedisJobFields.RateLimitKey,
     ];
 
-    private static readonly RedisValue Processing = ((int)JobState.Processing).ToString(CultureInfo.InvariantCulture);
+    private static readonly RedisValue _processing = ((int)JobState.Processing).ToString(CultureInfo.InvariantCulture);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -55,7 +55,7 @@ internal sealed partial class RedisJobStore
                 return null;
             }
 
-            if (!IsReply(reply, MissingReply))
+            if (!IsReply(reply, _missingReply))
             {
                 var renewed = RedisText.ParseInteger((string)reply!);
                 _runs.Renewed(leaseToken, renewed);
@@ -220,7 +220,7 @@ internal sealed partial class RedisJobStore
             var untouched = recovered.Count == 0 && resolved.Count == 0 && batches.Count == 0;
             var passCt = untouched ? ct : CancellationToken.None;
             passCt.ThrowIfCancellationRequested();
-            var take = Math.Min(maxCount - recovered.Count, MaxJobsPerScript);
+            var take = Math.Min(maxCount - recovered.Count, _maxJobsPerScript);
             var expired = await database.SortedSetRangeByScoreAsync(_keys.Leases, double.NegativeInfinity, now, Exclude.Stop, skip: 0, take: take)
                 .ConfigureAwait(false);
             if (expired.Length == 0)
@@ -228,7 +228,7 @@ internal sealed partial class RedisJobStore
                 break;
             }
 
-            var reads = expired.Select(id => database.HashGetAsync(_keys.Job((string)id!), RedisJobFields.Read(RunFields))).ToList();
+            var reads = expired.Select(id => database.HashGetAsync(_keys.Job((string)id!), RedisJobFields.Read(_runFields))).ToList();
             var ends = new List<RunEnd>();
             for (var i = 0; i < expired.Length; i++)
             {
@@ -335,7 +335,7 @@ internal sealed partial class RedisJobStore
             // The job's awaiting continuations are read in the same round trip as its fields.
             var plan = new ResolutionPlan(database, _keys);
             plan.AddParent(jobId.Value);
-            var fieldsRead = database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(RunFields));
+            var fieldsRead = database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(_runFields));
 
             // Awaited together, so neither read is left unobserved when the other fails or the run is not this call's to end.
             await Task.WhenAll(fieldsRead, plan.WhenReadAsync()).ConfigureAwait(false);
@@ -387,7 +387,7 @@ internal sealed partial class RedisJobStore
 
     /// <summary>The end of a run as the script takes it, from the job's fields; null when the job is not processing.</summary>
     private static RunEnd? RunEndOf(string mode, string id, RedisValue[] fields, string? leaseToken, string middle) =>
-        fields[0] != Processing
+        fields[0] != _processing
             ? null
             : new RunEnd(
                 mode,

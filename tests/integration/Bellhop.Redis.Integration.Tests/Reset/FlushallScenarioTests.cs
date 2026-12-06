@@ -23,10 +23,10 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </remarks>
 public sealed class FlushallScenarioTests(RedisServer server) : RedisTest(server)
 {
-    private const string Nightly = "nightly-cleanup";
-    private const string ResetReason = "was reset at";
+    private const string _nightly = "nightly-cleanup";
+    private const string _resetReason = "was reset at";
 
-    private static readonly TimeSpan StaleNodeAge = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _staleNodeAge = TimeSpan.FromMinutes(5);
 
     [Fact]
     [Trait("Req", "SCN-500")]
@@ -41,7 +41,7 @@ public sealed class FlushallScenarioTests(RedisServer server) : RedisTest(server
     public async Task Scn500_FlushallIsDetected_AndRecurringJobsComeBack()
     {
         var leaseDuration = TimeSpan.FromSeconds(3);
-        await using var host = WorkerHost(leaseDuration, b => b.AddRecurring(Nightly, "0 3 * * *", new PlainJob("ada@example.com", 1)));
+        await using var host = WorkerHost(leaseDuration, b => b.AddRecurring(_nightly, "0 3 * * *", new PlainJob("ada@example.com", 1)));
         await host.StartAsync();
         var store = (RedisJobStore)host.Store;
         var recurring = host.Host.Services.GetRequiredService<IRecurringJobManager>();
@@ -49,7 +49,7 @@ public sealed class FlushallScenarioTests(RedisServer server) : RedisTest(server
             [host],
             async () => store.Generation.LastSeen is not null && (await recurring.ListAsync(Ct)).Count == 1 && (await CheckAsync(host)).Status == HealthStatus.Healthy,
             "n1 saw the marker, stored nightly-cleanup and is Healthy");
-        (await recurring.PauseAsync(Nightly, Ct)).Should().BeTrue();
+        (await recurring.PauseAsync(_nightly, Ct)).Should().BeTrue();
 
         await Scope.FlushAsync();
         var job = (await host.Client.EnqueueAsync(new PlainJob("bob@example.com", 2), ct: Ct)).JobId;
@@ -84,7 +84,7 @@ public sealed class FlushallScenarioTests(RedisServer server) : RedisTest(server
         var claimed = (await store.GetJobHistoryAsync(job, Ct))!.First(t => t.To == JobState.Processing);
         claimed.At.Should().BeOnOrAfter(RedisText.Time(record.Reset!.Value) + leaseDuration, "claims resume only once the reconciliation's wait has passed");
         var nightly = (await recurring.ListAsync(Ct)).Should().ContainSingle().Which;
-        (nightly.Name, nightly.State).Should().Be((Nightly, RecurringJobState.Active), "the code-defined job exists again, Active although it was paused before the flush");
+        (nightly.Name, nightly.State).Should().Be((_nightly, RecurringJobState.Active), "the code-defined job exists again, Active although it was paused before the flush");
         var wasReset = host.Logged("StoreWasReset").Should().ContainSingle().Which;
         wasReset.Level.Should().Be(LogLevel.Error);
         var lost = host.Logged("StoreResetStateLost").Should().ContainSingle().Which;
@@ -93,14 +93,14 @@ public sealed class FlushallScenarioTests(RedisServer server) : RedisTest(server
         host.Logged("StoreReconciled").Should().ContainSingle();
         reconciling.Should().NotBeNull();
         reconciling!.Value.Status.Should().Be(HealthStatus.Degraded, reconciling.Value.Description);
-        reconciling.Value.Description.Should().Contain("reconciling after a reset").And.Contain(ResetReason);
+        reconciling.Value.Description.Should().Contain("reconciling after a reset").And.Contain(_resetReason);
 
         var unacknowledged = await RunsAsync(host, 3);
         var resetAt = RedisText.Time(record.Reset!.Value);
         unacknowledged.Should().AllSatisfy(r =>
         {
             r.Status.Should().Be(HealthStatus.Degraded, "the reset stays unacknowledged after the reconciliation");
-            r.Description.Should().Contain(ResetReason).And.NotContain("reconciling after a reset");
+            r.Description.Should().Contain(_resetReason).And.NotContain("reconciling after a reset");
             r.Data[RedisJobStore.UnacknowledgedResetKey].Should().Be(resetAt.ToString("O", CultureInfo.InvariantCulture));
         });
         var named = DateTimeOffset.Parse((string)unacknowledged[^1].Data[RedisJobStore.UnacknowledgedResetKey], CultureInfo.InvariantCulture);
@@ -108,7 +108,7 @@ public sealed class FlushallScenarioTests(RedisServer server) : RedisTest(server
         var acknowledged = await RunsAsync(host, 3);
 
         acknowledged.Select(r => r.Status).Should().Equal([HealthStatus.Degraded, HealthStatus.Degraded, HealthStatus.Healthy], "the node recovers through HealthyAfterPasses passing runs");
-        acknowledged.Should().AllSatisfy(r => r.Description.Should().NotContain(ResetReason));
+        acknowledged.Should().AllSatisfy(r => r.Description.Should().NotContain(_resetReason));
     }
 
     private RedisHost WorkerHost(TimeSpan leaseDuration, Action<BellhopBuilder>? configure = null) =>
@@ -118,7 +118,7 @@ public sealed class FlushallScenarioTests(RedisServer server) : RedisTest(server
                 b.UseRedis(Scope.ConnectionString(), o =>
                 {
                     o.KeyPrefix = Scope.Prefix;
-                    o.StaleNodeAge = StaleNodeAge;
+                    o.StaleNodeAge = _staleNodeAge;
                 }).AddWorker();
                 b.Services.AddHealthChecks().AddBellhopHealthCheck();
                 configure?.Invoke(b);

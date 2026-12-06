@@ -26,14 +26,14 @@ namespace Bellhop.Dashboard.Tests.JobLinks;
 /// </summary>
 public sealed class JobLinkTests
 {
-    private const string OrderText = "Open the order";
-    private const string DependsOnSensitive = "depends on a [Sensitive] member of the job's payload";
-    private const string ContainsSensitiveText = "contains text equal to the value of a [Sensitive] member of the job's payload";
-    private const string CannotReadWithout = "cannot be checked: the job cannot be read without its [Sensitive] members";
-    private const string AccountText = "See the account";
-    private const string Key = "lnk-key-4471";
-    private const string Password = "lnk pw/9";
-    private const long Account = 80466127753;
+    private const string _orderText = "Open the order";
+    private const string _dependsOnSensitive = "depends on a [Sensitive] member of the job's payload";
+    private const string _containsSensitiveText = "contains text equal to the value of a [Sensitive] member of the job's payload";
+    private const string _cannotReadWithout = "cannot be checked: the job cannot be read without its [Sensitive] members";
+    private const string _accountText = "See the account";
+    private const string _key = "lnk-key-4471";
+    private const string _password = "lnk pw/9";
+    private const long _account = 80466127753;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -98,14 +98,14 @@ public sealed class JobLinkTests
             },
             b => b.AddSensitiveJobs(new SensitiveScript()),
             recordingStore: false);
-        first!.AddJobLink<OpenJob>(OrderText, _ => null);
+        first!.AddJobLink<OpenJob>(_orderText, _ => null);
 
         var again = () => first!.AddJobLink<OpenJob>("Again", _ => null);
         var elsewhere = () => second!.AddJobLink<OpenJob>("Elsewhere", _ => null);
 
         again.Should().Throw<InvalidOperationException>().WithMessage($"AddJobLink was called twice for the job type {typeof(OpenJob).FullName}*");
         elsewhere.Should().NotThrow("a job type has one link per dashboard");
-        first!.AddJobLink<SensitiveJob>(AccountText, _ => null).Should().BeSameAs(first, "another type has a link of its own");
+        first!.AddJobLink<SensitiveJob>(_accountText, _ => null).Should().BeSameAs(first, "another type has a link of its own");
     }
 
     [Fact]
@@ -128,7 +128,7 @@ public sealed class JobLinkTests
         await using var app = TestApp.Create("Development", a => dashboard = a.MapBellhopDashboard(TestApp.Path), b => b.AddSensitiveJobs(new SensitiveScript()), recordingStore: false);
         await app.StartAsync();
 
-        var add = () => dashboard!.AddJobLink<OpenJob>(OrderText, _ => null);
+        var add = () => dashboard!.AddJobLink<OpenJob>(_orderText, _ => null);
 
         add.Should().Throw<InvalidOperationException>().WithMessage("*configure it before the host starts*");
     }
@@ -149,9 +149,9 @@ public sealed class JobLinkTests
         var unregistered = (await store.CreateJobAsync(new NewJob("billing.unregistered", "{\"Name\":\"order-9\"}", "default"), "client", Ct)).JobId;
         var http = (await store.CreateJobAsync(new NewJob(HttpRequestJob.JobName, "{\"url\":\"https://api.example.com/hooks\"}", "default"), "client", Ct)).JobId;
 
-        ShouldLink(await DetailAsync(app, seven), OrderText, "https://shop.example/orders/order-7");
-        ShouldLink(await DetailAsync(app, eight), OrderText, "https://shop.example/orders/order%208");
-        ShouldLink(await DetailAsync(app, aliased), AccountText, "https://bank.example/users/visible-user");
+        ShouldLink(await DetailAsync(app, seven), _orderText, "https://shop.example/orders/order-7");
+        ShouldLink(await DetailAsync(app, eight), _orderText, "https://shop.example/orders/order%208");
+        ShouldLink(await DetailAsync(app, aliased), _accountText, "https://bank.example/users/visible-user");
         foreach (var (id, what) in new[] { (unlinked, "a registered type without a link"), (unregistered, "a name this node does not register"), (http, "an HTTP job") })
         {
             (await DetailAsync(app, id)).GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, what);
@@ -262,11 +262,11 @@ public sealed class JobLinkTests
 
         detail.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, label);
         job.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, "the stream shows no link either ({0})", label);
-        string[] secrets = [Key, Password, Uri.EscapeDataString(Password), Account.ToString(CultureInfo.InvariantCulture)];
+        string[] secrets = [_key, _password, Uri.EscapeDataString(_password), _account.ToString(CultureInfo.InvariantCulture)];
         SecretScan.Find(ResponseTexts.Of(body) + ResponseTexts.Of(job.GetRawText()), secrets).Should().BeEmpty("no [Sensitive] value is shown ({0})", label);
         var refused = app.Logged("DashboardJobLinkRefused");
         refused.Should().HaveCount(2, "the detail and the stream's open each computed the link").And.OnlyContain(
-            e => e.EventId.Id == 3018 && (string?)e.Value("Reason") == DependsOnSensitive);
+            e => e.EventId.Id == 3018 && (string?)e.Value("Reason") == _dependsOnSensitive);
         SecretScan.Find(string.Join('\n', LogTexts(app)), secrets).Should().BeEmpty("nor is one logged ({0})", label);
     }
 
@@ -282,8 +282,8 @@ public sealed class JobLinkTests
         var (detail, body) = await DetailAndBodyAsync(app, id);
 
         detail.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, "the URL holds the password as lnk+pw%2F9");
-        body.Should().NotContain(WebUtility.UrlEncode(Password));
-        app.Logged("DashboardJobLinkRefused").Should().ContainSingle().Which.Value("Reason").Should().Be(DependsOnSensitive);
+        body.Should().NotContain(WebUtility.UrlEncode(_password));
+        app.Logged("DashboardJobLinkRefused").Should().ContainSingle().Which.Value("Reason").Should().Be(_dependsOnSensitive);
     }
 
     /// <summary>A URL computed from a [Sensitive] value in a form no search for the value finds, or that is computed anew on each call.</summary>
@@ -306,9 +306,9 @@ public sealed class JobLinkTests
         detail.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, label);
         job.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, "the stream shows no link either ({0})", label);
         app.Logged("DashboardJobLinkRefused").Should().HaveCount(2, "the detail and the stream's open each refused it ({0})", label).And.OnlyContain(
-            e => e.EventId.Id == 3018 && (string?)e.Value("Reason") == DependsOnSensitive);
+            e => e.EventId.Id == 3018 && (string?)e.Value("Reason") == _dependsOnSensitive);
         app.Logged("DashboardJobLinkFailed").Should().BeEmpty("a function that cannot compute the URL without the values is refused, not failed ({0})", label);
-        string[] forms = [Key, Password, Base64(Key), Sha256(Password), Sha256(Password).ToUpperInvariant(), "zq-no-key"];
+        string[] forms = [_key, _password, Base64(_key), Sha256(_password), Sha256(_password).ToUpperInvariant(), "zq-no-key"];
         SecretScan.Find(ResponseTexts.Of(body) + ResponseTexts.Of(job.GetRawText()) + string.Join('\n', LogTexts(app)), forms)
             .Should().BeEmpty("no form of the value, nor the function's exception, is shown or logged ({0})", label);
     }
@@ -340,7 +340,7 @@ public sealed class JobLinkTests
         }
 
         app.Logged("DashboardJobLinkFailed").Should().HaveCount(2, "the stream's open computed it once more").And.OnlyContain(e => e.Exception == null);
-        string[] secrets = [Key, Password, Uri.EscapeDataString(Password)];
+        string[] secrets = [_key, _password, Uri.EscapeDataString(_password)];
         SecretScan.Find(string.Join('\n', LogTexts(app)), secrets).Should().BeEmpty("no log entry's message, values or exception holds the value");
         SecretScan.Find(ResponseTexts.Of(body), secrets).Should().BeEmpty("nor does the response or the stream");
         app.Logs.Entries.Should().NotBeEmpty("the scan above read what the app logged");
@@ -360,7 +360,7 @@ public sealed class JobLinkTests
         detail.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, "the job cannot be read without its [Sensitive] member, so the URL cannot be checked");
         var refused = app.Logged("DashboardJobLinkRefused").Should().ContainSingle().Subject;
         (refused.EventId.Id, refused.Level, refused.Value("JobName")).Should().Be((3018, LogLevel.Warning, (object?)nameof(TokenJob)));
-        refused.Value("Reason").Should().Be(CannotReadWithout);
+        refused.Value("Reason").Should().Be(_cannotReadWithout);
         refused.Exception.Should().BeNull();
         app.Logged("DashboardJobLinkFailed").Should().BeEmpty("the stored payload was read; the type's own rules refuse the one without the values");
         body.Should().NotContain("zq-token-5521");
@@ -379,8 +379,8 @@ public sealed class JobLinkTests
         var detail = await DetailAsync(app, id);
         await using var stream = await app.OpenJobStreamAsync(id);
 
-        ShouldLink(detail, AccountText, "https://bank.example/users/visible-user");
-        ShouldLink(await stream.NextEventAsync("job"), AccountText, "https://bank.example/users/visible-user");
+        ShouldLink(detail, _accountText, "https://bank.example/users/visible-user");
+        ShouldLink(await stream.NextEventAsync("job"), _accountText, "https://bank.example/users/visible-user");
         LinkWarnings(app).Should().BeEmpty();
     }
 
@@ -391,14 +391,14 @@ public sealed class JobLinkTests
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var app = await StartAsync(store);
-        var payload = JsonSerializer.Serialize(new SensitiveJob("user", "visible-name", Key, 42, new SensitiveLogin("user-42", Password)));
+        var payload = JsonSerializer.Serialize(new SensitiveJob("user", "visible-name", _key, 42, new SensitiveLogin("user-42", _password)));
         var id = (await store.CreateJobAsync(new NewJob(SensitiveJob.StoredName, payload, "default"), "client", Ct)).JobId;
 
         var (detail, body) = await DetailAndBodyAsync(app, id);
 
         detail.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, "the URL holds 42, the account number's text, although it was computed from the user alone");
         var refused = app.Logged("DashboardJobLinkRefused").Should().ContainSingle().Subject;
-        (refused.EventId.Id, refused.Level, refused.Value("Reason")).Should().Be((3018, LogLevel.Warning, (object?)ContainsSensitiveText));
+        (refused.EventId.Id, refused.Level, refused.Value("Reason")).Should().Be((3018, LogLevel.Warning, (object?)_containsSensitiveText));
         body.Should().NotContain("bank.example");
         app.Logged("DashboardJobLinkFailed").Should().BeEmpty();
     }
@@ -458,7 +458,7 @@ public sealed class JobLinkTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var app = await StartAsync(store, b => b.Services.AddSingleton<IJobSerializer>(new KeyValueJobSerializer()));
         var id = (await store.CreateJobAsync(
-            new NewJob(SensitiveJob.StoredName, $"Label=user;Name=visible-name;ApiKey={Key};Account={Account};User=visible-user;Password={Password}", "default"),
+            new NewJob(SensitiveJob.StoredName, $"Label=user;Name=visible-name;ApiKey={_key};Account={_account};User=visible-user;Password={_password}", "default"),
             "client",
             Ct)).JobId;
 
@@ -479,7 +479,7 @@ public sealed class JobLinkTests
         var calls = 0;
         await using var app = await OverviewApp.StartAsync(
             b => b.AddClient().AddSensitiveJobs(new SensitiveScript()),
-            protect: d => d.AddJobLink<OpenJob>(OrderText, job =>
+            protect: d => d.AddJobLink<OpenJob>(_orderText, job =>
             {
                 Interlocked.Increment(ref calls);
                 return new Uri($"https://shop.example/orders/{job.Name}");
@@ -491,7 +491,7 @@ public sealed class JobLinkTests
         var job = await stream.NextEventAsync("job");
         await stream.NextEventAsync("log");
 
-        ShouldLink(job, OrderText, "https://shop.example/orders/order-7");
+        ShouldLink(job, _orderText, "https://shop.example/orders/order-7");
         Volatile.Read(ref calls).Should().Be(1, "the stream computed the link when it opened");
         var reads = app.Store.JobReads;
         (await app.Memory.SetJobProgressAsync(id, run.LeaseToken, 0.5, "half", Ct)).Should().BeTrue();
@@ -500,9 +500,9 @@ public sealed class JobLinkTests
         var resent = await next;
         await Eventually.Async(() => app.Store.JobReads >= reads + 9, "more ticks read the job", () => app.Clock.Advance(app.PollInterval));
 
-        ShouldLink(resent, OrderText, "https://shop.example/orders/order-7");
+        ShouldLink(resent, _orderText, "https://shop.example/orders/order-7");
         Volatile.Read(ref calls).Should().Be(1, "the payload never changes, so the link is computed once per stream, not on each tick");
-        ShouldLink(await DetailAsync(app.App, id), OrderText, "https://shop.example/orders/order-7");
+        ShouldLink(await DetailAsync(app.App, id), _orderText, "https://shop.example/orders/order-7");
         Volatile.Read(ref calls).Should().Be(2, "each detail request computes it");
     }
 
@@ -512,14 +512,14 @@ public sealed class JobLinkTests
         var app = TestApp.Create(
             "Development",
             a => a.MapBellhopDashboard(TestApp.Path)
-                .AddJobLink<OpenJob>(OrderText, job => job.Name switch
+                .AddJobLink<OpenJob>(_orderText, job => job.Name switch
                 {
                     "none" => null,
                     "throws" => throw new InvalidOperationException("zq-thrown by the link"),
                     _ when job.Name.StartsWith("url:", StringComparison.Ordinal) => new Uri(job.Name[4..], UriKind.RelativeOrAbsolute),
                     _ => new Uri($"https://shop.example/orders/{Uri.EscapeDataString(job.Name)}"),
                 })
-                .AddJobLink<SensitiveJob>(AccountText, job => job.Label switch
+                .AddJobLink<SensitiveJob>(_accountText, job => job.Label switch
                 {
                     "raw key" => new Uri($"https://bank.example/accounts?key={job.ApiKey}"),
                     "escaped password" => new Uri($"https://bank.example/sessions/{Uri.EscapeDataString(job.Login.Password)}"),
@@ -534,7 +534,7 @@ public sealed class JobLinkTests
                     "a different url on each call" => new Uri($"https://bank.example/visits/{Interlocked.Increment(ref visits)}"),
                     _ => new Uri($"https://bank.example/users/{Uri.EscapeDataString(job.Login.User)}"),
                 })
-                .AddJobLink<TokenJob>(OrderText, job => new Uri($"https://shop.example/tokens/{job.Order}")),
+                .AddJobLink<TokenJob>(_orderText, job => new Uri($"https://shop.example/tokens/{job.Order}")),
             b =>
             {
                 b.UseStore(store).AddClient().AddSensitiveJobs(new SensitiveScript()).AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>()
@@ -563,7 +563,7 @@ public sealed class JobLinkTests
 
     private static async Task<JobId> SensitiveAsync(InMemoryJobStore store, string label, string storedName) =>
         (await store.CreateJobAsync(
-            new NewJob(storedName, JsonSerializer.Serialize(new SensitiveJob(label, "visible-name", Key, Account, new SensitiveLogin("visible-user", Password))), "default"),
+            new NewJob(storedName, JsonSerializer.Serialize(new SensitiveJob(label, "visible-name", _key, _account, new SensitiveLogin("visible-user", _password))), "default"),
             "client",
             Ct)).JobId;
 

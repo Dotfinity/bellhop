@@ -12,13 +12,13 @@ namespace Bellhop.PostgreSql.Tests.Namespaces;
 /// </summary>
 public sealed class NamespaceSharedStateStoreTests(PostgresServer server)
 {
-    private const int StoresPerNamespace = 6;
+    private const int _storesPerNamespace = 6;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(10);
 
-    private static readonly string[] Namespaces = ["orders", "billing"];
+    private static readonly string[] _namespaces = ["orders", "billing"];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -91,17 +91,17 @@ public sealed class NamespaceSharedStateStoreTests(PostgresServer server)
         var billing = root.ForNamespace("billing");
 
         // The first wait connects and ends; a write committed before the waiter listened never reaches it.
-        await waiter.WaitForWorkAsync(Ct).WaitAsync(Timeout, Ct);
+        await waiter.WaitForWorkAsync(Ct).WaitAsync(_timeout, Ct);
         var wait = waiter.WaitForWorkAsync(Ct);
         await Task.Delay(200, Ct);
         wait.IsCompleted.Should().BeFalse("nothing arrived since the waiter connected");
 
         await billing.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
 
-        await wait.WaitAsync(Timeout, Ct);
-        (await waiter.ClaimJobAsync(new JobClaim("orders-node", ["default"], ["PlainJob"], Lease), Ct))
+        await wait.WaitAsync(_timeout, Ct);
+        (await waiter.ClaimJobAsync(new JobClaim("orders-node", ["default"], ["PlainJob"], _lease), Ct))
             .Should().BeNull("the wake-up is the whole schema's, the job is billing's");
-        (await billing.ClaimJobAsync(new JobClaim("billing-node", ["default"], ["PlainJob"], Lease), Ct)).Should().NotBeNull();
+        (await billing.ClaimJobAsync(new JobClaim("billing-node", ["default"], ["PlainJob"], _lease), Ct)).Should().NotBeNull();
     }
 
     /// <summary>
@@ -125,7 +125,7 @@ public sealed class NamespaceSharedStateStoreTests(PostgresServer server)
         await EndAsync(claims);
     }
 
-    private static JobClaim Claim(string node, string queue) => new(node, [queue], ["PlainJob"], Lease);
+    private static JobClaim Claim(string node, string queue) => new(node, [queue], ["PlainJob"], _lease);
 
     private static async Task<List<(PostgreSqlJobStore Store, ClaimedJob Claimed)>> ClaimAtOnceAsync(Stores stores, string queue)
     {
@@ -134,7 +134,7 @@ public sealed class NamespaceSharedStateStoreTests(PostgresServer server)
             async () =>
             {
                 barrier.SignalAndWait(Ct);
-                return (s.Store, Claimed: await s.Store.ClaimJobAsync(new JobClaim($"{s.Namespace}-node-{i}", [queue], ["PlainJob"], Lease), Ct));
+                return (s.Store, Claimed: await s.Store.ClaimJobAsync(new JobClaim($"{s.Namespace}-node-{i}", [queue], ["PlainJob"], _lease), Ct));
             },
             Ct)));
         return [.. claims.Where(c => c.Claimed is not null).Select(c => (c.Store, c.Claimed!))];
@@ -154,8 +154,8 @@ public sealed class NamespaceSharedStateStoreTests(PostgresServer server)
     private static async Task<Stores> StoresAsync(TestDatabase db)
     {
         await (await db.CreateMigratedStoreAsync()).DisposeAsync();
-        return new Stores([.. Enumerable.Range(0, StoresPerNamespace * Namespaces.Length)
-            .Select(i => Namespaces[i % Namespaces.Length])
+        return new Stores([.. Enumerable.Range(0, _storesPerNamespace * _namespaces.Length)
+            .Select(i => _namespaces[i % _namespaces.Length])
             .Select(ns => (ns, db.CreateStore(namespaceName: ns)))]);
     }
 

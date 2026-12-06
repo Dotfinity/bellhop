@@ -28,11 +28,11 @@ internal sealed class ScenarioCluster : IAsyncDisposable
     /// <summary>Every node's LeaseDuration: short, as a Redis store pauses claims for one lease when it starts on a new server.</summary>
     public static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(10);
 
-    private static readonly string LeaseOption = $"Bellhop:LeaseDuration={LeaseDuration:c}";
+    private static readonly string _leaseOption = $"Bellhop:LeaseDuration={LeaseDuration:c}";
 
-    private static readonly string[] Options = [$"--{LeaseOption}", $"--Bellhop:DestinationAllowlist:0={AllowedHost}"];
+    private static readonly string[] _options = [$"--{_leaseOption}", $"--Bellhop:DestinationAllowlist:0={AllowedHost}"];
 
-    private static readonly (string Name, ScenarioRoles Roles)[] Clustered =
+    private static readonly (string Name, ScenarioRoles Roles)[] _clustered =
     [
         ("worker-1", ScenarioRoles.Worker),
         ("worker-2", ScenarioRoles.Worker),
@@ -40,7 +40,7 @@ internal sealed class ScenarioCluster : IAsyncDisposable
         ("alerts", ScenarioRoles.Alerts),
     ];
 
-    private static readonly (string Name, ScenarioRoles Roles)[] OneNode = [("node", ScenarioRoles.Worker | ScenarioRoles.Dashboard | ScenarioRoles.Alerts)];
+    private static readonly (string Name, ScenarioRoles Roles)[] _oneNode = [("node", ScenarioRoles.Worker | ScenarioRoles.Dashboard | ScenarioRoles.Alerts)];
 
     private readonly BuiltApp _app;
     private readonly UpgradeStore _store;
@@ -234,7 +234,7 @@ internal sealed class ScenarioCluster : IAsyncDisposable
                 $"--Scenario:Worker={roles.HasFlag(ScenarioRoles.Worker)}",
                 $"--Scenario:Dashboard={roles.HasFlag(ScenarioRoles.Dashboard)}",
                 $"--Scenario:Alerts={roles.HasFlag(ScenarioRoles.Alerts)}",
-                .. Options,
+                .. _options,
                 .. settings,
                 .. arguments,
             ],
@@ -343,7 +343,7 @@ internal sealed class ScenarioCluster : IAsyncDisposable
 
     private async Task StartNodesAsync(string version, string test, bool simultaneous)
     {
-        var topology = IsClustered ? Clustered : OneNode;
+        var topology = IsClustered ? _clustered : _oneNode;
         NodeProcess[] nodes;
         if (simultaneous)
         {
@@ -365,7 +365,7 @@ internal sealed class ScenarioCluster : IAsyncDisposable
             $"{test} on {Store}",
             [
                 $"Store: {Store} ({_store.Description}); server: {serverVersion}",
-                $"Bellhop: {version}, the packed packages; {LeaseOption}",
+                $"Bellhop: {version}, the packed packages; {_leaseOption}",
                 $"OS: {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture}), {RuntimeInformation.FrameworkDescription}",
                 .. nodes.Select((n, i) => $"Node {n.Name} ({topology[i].Roles}): {n.Logs.First(l => l.IsBellhop && l.EventId == 1004).Message.ReplaceLineEndings(" ")}"),
                 $"Nodes running {_clock.Elapsed.TotalSeconds:0} s after the test started",

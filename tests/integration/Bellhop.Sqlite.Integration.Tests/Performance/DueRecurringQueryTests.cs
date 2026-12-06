@@ -12,7 +12,7 @@ namespace Bellhop.Sqlite.Tests.Performance;
 /// </summary>
 public sealed class DueRecurringQueryTests
 {
-    private static readonly DateTimeOffset Start = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _start = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -37,13 +37,13 @@ public sealed class DueRecurringQueryTests
     public async Task ADueRead_IsOneStatement_WhetherNoneOrSomeAreDue_AndAnswersTheDueActiveJobsInNextRunOrder()
     {
         await using var db = SqliteTestDatabase.Create();
-        var clock = new FakeTimeProvider(Start);
+        var clock = new FakeTimeProvider(_start);
         var store = db.CreateStore(clock: clock);
         await store.MigrateAsync(Ct);
         for (var i = 0; i < 40; i++)
         {
             var name = string.Create(CultureInfo.InvariantCulture, $"report-{i:D2}");
-            (await store.AddRecurringJobAsync(Hourly(name, Start.AddMinutes(10 + i)), Ct)).Should().BeTrue();
+            (await store.AddRecurringJobAsync(Hourly(name, _start.AddMinutes(10 + i)), Ct)).Should().BeTrue();
         }
 
         var trace = await SqliteStatementTrace.AttachAsync(db.ConnectionString, connections: 2);

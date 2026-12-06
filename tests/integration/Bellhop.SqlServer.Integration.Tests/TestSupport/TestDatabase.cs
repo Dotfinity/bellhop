@@ -13,7 +13,7 @@ public sealed class TestDatabase : IAsyncDisposable
 {
     // "Cannot drop database because it is currently in use": a session can take the single-user database between the
     // ALTER and the DROP.
-    private const int DatabaseInUse = 3702;
+    private const int _databaseInUse = 3702;
 
     private readonly string _adminConnectionString;
 
@@ -226,7 +226,7 @@ public sealed class TestDatabase : IAsyncDisposable
                 await command.ExecuteNonQueryAsync(CancellationToken.None);
                 return;
             }
-            catch (SqlException exception) when (exception.Number == DatabaseInUse && attempt < 10)
+            catch (SqlException exception) when (exception.Number == _databaseInUse && attempt < 10)
             {
                 await Task.Delay(100, CancellationToken.None);
             }

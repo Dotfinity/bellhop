@@ -29,7 +29,7 @@ internal sealed record StoreSuite(
     IReadOnlyList<string> CoreSupport,
     IReadOnlyList<string> RepositoryFiles)
 {
-    private static readonly string[] SecretScan = ["SecretScan.cs", "SecretScanFixture.cs"];
+    private static readonly string[] _secretScan = ["SecretScan.cs", "SecretScanFixture.cs"];
 
     /// <summary>The store's test project under tests/integration/.</summary>
     public string TestProject => Path.GetFileNameWithoutExtension(Project);
@@ -45,7 +45,7 @@ internal sealed record StoreSuite(
             "*Conformance*Tests.cs",
             "Bellhop.SqlServer.Tests.Conformance",
             InTestSupport("Polling", "SchemaSnapshot", "SqlServerConformanceStore", "SqlServerConformanceStore.Server", "SqlServerServer", "TestDatabase"),
-            SecretScan,
+            _secretScan,
             []),
         ScenarioStore.Sqlite => new(
             "ConformanceSqlite",
@@ -69,7 +69,7 @@ internal sealed record StoreSuite(
                 "Polling", "RecordingChecks", "RecordingRules", "RedisAclGrants", "RedisConformanceStore", "RedisServer",
                 "RedisServer.Topologies", "RedisTarget", "RedisTestScope", "RedisTopology", "RepositoryFiles", "ResetHash",
                 "RunningCounters", "TestCertificates", "ThrottleIndexes"),
-            SecretScan,
+            _secretScan,
             ["docs/redis-key-layout.md"]),
         _ => throw new ArgumentOutOfRangeException(nameof(store), store, "The conformance app runs this store's suite."),
     };

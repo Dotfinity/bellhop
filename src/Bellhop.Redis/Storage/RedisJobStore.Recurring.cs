@@ -12,7 +12,7 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     /// <summary>The most miss records one script call removes; a call with more makes several.</summary>
-    private const int MaxMissesPerScript = 500;
+    private const int _maxMissesPerScript = 500;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -433,7 +433,7 @@ internal sealed partial class RedisJobStore
                 ct.ThrowIfCancellationRequested();
             }
 
-            var take = Math.Min(maxCount - removed, MaxMissesPerScript);
+            var take = Math.Min(maxCount - removed, _maxMissesPerScript);
             var expired = await database.SortedSetRangeByScoreAsync(_keys.MissTimes, double.NegativeInfinity, before, Exclude.Stop, take: take)
                 .ConfigureAwait(false);
             if (expired.Length == 0)
@@ -645,7 +645,7 @@ internal sealed partial class RedisJobStore
             ? []
             : await database.HashGetAsync(_keys.Occurrences(name), [.. active.Select(id => (RedisValue)id)]).ConfigureAwait(false);
         var jobIds = records.Select(r => r.IsNull ? null : RedisOccurrences.JobOf((string)r!)).ToList();
-        var fieldReads = jobIds.Select(id => id is null ? null : database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(KeyFields))).ToList();
+        var fieldReads = jobIds.Select(id => id is null ? null : database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(_keyFields))).ToList();
         var entries = new List<ActiveOccurrence>(active.Count);
         for (var i = 0; i < active.Count; i++)
         {
@@ -681,7 +681,7 @@ internal sealed partial class RedisJobStore
         call.Add(call.Key(_keys.OccurrenceSequence));
         call.Add(call.Key(_keys.Sequence));
         call.Add(read.JobBase);
-        var slots = creating == 0 ? 0 : creating + SpareIdSlots;
+        var slots = creating == 0 ? 0 : creating + _spareIdSlots;
         call.Add(slots);
         call.Add(AddIdSlots(call, read.JobBase, slots));
         call.Add(_namespace == StoreNamespace.Default ? "" : "-" + _namespace);

@@ -19,19 +19,19 @@ namespace Bellhop.SqlServer.Tests.Locking;
 /// </summary>
 public sealed class StalledSuccessWriteTests(SqlServerServer server)
 {
-    private const string StalledNode = "worker-3";
-    private const string OtherNode = "worker-1";
-    private const string Tick = "tick";
-    private const string Other = "other";
-    private const string Skipper = "skipper";
+    private const string _stalledNode = "worker-3";
+    private const string _otherNode = "worker-1";
+    private const string _tick = "tick";
+    private const string _other = "other";
+    private const string _skipper = "skipper";
 
     // The stalled job's queue, which has a concurrency limit.
-    private const string Limited = "recurring";
+    private const string _limited = "recurring";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(10);
 
     // A claim with a LongRunning limit, so it counts the node's own long-running jobs too.
-    private static readonly JobClaim LongRunningClaim = new(OtherNode, ["default"], ["PlainJob"], Lease, longRunningLimit: 5);
+    private static readonly JobClaim _longRunningClaim = new(_otherNode, ["default"], ["PlainJob"], _lease, longRunningLimit: 5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -46,9 +46,9 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
     public async Task ANodeStalledInsideItsSuccessWrite_HoldsUpNoOtherNodesPass(string pass)
     {
         await using var db = await server.CreateDatabaseAsync(durable: true);
-        await using var stalled = db.CreateStore(applicationName: StalledNode);
+        await using var stalled = db.CreateStore(applicationName: _stalledNode);
         await stalled.MigrateAsync(Ct);
-        await using var other = db.CreateStore(applicationName: OtherNode);
+        await using var other = db.CreateStore(applicationName: _otherNode);
         var scene = await SetUpAsync(db, stalled, other);
 
         await using var session = await db.OpenAsync();
@@ -69,7 +69,7 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
         {
             // The stalled job was passed over, not lost: once its node gives up the write, the next pass takes it back,
             // and the job taken back before is not taken twice.
-            (await other.RecoverExpiredLeasesAsync(100, OtherNode, Ct)).Select(j => j.Id).Should().Equal(scene.Stalled.Job.Id);
+            (await other.RecoverExpiredLeasesAsync(100, _otherNode, Ct)).Select(j => j.Id).Should().Equal(scene.Stalled.Job.Id);
         }
     }
 
@@ -78,19 +78,19 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
         switch (pass)
         {
             case "lease recovery":
-                (await other.RecoverExpiredLeasesAsync(100, OtherNode, Ct)).Select(j => j.Id).Should()
+                (await other.RecoverExpiredLeasesAsync(100, _otherNode, Ct)).Select(j => j.Id).Should()
                     .Equal([scene.Expired], "the expired job is taken back, and the stalled one is left for a later pass");
                 break;
             case "claim":
-                (await other.ClaimJobAsync(LongRunningClaim, Ct))!.Job.Id.Should().Be(scene.Waiting);
+                (await other.ClaimJobAsync(_longRunningClaim, Ct))!.Job.Id.Should().Be(scene.Waiting);
                 break;
             case "limited claim":
-                (await other.ClaimJobAsync(new JobClaim(OtherNode, [Limited], ["PlainJob"], Lease), Ct))!.Job.Id.Should()
+                (await other.ClaimJobAsync(new JobClaim(_otherNode, [_limited], ["PlainJob"], _lease), Ct))!.Job.Id.Should()
                     .Be(scene.WaitingLimited, "the job whose success is being written no longer counts against the limit of one");
                 break;
             case "trigger":
-                (await TriggerAsync(other, Other)).Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
-                (await TriggerAsync(other, Skipper)).Occurrence.State.Should().Be(RecurringOccurrenceState.Skipped, "its own occurrence's job is still active");
+                (await TriggerAsync(other, _other)).Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
+                (await TriggerAsync(other, _skipper)).Occurrence.State.Should().Be(RecurringOccurrenceState.Skipped, "its own occurrence's job is still active");
                 break;
             case "retention":
                 (await RemoveAsync(other)).Jobs.Select(j => j.Id).Should().Contain(scene.Finished);
@@ -99,14 +99,14 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
                 (await RemoveBatchesAsync(other)).Select(b => b.Batch.Id).Should().Equal(scene.Batch);
                 break;
             case "promotion":
-                (await other.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(5), OtherNode, Ct)).Promoted.Should().Equal(scene.Due);
+                (await other.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(5), _otherNode, Ct)).Promoted.Should().Equal(scene.Due);
                 break;
             case "unroutable":
                 (await MarkUnroutableAsync(other)).Select(j => j.Id).Should().Contain(scene.Waiting, "no node routes its name");
                 break;
             default:
-                var claimed = (await other.ClaimJobAsync(new JobClaim(OtherNode, ["default"], ["PlainJob"], Lease), Ct))!;
-                (await other.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, OtherNode, parameters: null, Ct)).Should().NotBeNull();
+                var claimed = (await other.ClaimJobAsync(new JobClaim(_otherNode, ["default"], ["PlainJob"], _lease), Ct))!;
+                (await other.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, _otherNode, parameters: null, Ct)).Should().NotBeNull();
                 break;
         }
     }
@@ -120,42 +120,42 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
     private static async Task<Scene> SetUpAsync(TestDatabase db, SqlServerJobStore stalled, SqlServerJobStore other)
     {
         var now = await db.NowAsync();
-        var tick = RecurringTriggerChecks.Hourly(Tick, now.AddHours(-3), OverlapPolicy.Skip);
+        var tick = RecurringTriggerChecks.Hourly(_tick, now.AddHours(-3), OverlapPolicy.Skip);
         (await stalled.AddRecurringJobAsync(tick, Ct)).Should().BeTrue();
-        (await stalled.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(Other, now.AddHours(-3)), Ct)).Should().BeTrue();
-        (await stalled.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(Skipper, now.AddHours(-3), OverlapPolicy.Skip), Ct)).Should().BeTrue();
-        (await stalled.CreateOccurrenceAsync(Occurrence(Skipper, OverlapPolicy.Skip, now.AddHours(-4)), "trigger", Ct)).Job.Should().NotBeNull();
-        (await stalled.SetQueueConcurrencyLimitAsync(Limited, 1, Ct)).Should().BeTrue();
+        (await stalled.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(_other, now.AddHours(-3)), Ct)).Should().BeTrue();
+        (await stalled.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(_skipper, now.AddHours(-3), OverlapPolicy.Skip), Ct)).Should().BeTrue();
+        (await stalled.CreateOccurrenceAsync(Occurrence(_skipper, OverlapPolicy.Skip, now.AddHours(-4)), "trigger", Ct)).Job.Should().NotBeNull();
+        (await stalled.SetQueueConcurrencyLimitAsync(_limited, 1, Ct)).Should().BeTrue();
 
-        await other.RecoverExpiredLeasesAsync(100, OtherNode, Ct);
-        await other.ClaimJobAsync(LongRunningClaim, Ct);
-        await other.ClaimJobAsync(new JobClaim(OtherNode, [Limited], ["PlainJob"], Lease), Ct);
+        await other.RecoverExpiredLeasesAsync(100, _otherNode, Ct);
+        await other.ClaimJobAsync(_longRunningClaim, Ct);
+        await other.ClaimJobAsync(new JobClaim(_otherNode, [_limited], ["PlainJob"], _lease), Ct);
         await RemoveAsync(other);
         await RemoveBatchesAsync(other);
-        await other.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(5), OtherNode, Ct);
+        await other.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(5), _otherNode, Ct);
         await MarkUnroutableAsync(other);
-        await TriggerAsync(other, Other);
-        await TriggerAsync(other, Skipper);
+        await TriggerAsync(other, _other);
+        await TriggerAsync(other, _skipper);
 
-        var occurrenceClaim = new JobClaim(StalledNode, [Limited], ["PlainJob"], Lease);
-        var plainClaim = new JobClaim(StalledNode, ["default"], ["PlainJob"], Lease);
-        (await stalled.CreateOccurrenceAsync(Occurrence(Tick, OverlapPolicy.Skip, now.AddHours(-2)), "trigger", Ct)).Job.Should().NotBeNull();
+        var occurrenceClaim = new JobClaim(_stalledNode, [_limited], ["PlainJob"], _lease);
+        var plainClaim = new JobClaim(_stalledNode, ["default"], ["PlainJob"], _lease);
+        (await stalled.CreateOccurrenceAsync(Occurrence(_tick, OverlapPolicy.Skip, now.AddHours(-2)), "trigger", Ct)).Job.Should().NotBeNull();
         var earlier = (await stalled.ClaimJobAsync(occurrenceClaim, Ct))!;
-        (await stalled.MarkJobSucceededAsync(earlier.Job.Id, earlier.LeaseToken, StalledNode, parameters: null, Ct)).Should().NotBeNull();
-        (await stalled.CreateOccurrenceAsync(Occurrence(Tick, OverlapPolicy.Skip, now.AddHours(-1)), "trigger", Ct)).Job.Should().NotBeNull();
+        (await stalled.MarkJobSucceededAsync(earlier.Job.Id, earlier.LeaseToken, _stalledNode, parameters: null, Ct)).Should().NotBeNull();
+        (await stalled.CreateOccurrenceAsync(Occurrence(_tick, OverlapPolicy.Skip, now.AddHours(-1)), "trigger", Ct)).Job.Should().NotBeNull();
         var running = (await stalled.ClaimJobAsync(occurrenceClaim, Ct))!;
 
         await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
         var done = (await stalled.ClaimJobAsync(plainClaim, Ct))!;
-        (await stalled.MarkJobSucceededAsync(done.Job.Id, done.LeaseToken, StalledNode, parameters: null, Ct)).Should().NotBeNull();
+        (await stalled.MarkJobSucceededAsync(done.Job.Id, done.LeaseToken, _stalledNode, parameters: null, Ct)).Should().NotBeNull();
         var batch = (await stalled.CreateBatchAsync(new NewBatch("nightly", [new NewJob("PlainJob", "{}", "batch")], []), "client", Ct)).BatchId!;
-        var member = (await stalled.ClaimJobAsync(new JobClaim(StalledNode, ["batch"], ["PlainJob"], Lease), Ct))!;
-        (await stalled.MarkJobSucceededAsync(member.Job.Id, member.LeaseToken, StalledNode, parameters: null, Ct)).Should().NotBeNull();
+        var member = (await stalled.ClaimJobAsync(new JobClaim(_stalledNode, ["batch"], ["PlainJob"], _lease), Ct))!;
+        (await stalled.MarkJobSucceededAsync(member.Job.Id, member.LeaseToken, _stalledNode, parameters: null, Ct)).Should().NotBeNull();
         var due = (await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", "later", scheduledAt: now.AddHours(1)), "client", Ct)).JobId;
         await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
         var expired = (await stalled.ClaimJobAsync(plainClaim, Ct))!;
         var waiting = (await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        var waitingLimited = (await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", Limited), "client", Ct)).JobId;
+        var waitingLimited = (await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", _limited), "client", Ct)).JobId;
 
         // Both leases ended while the node was stalled, and the scheduled job came due.
         await db.ExecuteAsync(
@@ -166,7 +166,7 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
 
     // The skipper's occurrences go to a queue no claim here reads, so its first job stays enqueued.
     private static NewOccurrence Occurrence(string name, OverlapPolicy overlap, DateTimeOffset scheduledFor) =>
-        new(name, new NewJob("PlainJob", "{}", name == Tick ? Limited : "elsewhere"), overlap, 1, scheduledFor);
+        new(name, new NewJob("PlainJob", "{}", name == _tick ? _limited : "elsewhere"), overlap, 1, scheduledFor);
 
     // Each trigger moves the next run an hour on, so a job three hours overdue stays due for the setup's and the pass's.
     private static async Task<OccurrenceDecision> TriggerAsync(SqlServerJobStore store, string name)
@@ -174,18 +174,18 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
         var read = (await store.GetRecurringJobAsync(name, Ct))!;
         var write = RecurringJobWrite.Trigger(
             read, read.NextRunAt!.Value.AddHours(1), landsBefore: null, [Occurrence(name, read.OverlapPolicy, read.NextRunAt!.Value)], missed: null);
-        return (await store.WriteRecurringJobAsync(write, OtherNode, Ct))!.Occurrences.Single();
+        return (await store.WriteRecurringJobAsync(write, _otherNode, Ct))!.Occurrences.Single();
     }
 
     private static Task<JobRemoval> RemoveAsync(SqlServerJobStore store) =>
-        store.RemoveExpiredJobsAsync(TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), 100, OtherNode, Ct);
+        store.RemoveExpiredJobsAsync(TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), 100, _otherNode, Ct);
 
     private static Task<IReadOnlyList<BatchRemoval>> RemoveBatchesAsync(SqlServerJobStore store) =>
-        store.RemoveExpiredBatchesAsync(TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), 100, OtherNode, Ct);
+        store.RemoveExpiredBatchesAsync(TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), 100, _otherNode, Ct);
 
     // No node has sent a heartbeat, so every job that has waited at all is unroutable.
     private static Task<IReadOnlyList<JobInfo>> MarkUnroutableAsync(SqlServerJobStore store) =>
-        store.MarkUnroutableJobsAsync(TimeSpan.FromTicks(1), TimeSpan.FromMinutes(1), 100, OtherNode, Ct);
+        store.MarkUnroutableJobsAsync(TimeSpan.FromTicks(1), TimeSpan.FromMinutes(1), 100, _otherNode, Ct);
 
     // The store's own success statement, run in a transaction the test keeps open: the node stalled after the statement
     // and before its commit, holding every lock the write took.
@@ -195,7 +195,7 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
         command.Parameters.Add(new SqlParameter("@namespace", SqlDbType.NVarChar, StoreNamespace.MaxLength) { Value = StoreNamespace.Default });
         command.Parameters.Add(new SqlParameter("@id", SqlDbType.BigInt) { Value = long.Parse(job.Job.Id.Value, CultureInfo.InvariantCulture) });
         command.Parameters.Add(new SqlParameter("@lease_token", SqlDbType.NVarChar, ClaimedJob.MaxLeaseTokenLength) { Value = job.LeaseToken });
-        command.Parameters.Add(new SqlParameter("@node", SqlDbType.NVarChar, JobTransition.MaxNodeLength) { Value = StalledNode });
+        command.Parameters.Add(new SqlParameter("@node", SqlDbType.NVarChar, JobTransition.MaxNodeLength) { Value = _stalledNode });
         command.Parameters.Add(new SqlParameter("@parameters", SqlDbType.NVarChar, -1) { Value = DBNull.Value });
         await using var reader = await command.ExecuteReaderAsync(Ct);
         (await reader.ReadAsync(Ct)).Should().BeTrue("the stalled success marked its job");

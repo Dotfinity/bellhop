@@ -15,11 +15,11 @@ namespace Bellhop.SqlServer.Tests.Locking;
 /// </summary>
 public sealed class ClaimLockingStoreTests(SqlServerServer server)
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     // A claim that waited for the locked row would wait as long as the test holds it; this is far longer than a claim
     // takes on an idle server, and far shorter than the test would hold the row.
-    private static readonly TimeSpan NoWait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _noWait = TimeSpan.FromSeconds(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -31,7 +31,7 @@ public sealed class ClaimLockingStoreTests(SqlServerServer server)
         { true, "XLOCK" },
     };
 
-    private static JobClaim Claim(string node = "node-a", string queue = "default") => new(node, [queue], ["PlainJob"], Lease);
+    private static JobClaim Claim(string node = "node-a", string queue = "default") => new(node, [queue], ["PlainJob"], _lease);
 
     [Theory]
     [MemberData(nameof(LocksAndSnapshots))]
@@ -52,12 +52,12 @@ public sealed class ClaimLockingStoreTests(SqlServerServer server)
         }
 
         await using var worker = db.CreateStore(applicationName: "worker");
-        var passedOver = await worker.ClaimJobAsync(Claim(), Ct).WaitAsync(NoWait, Ct);
+        var passedOver = await worker.ClaimJobAsync(Claim(), Ct).WaitAsync(_noWait, Ct);
 
         passedOver!.Job.Id.Should().Be(following, "the next job by priority is locked, so the claim takes the one after it without waiting");
-        (await worker.ClaimJobAsync(Claim("node-b"), Ct).WaitAsync(NoWait, Ct)).Should().BeNull("the only other job is still locked");
+        (await worker.ClaimJobAsync(Claim("node-b"), Ct).WaitAsync(_noWait, Ct)).Should().BeNull("the only other job is still locked");
         await locking.RollbackAsync(Ct);
-        (await worker.ClaimJobAsync(Claim("node-b"), Ct).WaitAsync(NoWait, Ct))!.Job.Id.Should().Be(next, "the lock is gone, so the job is claimable again");
+        (await worker.ClaimJobAsync(Claim("node-b"), Ct).WaitAsync(_noWait, Ct))!.Job.Id.Should().Be(next, "the lock is gone, so the job is claimable again");
     }
 
     [Theory]
@@ -82,7 +82,7 @@ public sealed class ClaimLockingStoreTests(SqlServerServer server)
             command.Parameters.Add(new SqlParameter("@queues", SqlDbType.NVarChar, -1) { Value = "[\"default\"]" });
             command.Parameters.Add(new SqlParameter("@names", SqlDbType.NVarChar, -1) { Value = "[\"PlainJob\"]" });
             command.Parameters.Add(new SqlParameter("@node", SqlDbType.NVarChar, 200) { Value = "node-open" });
-            command.Parameters.Add(new SqlParameter("@lease", SqlDbType.BigInt) { Value = Lease.Ticks });
+            command.Parameters.Add(new SqlParameter("@lease", SqlDbType.BigInt) { Value = _lease.Ticks });
             command.Parameters.Add(new SqlParameter("@long_running_limit", SqlDbType.Int) { Value = DBNull.Value });
             await using var reader = await command.ExecuteReaderAsync(Ct);
             (await reader.ReadAsync(Ct)).Should().BeTrue();
@@ -90,12 +90,12 @@ public sealed class ClaimLockingStoreTests(SqlServerServer server)
         }
 
         await using var worker = db.CreateStore(applicationName: "worker");
-        var claimed = await worker.ClaimJobAsync(Claim(), Ct).WaitAsync(NoWait, Ct);
+        var claimed = await worker.ClaimJobAsync(Claim(), Ct).WaitAsync(_noWait, Ct);
 
         claimed!.Job.Id.Should().Be(other, "the second worker gets the next eligible job without waiting for the open claim");
-        (await worker.ClaimJobAsync(Claim("node-b"), Ct).WaitAsync(NoWait, Ct)).Should().BeNull("no other job is eligible");
+        (await worker.ClaimJobAsync(Claim("node-b"), Ct).WaitAsync(_noWait, Ct)).Should().BeNull("no other job is eligible");
         await claiming.CommitAsync(Ct);
-        (await worker.ClaimJobAsync(Claim("node-b"), Ct).WaitAsync(NoWait, Ct)).Should().BeNull("the open claim's job is processing once it commits");
+        (await worker.ClaimJobAsync(Claim("node-b"), Ct).WaitAsync(_noWait, Ct)).Should().BeNull("the open claim's job is processing once it commits");
     }
 
     [Theory]
@@ -170,7 +170,7 @@ public sealed class ClaimLockingStoreTests(SqlServerServer server)
                         var node = $"node-{w % StoresCount}";
                         var store = stores[w % StoresCount];
                         var mine = new List<ClaimedJob>();
-                        while (await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], Lease), Ct) is { } claimed)
+                        while (await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], _lease), Ct) is { } claimed)
                         {
                             mine.Add(claimed);
 

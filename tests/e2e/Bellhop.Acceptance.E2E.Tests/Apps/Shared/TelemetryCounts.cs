@@ -11,7 +11,7 @@ namespace AcceptanceApps;
 /// </summary>
 public sealed class TelemetryCounts : IDisposable
 {
-    private const string Source = "Bellhop";
+    private const string _source = "Bellhop";
 
     private readonly ConcurrentDictionary<string, int> _spans = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _measurements = new(StringComparer.Ordinal);
@@ -22,7 +22,7 @@ public sealed class TelemetryCounts : IDisposable
     {
         _activities = new ActivityListener
         {
-            ShouldListenTo = source => source.Name == Source,
+            ShouldListenTo = source => source.Name == _source,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = activity => Count(_spans, activity.OperationName),
         };
@@ -32,7 +32,7 @@ public sealed class TelemetryCounts : IDisposable
         {
             InstrumentPublished = (instrument, listener) =>
             {
-                if (instrument.Meter.Name == Source)
+                if (instrument.Meter.Name == _source)
                 {
                     listener.EnableMeasurementEvents(instrument);
                 }

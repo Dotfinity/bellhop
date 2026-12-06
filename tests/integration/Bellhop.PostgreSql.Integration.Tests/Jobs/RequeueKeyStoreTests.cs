@@ -11,7 +11,7 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class RequeueKeyStoreTests(PostgresServer server)
 {
-    private const string Key = "order-42";
+    private const string _key = "order-42";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -40,8 +40,8 @@ public sealed class RequeueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var finished = await PostgresJobs.InStateAsync(db, store, state, Key);
-        var holder = await PostgresJobs.InStateAsync(db, store, holderState, Key);
+        var finished = await PostgresJobs.InStateAsync(db, store, state, _key);
+        var holder = await PostgresJobs.InStateAsync(db, store, holderState, _key);
         var (before, holderBefore) = (await store.GetJobAsync(finished, Ct), await store.GetJobAsync(holder, Ct));
         var transitions = (await store.GetJobHistoryAsync(finished, Ct))!.Count;
 
@@ -64,12 +64,12 @@ public sealed class RequeueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var first = await PostgresJobs.InStateAsync(db, store, state, Key);
-        var second = await PostgresJobs.InStateAsync(db, store, state, Key);
+        var first = await PostgresJobs.InStateAsync(db, store, state, _key);
+        var second = await PostgresJobs.InStateAsync(db, store, state, _key);
 
         (await store.RequeueJobAsync(first, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
 
-        var created = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", uniqueKey: Key), "client", Ct);
+        var created = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", uniqueKey: _key), "client", Ct);
         (created.Outcome, created.JobId).Should().Be((JobCreationOutcome.Duplicate, first), "the requeued job holds its key again");
         var refused = (await store.RequeueJobAsync(second, "operator", null, Ct))!;
         (refused.Outcome, refused.KeyHolderId).Should().Be((JobRequeueOutcome.KeyHeld, (JobId?)first));
@@ -84,9 +84,9 @@ public sealed class RequeueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var keyed = await PostgresJobs.InStateAsync(db, store, JobState.DeadLettered, Key);
+        var keyed = await PostgresJobs.InStateAsync(db, store, JobState.DeadLettered, _key);
         var plain = await PostgresJobs.InStateAsync(db, store, JobState.DeadLettered);
-        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Enqueued, Key);
+        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Enqueued, _key);
         var before = await store.GetJobAsync(keyed, Ct);
         await using var node = await JobNode.StartAsync(store, clock: await db.NowAsync());
 
@@ -106,8 +106,8 @@ public sealed class RequeueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var first = await PostgresJobs.InStateAsync(db, store, JobState.DeadLettered, Key);
-        var second = await PostgresJobs.InStateAsync(db, store, JobState.DeadLettered, Key);
+        var first = await PostgresJobs.InStateAsync(db, store, JobState.DeadLettered, _key);
+        var second = await PostgresJobs.InStateAsync(db, store, JobState.DeadLettered, _key);
         await using var node = await JobNode.StartAsync(store, clock: await db.NowAsync());
 
         var result = await node.Client.RequeueDeadLetteredAsync(new DeadLetterFilter { Name = "PlainJob" }, Ct);
@@ -115,7 +115,7 @@ public sealed class RequeueKeyStoreTests(PostgresServer server)
         result.Should().Be(new DeadLetterRequeueResult(1, 0, 1));
         ((await store.GetJobAsync(first, Ct))!.State, (await store.GetJobAsync(second, Ct))!.State)
             .Should().Be((JobState.Enqueued, JobState.DeadLettered), "the bulk requeues in id order");
-        (await node.Client.EnqueueAsync(new PlainJob("p", 1), new EnqueueOptions { UniqueKey = Key }, Ct))
+        (await node.Client.EnqueueAsync(new PlainJob("p", 1), new EnqueueOptions { UniqueKey = _key }, Ct))
             .Should().Be(new EnqueueResult(first, WasDuplicate: true));
     }
 
@@ -127,11 +127,11 @@ public sealed class RequeueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var finished = await PostgresJobs.InStateAsync(db, store, JobState.DeadLettered, Key);
+        var finished = await PostgresJobs.InStateAsync(db, store, JobState.DeadLettered, _key);
         var before = await store.GetJobAsync(finished, Ct);
         await using var session = await db.OpenAsync();
         await using var inserting = await session.BeginTransactionAsync(Ct);
-        var holder = await PostgresJobs.InsertActiveHolderAsync(session, inserting, Key);
+        var holder = await PostgresJobs.InsertActiveHolderAsync(session, inserting, _key);
 
         var requeue = Task.Run(() => store.RequeueJobAsync(finished, "operator", null, Ct), Ct);
         await Polling.UntilAsync(
@@ -145,7 +145,7 @@ public sealed class RequeueKeyStoreTests(PostgresServer server)
             .Should().Be((JobRequeueOutcome.KeyHeld, JobState.DeadLettered, holder.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         (await store.GetJobAsync(finished, Ct)).Should().BeEquivalentTo(before, "the refused job is unchanged");
         (await store.GetJobHistoryAsync(finished, Ct))!.Should().NotContain(t => t.Reason == JobTransitionReason.Requeued);
-        (await PostgresJobs.ActiveHoldersAsync(db, Key)).Should().Be(1);
+        (await PostgresJobs.ActiveHoldersAsync(db, _key)).Should().Be(1);
     }
 
     [Fact]

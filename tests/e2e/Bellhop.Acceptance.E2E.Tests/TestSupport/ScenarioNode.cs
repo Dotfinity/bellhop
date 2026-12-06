@@ -17,9 +17,9 @@ internal static class ScenarioNode
     /// <summary>The event id of the line the Tagged job's handler logs with the id of the child job it enqueued.</summary>
     public const int ChildEnqueuedEvent = 2;
 
-    private const string Category = "AcceptanceScenarios.";
+    private const string _category = "AcceptanceScenarios.";
 
-    private static readonly JobState[] Finished = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
+    private static readonly JobState[] _finished = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
 
     /// <summary>The ids a command that creates several jobs answers, in the order it created them.</summary>
     public static async Task<IReadOnlyList<string>> CreateJobsAsync(this NodeProcess node, string command) =>
@@ -42,7 +42,7 @@ internal static class ScenarioNode
 
     /// <summary>Reads the job until it has succeeded, been dead-lettered or been cancelled, and returns it then.</summary>
     public static async Task<ScenarioJob> UntilFinishedAsync(this NodeProcess node, string job, TimeSpan? timeout = null) =>
-        (await Poll.UntilAsync(() => node.GetJobAsync(job), j => j is not null && Finished.Contains(j.State), $"job {job} has finished", timeout))!;
+        (await Poll.UntilAsync(() => node.GetJobAsync(job), j => j is not null && _finished.Contains(j.State), $"job {job} has finished", timeout))!;
 
     /// <summary>The recurring job as the node reads it from its store; null when there is none of that name.</summary>
     public static async Task<ScenarioRecurring?> GetRecurringAsync(this NodeProcess node, string name)
@@ -107,7 +107,7 @@ internal static class ScenarioNode
     /// <summary>Every handler run the node logged so far: the job, its attempt and the tag its handler read from the payload.</summary>
     public static IReadOnlyList<(string Job, int Attempt, string Tag)> ScenarioRuns(this NodeProcess node) =>
         [.. node.Logs
-            .Where(l => l.EventId == RanEvent && l.Category.StartsWith(Category, StringComparison.Ordinal))
+            .Where(l => l.EventId == RanEvent && l.Category.StartsWith(_category, StringComparison.Ordinal))
             .Select(l => (l.State["JobId"], int.Parse(l.State["Attempt"], CultureInfo.InvariantCulture), l.State["Tag"]))];
 
     /// <summary>The job's transitions as "state (reason, node, time) → ...", for the record.</summary>

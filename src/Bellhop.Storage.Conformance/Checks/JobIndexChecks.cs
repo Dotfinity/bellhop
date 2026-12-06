@@ -15,7 +15,7 @@ internal static class JobIndexChecks
 
     public const string Value = "42";
 
-    private static readonly JobIndexPage FirstPage = new(JobIndexPage.MaxSize);
+    private static readonly JobIndexPage _firstPage = new(JobIndexPage.MaxSize);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -34,11 +34,11 @@ internal static class JobIndexChecks
         (await store.RemoveAsync(Id(1), Index, Value, Ct)).Should().BeFalse("the entry is gone, so nothing changes");
         (await store.RemoveAsync(Id(3), Index, Value, Ct)).Should().BeFalse("there never was such an entry");
 
-        (await store.QueryAsync(Index, Value, FirstPage, Ct)).Should().Equal([Id(2)], "removing one entry leaves the others under the value");
-        (await store.QueryAsync(Index, "7", FirstPage, Ct)).Should().Equal([Id(1)], "removing one entry leaves the job's other entries");
+        (await store.QueryAsync(Index, Value, _firstPage, Ct)).Should().Equal([Id(2)], "removing one entry leaves the others under the value");
+        (await store.QueryAsync(Index, "7", _firstPage, Ct)).Should().Equal([Id(1)], "removing one entry leaves the job's other entries");
         (await store.CountAsync(Index, Value, Ct)).Should().Be(1);
         (await store.CountAsync(Index, "unused", Ct)).Should().Be(0);
-        (await store.QueryAsync(Index, "unused", FirstPage, Ct)).Should().BeEmpty();
+        (await store.QueryAsync(Index, "unused", _firstPage, Ct)).Should().BeEmpty();
     }
 
     /// <summary>
@@ -91,7 +91,7 @@ internal static class JobIndexChecks
 
         for (var i = 0; i < keys.Length; i++)
         {
-            (await store.QueryAsync(keys[i].Index, keys[i].Value, FirstPage, Ct)).Should()
+            (await store.QueryAsync(keys[i].Index, keys[i].Value, _firstPage, Ct)).Should()
                 .Equal([Id(i)], "only the entry under exactly ({0}, {1}) matches", keys[i].Index, keys[i].Value);
             (await store.CountAsync(keys[i].Index, keys[i].Value, Ct)).Should().Be(1);
         }
@@ -111,7 +111,7 @@ internal static class JobIndexChecks
         {
             await FluentActions.Awaiting(() => store.AddAsync(Id(2), index, value, Ct)).Should().ThrowAsync<ArgumentException>();
             await FluentActions.Awaiting(() => store.RemoveAsync(Id(1), index, value, Ct)).Should().ThrowAsync<ArgumentException>();
-            await FluentActions.Awaiting(() => store.QueryAsync(index, value, FirstPage, Ct)).Should().ThrowAsync<ArgumentException>();
+            await FluentActions.Awaiting(() => store.QueryAsync(index, value, _firstPage, Ct)).Should().ThrowAsync<ArgumentException>();
             await FluentActions.Awaiting(() => store.CountAsync(index, value, Ct)).Should().ThrowAsync<ArgumentException>();
         }
 
@@ -126,10 +126,10 @@ internal static class JobIndexChecks
         await cancelled.CancelAsync();
         await FluentActions.Awaiting(() => store.AddAsync(Id(2), Index, Value, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.RemoveAsync(Id(1), Index, Value, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.QueryAsync(Index, Value, FirstPage, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.QueryAsync(Index, Value, _firstPage, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.CountAsync(Index, Value, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
-        (await store.QueryAsync(Index, Value, FirstPage, Ct)).Should().Equal([Id(1)], "no refused call changed an entry");
+        (await store.QueryAsync(Index, Value, _firstPage, Ct)).Should().Equal([Id(1)], "no refused call changed an entry");
     }
 
     /// <summary>
@@ -148,7 +148,7 @@ internal static class JobIndexChecks
         var job = await store.GetJobAsync(id, Ct);
         job!.Tags.Should().Equal(["vip"], "an entry changed directly does not change the job's tags");
         job.CorrelationId.Should().Be("flow-1", "nor its correlation id");
-        (await store.QueryAsync(IJobIndex.TagIndex, "added", FirstPage, Ct)).Should().Equal([id]);
+        (await store.QueryAsync(IJobIndex.TagIndex, "added", _firstPage, Ct)).Should().Equal([id]);
         (await store.CountAsync(IJobIndex.TagIndex, "vip", Ct)).Should().Be(0);
     }
 

@@ -13,7 +13,7 @@ namespace Bellhop.Redis.Tests.Notifications;
 /// </summary>
 public sealed class RedisWakeupsTests : IDisposable
 {
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(10);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -36,7 +36,7 @@ public sealed class RedisWakeupsTests : IDisposable
 
         var waits = await WaitUntilRetriedAsync(wakeups, Namespace);
 
-        await Task.WhenAll(waits).WaitAsync(Within, Ct);
+        await Task.WhenAll(waits).WaitAsync(_within, Ct);
         _fake.Handlers(Controls).Should().Be(1, "the failed try took its handler off again");
         _fake.Handlers(Namespace).Should().Be(1);
         _fake.ConnectionFailedHandlers.Should().Be(1);
@@ -53,7 +53,7 @@ public sealed class RedisWakeupsTests : IDisposable
 
         var waits = await WaitUntilRetriedAsync(wakeups, Controls);
 
-        await Task.WhenAll(waits).WaitAsync(Within, Ct);
+        await Task.WhenAll(waits).WaitAsync(_within, Ct);
         _fake.Handlers(Controls).Should().Be(1);
         NotSubscribedLogs().Should().ContainSingle().Which.Exception.Should().BeOfType<InvalidOperationException>();
     }
@@ -73,11 +73,11 @@ public sealed class RedisWakeupsTests : IDisposable
 
         var waits = await WaitUntilRetriedAsync(wakeups, Controls, subscribes: 4);
 
-        await Task.WhenAll(waits).WaitAsync(Within, Ct);
+        await Task.WhenAll(waits).WaitAsync(_within, Ct);
         NotSubscribedLogs().Should().ContainSingle("a failure is logged once per outage, not at every wait that tries again");
         _fake.FailNextSubscribe(Mail, failure);
         wakeups.Claimed(["mail"]);
-        await Polling.UntilAsync(() => Task.FromResult(NotSubscribedLogs().Count == 2), "the failure after a subscription succeeded was logged", Within);
+        await Polling.UntilAsync(() => Task.FromResult(NotSubscribedLogs().Count == 2), "the failure after a subscription succeeded was logged", _within);
     }
 
     [Fact]
@@ -85,11 +85,11 @@ public sealed class RedisWakeupsTests : IDisposable
     public async Task AQueueWhoseSubscriptionFailed_IsSubscribedByTheNextClaim_AndTheNamespaceIsKeptUntilThen()
     {
         await using var wakeups = Create();
-        await wakeups.WaitAsync(Ct).WaitAsync(Within, Ct);
+        await wakeups.WaitAsync(Ct).WaitAsync(_within, Ct);
         _fake.FailNextSubscribe(Mail, new RedisTimeoutException(CommandFlags.None, "The test timed it out.", CommandStatus.Sent));
 
         wakeups.Claimed(["mail"]);
-        await Polling.UntilAsync(() => Task.FromResult(NotSubscribedLogs().Count == 1), "the failed subscription was logged", Within);
+        await Polling.UntilAsync(() => Task.FromResult(NotSubscribedLogs().Count == 1), "the failed subscription was logged", _within);
         await Polling.UntilAsync(
             () =>
             {
@@ -97,7 +97,7 @@ public sealed class RedisWakeupsTests : IDisposable
                 return Task.FromResult(_fake.Handlers(Mail) == 1 && _fake.Handlers(Namespace) == 0);
             },
             "a later claim subscribed to the queue and left the namespace",
-            Within);
+            _within);
 
         var operations = _fake.Operations.ToList();
         operations.Count(o => o == "SUBSCRIBE " + Mail).Should().Be(2);
@@ -113,12 +113,12 @@ public sealed class RedisWakeupsTests : IDisposable
         await using var wakeups = Create();
         _fake.OnConnectionFailedAttached = () => wakeups.Claimed(["mail"]);
 
-        await wakeups.WaitAsync(Ct).WaitAsync(Within, Ct);
+        await wakeups.WaitAsync(Ct).WaitAsync(_within, Ct);
 
         await Polling.UntilAsync(
             () => Task.FromResult(_fake.Handlers(Mail) == 1 && _fake.Handlers(Namespace) == 0),
             "the claim's queue was subscribed and the namespace left",
-            Within);
+            _within);
         _fake.Handlers(Controls).Should().Be(1);
     }
 
@@ -130,13 +130,13 @@ public sealed class RedisWakeupsTests : IDisposable
         _fake.HoldNextSubscribe(Controls, held.Task);
         var wakeups = Create();
         var waiting = wakeups.WaitAsync(Ct);
-        await Polling.UntilAsync(() => Task.FromResult(_fake.Handlers(Controls) == 1), "the first subscription sent its first SUBSCRIBE", Within);
+        await Polling.UntilAsync(() => Task.FromResult(_fake.Handlers(Controls) == 1), "the first subscription sent its first SUBSCRIBE", _within);
 
         var disposing = wakeups.DisposeAsync().AsTask();
         await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
         disposing.IsCompleted.Should().BeFalse("the first subscription is still running");
         held.SetResult();
-        await disposing.WaitAsync(Within, Ct);
+        await disposing.WaitAsync(_within, Ct);
 
         _fake.AllHandlers().Should().Be(0);
         _fake.ConnectionFailedHandlers.Should().Be(0);
@@ -149,9 +149,9 @@ public sealed class RedisWakeupsTests : IDisposable
     public async Task Disposing_TakesEveryHandlerOffTheApplicationsMultiplexer()
     {
         var wakeups = Create();
-        await wakeups.WaitAsync(Ct).WaitAsync(Within, Ct);
+        await wakeups.WaitAsync(Ct).WaitAsync(_within, Ct);
         wakeups.Claimed(["mail"]);
-        await Polling.UntilAsync(() => Task.FromResult(_fake.Handlers(Mail) == 1), "the claim's queue was subscribed", Within);
+        await Polling.UntilAsync(() => Task.FromResult(_fake.Handlers(Mail) == 1), "the claim's queue was subscribed", _within);
 
         wakeups.Dispose();
 
@@ -185,7 +185,7 @@ public sealed class RedisWakeupsTests : IDisposable
                 return Task.FromResult(false);
             },
             $"a wait subscribed to {failing} again",
-            Within);
+            _within);
         return waits;
     }
 }

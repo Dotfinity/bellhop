@@ -9,7 +9,7 @@ namespace Bellhop.Storage.Conformance.Notifications;
 public abstract class NotificationConformance : StoreConformance
 {
     /// <summary>The lease a holder takes, which the checks let expire by passing the store's time.</summary>
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
 
     // A lease expires once its whole length is behind it, so a tick more passes.
     private static Func<TimeSpan, Task> LetPass(ConformanceStore store) => span => store.PassTimeAsync(span + TimeSpan.FromTicks(1), Ct);
@@ -25,7 +25,7 @@ public abstract class NotificationConformance : StoreConformance
         {
             // The check reads the store's time, then takes the lease, in separate calls.
             await s.FreezeTimeAsync(Ct);
-            await NotificationStoreChecks.AFreeLease_IsTakenByOneNode_UntilItExpires_ThenAnotherTakesItWithANewTokenAsync(s.Store, Lease, s.ClockStepBack, LetPass(s));
+            await NotificationStoreChecks.AFreeLease_IsTakenByOneNode_UntilItExpires_ThenAnotherTakesItWithANewTokenAsync(s.Store, _lease, s.ClockStepBack, LetPass(s));
         });
 
     /// <summary>A renewal extends the holder's lease, and is refused for any other or expired token.</summary>
@@ -34,7 +34,7 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "REQ-438")]
     [Trait("Req", "TECH-31")]
     public Task ARenewal_ExtendsTheHoldersLease_AndIsRefusedForAnyOtherOrExpiredToken() =>
-        StoreCheckAsync(s => NotificationStoreChecks.ARenewal_ExtendsTheHoldersLease_AndIsRefusedForAnyOtherOrExpiredTokenAsync(s.Store, Lease, LetPass(s)));
+        StoreCheckAsync(s => NotificationStoreChecks.ARenewal_ExtendsTheHoldersLease_AndIsRefusedForAnyOtherOrExpiredTokenAsync(s.Store, _lease, LetPass(s)));
 
     /// <summary>A released lease is free at once, and only its holder can release it.</summary>
     [Fact]
@@ -61,7 +61,7 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "INV-411")]
     [Trait("Req", "TECH-31")]
     public Task AStaleHoldersPreparedWrites_FailOnceAnotherNodeTookTheExpiredLease() =>
-        StoreCheckAsync(s => NotificationStoreChecks.AStaleHoldersPreparedWrites_FailOnceAnotherNodeTookTheExpiredLeaseAsync(s.Store, Lease, LetPass(s)));
+        StoreCheckAsync(s => NotificationStoreChecks.AStaleHoldersPreparedWrites_FailOnceAnotherNodeTookTheExpiredLeaseAsync(s.Store, _lease, LetPass(s)));
 
     /// <summary>An update writes a pending delivery only, until it is sent or failed.</summary>
     [Fact]
@@ -118,7 +118,7 @@ public abstract class NotificationConformance : StoreConformance
         for (var seed = 1; seed <= RandomRunCount; seed++)
         {
             await StoreCheckAsync(s => NotificationStoreChecks.NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLeaseAsync(
-                s.Store, nodes: 3, steps: 300, Lease, time => s.PassTimeAsync(time, Ct), seed));
+                s.Store, nodes: 3, steps: 300, _lease, time => s.PassTimeAsync(time, Ct), seed));
         }
     }
 
@@ -175,7 +175,7 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "INV-411")]
     [Trait("Req", "TECH-31")]
     public Task ATestRequest_CreatesOnePendingTestDeliveryForAPublishedRule_WithoutTheLease_AndANewOneOnceItIsSentOrFailed() =>
-        StoreCheckAsync(s => NotificationStoreChecks.ATestRequest_CreatesOnePendingTestDeliveryForAPublishedRule_WithoutTheLease_AndANewOneOnceItIsSentOrFailedAsync(s.Store, Lease, s.ClockStepBack, LetPass(s)));
+        StoreCheckAsync(s => NotificationStoreChecks.ATestRequest_CreatesOnePendingTestDeliveryForAPublishedRule_WithoutTheLease_AndANewOneOnceItIsSentOrFailedAsync(s.Store, _lease, s.ClockStepBack, LetPass(s)));
 
     /// <summary>A test request for a name no published rule has exactly returns null, and writes nothing.</summary>
     [Fact]
@@ -216,5 +216,5 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "REQ-412")]
     [Trait("Req", "TECH-31")]
     public Task AStaleHoldersClaimAndOutcome_ChangeNothing_OnceAnotherNodeTookTheLease() =>
-        StoreCheckAsync(s => NotificationStoreChecks.AStaleHoldersClaimAndOutcome_ChangeNothing_OnceAnotherNodeTookTheLeaseAsync(s.Store, Lease, LetPass(s)));
+        StoreCheckAsync(s => NotificationStoreChecks.AStaleHoldersClaimAndOutcome_ChangeNothing_OnceAnotherNodeTookTheLeaseAsync(s.Store, _lease, LetPass(s)));
 }

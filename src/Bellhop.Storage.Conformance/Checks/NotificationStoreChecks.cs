@@ -20,7 +20,7 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// </remarks>
 internal static class NotificationStoreChecks
 {
-    private static readonly TimeSpan LongLease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _longLease = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -59,10 +59,10 @@ internal static class NotificationStoreChecks
 
         (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull("the lease expired");
         var now = await store.GetUtcNowAsync(Ct);
-        var a2 = await store.TakeNotificationLeaseAsync("a2", LongLease, Ct);
+        var a2 = await store.TakeNotificationLeaseAsync("a2", _longLease, Ct);
         a2.Should().NotBeNull("an expired lease is free");
         a2!.Token.Should().NotBe(a1.Token, "every take has a token of its own");
-        (a2.ExpiresAt - LongLease).Should().BeOnOrAfter(now - clockStepBack, "the take is stamped from the store's time of the take, which is past a1's expiry");
+        (a2.ExpiresAt - _longLease).Should().BeOnOrAfter(now - clockStepBack, "the take is stamped from the store's time of the take, which is past a1's expiry");
         (await store.GetNotificationLeaseAsync(Ct))!.Node.Should().Be("a2");
     }
 
@@ -71,25 +71,25 @@ internal static class NotificationStoreChecks
     {
         var lease = (await store.TakeNotificationLeaseAsync("a1", shortLease, Ct))!;
 
-        var renewed = await store.RenewNotificationLeaseAsync(lease.Token, LongLease, Ct);
+        var renewed = await store.RenewNotificationLeaseAsync(lease.Token, _longLease, Ct);
         renewed.Should().NotBeNull();
         renewed!.Value.Should().BeAfter(lease.ExpiresAt);
         (await store.GetNotificationLeaseAsync(Ct))!.ExpiresAt.Should().Be(renewed.Value);
         (await store.RenewNotificationLeaseAsync(lease.Token, shortLease, Ct)).Should().Be(renewed, "a renewal never shortens the lease");
-        (await store.RenewNotificationLeaseAsync("0000000000000999999", LongLease, Ct)).Should().BeNull("no take issued that token");
+        (await store.RenewNotificationLeaseAsync("0000000000000999999", _longLease, Ct)).Should().BeNull("no take issued that token");
 
         (await store.ReleaseNotificationLeaseAsync(lease.Token, Ct)).Should().BeTrue();
         var second = (await store.TakeNotificationLeaseAsync("a1", shortLease, Ct))!;
         await letPass(shortLease);
 
-        (await store.RenewNotificationLeaseAsync(second.Token, LongLease, Ct)).Should().BeNull(
+        (await store.RenewNotificationLeaseAsync(second.Token, _longLease, Ct)).Should().BeNull(
             "an expired lease is not renewed, even while no other node took it");
         (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull();
     }
 
     public static async Task AReleasedLease_IsFreeAtOnce_AndOnlyItsHolderCanReleaseItAsync(IJobStore store)
     {
-        var a1 = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var a1 = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
 
         (await store.ReleaseNotificationLeaseAsync("0000000000000999999", Ct)).Should().BeFalse();
         (await store.GetNotificationLeaseAsync(Ct)).Should().Be(a1, "a release under another token changes nothing");
@@ -97,15 +97,15 @@ internal static class NotificationStoreChecks
         (await store.ReleaseNotificationLeaseAsync(a1.Token, Ct)).Should().BeFalse("it is released once");
         (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull();
 
-        var a2 = await store.TakeNotificationLeaseAsync("a2", LongLease, Ct);
+        var a2 = await store.TakeNotificationLeaseAsync("a2", _longLease, Ct);
         a2.Should().NotBeNull("a released lease can be taken at once, without waiting for it to expire");
-        (await store.RenewNotificationLeaseAsync(a1.Token, LongLease, Ct)).Should().BeNull("the released take holds nothing");
+        (await store.RenewNotificationLeaseAsync(a1.Token, _longLease, Ct)).Should().BeNull("the released take holds nothing");
     }
 
     /// <summary>Given a1 holds the lease, a write under any other token fails and the store is unchanged.</summary>
     public static async Task AWriteUnderTheHoldersToken_Lands_AndAnyOtherTokensWriteChangesNothingAsync(IJobStore store)
     {
-        var a1 = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var a1 = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         var created = await store.CreateNotificationDeliveryAsync(a1.Token, Delivery(), Ct);
         created.Should().NotBeNull();
         created!.Should().BeEquivalentTo(
@@ -136,13 +136,13 @@ internal static class NotificationStoreChecks
 
         await letPass(shortLease);
         (await store.CreateNotificationDeliveryAsync(a1.Token, prepared, Ct)).Should().BeNull("a1's lease expired, though nobody took it yet");
-        var a2 = (await store.TakeNotificationLeaseAsync("a2", LongLease, Ct))!;
+        var a2 = (await store.TakeNotificationLeaseAsync("a2", _longLease, Ct))!;
         var before = await SnapshotAsync(store);
 
         (await store.CreateNotificationDeliveryAsync(a1.Token, prepared, Ct)).Should().BeNull();
         (await store.UpdateNotificationDeliveryAsync(a1.Token, update, Ct)).Should().BeNull();
         (await store.PublishNotificationRulesAsync(a1.Token, [], Ct)).Should().BeFalse();
-        (await store.RenewNotificationLeaseAsync(a1.Token, LongLease, Ct)).Should().BeNull();
+        (await store.RenewNotificationLeaseAsync(a1.Token, _longLease, Ct)).Should().BeNull();
         (await store.ReleaseNotificationLeaseAsync(a1.Token, Ct)).Should().BeFalse("a1 can no longer end a2's lease");
         (await SnapshotAsync(store)).Should().BeEquivalentTo(before);
         (await store.GetNotificationLeaseAsync(Ct))!.Token.Should().Be(a2.Token);
@@ -154,7 +154,7 @@ internal static class NotificationStoreChecks
 
     public static async Task AnUpdate_WritesAPendingDeliveryOnly_UntilItIsSentOrFailedAsync(IJobStore store)
     {
-        var lease = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         var pending = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery(), Ct))!;
         var suppressed = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("job-2", NotificationDeliveryState.Suppressed), Ct))!;
 
@@ -173,7 +173,7 @@ internal static class NotificationStoreChecks
 
     public static async Task DeliveriesAndUpdatesThatAreNotValid_AreRefused_AndNothingIsWrittenAsync(IJobStore store)
     {
-        var lease = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
 
         await FluentActions.Awaiting(() => store.CreateNotificationDeliveryAsync(lease.Token, Delivery(state: NotificationDeliveryState.Sent), Ct))
             .Should().ThrowAsync<ArgumentException>();
@@ -186,7 +186,7 @@ internal static class NotificationStoreChecks
         await FluentActions.Awaiting(() => store.UpdateNotificationDeliveryAsync(lease.Token, new() { Id = 1, State = NotificationDeliveryState.Sent, Attempts = -1 }, Ct))
             .Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.TakeNotificationLeaseAsync("a1", TimeSpan.Zero, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.TakeNotificationLeaseAsync("bad\nnode", LongLease, Ct)).Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => store.TakeNotificationLeaseAsync("bad\nnode", _longLease, Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.GetNotificationDeliveriesAsync(-1, 10, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.PublishNotificationRulesAsync(lease.Token, [Published(Rule("same")), Published(Rule("SAME"))], Ct))
             .Should().ThrowAsync<ArgumentException>("rule names are unique, ignoring case");
@@ -200,7 +200,7 @@ internal static class NotificationStoreChecks
     public static async Task PublishedRules_ReplaceTheOnesBefore_AndAreReadBackWithEverySettingAsync(IJobStore store)
     {
         (await store.GetNotificationRulesAsync(Ct)).Should().BeNull("nothing was published yet");
-        var lease = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         var everyTrigger = Enum.GetValues<NotificationTrigger>()
             .Select(t => Published(Rule($"rule-{t}", t) with { Template = $"{t} on {{subject}}", Cooldown = TimeSpan.FromTicks(36_000_000_017) }))
             .Reverse()
@@ -227,7 +227,7 @@ internal static class NotificationStoreChecks
 
     public static async Task Deliveries_AreReadInIdOrder_PageByPageAsync(IJobStore store)
     {
-        var lease = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         var ids = new List<long>();
         for (var i = 0; i < 5; i++)
         {
@@ -246,7 +246,7 @@ internal static class NotificationStoreChecks
     {
         for (var round = 0; round < rounds; round++)
         {
-            var taken = (await RaceGate.RunAsync(nodes, n => store.TakeNotificationLeaseAsync($"a{n}", LongLease, Ct))).OfType<NotificationLease>().ToList();
+            var taken = (await RaceGate.RunAsync(nodes, n => store.TakeNotificationLeaseAsync($"a{n}", _longLease, Ct))).OfType<NotificationLease>().ToList();
 
             taken.Should().ContainSingle("round {0}: one node takes a free lease", round);
             (await store.ReleaseNotificationLeaseAsync(taken[0].Token, Ct)).Should().BeTrue();
@@ -445,7 +445,7 @@ internal static class NotificationStoreChecks
     public static async Task ADelivery_IsDueAtItsCreation_AndAPendingUpdateMakesItDueItsRetryDelayAfterTheWrite_WhileSentOrFailedKeepTheDueTimeAsync(
         IJobStore store, TimeSpan resolution)
     {
-        var lease = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         var pending = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery(), Ct))!;
         var suppressed = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("job-2", NotificationDeliveryState.Suppressed), Ct))!;
         var failing = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("job-3"), Ct))!;
@@ -477,7 +477,7 @@ internal static class NotificationStoreChecks
 
     public static async Task AnUpdatesError_IsWritten_KeptWhenALaterUpdateGivesNone_AndReplacedWhenItGivesOneAsync(IJobStore store)
     {
-        var lease = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         var delivery = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery(), Ct))!;
         var other = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("job-2"), Ct))!;
         const string Answered = "The channel answered 503.";
@@ -498,7 +498,7 @@ internal static class NotificationStoreChecks
 
     public static async Task RetryDelaysErrorsAndReadsThatAreNotValid_AreRefused_AndNothingIsWrittenAsync(IJobStore store)
     {
-        var lease = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         (await store.PublishNotificationRulesAsync(lease.Token, [Published(Rule("dead-letters"))], Ct)).Should().BeTrue();
         var delivery = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery(), Ct))!;
         var before = await SnapshotAsync(store);
@@ -545,7 +545,7 @@ internal static class NotificationStoreChecks
         IJobStore store, TimeSpan clockStepBack, Func<TimeSpan, Task> passTime)
     {
         (await store.GetDueNotificationDeliveriesAsync(10, Ct)).Should().BeEmpty("the store has no deliveries");
-        var lease = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         var inTwoHours = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("in-two-hours"), Ct))!.Id;
         var inAnHour = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("in-an-hour"), Ct))!.Id;
         var first = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("first"), Ct))!.Id;
@@ -636,7 +636,7 @@ internal static class NotificationStoreChecks
         (await store.RequestNotificationTestAsync("dead-letters", "dash-1", Ct)).Should().Be(
             await ReadAsync(store, test.Id), "a request after the lease expired still finds the pending one");
 
-        var a3 = (await store.TakeNotificationLeaseAsync("a3", LongLease, Ct))!;
+        var a3 = (await store.TakeNotificationLeaseAsync("a3", _longLease, Ct))!;
         var sent = await store.UpdateNotificationDeliveryAsync(a3.Token, new() { Id = test.Id, State = NotificationDeliveryState.Sent, Attempts = 1 }, Ct);
         sent.Should().BeEquivalentTo(new { Id = test.Id, State = NotificationDeliveryState.Sent, Attempts = 1, Node = "a3", IsTest = true }, "the lease holder sends a test delivery as any other");
         var next = (await store.RequestNotificationTestAsync("dead-letters", "dash-2", Ct))!;
@@ -657,7 +657,7 @@ internal static class NotificationStoreChecks
         (await store.RequestNotificationTestAsync("dead-letters", "dash-1", Ct)).Should().BeNull("no rules were published yet");
         (await AllDeliveriesAsync(store)).Should().BeEmpty();
 
-        var lease = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         (await store.PublishNotificationRulesAsync(lease.Token, [Published(Rule("dead-letters")), Published(Rule("queue-depth", NotificationTrigger.QueueDepth))], Ct))
             .Should().BeTrue();
         var pendingTest = (await store.RequestNotificationTestAsync("queue-depth", "dash-1", Ct))!;
@@ -688,7 +688,7 @@ internal static class NotificationStoreChecks
     public static async Task ConcurrentTestRequestsForOneRule_CreateExactlyOneTestDeliveryAsync(IReadOnlyList<IJobStore> stores, int requests, int rounds)
     {
         var holder = stores[0];
-        var lease = (await holder.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await holder.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         string[] rules = ["dead-letters", "queue-depth"];
         (await holder.PublishNotificationRulesAsync(lease.Token, [.. rules.Select(r => Published(Rule(r)))], Ct)).Should().BeTrue();
 
@@ -724,7 +724,7 @@ internal static class NotificationStoreChecks
     {
         (await store.GetLatestNotificationDeliveriesAsync(null, 10, Ct)).Should().BeEmpty();
         (await store.GetLatestNotificationDeliveriesAsync(NotificationDeliveryState.Failed, 10, Ct)).Should().BeEmpty();
-        var lease = (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         (await store.PublishNotificationRulesAsync(lease.Token, [Published(Rule("dead-letters"))], Ct)).Should().BeTrue();
         var pending = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("pending"), Ct))!.Id;
         var suppressed = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("suppressed", NotificationDeliveryState.Suppressed), Ct))!.Id;
@@ -768,7 +768,7 @@ internal static class NotificationStoreChecks
         await letPass(shortLease);
         var (rejected, kept) = (await ReadAsync(store, delivery.Id), await ReadAsync(store, test.Id));
         (await store.UpdateNotificationDeliveryAsync(a1.Token, Claim(delivery.Id, 2), Ct)).Should().BeNull("a1's lease expired, though nobody took it yet");
-        var a2 = (await store.TakeNotificationLeaseAsync("a2", LongLease, Ct))!;
+        var a2 = (await store.TakeNotificationLeaseAsync("a2", _longLease, Ct))!;
         var before = await SnapshotAsync(store);
 
         (await store.UpdateNotificationDeliveryAsync(a1.Token, Claim(delivery.Id, 2), Ct)).Should().BeNull("a1 cannot claim another attempt");
@@ -808,7 +808,7 @@ internal static class NotificationStoreChecks
     }
 
     private static async Task<NotificationLease> HeldOrTakenAsync(IJobStore store) =>
-        await store.GetNotificationLeaseAsync(Ct) ?? (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        await store.GetNotificationLeaseAsync(Ct) ?? (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
 
     private static async Task<NotificationDelivery> ReadAsync(IJobStore store, long id) =>
         (await AllDeliveriesAsync(store)).Single(d => d.Id == id);
@@ -837,7 +837,7 @@ internal static class NotificationStoreChecks
     // A delivery written under a lease of its own, then released, for what no node writes.
     private static async Task<NotificationDelivery> RulerAsync(IJobStore store)
     {
-        var lease = (await store.TakeNotificationLeaseAsync("ruler", LongLease, Ct))!;
+        var lease = (await store.TakeNotificationLeaseAsync("ruler", _longLease, Ct))!;
         var ruler = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("ruler"), Ct))!;
         (await store.ReleaseNotificationLeaseAsync(lease.Token, Ct)).Should().BeTrue();
         return ruler;

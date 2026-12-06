@@ -11,9 +11,9 @@ namespace Bellhop.PostgreSql.Tests.Continuations;
 /// </summary>
 public sealed class ContinuationNodeTests(PostgresServer server)
 {
-    private static readonly EnqueueOptions InElsewhere = new() { Queue = "elsewhere" };
+    private static readonly EnqueueOptions _inElsewhere = new() { Queue = "elsewhere" };
 
-    private static readonly EnqueueOptions OneAttempt = new() { MaxAttempts = 1 };
+    private static readonly EnqueueOptions _oneAttempt = new() { MaxAttempts = 1 };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,8 +25,8 @@ public sealed class ContinuationNodeTests(PostgresServer server)
     public async Task Scn108_AnOnFailureContinuation_IsEnqueued_WhenItsParentIsDeadLettered()
     {
         await using var nodes = await ContinuationNodes.CreateAsync(server);
-        var p = (await nodes.Client.Client.EnqueueAsync(new ContinuationStepJob("p", FailTimes: 1), OneAttempt, Ct)).JobId;
-        var c = (await nodes.Client.Client.ContinueWithAsync(p, new ContinuationStepJob("c"), ContinuationCondition.OnFailure, InElsewhere, Ct)).JobId;
+        var p = (await nodes.Client.Client.EnqueueAsync(new ContinuationStepJob("p", FailTimes: 1), _oneAttempt, Ct)).JobId;
+        var c = (await nodes.Client.Client.ContinueWithAsync(p, new ContinuationStepJob("c"), ContinuationCondition.OnFailure, _inElsewhere, Ct)).JobId;
         (await nodes.JobAsync(c)).State.Should().Be(JobState.Awaiting);
 
         var worker = await nodes.StartWorkerAsync();
@@ -46,7 +46,7 @@ public sealed class ContinuationNodeTests(PostgresServer server)
     public async Task Scn109_AnOnSuccessContinuation_IsNeverEnqueued_WhenItsParentIsDeadLettered()
     {
         await using var nodes = await ContinuationNodes.CreateAsync(server);
-        var p = (await nodes.Client.Client.EnqueueAsync(new ContinuationStepJob("p", FailTimes: 1), OneAttempt, Ct)).JobId;
+        var p = (await nodes.Client.Client.EnqueueAsync(new ContinuationStepJob("p", FailTimes: 1), _oneAttempt, Ct)).JobId;
         var c = (await nodes.Client.Client.ContinueWithAsync(p, new ContinuationStepJob("c"), ContinuationCondition.OnSuccess, ct: Ct)).JobId;
 
         var worker = await nodes.StartWorkerAsync();
@@ -88,7 +88,7 @@ public sealed class ContinuationNodeTests(PostgresServer server)
     {
         await using var nodes = await ContinuationNodes.CreateAsync(server);
         var steps = await nodes.Client.Client.ChainAsync(
-            [new ChainStep(new ContinuationStepJob("import", FailTimes: 1), OneAttempt), new ChainStep(new ContinuationStepJob("report"), InElsewhere)],
+            [new ChainStep(new ContinuationStepJob("import", FailTimes: 1), _oneAttempt), new ChainStep(new ContinuationStepJob("report"), _inElsewhere)],
             Ct);
         var (import, report) = (steps[0].JobId, steps[1].JobId);
         ((await nodes.JobAsync(import)).State, (await nodes.JobAsync(report)).State).Should().Be((JobState.Enqueued, JobState.Awaiting));

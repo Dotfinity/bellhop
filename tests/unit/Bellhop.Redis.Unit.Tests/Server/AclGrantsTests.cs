@@ -6,14 +6,14 @@ namespace Bellhop.Redis.Tests.Server;
 /// </summary>
 public sealed class AclGrantsTests
 {
-    private const string DocumentedPrefix = "bellhop:";
+    private const string _documentedPrefix = "bellhop:";
 
     public static TheoryData<int, string, string[]> Places => new()
     {
-        { 0, "a standalone server", [.. RedisAclGrants.DataServerRules(RedisTopology.Standalone, [DocumentedPrefix])] },
-        { 1, "the primary and replicas of a Sentinel set", [.. RedisAclGrants.DataServerRules(RedisTopology.Sentinel, [DocumentedPrefix])] },
+        { 0, "a standalone server", [.. RedisAclGrants.DataServerRules(RedisTopology.Standalone, [_documentedPrefix])] },
+        { 1, "the primary and replicas of a Sentinel set", [.. RedisAclGrants.DataServerRules(RedisTopology.Sentinel, [_documentedPrefix])] },
         { 2, "a Sentinel", [.. RedisAclGrants.SentinelRules] },
-        { 3, "the servers of a Cluster", [.. RedisAclGrants.DataServerRules(RedisTopology.Cluster, [DocumentedPrefix])] },
+        { 3, "the servers of a Cluster", [.. RedisAclGrants.DataServerRules(RedisTopology.Cluster, [_documentedPrefix])] },
     };
 
     [Theory]

@@ -9,9 +9,9 @@ public static class TenantTag
     /// <summary>The start of every tenant tag.</summary>
     public const string Prefix = "tenant:";
 
-    private const int MaxTenantIdLength = 64;
+    private const int _maxTenantIdLength = 64;
 
-    private static readonly SearchValues<char> TenantIdCharacters = SearchValues.Create("abcdefghijklmnopqrstuvwxyz0123456789-");
+    private static readonly SearchValues<char> _tenantIdCharacters = SearchValues.Create("abcdefghijklmnopqrstuvwxyz0123456789-");
 
     /// <summary>
     /// Whether <paramref name="tenantId"/> is a tenant id: 1 to 64 lowercase letters, digits and hyphens, which always
@@ -20,7 +20,7 @@ public static class TenantTag
     /// <param name="tenantId">The id to check.</param>
     /// <returns>True for a tenant id.</returns>
     public static bool IsValidTenantId([NotNullWhen(true)] string? tenantId) =>
-        tenantId is { Length: > 0 and <= MaxTenantIdLength } && !tenantId.AsSpan().ContainsAnyExcept(TenantIdCharacters);
+        tenantId is { Length: > 0 and <= _maxTenantIdLength } && !tenantId.AsSpan().ContainsAnyExcept(_tenantIdCharacters);
 
     /// <summary>The tag for a tenant.</summary>
     /// <param name="tenantId">The tenant's id.</param>

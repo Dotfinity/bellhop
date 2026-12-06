@@ -11,7 +11,7 @@ namespace Bellhop.PostgreSql.Tests.Schema;
 /// </summary>
 public sealed class SchemaCompatibilityTests(PostgresServer server)
 {
-    private const string Schema = "bellhop";
+    private const string _schema = "bellhop";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -132,13 +132,13 @@ public sealed class SchemaCompatibilityTests(PostgresServer server)
     {
         foreach (var (version, template) in SchemaCompatibility.BaselineMigrations(baseline, "src/Bellhop.PostgreSql/Migrations"))
         {
-            await db.ExecuteAsync($"BEGIN;\n{new Migration(version, "the baseline's migration", template).Render(Schema)}\nCOMMIT;");
+            await db.ExecuteAsync($"BEGIN;\n{new Migration(version, "the baseline's migration", template).Render(_schema)}\nCOMMIT;");
         }
     }
 
     private static async Task<IReadOnlyList<string>> SnapshotAsync(TestDatabase db)
     {
         await using var connection = await db.OpenAsync();
-        return await CompatibilitySnapshot.ReadAsync(connection, Schema, Ct);
+        return await CompatibilitySnapshot.ReadAsync(connection, _schema, Ct);
     }
 }

@@ -10,7 +10,7 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class OpenApiCompatibilityTests
 {
-    private const string DocumentPath = "src/Bellhop.Dashboard/openapi.json";
+    private const string _documentPath = "src/Bellhop.Dashboard/openapi.json";
 
     [Fact]
     [Trait("Req", "NFR-20")]
@@ -18,7 +18,7 @@ public sealed class OpenApiCompatibilityTests
     public void TheBuildsDocument_AgainstTheBaselines_OnlyAddsOrWidens()
     {
         var baseline = SameMajorBaseline();
-        var before = JsonNode.Parse(baseline.ReadFile(DocumentPath))!;
+        var before = JsonNode.Parse(baseline.ReadFile(_documentPath))!;
 
         var violations = OpenApiCompatibility.Violations(before, BuildDocument());
 
@@ -314,7 +314,7 @@ public sealed class OpenApiCompatibilityTests
     }
 
     private static JsonNode BuildDocument() =>
-        JsonNode.Parse(File.ReadAllText(Path.Combine(ReleaseBaseline.RepositoryRoot, DocumentPath)))!;
+        JsonNode.Parse(File.ReadAllText(Path.Combine(ReleaseBaseline.RepositoryRoot, _documentPath)))!;
 
     private static JsonObject Schema(JsonNode document, string name) => document["components"]!["schemas"]![name]!.AsObject();
 

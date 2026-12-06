@@ -12,8 +12,8 @@ namespace Bellhop.Acceptance.Tests.Compatibility;
 /// </remarks>
 public sealed class ApiCompatibilityTests(DemoApps apps)
 {
-    private const string FixtureSuffix = "fixture.1";
-    private const string Compared = ": API compared with ";
+    private const string _fixtureSuffix = "fixture.1";
+    private const string _compared = ": API compared with ";
 
     private static CancellationToken Ct => AcceptanceRun.Ct;
 
@@ -39,7 +39,7 @@ public sealed class ApiCompatibilityTests(DemoApps apps)
         PackageIds(output).Should().Contain(baselineIds, "a package the baseline shipped is never dropped within a major version");
         foreach (var id in baselineIds)
         {
-            log.Should().Contain(id + Compared, "package validation compares {0} with the baseline's package", id);
+            log.Should().Contain(id + _compared, "package validation compares {0} with the baseline's package", id);
         }
     }
 
@@ -51,7 +51,7 @@ public sealed class ApiCompatibilityTests(DemoApps apps)
         var records = AcceptanceRun.RecordsDirectory("api-compatibility-fixtures");
         var fixture = await PreviousPackages.PackAsync(
             ReleaseBaseline.Current.Reference,
-            FixtureSuffix,
+            _fixtureSuffix,
             Path.Combine(records, "fixture-packages"),
             ReleaseBaseline.Property,
             AddFixturesAsync,

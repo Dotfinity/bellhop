@@ -13,7 +13,7 @@ namespace Bellhop.Dashboard.Tests.Streaming;
 /// </summary>
 public sealed class JobStreamKeepAliveTests
 {
-    private static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _keepAlive = TimeSpan.FromSeconds(15);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -41,9 +41,9 @@ public sealed class JobStreamKeepAliveTests
         foreach (var (fraction, step) in new[] { (0.25, 1), (0.5, 2) })
         {
             // The first tick's deadline and the wait after it, both until the keep-alive is due.
-            await ParkedAsync(clock, KeepAlive, count: 2);
+            await ParkedAsync(clock, _keepAlive, count: 2);
             (await app.Memory.SetJobProgressAsync(id, run.LeaseToken, fraction, $"step {step}", Ct)).Should().BeTrue();
-            clock.Advance(KeepAlive);
+            clock.Advance(_keepAlive);
 
             var keepAlive = await stream.ReadAsync();
             var job = await stream.ReadAsync();
@@ -52,13 +52,13 @@ public sealed class JobStreamKeepAliveTests
             job.Event.Should().Be("job", "the tick at the keep-alive reads the change and sends it, though PollInterval is 30 s (step {0})", step);
             using var data = JsonDocument.Parse(job.Data!);
             data.RootElement.GetProperty("progress").GetProperty("fraction").GetDouble().Should().Be(fraction);
-            (clock.GetUtcNow() - opened).Should().Be(KeepAlive * step, "both came at the keep-alive, with no more time passing");
+            (clock.GetUtcNow() - opened).Should().Be(_keepAlive * step, "both came at the keep-alive, with no more time passing");
         }
 
-        await ParkedAsync(clock, KeepAlive, count: 2);
-        clock.Advance(KeepAlive);
+        await ParkedAsync(clock, _keepAlive, count: 2);
+        clock.Advance(_keepAlive);
         (await stream.ReadAsync()).Comment.Should().Be("keep-alive", "with nothing changed, the next message is the keep-alive 15 s on");
-        (clock.GetUtcNow() - opened).Should().Be(KeepAlive * 3);
+        (clock.GetUtcNow() - opened).Should().Be(_keepAlive * 3);
     }
 
     [Fact]
@@ -94,7 +94,7 @@ public sealed class JobStreamKeepAliveTests
 
         keepAlive.Comment.Should().Be("keep-alive", "nothing was written for 15 s");
         job.Event.Should().Be("job", "the tick at 15 s sends the change, not one a PollInterval later");
-        (clock.GetUtcNow() - opened).Should().Be(KeepAlive, "the clock did not move past the keep-alive");
+        (clock.GetUtcNow() - opened).Should().Be(_keepAlive, "the clock did not move past the keep-alive");
         using var data = JsonDocument.Parse(job.Data!);
         data.RootElement.GetProperty("progress").GetProperty("message").GetString().Should().Be("most of it");
     }

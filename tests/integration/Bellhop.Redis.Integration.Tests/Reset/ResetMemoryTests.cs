@@ -17,7 +17,7 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class ResetMemoryTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const string Node = "node-1";
+    private const string _node = "node-1";
 
     private readonly CapturingLoggerProvider _logs = new();
     private ILoggerFactory? _factory;
@@ -173,7 +173,7 @@ public sealed class ResetMemoryTests(RedisServer server) : RedisTest(server), ID
         var failed = _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "GenerationDutyFailed").Which;
         (failed.EventId.Id, failed.Level).Should().Be((4319, LogLevel.Warning));
         failed.Exception.Should().BeOfType<RedisConnectionException>();
-        (await store.GetNodesAsync(Ct)).Should().ContainSingle().Which.Node.Should().Be(Node, "the heartbeat was recorded before the check");
+        (await store.GetNodesAsync(Ct)).Should().ContainSingle().Which.Node.Should().Be(_node, "the heartbeat was recorded before the check");
         (await Scope.ResetAsync()).Should().Be(ResetHash.None);
         store.Generation.RememberedReset.Should().Be(reset, "a failed check forgets nothing");
 
@@ -207,8 +207,8 @@ public sealed class ResetMemoryTests(RedisServer server) : RedisTest(server), ID
     }
 
     private static Task HeartbeatAsync(RedisJobStore store) =>
-        store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), TestContext.Current.CancellationToken);
+        store.RecordHeartbeatAsync(new NodeHeartbeat(_node, ["PlainJob"]), TestContext.Current.CancellationToken);
 
     private static Task IdleClaimAsync(RedisJobStore store) =>
-        store.ClaimJobAsync(new JobClaim(Node, ["idle"], ["PlainJob"], TimeSpan.FromMinutes(5)), TestContext.Current.CancellationToken);
+        store.ClaimJobAsync(new JobClaim(_node, ["idle"], ["PlainJob"], TimeSpan.FromMinutes(5)), TestContext.Current.CancellationToken);
 }

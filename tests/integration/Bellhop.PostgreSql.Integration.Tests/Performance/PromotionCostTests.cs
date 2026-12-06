@@ -15,17 +15,17 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 [Collection(Measurements.Name)]
 public sealed class PromotionCostTests(PostgresServer server)
 {
-    private const int SmallBacklog = 2_000;
-    private const int LargeBacklog = 60_000;
+    private const int _smallBacklog = 2_000;
+    private const int _largeBacklog = 60_000;
 
     // The statement descends the two indexes of due times for the due jobs and again for the next due time; between the
     // two backlogs an index can gain a level, one buffer more per descent. Ten covers that, far below what a read of b's
     // entries adds (a heap fetch for each of tens of thousands of them).
-    private const long Slack = 10;
+    private const long _slack = 10;
 
-    private static readonly StoreSql Sql = new("bellhop");
+    private static readonly StoreSql _sql = new("bellhop");
 
-    private static readonly TimeSpan LookAhead = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _lookAhead = TimeSpan.FromSeconds(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -35,15 +35,15 @@ public sealed class PromotionCostTests(PostgresServer server)
     [Trait("Req", "TECH-37")]
     public async Task APromotionPass_NextToAnotherNamespaces60000FutureJobs_ReadsAsManyBuffersAsNextTo2000()
     {
-        var small = await MeasureAsync(SmallBacklog);
-        var large = await MeasureAsync(LargeBacklog);
+        var small = await MeasureAsync(_smallBacklog);
+        var large = await MeasureAsync(_largeBacklog);
 
         var report = string.Create(
             CultureInfo.InvariantCulture,
-            $"{nameof(StoreSql.PromoteDueJobs)}: {small.Buffers} buffers at {SmallBacklog}, {large.Buffers} at {LargeBacklog}{Environment.NewLine}"
-            + $"At {SmallBacklog}:{Environment.NewLine}{small.Describe()}At {LargeBacklog}:{Environment.NewLine}{large.Describe()}");
+            $"{nameof(StoreSql.PromoteDueJobs)}: {small.Buffers} buffers at {_smallBacklog}, {large.Buffers} at {_largeBacklog}{Environment.NewLine}"
+            + $"At {_smallBacklog}:{Environment.NewLine}{small.Describe()}At {_largeBacklog}:{Environment.NewLine}{large.Describe()}");
         TestContext.Current.TestOutputHelper?.WriteLine(report);
-        large.Buffers.Should().BeLessThanOrEqualTo(small.Buffers + Slack, "a pass of a reads no entry of b's whatever b holds:{0}{1}", Environment.NewLine, report);
+        large.Buffers.Should().BeLessThanOrEqualTo(small.Buffers + _slack, "a pass of a reads no entry of b's whatever b holds:{0}{1}", Environment.NewLine, report);
     }
 
     /// <summary>
@@ -79,7 +79,7 @@ public sealed class PromotionCostTests(PostgresServer server)
 
         await using (var a = db.CreateStore(namespaceName: "a"))
         {
-            var promotion = await a.PromoteDueJobsAsync(1000, LookAhead, "node-a", Ct);
+            var promotion = await a.PromoteDueJobsAsync(1000, _lookAhead, "node-a", Ct);
             (promotion.Promoted.Count, promotion.NextDueIn).Should().Be((0, (TimeSpan?)null), "a has no job");
         }
 
@@ -87,12 +87,12 @@ public sealed class PromotionCostTests(PostgresServer server)
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         var plan = await QueryPlan.ExplainAsync(
             connection,
-            Sql.PromoteDueJobs,
+            _sql.PromoteDueJobs,
             "ANALYZE, BUFFERS",
             p =>
             {
                 p.AddWithValue("max_count", NpgsqlDbType.Integer, 1000);
-                p.AddWithValue("look_ahead", NpgsqlDbType.Interval, LookAhead);
+                p.AddWithValue("look_ahead", NpgsqlDbType.Interval, _lookAhead);
                 p.AddWithValue("node", NpgsqlDbType.Text, "node-a");
                 p.AddWithValue("channel", NpgsqlDbType.Text, "bellhop");
                 p.AddWithValue("namespace", NpgsqlDbType.Text, "a");

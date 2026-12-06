@@ -24,15 +24,15 @@ internal static class RecurringHistoryStoreChecks
     /// <summary>Another recurring job, whose occurrences the reads of <see cref="Name"/> never hold.</summary>
     public const string Other = "hourly-sync";
 
-    private const string Node = "trigger";
+    private const string _node = "trigger";
 
-    private const string Runner = "runner";
+    private const string _runner = "runner";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromHours(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromHours(1);
 
-    private static readonly TimeSpan Step = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _step = TimeSpan.FromMinutes(1);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -246,38 +246,38 @@ internal static class RecurringHistoryStoreChecks
 
         var succeeded = await CreateAsync(store, Name, OverlapPolicy.Allow);
         var token = await ClaimAsync(store, succeeded.Job!.Id);
-        await conformance.PassTimeAsync(Step, Ct);
-        (await store.MarkJobSucceededAsync(succeeded.Job.Id, token, Runner, null, Ct)).Should().NotBeNull();
+        await conformance.PassTimeAsync(_step, Ct);
+        (await store.MarkJobSucceededAsync(succeeded.Job.Id, token, _runner, null, Ct)).Should().NotBeNull();
         made.Add(succeeded.Occurrence.Id, ("succeeded", RecurringOccurrenceState.Started, null, JobState.Succeeded, 1));
 
         var deadLettered = await CreateAsync(store, Name, OverlapPolicy.Allow);
         var deadId = deadLettered.Job!.Id;
         token = await ClaimAsync(store, deadId);
-        await conformance.PassTimeAsync(Step, Ct);
-        (await store.MarkJobFailedAsync(deadId, token, Runner, Failure, TimeSpan.FromSeconds(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
-        await conformance.PassTimeAsync(Step, Ct);
-        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), Node, Ct)).Promoted.Should().Contain(deadId, "its retry is due");
+        await conformance.PassTimeAsync(_step, Ct);
+        (await store.MarkJobFailedAsync(deadId, token, _runner, _failure, TimeSpan.FromSeconds(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        await conformance.PassTimeAsync(_step, Ct);
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), _node, Ct)).Promoted.Should().Contain(deadId, "its retry is due");
         token = await ClaimAsync(store, deadId);
-        await conformance.PassTimeAsync(Step, Ct);
-        (await store.MarkJobFailedAsync(deadId, token, Runner, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        await conformance.PassTimeAsync(_step, Ct);
+        (await store.MarkJobFailedAsync(deadId, token, _runner, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         made.Add(deadLettered.Occurrence.Id, ("dead-lettered after a retry", RecurringOccurrenceState.Started, null, JobState.DeadLettered, 2));
 
         var cancelledBefore = await CreateAsync(store, Name, OverlapPolicy.Allow);
-        (await store.CancelJobAsync(cancelledBefore.Job!.Id, Node, Ct))!.Job.State.Should().Be(JobState.Cancelled);
+        (await store.CancelJobAsync(cancelledBefore.Job!.Id, _node, Ct))!.Job.State.Should().Be(JobState.Cancelled);
         made.Add(cancelledBefore.Occurrence.Id, ("cancelled before any attempt", RecurringOccurrenceState.Started, null, JobState.Cancelled, 0));
 
         var cancelledWhile = await CreateAsync(store, Name, OverlapPolicy.Allow);
         token = await ClaimAsync(store, cancelledWhile.Job!.Id);
-        await conformance.PassTimeAsync(Step, Ct);
-        (await store.CancelJobAsync(cancelledWhile.Job.Id, Node, Ct))!.Job.State.Should().Be(JobState.Processing, "a running job's cancellation is requested");
-        (await store.MarkJobCancelledAsync(cancelledWhile.Job.Id, token, Runner, null, null, Ct)).Should().NotBeNull();
+        await conformance.PassTimeAsync(_step, Ct);
+        (await store.CancelJobAsync(cancelledWhile.Job.Id, _node, Ct))!.Job.State.Should().Be(JobState.Processing, "a running job's cancellation is requested");
+        (await store.MarkJobCancelledAsync(cancelledWhile.Job.Id, token, _runner, null, null, Ct)).Should().NotBeNull();
         made.Add(cancelledWhile.Occurrence.Id, ("cancelled while it ran", RecurringOccurrenceState.Started, null, JobState.Cancelled, 1));
 
         var deleted = await CreateAsync(store, Name, OverlapPolicy.Allow);
         token = await ClaimAsync(store, deleted.Job!.Id);
-        await conformance.PassTimeAsync(Step, Ct);
-        (await store.MarkJobSucceededAsync(deleted.Job.Id, token, Runner, null, Ct)).Should().NotBeNull();
-        (await store.DeleteJobAsync(deleted.Job.Id, Node, Ct)).Should().NotBeNull();
+        await conformance.PassTimeAsync(_step, Ct);
+        (await store.MarkJobSucceededAsync(deleted.Job.Id, token, _runner, null, Ct)).Should().NotBeNull();
+        (await store.DeleteJobAsync(deleted.Job.Id, _node, Ct)).Should().NotBeNull();
         made.Add(deleted.Occurrence.Id, ("deleted", RecurringOccurrenceState.Started, null, null, 0));
 
         var running = await CreateAsync(store, Name, OverlapPolicy.Allow);
@@ -362,7 +362,7 @@ internal static class RecurringHistoryStoreChecks
     {
         try
         {
-            return await store.CreateOccurrenceAsync(new NewOccurrence(name, new NewJob("PlainJob", "{}", "recurring"), policy, 1, at), Node, Ct);
+            return await store.CreateOccurrenceAsync(new NewOccurrence(name, new NewJob("PlainJob", "{}", "recurring"), policy, 1, at), _node, Ct);
         }
         catch (NotSupportedException)
         {
@@ -373,7 +373,7 @@ internal static class RecurringHistoryStoreChecks
 
     private static async Task<string> ClaimAsync(IJobStore store, JobId id)
     {
-        var claim = (await store.ClaimJobByIdAsync(id, Runner, Lease, Ct)).Claimed;
+        var claim = (await store.ClaimJobByIdAsync(id, _runner, _lease, Ct)).Claimed;
         claim.Should().NotBeNull("job {0} is enqueued", id);
         return claim!.LeaseToken;
     }

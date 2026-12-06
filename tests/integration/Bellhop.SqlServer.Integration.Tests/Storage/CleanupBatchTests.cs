@@ -10,10 +10,10 @@ namespace Bellhop.SqlServer.Tests.Storage;
 /// </summary>
 public sealed class CleanupBatchTests(SqlServerServer server)
 {
-    private const int Expired = 1_234;
-    private const int Kept = 10;
-    private static readonly TimeSpan Week = TimeSpan.FromDays(7);
-    private static readonly TimeSpan Month = TimeSpan.FromDays(30);
+    private const int _expired = 1_234;
+    private const int _kept = 10;
+    private static readonly TimeSpan _week = TimeSpan.FromDays(7);
+    private static readonly TimeSpan _month = TimeSpan.FromDays(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -44,38 +44,38 @@ public sealed class CleanupBatchTests(SqlServerServer server)
         var (expiredSql, keptSql, remaining) = Seed(cleanup);
         await db.ExecuteAsync(expiredSql);
         await db.ExecuteAsync(keptSql);
-        var before = await db.NowAsync() - Week;
+        var before = await db.NowAsync() - _week;
 
         var removed = new List<int>();
         for (var call = 0; call < 50 && (removed.Count == 0 || removed[^1] > 0); call++)
         {
             removed.Add(cleanup switch
             {
-                "jobs" => (await store.RemoveExpiredJobsAsync(Week, Week, Month, batch, "cleaner", Ct)).Jobs.Count,
-                "batches" => (await store.RemoveExpiredBatchesAsync(Week, Week, Month, batch, "cleaner", Ct)).Sum(r => r.Members.Count),
-                "missed instants" => await store.RemoveExpiredRecurringMissesAsync(Month, batch, Ct),
+                "jobs" => (await store.RemoveExpiredJobsAsync(_week, _week, _month, batch, "cleaner", Ct)).Jobs.Count,
+                "batches" => (await store.RemoveExpiredBatchesAsync(_week, _week, _month, batch, "cleaner", Ct)).Sum(r => r.Members.Count),
+                "missed instants" => await store.RemoveExpiredRecurringMissesAsync(_month, batch, Ct),
                 _ => await store.RemoveNodeSamplesAsync(before, batch, Ct),
             });
         }
 
-        var full = Enumerable.Repeat(batch, Expired / batch);
+        var full = Enumerable.Repeat(batch, _expired / batch);
         removed.Should().Equal(
-            [.. full, Expired % batch, 0],
+            [.. full, _expired % batch, 0],
             "each call removes a full batch of {0} while more than one is left, then the rest, then none", batch);
-        (await db.ScalarAsync<int>(remaining)).Should().Be(Kept, "only the records not yet expired are left");
+        (await db.ScalarAsync<int>(remaining)).Should().Be(_kept, "only the records not yet expired are left");
     }
 
     /// <summary>
-    /// The statements that store <see cref="Expired"/> records past their retention and <see cref="Kept"/> within it, and
+    /// The statements that store <see cref="_expired"/> records past their retention and <see cref="_kept"/> within it, and
     /// the count of what is left: jobs that succeeded 8 days ago and 1; batches of one member each, succeeded 8 days ago
     /// and 1, so a batch's members count one per batch; instants missed 31 days ago and 1; samples taken 8 days ago and 1.
     /// </summary>
     private static (string Expired, string Kept, string Remaining) Seed(string cleanup) => cleanup switch
     {
-        "jobs" => (Jobs(Expired, 8, batched: false), Jobs(Kept, 1, batched: false), "SELECT COUNT(*) FROM bellhop.jobs"),
-        "batches" => (Jobs(Expired, 8, batched: true), Jobs(Kept, 1, batched: true), "SELECT COUNT(*) FROM bellhop.batches"),
-        "missed instants" => (Misses(Expired, 31), Misses(Kept, 1), "SELECT COUNT(*) FROM bellhop.recurring_misses"),
-        _ => (Samples(Expired, 8), Samples(Kept, 1), "SELECT COUNT(*) FROM bellhop.node_samples"),
+        "jobs" => (Jobs(_expired, 8, batched: false), Jobs(_kept, 1, batched: false), "SELECT COUNT(*) FROM bellhop.jobs"),
+        "batches" => (Jobs(_expired, 8, batched: true), Jobs(_kept, 1, batched: true), "SELECT COUNT(*) FROM bellhop.batches"),
+        "missed instants" => (Misses(_expired, 31), Misses(_kept, 1), "SELECT COUNT(*) FROM bellhop.recurring_misses"),
+        _ => (Samples(_expired, 8), Samples(_kept, 1), "SELECT COUNT(*) FROM bellhop.node_samples"),
     };
 
     private static string Numbers(int count) => FormattableString.Invariant(

@@ -15,7 +15,7 @@ internal sealed class EventStream : IAsyncDisposable
     public const string ContentType = "text/event-stream";
 
     /// <summary>How long a read waits, in real time, before the test fails instead of hanging.</summary>
-    private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _readTimeout = TimeSpan.FromSeconds(30);
 
     private readonly StreamReader _reader;
     private readonly string _what;
@@ -43,7 +43,7 @@ internal sealed class EventStream : IAsyncDisposable
     public async Task<Message> ReadAsync()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(ReadTimeout);
+        timeout.CancelAfter(_readTimeout);
         var lines = new List<string>();
         while (await _reader.ReadLineAsync(timeout.Token) is { } line)
         {

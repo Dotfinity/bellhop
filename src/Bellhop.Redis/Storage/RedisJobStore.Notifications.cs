@@ -10,7 +10,7 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     /// <summary>The most rule cooldowns, and the most subject cooldowns, one digest pass looks at; the rest wait for the next.</summary>
-    private const int MaxCooldownsPerPass = 500;
+    private const int _maxCooldownsPerPass = 500;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -261,7 +261,7 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await RedisScripts.WriteNotificationDelivery.EvaluateAsync(
-            database, _keys.NotificationKeys, now, "digests", leaseToken, NotificationDelivery.DigestSubject, MaxCooldownsPerPass).ConfigureAwait(false);
+            database, _keys.NotificationKeys, now, "digests", leaseToken, NotificationDelivery.DigestSubject, _maxCooldownsPerPass).ConfigureAwait(false);
         return reply.IsNull ? null : [.. ((RedisResult[])reply!).Select(RedisNotificationRecords.Delivery)];
     }
 

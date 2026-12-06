@@ -22,7 +22,7 @@ internal sealed record DetectedServer(
     /// <summary>The policy under which the server never evicts a key.</summary>
     public const string NoEviction = "noeviction";
 
-    private const string Unknown = "unknown";
+    private const string _unknown = "unknown";
 
     /// <summary>
     /// Whether <paramref name="role"/> is a primary's: "master", or "primary" as some servers call it. An unknown role
@@ -37,7 +37,7 @@ internal sealed record DetectedServer(
     public bool MayEvict => MaxMemoryPolicy is { } policy && !string.Equals(policy, NoEviction, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether HELLO or INFO gave the server's name, or its family's version field.</summary>
-    public bool IsIdentified => Family is not null || !string.Equals(Name, Unknown, StringComparison.Ordinal);
+    public bool IsIdentified => Family is not null || !string.Equals(Name, _unknown, StringComparison.Ordinal);
 
     /// <summary>The server for the startup summary and messages, such as "Valkey 8.1.4"; never a secret.</summary>
     public string Describe() =>
@@ -67,7 +67,7 @@ internal sealed record DetectedServer(
         {
             if (IsNamed(RedisServerProbe.Field(info, "server_name"), family) || IsNamed(RedisServerProbe.Field(hello, "server"), family))
             {
-                return (family, family.ServerName, helloVersion ?? redisVersion ?? Unknown);
+                return (family, family.ServerName, helloVersion ?? redisVersion ?? _unknown);
             }
         }
 
@@ -76,7 +76,7 @@ internal sealed record DetectedServer(
             return (RedisFamily.Redis, RedisFamily.Redis.ServerName, reported);
         }
 
-        return (null, named ?? Unknown, helloVersion ?? redisVersion ?? Unknown);
+        return (null, named ?? _unknown, helloVersion ?? redisVersion ?? _unknown);
     }
 
     private static bool IsNamed(string? name, RedisFamily family) =>

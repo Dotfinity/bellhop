@@ -18,9 +18,9 @@ namespace Bellhop.PostgreSql.Tests.Namespaces;
 /// </summary>
 public sealed class NamespaceDashboardTests(PostgresServer server)
 {
-    private const string Name = "namespaced-job";
+    private const string _name = "namespaced-job";
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -71,7 +71,7 @@ public sealed class NamespaceDashboardTests(PostgresServer server)
         var recurringBefore = await setup.StoreOfB.GetRecurringJobsAsync(Ct);
         var jobsOfB = await setup.Db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs WHERE namespace = 'b'");
 
-        var requeue = await PostAsync(a, "dead-letters/requeue", $"{{\"name\":\"{Name}\"}}");
+        var requeue = await PostAsync(a, "dead-letters/requeue", $"{{\"name\":\"{_name}\"}}");
         requeue.Status.Should().Be(HttpStatusCode.OK, requeue.Body);
         using (var answer = JsonDocument.Parse(requeue.Body))
         {
@@ -119,8 +119,8 @@ public sealed class NamespaceDashboardTests(PostgresServer server)
 
         // Raw writes: a job of a's created with b's job id as its parent, and one whose row is given b's batch id.
         var childOfBs = (await setup.StoreOfA.CreateJobAsync(
-            new NewJob(Name, "{\"App\":\"a\",\"Number\":2}", "default", parentId: bJob), "client", Ct)).JobId;
-        var inBsBatch = (await setup.StoreOfA.CreateJobAsync(new NewJob(Name, "{\"App\":\"a\",\"Number\":3}", "default"), "client", Ct)).JobId;
+            new NewJob(_name, "{\"App\":\"a\",\"Number\":2}", "default", parentId: bJob), "client", Ct)).JobId;
+        var inBsBatch = (await setup.StoreOfA.CreateJobAsync(new NewJob(_name, "{\"App\":\"a\",\"Number\":3}", "default"), "client", Ct)).JobId;
         await setup.Db.ExecuteAsync($"UPDATE bellhop.jobs SET batch_id = {long.Parse(bBatch, CultureInfo.InvariantCulture)} WHERE id = {long.Parse(inBsBatch.Value, CultureInfo.InvariantCulture)}");
         (await setup.StoreOfA.GetJobAsync(inBsBatch, Ct))!.BatchId.Should().Be(bBatch, "the row holds b's batch id");
 
@@ -281,14 +281,14 @@ public sealed class NamespaceDashboardTests(PostgresServer server)
                 map: app => OperateApi.Map(app));
 
         private static async Task<JobId> CreateAsync(IJobStore store, string ns, string queue, JobId? parent = null) =>
-            (await store.CreateJobAsync(new NewJob(Name, $"{{\"App\":\"{ns}\",\"Number\":1}}", queue, parentId: parent, maxAttempts: 1), "client", Ct)).JobId;
+            (await store.CreateJobAsync(new NewJob(_name, $"{{\"App\":\"{ns}\",\"Number\":1}}", queue, parentId: parent, maxAttempts: 1), "client", Ct)).JobId;
 
         private static async Task<JobId> DeadLetteredAsync(IJobStore store, string ns)
         {
             var id = await CreateAsync(store, ns, "dead");
-            var claimed = (await store.ClaimJobAsync(new JobClaim($"node-{ns}", ["dead"], [Name], TimeSpan.FromMinutes(1)), Ct))!;
+            var claimed = (await store.ClaimJobAsync(new JobClaim($"node-{ns}", ["dead"], [_name], TimeSpan.FromMinutes(1)), Ct))!;
             claimed.Job.Id.Should().Be(id);
-            (await store.MarkJobFailedAsync(id, claimed.LeaseToken, $"node-{ns}", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+            (await store.MarkJobFailedAsync(id, claimed.LeaseToken, $"node-{ns}", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
             return id;
         }
     }

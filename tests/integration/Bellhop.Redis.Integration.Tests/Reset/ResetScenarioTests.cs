@@ -15,7 +15,7 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class ResetScenarioTests(RedisServer server) : RedisTest(server)
 {
-    private static readonly TimeSpan Step = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan _step = TimeSpan.FromMilliseconds(200);
 
     [Fact]
     [Trait("Req", "SCN-503")]
@@ -148,7 +148,7 @@ public sealed class ResetScenarioTests(RedisServer server) : RedisTest(server)
                     return true;
                 }
 
-                host.Clock.Advance(Step);
+                host.Clock.Advance(_step);
                 await Task.Delay(20, TestContext.Current.CancellationToken);
                 return false;
             },

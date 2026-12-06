@@ -19,14 +19,14 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const int Steps = 40;
+    private const int _steps = 40;
 
-    private static readonly int[] Seeds = [11, 23, 37, 41, 59];
+    private static readonly int[] _seeds = [11, 23, 37, 41, 59];
 
-    private static readonly TimeSpan[] Passes =
+    private static readonly TimeSpan[] _passes =
         [TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(70), TimeSpan.FromMinutes(6)];
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     private readonly CapturingLoggerProvider _logs = new();
 
@@ -44,7 +44,7 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
     {
         using var factory = LoggerFactory.Create(b => b.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var seed in Seeds)
+        foreach (var seed in _seeds)
         {
             var namespaceName = $"p{seed}_{loss}";
             var run = new Run(this, factory, namespaceName, seed, seen);
@@ -55,12 +55,12 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
 
         foreach (var move in new[] { "initialised", "joined", "cleared", "advanced", "restart", "reconnect", "burst", "settle", "client claim" })
         {
-            seen.GetValueOrDefault(move).Should().BePositive($"the runs of seeds {string.Join(", ", Seeds)} must exercise '{move}': {Describe(seen)}");
+            seen.GetValueOrDefault(move).Should().BePositive($"the runs of seeds {string.Join(", ", _seeds)} must exercise '{move}': {Describe(seen)}");
         }
 
         if (loss != "none")
         {
-            seen.GetValueOrDefault("reset").Should().Be(Seeds.Length, $"each of seeds {string.Join(", ", Seeds)} reports one reset: {Describe(seen)}");
+            seen.GetValueOrDefault("reset").Should().Be(_seeds.Length, $"each of seeds {string.Join(", ", _seeds)} reports one reset: {Describe(seen)}");
         }
     }
 
@@ -68,7 +68,7 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
 
     private static string Describe(Dictionary<string, int> seen) => string.Join(", ", seen.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value}"));
 
-    private static JobClaim IdleClaim(string node) => new(node, ["idle"], ["PlainJob"], Lease);
+    private static JobClaim IdleClaim(string node) => new(node, ["idle"], ["PlainJob"], _lease);
 
     /// <summary>One seed's run on a namespace of its own.</summary>
     private sealed class Run(GenerationPropertyTests test, ILoggerFactory factory, string namespaceName, int seed, Dictionary<string, int> seen)
@@ -96,7 +96,7 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
             _client = Scope.Own(new RedisJobStore(
                 new RedisConnection(Scope.ConnectionString()), Scope.Options(), new FakeTimeProvider(), factory, namespaceName, timeOffset: Scope.TimeOffset));
             var lossAt = loss == "none" ? int.MaxValue : _random.Next(10, 25);
-            for (_step = 0; _step < Steps; _step++)
+            for (_step = 0; _step < _steps; _step++)
             {
                 try
                 {
@@ -185,7 +185,7 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
                     store.Reseeded(pass);
                     break;
                 case < 82:
-                    var time = Passes[_random.Next(Passes.Length)];
+                    var time = _passes[_random.Next(_passes.Length)];
                     _action = $"pass {time}";
                     Scope.PassTime(time);
                     break;
@@ -220,7 +220,7 @@ public sealed class GenerationPropertyTests(RedisServer server) : RedisTest(serv
                     _action = "client claim";
                     Count("client claim");
                     var job = (await _client.CreateJobAsync(new NewJob("PlainJob", "{}", "client"), "client", Ct)).JobId;
-                    await RecordedAsync(() => _client.ClaimJobByIdAsync(job, "client", Lease, Ct));
+                    await RecordedAsync(() => _client.ClaimJobByIdAsync(job, "client", _lease, Ct));
                     break;
             }
         }

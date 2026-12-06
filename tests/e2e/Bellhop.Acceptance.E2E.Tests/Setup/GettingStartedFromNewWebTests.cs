@@ -16,9 +16,9 @@ namespace Bellhop.Acceptance.Tests.Setup;
 /// </summary>
 public sealed class GettingStartedFromNewWebTests(DemoApps apps)
 {
-    private const string Welcome = "send-welcome-email";
-    private const string FollowUp = "SendFollowUpEmail";
-    private const string Nightly = "nightly-cleanup";
+    private const string _welcome = "send-welcome-email";
+    private const string _followUp = "SendFollowUpEmail";
+    private const string _nightly = "nightly-cleanup";
 
     private static CancellationToken Ct => AcceptanceRun.Ct;
 
@@ -53,12 +53,12 @@ public sealed class GettingStartedFromNewWebTests(DemoApps apps)
 
         var jobs = await Poll.UntilAsync(
             cluster.Rows.JobsAsync,
-            rows => rows.Any(j => j is { Name: Welcome, State: JobState.Succeeded }) && rows.Any(j => j.Name == FollowUp),
+            rows => rows.Any(j => j is { Name: _welcome, State: JobState.Succeeded }) && rows.Any(j => j.Name == _followUp),
             "the welcome email has run and the follow-up is stored");
-        var followUp = jobs.Single(j => j.Name == FollowUp);
+        var followUp = jobs.Single(j => j.Name == _followUp);
         followUp.State.Should().Be(JobState.Scheduled);
         (followUp.ScheduledAt!.Value - followUp.CreatedAt).Should().BeCloseTo(TimeSpan.FromDays(3), TimeSpan.FromSeconds(1));
-        (await cluster.Rows.RecurringAsync()).Should().ContainSingle(r => r.Name == Nightly);
+        (await cluster.Rows.RecurringAsync()).Should().ContainSingle(r => r.Name == _nightly);
 
         // In a browser: /jobs, the sign-in it sends a signed-out reader to, and back to the dashboard, signed in.
         using var browser = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = web.BaseAddress };

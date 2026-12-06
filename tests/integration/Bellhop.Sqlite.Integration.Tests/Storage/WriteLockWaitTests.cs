@@ -13,10 +13,10 @@ namespace Bellhop.Sqlite.Tests.Storage;
 public sealed class WriteLockWaitTests
 {
     // SQLite's result code for a database whose lock another connection holds.
-    private const int SqliteBusy = 5;
+    private const int _sqliteBusy = 5;
 
     // Well under the 30 seconds a connection waits for SQLite's write lock by default.
-    private static readonly TimeSpan Prompt = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _prompt = TimeSpan.FromSeconds(10);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -37,15 +37,15 @@ public sealed class WriteLockWaitTests
 
         var watch = Stopwatch.StartNew();
         var write = Task.Run(() => store.CreateJobAsync(Plain(), "client", cancel.Token), Ct);
-        await FluentActions.Awaiting(() => write.WaitAsync(Prompt, Ct)).Should().ThrowAsync<OperationCanceledException>(
+        await FluentActions.Awaiting(() => write.WaitAsync(_prompt, Ct)).Should().ThrowAsync<OperationCanceledException>(
             "the wait for the lock sees the cancellation between its attempts, not only after the 30-second Default Timeout");
         var elapsed = watch.Elapsed;
         await transaction.RollbackAsync(Ct);
         await transaction.DisposeAsync();
 
-        elapsed.Should().BeLessThan(Prompt);
+        elapsed.Should().BeLessThan(_prompt);
         (await db.ReadAsync("SELECT count(*) FROM \"bellhop_jobs\"")).Should().Equal(["0"], "the cancelled write wrote nothing");
-        var next = await Task.Run(() => store.CreateJobAsync(Plain(), "client", Ct), Ct).WaitAsync(Prompt, Ct);
+        var next = await Task.Run(() => store.CreateJobAsync(Plain(), "client", Ct), Ct).WaitAsync(_prompt, Ct);
         next.Outcome.Should().Be(JobCreationOutcome.Created, "the cancelled write left the store's write gate free");
     }
 
@@ -62,15 +62,15 @@ public sealed class WriteLockWaitTests
 
         var watch = Stopwatch.StartNew();
         var write = Task.Run(() => store.CreateJobAsync(Plain(), "client", Ct), Ct);
-        var busy = await FluentActions.Awaiting(() => write.WaitAsync(Prompt, Ct)).Should().ThrowAsync<SqliteException>();
+        var busy = await FluentActions.Awaiting(() => write.WaitAsync(_prompt, Ct)).Should().ThrowAsync<SqliteException>();
         var elapsed = watch.Elapsed;
         await transaction.RollbackAsync(Ct);
         await transaction.DisposeAsync();
 
-        busy.Which.SqliteErrorCode.Should().Be(SqliteBusy);
+        busy.Which.SqliteErrorCode.Should().Be(_sqliteBusy);
         elapsed.Should().BeGreaterThan(TimeSpan.FromSeconds(1.5), "the write waits for the configured two seconds, in attempts of one")
-            .And.BeLessThan(Prompt);
-        var next = await Task.Run(() => store.CreateJobAsync(Plain(), "client", Ct), Ct).WaitAsync(Prompt, Ct);
+            .And.BeLessThan(_prompt);
+        var next = await Task.Run(() => store.CreateJobAsync(Plain(), "client", Ct), Ct).WaitAsync(_prompt, Ct);
         next.Outcome.Should().Be(JobCreationOutcome.Created, "the failed write left the store's write gate free");
     }
 }

@@ -23,17 +23,17 @@ namespace Bellhop.Dashboard.Tests.Views;
 /// </summary>
 public sealed class DashboardSensitivePayloadTests
 {
-    private const string Key = "dash-key-8e2f\"<k>&";
-    private const string Password = "dash-pw-c41d07";
-    private const long Account = 50413872299;
+    private const string _key = "dash-key-8e2f\"<k>&";
+    private const string _password = "dash-pw-c41d07";
+    private const long _account = 50413872299;
 
-    private const string Unreadable = "(not shown: a payload with [Sensitive] members that could not be read to mask them)";
+    private const string _unreadable = "(not shown: a payload with [Sensitive] members that could not be read to mask them)";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static string[] Secrets => [Key, Password, Account.ToString(CultureInfo.InvariantCulture)];
+    private static string[] Secrets => [_key, _password, _account.ToString(CultureInfo.InvariantCulture)];
 
-    private static string StoredPayload => JsonSerializer.Serialize(new SensitiveJob("stored", "visible-name", Key, Account, new SensitiveLogin("visible-user", Password)));
+    private static string StoredPayload => JsonSerializer.Serialize(new SensitiveJob("stored", "visible-name", _key, _account, new SensitiveLogin("visible-user", _password)));
 
     [Fact]
     [Trait("Req", "INV-124")]
@@ -56,7 +56,7 @@ public sealed class DashboardSensitivePayloadTests
         });
         await using var app = await DashboardAsync(store);
         await using var worker = await JobNode.StartAsync(store, worker: true, configure: b => b.AddSensitiveJobs(script));
-        var enqueued = new SensitiveJob("dashboard", "visible-name", Key, Account, new SensitiveLogin("visible-user", Password));
+        var enqueued = new SensitiveJob("dashboard", "visible-name", _key, _account, new SensitiveLogin("visible-user", _password));
 
         var id = (await worker.Client.EnqueueAsync(enqueued, new EnqueueOptions { MaxAttempts = 1 }, Ct)).JobId;
         await Eventually.Async(() => State(store, id) == JobState.DeadLettered, "the job is dead-lettered", () => worker.Clock.Advance(worker.PollInterval));
@@ -108,11 +108,11 @@ public sealed class DashboardSensitivePayloadTests
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var app = await DashboardAsync(store);
-        var escapedKey = JsonEncodedText.Encode(Key).ToString();
+        var escapedKey = JsonEncodedText.Encode(_key).ToString();
         var parameters = new Dictionary<string, string>
         {
-            ["note"] = $"\"for {Password}\"",
-            ["copy"] = $"{{\"key\":\"{escapedKey}\",\"account\":{Account}}}",
+            ["note"] = $"\"for {_password}\"",
+            ["copy"] = $"{{\"key\":\"{escapedKey}\",\"account\":{_account}}}",
         };
         var id = (await store.CreateJobAsync(new NewJob(SensitiveJob.StoredName, StoredPayload, "default", maxAttempts: 1, parameters: parameters), "client", Ct)).JobId;
         var lease = (await store.ClaimJobByIdAsync(id, "node-a", TimeSpan.FromMinutes(1), Ct)).Claimed!.LeaseToken;
@@ -123,8 +123,8 @@ public sealed class DashboardSensitivePayloadTests
                 At = JobNode.Start,
                 Level = LogLevel.Information,
                 Category = "Billing.Charge",
-                Message = $"charging {Account} with {Key}",
-                Properties = [new("Account", Account.ToString(CultureInfo.InvariantCulture)), new("Key", Key), new("Note", null)],
+                Message = $"charging {_account} with {_key}",
+                Properties = [new("Account", _account.ToString(CultureInfo.InvariantCulture)), new("Key", _key), new("Note", null)],
                 Attempt = 1,
             },
             new()
@@ -133,13 +133,13 @@ public sealed class DashboardSensitivePayloadTests
                 Level = LogLevel.Error,
                 Category = "Billing.Charge",
                 Message = "the charge failed",
-                Exception = $"System.InvalidOperationException: {Password} expired\n   at Billing.Charge({escapedKey})",
+                Exception = $"System.InvalidOperationException: {_password} expired\n   at Billing.Charge({escapedKey})",
                 Attempt = 1,
             },
         ];
         (await store.AppendJobLogAsync(id, lease, new JobLogAppend { Lines = lines, Limit = 1024 * 1024 }, Ct)).Should().Be(JobLogAppendOutcome.Appended);
-        (await store.SetJobProgressAsync(id, lease, 0.25, $"key {Key} sent", Ct)).Should().BeTrue();
-        var failure = new JobFailure("System.InvalidOperationException", $"refused {Key} for visible-user", $"   at Billing.Pay({Account}, \"{Password}\")");
+        (await store.SetJobProgressAsync(id, lease, 0.25, $"key {_key} sent", Ct)).Should().BeTrue();
+        var failure = new JobFailure("System.InvalidOperationException", $"refused {_key} for visible-user", $"   at Billing.Pay({_account}, \"{_password}\")");
         (await store.MarkJobFailedAsync(id, lease, "node-a", failure, null, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
 
         using var response = await app.GetAsync($"{TestApp.Path}/api/jobs/{id.Value}");
@@ -208,7 +208,7 @@ public sealed class DashboardSensitivePayloadTests
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var app = await DashboardAsync(store);
-        var name = $"export for {Key} and {Account}";
+        var name = $"export for {_key} and {_account}";
         var sensitive = (await store.CreateBatchAsync(new NewBatch(name, [new NewJob(SensitiveJob.StoredName, StoredPayload, "default")], []), "client", Ct)).Members[0].JobId;
         const string Open = """{"Label":"open","Name":"n","ApiKey":"open-key"}""";
         var open = (await store.CreateBatchAsync(new NewBatch("export for open-key", [new NewJob(nameof(OpenJob), Open, "default")], []), "client", Ct)).Members[0].JobId;
@@ -225,7 +225,7 @@ public sealed class DashboardSensitivePayloadTests
             json.GetProperty("batch").GetProperty("name").GetString().Should().Be("export for *** and ***", "the {0} masks the batch name by the job's values", what);
         }
 
-        SecretScan.Find(ResponseTexts.Of(body) + ResponseTexts.Of(job.GetRawText()), [.. Secrets, JsonEncodedText.Encode(Key).ToString()])
+        SecretScan.Find(ResponseTexts.Of(body) + ResponseTexts.Of(job.GetRawText()), [.. Secrets, JsonEncodedText.Encode(_key).ToString()])
             .Should().BeEmpty("no [Sensitive] value is shown in the batch's name");
         (await DetailAsync(app, open)).GetProperty("batch").GetProperty("name").GetString().Should().Be(
             "export for open-key", "a job of a type with nothing marked shows its batch's name as stored");
@@ -249,9 +249,9 @@ public sealed class DashboardSensitivePayloadTests
 
     public static TheoryData<string, string, string> UnreadablePayloads => new()
     {
-        { "a payload that is not JSON", SensitiveJob.StoredName, $"ApiKey={Key}" },
-        { "a payload cut short", SensitiveJob.StoredName, $"{{\"ApiKey\":\"{Password}\"" },
-        { "an alias's payload that is not JSON", SensitiveJob.Alias, $"key: {Password}" },
+        { "a payload that is not JSON", SensitiveJob.StoredName, $"ApiKey={_key}" },
+        { "a payload cut short", SensitiveJob.StoredName, $"{{\"ApiKey\":\"{_password}\"" },
+        { "an alias's payload that is not JSON", SensitiveJob.Alias, $"key: {_password}" },
     };
 
     [Theory]
@@ -265,7 +265,7 @@ public sealed class DashboardSensitivePayloadTests
         var id = (await store.CreateJobAsync(new NewJob(name, stored, "default"), "client", Ct)).JobId;
         var open = (await store.CreateJobAsync(new NewJob(nameof(OpenJob), stored, "default"), "client", Ct)).JobId;
 
-        (await DetailAsync(app, id)).GetProperty("payload").GetString().Should().Be(Unreadable, what);
+        (await DetailAsync(app, id)).GetProperty("payload").GetString().Should().Be(_unreadable, what);
         (await DetailAsync(app, open)).GetProperty("payload").GetString().Should().Be(stored, "a type with nothing marked shows even a payload that is not JSON as stored");
     }
 
@@ -280,7 +280,7 @@ public sealed class DashboardSensitivePayloadTests
         const string Open = """{"Label":"open","Name":"n","ApiKey":"open-key"}""";
         var open = (await store.CreateJobAsync(new NewJob(nameof(OpenJob), Open, "default"), "client", Ct)).JobId;
 
-        (await DetailAsync(app, sensitive)).GetProperty("payload").GetString().Should().Be(Unreadable, "the context does not include the type, so its members are unknown");
+        (await DetailAsync(app, sensitive)).GetProperty("payload").GetString().Should().Be(_unreadable, "the context does not include the type, so its members are unknown");
         (await DetailAsync(app, open)).GetProperty("payload").GetString().Should().Be(Open, "a type the context includes has nothing marked");
     }
 

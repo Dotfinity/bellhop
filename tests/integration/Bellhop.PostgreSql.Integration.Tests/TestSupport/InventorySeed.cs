@@ -34,7 +34,7 @@ internal static class InventorySeed
     public const string BusyRecurringJob = "recurring-busy";
 
     // The seed gives identities their values, so each sequence is moved past its table's largest, for a later insert.
-    private const string Sequences = """
+    private const string _sequences = """
         DO $$
         DECLARE t text;
         BEGIN
@@ -47,7 +47,7 @@ internal static class InventorySeed
         END $$
         """;
 
-    private const string NoAutovacuum = """
+    private const string _noAutovacuum = """
         DO $$
         DECLARE t text;
         BEGIN
@@ -57,7 +57,7 @@ internal static class InventorySeed
         END $$
         """;
 
-    private static readonly string[] Statements =
+    private static readonly string[] _statements =
     [
         "CREATE TEMPORARY TABLE seed (id bigint, ns text, hs bigint, hn bigint, hq bigint, hx bigint, hy bigint, created_at timestamptz)",
         """
@@ -271,15 +271,15 @@ internal static class InventorySeed
             await RunAsync(connection, "SET session_replication_role = replica", anchor, half);
         }
 
-        foreach (var statement in Statements)
+        foreach (var statement in _statements)
         {
             await RunAsync(connection, statement, anchor, half);
         }
 
         await RunAsync(connection, "RESET session_replication_role", anchor, half);
-        await RunAsync(connection, Sequences, anchor, half);
+        await RunAsync(connection, _sequences, anchor, half);
         await RunAsync(connection, "VACUUM (ANALYZE)", anchor, half);
-        await RunAsync(connection, NoAutovacuum, anchor, half);
+        await RunAsync(connection, _noAutovacuum, anchor, half);
     }
 
     private static async Task RunAsync(NpgsqlConnection connection, string sql, DateTimeOffset anchor, int half)

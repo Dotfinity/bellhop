@@ -15,11 +15,11 @@ namespace Bellhop.PostgreSql.Tests.Notifications;
 /// </summary>
 public sealed class NotificationTests(PostgresServer server)
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(15);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -61,14 +61,14 @@ public sealed class NotificationTests(PostgresServer server)
         await channel.NotificationsSinceLastReadAsync();
 
         // The waiter's first wait connects it and ends; notifications committed before it listened never reach it.
-        await waiter.WaitForWorkAsync(Ct).WaitAsync(Timeout, Ct);
+        await waiter.WaitForWorkAsync(Ct).WaitAsync(_timeout, Ct);
         var wait = waiter.WaitForWorkAsync(Ct);
         await Task.Delay(200, Ct);
         wait.IsCompleted.Should().BeFalse("nothing arrived since the waiter connected");
 
         await act();
 
-        await wait.WaitAsync(Timeout, Ct);
+        await wait.WaitAsync(_timeout, Ct);
         (await channel.NotificationsSinceLastReadAsync()).Should().BeGreaterThan(0, $"the {write} makes work available");
     }
 
@@ -95,7 +95,7 @@ public sealed class NotificationTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var writer = await db.CreateMigratedStoreAsync();
         await using var waiter = db.CreateStore();
-        await waiter.WaitForWorkAsync(Ct).WaitAsync(Timeout, Ct);
+        await waiter.WaitForWorkAsync(Ct).WaitAsync(_timeout, Ct);
 
         await writer.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
 
@@ -103,7 +103,7 @@ public sealed class NotificationTests(PostgresServer server)
         var next = waiter.WaitForWorkAsync(Ct);
         next.IsCompleted.Should().BeFalse("the news was kept once and is gone");
         await writer.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
-        await next.WaitAsync(Timeout, Ct);
+        await next.WaitAsync(_timeout, Ct);
     }
 
     [Fact]
@@ -116,19 +116,19 @@ public sealed class NotificationTests(PostgresServer server)
         using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
         await using var writer = await db.CreateMigratedStoreAsync();
         await using var waiter = db.CreateStore(loggerFactory: loggerFactory);
-        await waiter.WaitForWorkAsync(Ct).WaitAsync(Timeout, Ct);
+        await waiter.WaitForWorkAsync(Ct).WaitAsync(_timeout, Ct);
 
         await db.TerminateAsync(await db.ScalarAsync<int>(
             "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'LISTEN%'"));
-        await Polling.UntilAsync(() => Task.FromResult(Logged(logs, "NotificationsLost").Count == 1), "the waiter saw its connection go", Timeout);
+        await Polling.UntilAsync(() => Task.FromResult(Logged(logs, "NotificationsLost").Count == 1), "the waiter saw its connection go", _timeout);
         var wait = waiter.WaitForWorkAsync(Ct);
         await Polling.UntilAsync(
-            async () => Logged(logs, "NotificationsRestored").Count == 1 && await ListeningSessionsAsync(db) == 1, "the wait reconnected the waiter", Timeout);
+            async () => Logged(logs, "NotificationsRestored").Count == 1 && await ListeningSessionsAsync(db) == 1, "the wait reconnected the waiter", _timeout);
 
         await FluentActions.Awaiting(() => wait.WaitAsync(TimeSpan.FromMilliseconds(500), Ct)).Should().ThrowAsync<TimeoutException>(
             "a reconnect wakes nobody: the nodes polled while the connection was gone");
         await writer.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
-        await wait.WaitAsync(Timeout, Ct);
+        await wait.WaitAsync(_timeout, Ct);
     }
 
     /// <summary>
@@ -139,7 +139,7 @@ public sealed class NotificationTests(PostgresServer server)
     /// The wait is never cancelled to try again. A wake that lands between a wait's start and its cancellation ends that
     /// wait as cancelled, and the news goes with it, so a retrying loop could wait for news that was already taken.
     /// </remarks>
-    private static Task ConsumeKeptNewsAsync(PostgreSqlJobStore waiter) => waiter.WaitForWorkAsync(Ct).WaitAsync(Timeout, Ct);
+    private static Task ConsumeKeptNewsAsync(PostgreSqlJobStore waiter) => waiter.WaitForWorkAsync(Ct).WaitAsync(_timeout, Ct);
 
     [Fact]
     [Trait("Req", "TECH-38")]
@@ -148,7 +148,7 @@ public sealed class NotificationTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         var waiter = await db.CreateMigratedStoreAsync();
-        await waiter.WaitForWorkAsync(Ct).WaitAsync(Timeout, Ct);
+        await waiter.WaitForWorkAsync(Ct).WaitAsync(_timeout, Ct);
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
         using var later = new CancellationTokenSource();
@@ -160,7 +160,7 @@ public sealed class NotificationTests(PostgresServer server)
 
         await FluentActions.Awaiting(() => pending).Should().ThrowAsync<OperationCanceledException>("a wait in progress still ends by its token");
         await FluentActions.Awaiting(() => waiter.WaitForWorkAsync(Ct)).Should().ThrowAsync<ObjectDisposedException>();
-        await Polling.UntilAsync(async () => await ListeningSessionsAsync(db) == 0, "the disposed store closed its listening connection", Timeout);
+        await Polling.UntilAsync(async () => await ListeningSessionsAsync(db) == 0, "the disposed store closed its listening connection", _timeout);
     }
 
     [Fact]
@@ -179,17 +179,17 @@ public sealed class NotificationTests(PostgresServer server)
         await using var client = await JobNode.StartAsync(clientStore, clock: now);
         await using var worker = await JobNode.StartAsync(workerStore, worker: true, clock: now);
         var start = worker.Clock.GetUtcNow();
-        await Polling.UntilAsync(async () => await ListeningSessionsAsync(db) == 1 && worker.Store.ClaimCalls >= 2, "the worker listens and is idle", Timeout);
+        await Polling.UntilAsync(async () => await ListeningSessionsAsync(db) == 1 && worker.Store.ClaimCalls >= 2, "the worker listens and is idle", _timeout);
 
         var first = (await client.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
 
-        await Polling.UntilAsync(async () => (await clientStore.GetJobAsync(first, Ct))!.State == JobState.Succeeded, "the notified worker ran the job", Timeout);
+        await Polling.UntilAsync(async () => (await clientStore.GetJobAsync(first, Ct))!.State == JobState.Succeeded, "the notified worker ran the job", _timeout);
         worker.Clock.GetUtcNow().Should().Be(start, "the worker's clock never moved, so no poll explains the claim");
         (await ListeningSessionsAsync(db)).Should().Be(1, "only the worker listens; a node with only the client has no claims to wake");
 
         await db.TerminateAsync(await db.ScalarAsync<int>(
             "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'LISTEN%'"));
-        await Polling.UntilAsync(() => Task.FromResult(Logged(storeLogs, "NotificationsLost").Count == 1), "the worker saw its listening connection go", Timeout);
+        await Polling.UntilAsync(() => Task.FromResult(Logged(storeLogs, "NotificationsLost").Count == 1), "the worker saw its listening connection go", _timeout);
         var claimsBefore = worker.Store.ClaimCalls;
         var second = (await client.Client.EnqueueAsync(new PlainJob("b", 2), ct: Ct)).JobId;
         await Task.Delay(1000, Ct);
@@ -197,17 +197,17 @@ public sealed class NotificationTests(PostgresServer server)
         (await clientStore.GetJobAsync(second, Ct))!.State.Should().Be(JobState.Enqueued, "without its connection the worker is not woken");
         worker.Store.ClaimCalls.Should().Be(claimsBefore, "and it does not poll before its PollInterval has passed");
         worker.Clock.Advance(worker.PollInterval);
-        await Polling.UntilAsync(async () => (await clientStore.GetJobAsync(second, Ct))!.State == JobState.Succeeded, "the worker claimed the job at its poll", Timeout);
+        await Polling.UntilAsync(async () => (await clientStore.GetJobAsync(second, Ct))!.State == JobState.Succeeded, "the worker claimed the job at its poll", _timeout);
         await Polling.UntilAsync(
             async () => Logged(storeLogs, "NotificationsRestored").Count == 1 && await ListeningSessionsAsync(db) == 1,
             "the worker listens again after its next wait",
-            Timeout);
+            _timeout);
         await Task.Delay(200, Ct);
 
         var restoredAt = worker.Clock.GetUtcNow();
         var third = (await client.Client.EnqueueAsync(new PlainJob("c", 3), ct: Ct)).JobId;
 
-        await Polling.UntilAsync(async () => (await clientStore.GetJobAsync(third, Ct))!.State == JobState.Succeeded, "the notified worker ran the job", Timeout);
+        await Polling.UntilAsync(async () => (await clientStore.GetJobAsync(third, Ct))!.State == JobState.Succeeded, "the notified worker ran the job", _timeout);
         worker.Clock.GetUtcNow().Should().Be(restoredAt, "the notification woke the worker again");
         Logged(storeLogs, "NotificationsLost").Should().ContainSingle().Which.Level.Should().Be(LogLevel.Warning);
         var restored = Logged(storeLogs, "NotificationsRestored").Should().ContainSingle().Subject;
@@ -249,11 +249,11 @@ public sealed class NotificationTests(PostgresServer server)
                 return async () => (await store.RequeueJobAsync(id, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
             case "release":
                 id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-                claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct))!;
+                claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct))!;
                 return async () => (await store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", Ct)).Should().BeTrue();
             case "lease recovery to Enqueued" or "lease recovery to DeadLettered":
                 id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: write.EndsWith("Enqueued", StringComparison.Ordinal) ? 3 : 1), "client", Ct)).JobId;
-                await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct);
+                await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct);
                 await db.MoveBackAsync(id, "lease_expires_at", 120);
                 return async () => (await store.RecoverExpiredLeasesAsync(10, "sweeper", Ct)).Should().ContainSingle(j => j.Id == id);
             case "return from Unroutable":
@@ -283,13 +283,13 @@ public sealed class NotificationTests(PostgresServer server)
                 return () => store.AddRecurringJobAsync(PostgresOccurrences.Recurring("sync"), Ct);
             case "claim":
                 await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
-                return () => store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct);
+                return () => store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct);
             case "success" or "failure with a retry":
                 id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-                claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct))!;
+                claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct))!;
                 return write == "success"
                     ? () => store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)
-                    : () => store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure, TimeSpan.FromMinutes(5), JobTransitionReason.Failed, null, Ct);
+                    : () => store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", _failure, TimeSpan.FromMinutes(5), JobTransitionReason.Failed, null, Ct);
             case "cancel":
                 id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
                 return () => store.CancelJobAsync(id, "operator", Ct);

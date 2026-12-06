@@ -9,10 +9,10 @@ namespace Bellhop.Benchmarks.Tests.Harness;
 /// </summary>
 public sealed class RedisScope : IAsyncDisposable
 {
-    private static readonly TimeSpan ServerWait = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan RetryStep = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan CleanupWait = TimeSpan.FromSeconds(30);
-    private const int DeleteBatch = 500;
+    private static readonly TimeSpan _serverWait = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _retryStep = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _cleanupWait = TimeSpan.FromSeconds(30);
+    private const int _deleteBatch = 500;
 
     private readonly ConnectionMultiplexer _admin;
 
@@ -91,16 +91,16 @@ public sealed class RedisScope : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         // Bounded, and apart from the test's token, so a cancelled or failed measure still deletes its keys.
-        using var cleanup = new CancellationTokenSource(CleanupWait, BenchmarkRun.Time);
+        using var cleanup = new CancellationTokenSource(_cleanupWait, BenchmarkRun.Time);
         try
         {
             var database = _admin.GetDatabase();
             var server = _admin.GetServer(_admin.GetEndPoints()[0]);
-            var batch = new List<object>(DeleteBatch);
+            var batch = new List<object>(_deleteBatch);
             await foreach (var key in server.KeysAsync(database: database.Database, pattern: KeyPrefix + "*", pageSize: 1000).WithCancellation(cleanup.Token))
             {
                 batch.Add(key);
-                if (batch.Count == DeleteBatch)
+                if (batch.Count == _deleteBatch)
                 {
                     await database.ExecuteAsync("UNLINK", batch).WaitAsync(cleanup.Token);
                     batch.Clear();
@@ -133,14 +133,14 @@ public sealed class RedisScope : IAsyncDisposable
             {
                 return await ConnectionMultiplexer.ConnectAsync(options);
             }
-            catch (RedisConnectionException) when (time.GetElapsedTime(waitStarted) < ServerWait)
+            catch (RedisConnectionException) when (time.GetElapsedTime(waitStarted) < _serverWait)
             {
-                await Task.Delay(RetryStep, time, ct);
+                await Task.Delay(_retryStep, time, ct);
             }
             catch (RedisConnectionException exception)
             {
                 throw new InvalidOperationException(
-                    $"The Redis server of {BenchmarkSettings.RedisVariable} accepted no connection within {ServerWait.TotalSeconds:0} s.", exception);
+                    $"The Redis server of {BenchmarkSettings.RedisVariable} accepted no connection within {_serverWait.TotalSeconds:0} s.", exception);
             }
         }
     }

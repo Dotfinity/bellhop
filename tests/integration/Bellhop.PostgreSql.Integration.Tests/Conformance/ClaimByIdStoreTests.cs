@@ -16,9 +16,9 @@ namespace Bellhop.PostgreSql.Tests.Conformance;
 [Trait("Req", "TECH-37")]
 public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConformance
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
-    private static readonly TimeSpan RaceDeadline = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _raceDeadline = TimeSpan.FromSeconds(60);
 
     protected override async Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => await PostgresConformanceStore.CreateAsync(server);
 
@@ -34,17 +34,17 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
         var urgent = (await store.CreateJobAsync(Plain(priority: 5), "client", Ct)).JobId;
         var given = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
 
-        var claimed = (await store.ClaimJobByIdAsync(given, "inline-node", Lease, Ct)).Claimed!;
+        var claimed = (await store.ClaimJobByIdAsync(given, "inline-node", _lease, Ct)).Claimed!;
 
         var stored = (await store.GetJobAsync(given, Ct))!;
         claimed.Job.Should().BeEquivalentTo(stored, "the claim returns the job as it stored it");
         (stored.State, stored.Attempt, stored.LeaseOwner).Should().Be((JobState.Processing, 1, "inline-node"));
         var claim = (await store.GetJobHistoryAsync(given, Ct))![^1];
         (claim.From, claim.To, claim.Reason, claim.Node).Should().Be((JobState.Enqueued, JobState.Processing, JobTransitionReason.Claimed, "inline-node"));
-        stored.LeaseExpiresAt.Should().Be(claim.At + Lease);
+        stored.LeaseExpiresAt.Should().Be(claim.At + _lease);
         (await store.MarkJobSucceededAsync(given, claimed.LeaseToken, "inline-node", null, Ct)).Should().NotBeNull("the token is the claim's");
 
-        var next = new JobClaim("worker", ["default"], ["PlainJob"], Lease);
+        var next = new JobClaim("worker", ["default"], ["PlainJob"], _lease);
         (await store.ClaimJobAsync(next, Ct))!.Job.Id.Should().Be(urgent, "the jobs it passed are left waiting in their order");
         var last = (await store.ClaimJobAsync(next, Ct))!;
         last.Job.Id.Should().Be(older);
@@ -59,12 +59,12 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
         await using var store = await db.CreateMigratedStoreAsync();
         var scheduled = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromHours(1)), "client", Ct)).JobId;
         var processing = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
-        (await store.ClaimJobByIdAsync(processing, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
+        (await store.ClaimJobByIdAsync(processing, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
 
-        (await store.ClaimJobByIdAsync(scheduled, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a scheduled job is not due");
-        (await store.ClaimJobByIdAsync(processing, "other", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a job has one lease owner at a time");
-        (await store.ClaimJobByIdAsync(new JobId("9999999999999999999"), "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued);
-        (await store.ClaimJobByIdAsync(new JobId("not-an-id"), "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "no id of this store looks like it");
+        (await store.ClaimJobByIdAsync(scheduled, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a scheduled job is not due");
+        (await store.ClaimJobByIdAsync(processing, "other", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a job has one lease owner at a time");
+        (await store.ClaimJobByIdAsync(new JobId("9999999999999999999"), "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued);
+        (await store.ClaimJobByIdAsync(new JobId("not-an-id"), "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "no id of this store looks like it");
         ((await store.GetJobAsync(scheduled, Ct))!.State, (await store.GetJobAsync(processing, Ct))!.LeaseOwner)
             .Should().Be((JobState.Scheduled, "node"), "nothing changed");
     }
@@ -81,16 +81,16 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
         var second = (await store.CreateJobAsync(Plain("limited"), "client", Ct)).JobId;
 
         await store.SetMaintenanceAsync(true, Ct);
-        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "nothing is claimed during maintenance");
+        (await store.ClaimJobByIdAsync(first, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "nothing is claimed during maintenance");
         await store.SetMaintenanceAsync(false, Ct);
 
         await store.SetQueuePausedAsync("limited", true, Ct);
-        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "its queue is paused");
+        (await store.ClaimJobByIdAsync(first, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "its queue is paused");
         await store.SetQueuePausedAsync("limited", false, Ct);
 
         await store.SetQueueConcurrencyLimitAsync("limited", 1, Ct);
-        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
-        (await store.ClaimJobByIdAsync(second, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "its queue already runs as many jobs as its limit");
+        (await store.ClaimJobByIdAsync(first, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
+        (await store.ClaimJobByIdAsync(second, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "its queue already runs as many jobs as its limit");
         (await store.GetJobAsync(second, Ct))!.State.Should().Be(JobState.Enqueued);
     }
 
@@ -105,18 +105,18 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
         for (var round = 0; round < 5; round++)
         {
             var given = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
-            var claims = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() => store.ClaimJobByIdAsync(given, $"node-{i}", Lease, Ct), Ct)));
+            var claims = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() => store.ClaimJobByIdAsync(given, $"node-{i}", _lease, Ct), Ct)));
             claims.Should().ContainSingle(c => c.Outcome == JobClaimByIdOutcome.Claimed, $"round {round}: a job has one lease owner at a time");
 
             var first = (await store.CreateJobAsync(Plain("limited"), "client", Ct)).JobId;
             var second = (await store.CreateJobAsync(Plain("limited"), "client", Ct)).JobId;
-            var byId = Task.Run(async () => (await store.ClaimJobByIdAsync(first, "inline", Lease, Ct)).Claimed, Ct);
-            var next = Task.Run(() => store.ClaimJobAsync(new JobClaim("worker", ["limited"], ["PlainJob"], Lease), Ct), Ct);
+            var byId = Task.Run(async () => (await store.ClaimJobByIdAsync(first, "inline", _lease, Ct)).Claimed, Ct);
+            var next = Task.Run(() => store.ClaimJobAsync(new JobClaim("worker", ["limited"], ["PlainJob"], _lease), Ct), Ct);
             var won = (await Task.WhenAll(byId, next)).Where(c => c != null).ToList();
             won.Should().ContainSingle($"round {round}: the queue's one slot is taken once");
             await store.MarkJobSucceededAsync(won[0]!.Job.Id, won[0]!.LeaseToken, won[0]!.Job.LeaseOwner!, null, Ct);
             var left = won[0]!.Job.Id == first ? second : first;
-            var leftover = (await store.ClaimJobByIdAsync(left, "inline", Lease, Ct)).Claimed!;
+            var leftover = (await store.ClaimJobByIdAsync(left, "inline", _lease, Ct)).Claimed!;
             await store.MarkJobSucceededAsync(left, leftover.LeaseToken, "inline", null, Ct);
         }
     }
@@ -133,7 +133,7 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
         await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(id, "node", TimeSpan.Zero, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
 
         (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued);
-        (await store.ClaimJobByIdAsync(id, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
+        (await store.ClaimJobByIdAsync(id, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
         await using var db = await server.CreateDatabaseAsync();
         await using var inline = await db.CreateMigratedStoreAsync();
         await using var worker = db.CreateStore();
-        var claim = new JobClaim("worker", ["default"], ["PlainJob"], Lease);
+        var claim = new JobClaim("worker", ["default"], ["PlainJob"], _lease);
         var won = (ById: 0, Worker: 0);
         var random = new Random(146);
 
@@ -186,7 +186,7 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
         await using var inline = await db.CreateMigratedStoreAsync();
         await using var worker = db.CreateStore();
         await inline.SetRateLimitAsync("api", new RateLimit(1, TimeSpan.FromDays(30), RateLimitWindow.Fixed), Ct);
-        var claim = new JobClaim("worker", ["default"], ["PlainJob"], Lease);
+        var claim = new JobClaim("worker", ["default"], ["PlainJob"], _lease);
         var won = (ById: 0, Worker: 0);
         var random = new Random(146);
 
@@ -242,14 +242,14 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
             new NpgsqlConnectionStringBuilder(db.ConnectionString) { Options = "-c lock_timeout=2000" }.ConnectionString,
             new PostgreSqlStoreOptions(),
             Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
-        var answer = await impatient.ClaimJobByIdAsync(id, "inline", Lease, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var answer = await impatient.ClaimJobByIdAsync(id, "inline", _lease, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
         answer.Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "another session holds the job, and a claim by id does not wait for it");
         var job = (await store.GetJobAsync(id, Ct))!;
         (job.State, job.Attempt).Should().Be((JobState.Enqueued, 0), "nothing changed");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.throttle_starts")).Should().Be(0, "a refusal records no start");
         await locking.RollbackAsync(Ct);
-        (await impatient.ClaimJobByIdAsync(id, "inline", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed, "the lock is gone");
+        (await impatient.ClaimJobByIdAsync(id, "inline", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed, "the lock is gone");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.throttle_starts")).Should().Be(throttled ? 1 : 0);
     }
 
@@ -264,7 +264,7 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
             }
         }
 
-        await AllAsync().WaitAsync(RaceDeadline, Ct);
+        await AllAsync().WaitAsync(_raceDeadline, Ct);
     }
 
     /// <summary>
@@ -282,7 +282,7 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
             {
                 await go.Task;
                 Spin(byIdJitter);
-                return await inline.ClaimJobByIdAsync(given, "inline", Lease, Ct);
+                return await inline.ClaimJobByIdAsync(given, "inline", _lease, Ct);
             },
             Ct);
         var taken = Task.Run(

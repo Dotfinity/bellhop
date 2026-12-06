@@ -13,15 +13,15 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     // How many finished batches one read of the finished set takes.
-    private const int BatchPage = 100;
+    private const int _batchPage = 100;
 
     /// <summary>
     /// The most pages of the finished sets that trimmed jobs whose hash had expired one call reads: the bound of one
     /// retention call's work when a store has gone uncleaned for long.
     /// </summary>
-    private const int MaxTrimmingPages = 10;
+    private const int _maxTrimmingPages = 10;
 
-    private static readonly ImmutableArray<JobState> FinishedStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
+    private static readonly ImmutableArray<JobState> _finishedStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
 
     /// <inheritdoc/>
     /// <remarks>
@@ -31,7 +31,7 @@ internal sealed partial class RedisJobStore
     /// for the grace after its retention, has its index entries trimmed through its entries set; it is not returned, as it
     /// cannot be read any more, and does not count against <paramref name="maxCount"/>, so a page of them never ends the
     /// call early: it reads on until it has removed <paramref name="maxCount"/> jobs, the sets have no more expired jobs,
-    /// or it has read <see cref="MaxTrimmingPages"/> pages that trimmed some, the bound of one call's work. Members of a
+    /// or it has read <see cref="_maxTrimmingPages"/> pages that trimmed some, the bound of one call's work. Members of a
     /// batch that is open or completed are passed over.
     /// </remarks>
     public async Task<JobRemoval> RemoveExpiredJobsAsync(
@@ -51,11 +51,11 @@ internal sealed partial class RedisJobStore
         var resolved = new List<JobInfo>();
         var batches = new List<BatchInfo>();
         var trimming = 0;
-        for (var s = 0; s < FinishedStates.Length && removed.Count < maxCount && trimming < MaxTrimmingPages; s++)
+        for (var s = 0; s < _finishedStates.Length && removed.Count < maxCount && trimming < _maxTrimmingPages; s++)
         {
             // Jobs passed over stay at the front of the set, so the next read starts after them.
             var skip = 0;
-            while (removed.Count < maxCount && trimming < MaxTrimmingPages)
+            while (removed.Count < maxCount && trimming < _maxTrimmingPages)
             {
                 // Once jobs are removed the call goes on, as its caller must learn of them; trimmed ones it never learns of.
                 if (removed.Count == 0 && resolved.Count == 0 && batches.Count == 0)
@@ -64,7 +64,7 @@ internal sealed partial class RedisJobStore
                 }
 
                 var ids = await database.SortedSetRangeByScoreAsync(
-                    _keys.Finished(FinishedStates[s]), double.NegativeInfinity, before[s], Exclude.Stop, skip: skip, take: MaxJobsPerScript).ConfigureAwait(false);
+                    _keys.Finished(_finishedStates[s]), double.NegativeInfinity, before[s], Exclude.Stop, skip: skip, take: _maxJobsPerScript).ConfigureAwait(false);
                 if (ids.Length == 0)
                 {
                     break;
@@ -76,7 +76,7 @@ internal sealed partial class RedisJobStore
                 batches.AddRange(pass.Resolved.Batches);
                 trimming += pass.Trimmed > 0 ? 1 : 0;
                 skip += ids.Length - pass.Removed.Count - pass.Trimmed;
-                if (ids.Length < MaxJobsPerScript)
+                if (ids.Length < _maxJobsPerScript)
                 {
                     break;
                 }
@@ -123,7 +123,7 @@ internal sealed partial class RedisJobStore
             }
 
             var page = await database.SortedSetRangeByScoreAsync(
-                _keys.FinishedBatches, double.NegativeInfinity, finishedBefore, Exclude.Stop, skip: skip, take: BatchPage).ConfigureAwait(false);
+                _keys.FinishedBatches, double.NegativeInfinity, finishedBefore, Exclude.Stop, skip: skip, take: _batchPage).ConfigureAwait(false);
             foreach (var entry in page)
             {
                 if (removals.Count == maxCount)
@@ -149,7 +149,7 @@ internal sealed partial class RedisJobStore
                 }
             }
 
-            if (page.Length < BatchPage)
+            if (page.Length < _batchPage)
             {
                 break;
             }
@@ -169,7 +169,7 @@ internal sealed partial class RedisJobStore
             ct.ThrowIfCancellationRequested();
             var plan = new ResolutionPlan(database, _keys);
             var parent = plan.AddParent(id);
-            var fieldsRead = database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(KeyFields));
+            var fieldsRead = database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(_keyFields));
             var entriesRead = database.SetMembersAsync(_keys.Entries(id));
             var fields = await fieldsRead.ConfigureAwait(false);
             var entries = (await entriesRead.ConfigureAwait(false)).Select(e => (string)e!).ToList();
@@ -218,7 +218,7 @@ internal sealed partial class RedisJobStore
     {
         for (var read = 1; ; read++)
         {
-            var fieldReads = ids.Select(id => database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(ExpiryFields))).ToList();
+            var fieldReads = ids.Select(id => database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(_expiryFields))).ToList();
             var jobs = new JobKeyFields?[ids.Count];
             var expired = new bool[ids.Count];
             for (var i = 0; i < ids.Count; i++)
@@ -294,12 +294,12 @@ internal sealed partial class RedisJobStore
     }
 
     /// <summary>
-    /// Whether a job, read with <see cref="ExpiryFields"/>, is in a finished state since before that state's time in
+    /// Whether a job, read with <see cref="_expiryFields"/>, is in a finished state since before that state's time in
     /// <paramref name="before"/>.
     /// </summary>
     private static bool Expired(JobKeyFields job, RedisValue[] fields, long[] before)
     {
-        var state = FinishedStates.IndexOf(job.State);
+        var state = _finishedStates.IndexOf(job.State);
         return state >= 0 && RedisText.ParseInteger((string)fields[^1]!) < before[state];
     }
 
@@ -312,7 +312,7 @@ internal sealed partial class RedisJobStore
     {
         for (var read = 1; ; read++)
         {
-            var batch = await database.HashGetAsync(_keys.Batch(batchId), [BatchStateField, BatchUnfinished]).ConfigureAwait(false);
+            var batch = await database.HashGetAsync(_keys.Batch(batchId), [_batchStateField, _batchUnfinished]).ConfigureAwait(false);
             if (batch[0].IsNull || batch[0] == RedisText.Integer((int)BatchState.Open) || RedisText.ParseInteger((string?)batch[1] ?? "0") > 0)
             {
                 return BatchOutcome.Kept;
@@ -321,9 +321,9 @@ internal sealed partial class RedisJobStore
             var members = (await database.SortedSetRangeByRankAsync(_keys.BatchMembers(batchId)).ConfigureAwait(false)).Select(m => (string)m!).ToList();
             var jobs = new JobKeyFields?[members.Count];
             var stored = 0;
-            for (var first = 0; first < members.Count; first += BatchPage)
+            for (var first = 0; first < members.Count; first += _batchPage)
             {
-                var chunk = members.Skip(first).Take(BatchPage).Select(id => database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(ExpiryFields))).ToList();
+                var chunk = members.Skip(first).Take(_batchPage).Select(id => database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(_expiryFields))).ToList();
                 for (var c = 0; c < chunk.Count; c++)
                 {
                     var fields = await chunk[c].ConfigureAwait(false);
@@ -402,12 +402,12 @@ internal sealed partial class RedisJobStore
             call.Add(call.Key(_keys.State(state)));
         }
 
-        foreach (var state in FinishedStates)
+        foreach (var state in _finishedStates)
         {
             call.Add(call.Key(_keys.Finished(state)));
         }
 
-        for (var s = 0; s < FinishedStates.Length; s++)
+        for (var s = 0; s < _finishedStates.Length; s++)
         {
             call.Add(before is null ? "" : RedisText.Integer(before[s]));
         }
@@ -474,7 +474,7 @@ internal sealed partial class RedisJobStore
 
     /// <summary>
     /// The time before which a job must have become Succeeded, DeadLettered or Cancelled for that state's retention to
-    /// have passed by <paramref name="now"/>, in the order of <see cref="FinishedStates"/>.
+    /// have passed by <paramref name="now"/>, in the order of <see cref="_finishedStates"/>.
     /// </summary>
     private static long[] Before(long now, TimeSpan succeeded, TimeSpan deadLettered, TimeSpan cancelled) =>
         [now - RedisText.Microseconds(succeeded), now - RedisText.Microseconds(deadLettered), now - RedisText.Microseconds(cancelled)];

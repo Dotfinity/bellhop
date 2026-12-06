@@ -12,13 +12,13 @@ namespace Bellhop.Benchmarks.Tests.Measures;
 [Collection(Measurements.Name)]
 public sealed class CronPunctualityTests
 {
-    private const string Store = "PostgreSQL, UsePostgres with LISTEN/NOTIFY";
-    private const string RecurringName = "bench-cron";
-    private static readonly MeasureName Name = new("NFR-8-postgres-cron", "NFR-8", "Punctuality of a 1-second cron schedule, PostgreSQL");
-    private static readonly TimeSpan OnTimeBound = TimeSpan.FromSeconds(1);
+    private const string _store = "PostgreSQL, UsePostgres with LISTEN/NOTIFY";
+    private const string _recurringName = "bench-cron";
+    private static readonly MeasureName _name = new("NFR-8-postgres-cron", "NFR-8", "Punctuality of a 1-second cron schedule, PostgreSQL");
+    private static readonly TimeSpan _onTimeBound = TimeSpan.FromSeconds(1);
 
     // The node keeps running this long past the window, so the window's last occurrences can start.
-    private static readonly TimeSpan PastTheWindow = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan _pastTheWindow = TimeSpan.FromSeconds(3);
 
     [Fact]
     [Trait("Req", "NFR-8")]
@@ -26,7 +26,7 @@ public sealed class CronPunctualityTests
     public async Task OneSecondCronOnPostgres_StartsAtLeast99PercentOfOccurrencesWithin1S()
     {
         var run = BenchmarkRun.Begin();
-        await run.RunAsync(Name, () => MeasureAsync(run, BenchmarkRun.Ct));
+        await run.RunAsync(_name, () => MeasureAsync(run, BenchmarkRun.Ct));
     }
 
     private static async Task<MeasureResult> MeasureAsync(BenchmarkRun run, CancellationToken ct)
@@ -42,7 +42,7 @@ public sealed class CronPunctualityTests
                 .AddWorker()
                 .AddJob<BenchJob, BenchJobHandler>()
                 .AddJob<CronTick, CronTickHandler>()
-                .AddRecurring<CronTick>(RecurringName, "* * * * * *"),
+                .AddRecurring<CronTick>(_recurringName, "* * * * * *"),
             recorder,
             ticks,
             ct);
@@ -51,29 +51,29 @@ public sealed class CronPunctualityTests
         await Task.Delay(sizes.CronWarmUp, time, ct);
         var windowStart = time.GetUtcNow();
         var windowEnd = windowStart + sizes.CronWindow;
-        await Task.Delay(sizes.CronWindow + PastTheWindow, time, ct);
+        await Task.Delay(sizes.CronWindow + _pastTheWindow, time, ct);
 
         var store = node.Services.GetRequiredService<IJobStore>();
-        var occurrences = await store.GetOccurrencesAsync(RecurringName, ct);
+        var occurrences = await store.GetOccurrencesAsync(_recurringName, ct);
         var windowJobs = occurrences
             .Where(o => o.JobId is not null && o.ScheduledFor >= windowStart && o.ScheduledFor < windowEnd)
             .Select(o => o.JobId!)
             .Distinct()
             .ToList();
         await WaitForStartsAsync(ticks, windowJobs, sizes.OutstandingWait, ct);
-        var options = node.OptionsInForce(Store);
+        var options = node.OptionsInForce(_store);
         var storeClock = await node.StoreClockOffsetAsync(ct);
         await node.StopAsync(ct);
 
-        var accounting = CronAccounting.Account(windowStart, windowEnd, occurrences, ticks.Starts(), OnTimeBound);
+        var accounting = CronAccounting.Account(windowStart, windowEnd, occurrences, ticks.Starts(), _onTimeBound);
         var distribution = accounting.LagsMilliseconds.Count > 0 ? Distribution.Of(accounting.LagsMilliseconds) : null;
         var noValueReason = storeClock.Disagreement;
 
         return new MeasureResult
         {
-            MeasureId = Name.MeasureId,
-            Requirement = Name.Requirement,
-            Title = Name.Title,
+            MeasureId = _name.MeasureId,
+            Requirement = _name.Requirement,
+            Title = _name.Title,
             Mode = run.ModeName,
             StartedAt = run.StartedAt,
             EndedAt = time.GetUtcNow(),

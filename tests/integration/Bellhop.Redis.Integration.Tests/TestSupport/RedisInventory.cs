@@ -64,23 +64,23 @@ public sealed class RedisInventory : IAsyncLifetime
     /// <summary>Every client's name starts with this, so the recordings keep only the store's and the dashboard's commands.</summary>
     public const string ClientStem = "inventory-";
 
-    private const int RareTemplates = 150;
-    private const int BulkTemplates = 60;
-    private const int RareCopies = 20;
-    private const int ChildCopies = 250;
-    private const int Rounds = 5_000;
-    private const int RoundsPerCall = 100;
-    private const int Nodes = 40;
+    private const int _rareTemplates = 150;
+    private const int _bulkTemplates = 60;
+    private const int _rareCopies = 20;
+    private const int _childCopies = 250;
+    private const int _rounds = 5_000;
+    private const int _roundsPerCall = 100;
+    private const int _nodes = 40;
 
-    private static readonly string[] CommonNames = ["send-email", "resize-image", "sync-crm"];
-    private static readonly string[] CommonQueues = ["default", "mail", "reports"];
-    private static readonly TimeSpan Lease = TimeSpan.FromDays(1);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly string[] _commonNames = ["send-email", "resize-image", "sync-crm"];
+    private static readonly string[] _commonQueues = ["default", "mail", "reports"];
+    private static readonly TimeSpan _lease = TimeSpan.FromDays(1);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     // Of every 20 common templates: 13 succeeded, 3 enqueued, 2 dead-lettered, a cancelled one, a scheduled one, a failed
     // one waiting to retry; the third is enqueued, the one with the concurrency key.
-    private static readonly char[] CommonKinds = ['S', 'S', 'E', 'S', 'D', 'S', 'S', 'C', 'S', 'F', 'S', 'E', 'S', 'P', 'S', 'S', 'D', 'S', 'E', 'S'];
-    private static readonly char[] RareKinds = ['S', 'E', 'C', 'S'];
+    private static readonly char[] _commonKinds = ['S', 'S', 'E', 'S', 'D', 'S', 'S', 'C', 'S', 'F', 'S', 'E', 'S', 'P', 'S', 'S', 'D', 'S', 'E', 'S'];
+    private static readonly char[] _rareKinds = ['S', 'E', 'C', 'S'];
 
     private readonly InventoryServer _server = new();
     private readonly RedisTimeOffset _janitorOffset = new();
@@ -294,11 +294,11 @@ public sealed class RedisInventory : IAsyncLifetime
         // Enqueued, so no cleanup case removes the parent before the cases that read its children run with every job.
         var parent = await CreateAsync('E', new NewJob("fan-out", "{}", "default"));
         FanOutParent = new JobId(parent);
-        var commonCopies = ((Jobs / 2) - (RareTemplates * RareCopies) - (2 * ChildCopies)) / BulkTemplates;
+        var commonCopies = ((Jobs / 2) - (_rareTemplates * _rareCopies) - (2 * _childCopies)) / _bulkTemplates;
         var templates = new List<(string, int)>();
-        for (var i = 0; i < BulkTemplates; i++)
+        for (var i = 0; i < _bulkTemplates; i++)
         {
-            var kind = CommonKinds[i % CommonKinds.Length];
+            var kind = _commonKinds[i % _commonKinds.Length];
             string[] tags = (i % 4) switch
             {
                 0 => [$"team:{i / 4 % 5}"],
@@ -306,9 +306,9 @@ public sealed class RedisInventory : IAsyncLifetime
                 _ => [],
             };
             var job = new NewJob(
-                CommonNames[i % 3],
+                _commonNames[i % 3],
                 "{}",
-                CommonQueues[i / 3 % 3],
+                _commonQueues[i / 3 % 3],
                 scheduledAt: kind == 'P' ? Anchor.AddDays(30) : null,
                 tags: tags,
                 correlationId: i % 5 == 0 ? $"flow-{i % 3}" : null,
@@ -316,15 +316,15 @@ public sealed class RedisInventory : IAsyncLifetime
             templates.Add((await CreateAsync(kind, job), commonCopies));
         }
 
-        for (var k = 0; k < RareTemplates; k++)
+        for (var k = 0; k < _rareTemplates; k++)
         {
-            var kind = k % 5 == 2 ? 'D' : RareKinds[k % 4];
+            var kind = k % 5 == 2 ? 'D' : _rareKinds[k % 4];
             var job = new NewJob($"task-{k % 50}", "{}", InventoryValues.SmallQueue(k), tags: [InventoryValues.RareTag(k)]);
-            templates.Add((await CreateAsync(kind, job), RareCopies));
+            templates.Add((await CreateAsync(kind, job), _rareCopies));
         }
 
-        templates.Add((await CreateAsync('S', new NewJob("child-step", "{}", "default", parentId: FanOutParent)), ChildCopies));
-        templates.Add((await CreateAsync('E', new NewJob("child-step", "{}", "default", parentId: FanOutParent)), ChildCopies));
+        templates.Add((await CreateAsync('S', new NewJob("child-step", "{}", "default", parentId: FanOutParent)), _childCopies));
+        templates.Add((await CreateAsync('E', new NewJob("child-step", "{}", "default", parentId: FanOutParent)), _childCopies));
         var found = await JobClones.FindAsync(_server, Prefix, Namespace, templates);
 
         // Copies come before their template in the sets scored by a time, so the janitor removes copies, never a template
@@ -339,10 +339,10 @@ public sealed class RedisInventory : IAsyncLifetime
         switch (kind)
         {
             case 'S' or 'D' or 'F':
-                var claim = (await Store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
+                var claim = (await Store.ClaimJobByIdAsync(id, Node, _lease, Ct)).Claimed!;
                 var ended = kind == 'S'
                     ? await Store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, Ct)
-                    : await Store.MarkJobFailedAsync(id, claim.LeaseToken, Node, Failure, kind == 'F' ? TimeSpan.FromDays(30) : null, kind == 'F' ? JobTransitionReason.Failed : JobTransitionReason.AttemptsExhausted, null, Ct);
+                    : await Store.MarkJobFailedAsync(id, claim.LeaseToken, Node, _failure, kind == 'F' ? TimeSpan.FromDays(30) : null, kind == 'F' ? JobTransitionReason.Failed : JobTransitionReason.AttemptsExhausted, null, Ct);
                 ended.Should().NotBeNull();
                 break;
             case 'C':
@@ -360,7 +360,7 @@ public sealed class RedisInventory : IAsyncLifetime
         await Store.CreateJobsAsync([.. keys.Select(k => new NewJob("throttled", "{}", "throttled", concurrencyKey: k))], Node, Ct);
         for (var i = 0; i < keys.Count; i++)
         {
-            (await Store.ClaimJobAsync(new JobClaim(Node, ["throttled"], ["throttled"], Lease), Ct)).Should().NotBeNull();
+            (await Store.ClaimJobAsync(new JobClaim(Node, ["throttled"], ["throttled"], _lease), Ct)).Should().NotBeNull();
         }
 
         await Store.CreateJobsAsync([.. keys.SelectMany(k => new[] { new NewJob("throttled", "{}", "throttled", concurrencyKey: k), new NewJob("throttled", "{}", "throttled", concurrencyKey: k) })], Node, Ct);
@@ -370,8 +370,8 @@ public sealed class RedisInventory : IAsyncLifetime
         }
 
         // Every small queue has a job waiting, so the queues page lists each.
-        await Store.CreateJobsAsync([.. Enumerable.Range(0, RareTemplates).Select(k => new NewJob("PlainJob", "{}", InventoryValues.SmallQueue(k)))], Node, Ct);
-        for (var n = 0; n < Nodes; n++)
+        await Store.CreateJobsAsync([.. Enumerable.Range(0, _rareTemplates).Select(k => new NewJob("PlainJob", "{}", InventoryValues.SmallQueue(k)))], Node, Ct);
+        for (var n = 0; n < _nodes; n++)
         {
             await Store.RecordHeartbeatAsync(new NodeHeartbeat(InventoryValues.NodeName(n), ["send-email"]), Ct);
         }
@@ -382,13 +382,13 @@ public sealed class RedisInventory : IAsyncLifetime
             (await Store.AddRecurringJobAsync(Bellhop.Storage.Conformance.Checks.RecurringTriggerChecks.Hourly(name, new DateTimeOffset(due.UtcTicks - (due.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero)), Ct)).Should().BeTrue();
         }
 
-        _notificationLease = (await Store.TakeNotificationLeaseAsync(Node, Lease, Ct))!.Token;
+        _notificationLease = (await Store.TakeNotificationLeaseAsync(Node, _lease, Ct))!.Token;
     }
 
     /// <summary>One half's copies of the templates and its share of the records that grow with use.</summary>
     private async Task SeedHalfAsync(int half, IReadOnlyList<JobClones.Template> templates)
     {
-        var copies = await JobClones.WriteAsync(_server.AdminDatabase, Namespace, templates, half, Rounds, RoundsPerCall, Anchor, TimeSpan.FromDays(30));
+        var copies = await JobClones.WriteAsync(_server.AdminDatabase, Namespace, templates, half, _rounds, _roundsPerCall, Anchor, TimeSpan.FromDays(30));
         copies.Should().Be(templates.Sum(t => (long)t.Copies));
 
         for (var i = 0; i < 300; i++)
@@ -407,7 +407,7 @@ public sealed class RedisInventory : IAsyncLifetime
 
         for (var i = 0; i < 1_200; i++)
         {
-            await Store.WriteNodeSampleAsync(InventoryValues.Sample(InventoryValues.NodeName(i % Nodes), Anchor.AddMinutes(-((2 * i) + half))), Ct);
+            await Store.WriteNodeSampleAsync(InventoryValues.Sample(InventoryValues.NodeName(i % _nodes), Anchor.AddMinutes(-((2 * i) + half))), Ct);
         }
 
         for (var i = 0; i < 150; i++)
@@ -432,7 +432,7 @@ public sealed class RedisInventory : IAsyncLifetime
         {
             var batch = await Store.CreateBatchAsync(new NewBatch("nightly", [new NewJob("batch-step", "{}", "batches")], []), Node, ct);
             var member = batch.Members[0].JobId!;
-            var claim = (await Store.ClaimJobByIdAsync(member, Node, Lease, ct)).Claimed!;
+            var claim = (await Store.ClaimJobByIdAsync(member, Node, _lease, ct)).Claimed!;
             (await Store.MarkJobSucceededAsync(member, claim.LeaseToken, Node, null, ct)).Should().NotBeNull();
         });
     }

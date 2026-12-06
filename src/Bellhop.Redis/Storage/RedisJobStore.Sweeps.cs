@@ -10,7 +10,7 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     /// <summary>How many enqueued jobs one read of a sweep for Unroutable jobs looks at.</summary>
-    private const int UnroutablePage = 500;
+    private const int _unroutablePage = 500;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -41,7 +41,7 @@ internal sealed partial class RedisJobStore
                 ct.ThrowIfCancellationRequested();
             }
 
-            var take = Math.Min(maxCount - promoted.Count, MaxJobsPerScript);
+            var take = Math.Min(maxCount - promoted.Count, _maxJobsPerScript);
             var scheduled = database.SortedSetRangeByScoreWithScoresAsync(_keys.Scheduled, double.NegativeInfinity, now, skip: 0, take: take);
             var retried = database.SortedSetRangeByScoreWithScoresAsync(_keys.Retry, double.NegativeInfinity, now, skip: 0, take: take);
             if (pass == 1)
@@ -116,7 +116,7 @@ internal sealed partial class RedisJobStore
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        var take = Math.Min(maxCount, MaxJobsPerScript);
+        var take = Math.Min(maxCount, _maxJobsPerScript);
         var reads = heartbeat.Names.Select(name => (Name: name, Ids: database.SortedSetRangeByRankAsync(_keys.Unroutable(name), 0, take - 1))).ToList();
         var parked = new List<(string Id, string Name)>();
         foreach (var (name, ids) in reads)
@@ -172,14 +172,14 @@ internal sealed partial class RedisJobStore
 
             var candidates = new List<(string Id, long Since, RedisValue[] Fields)>();
             var limit = now - RedisText.Microseconds(unroutableAfter);
-            for (var skip = 0; candidates.Count < maxCount - marked.Count; skip += UnroutablePage)
+            for (var skip = 0; candidates.Count < maxCount - marked.Count; skip += _unroutablePage)
             {
                 var waiting = await database.SortedSetRangeByScoreWithScoresAsync(
-                    _keys.Enqueued, double.NegativeInfinity, limit, Exclude.Stop, skip: skip, take: UnroutablePage).ConfigureAwait(false);
+                    _keys.Enqueued, double.NegativeInfinity, limit, Exclude.Stop, skip: skip, take: _unroutablePage).ConfigureAwait(false);
                 var reads = waiting.Select(w => database.HashGetAsync(
                     _keys.Job((string)w.Element!), [RedisJobFields.Name, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey, RedisJobFields.RateLimitKey]))
                     .ToList();
-                for (var i = 0; i < waiting.Length && candidates.Count < Math.Min(maxCount - marked.Count, MaxJobsPerScript); i++)
+                for (var i = 0; i < waiting.Length && candidates.Count < Math.Min(maxCount - marked.Count, _maxJobsPerScript); i++)
                 {
                     var fields = await reads[i].ConfigureAwait(false);
                     if (!fields[0].IsNull && !routable.Contains((string)fields[0]!))
@@ -188,7 +188,7 @@ internal sealed partial class RedisJobStore
                     }
                 }
 
-                if (waiting.Length < UnroutablePage || candidates.Count >= MaxJobsPerScript)
+                if (waiting.Length < _unroutablePage || candidates.Count >= _maxJobsPerScript)
                 {
                     break;
                 }
@@ -237,7 +237,7 @@ internal sealed partial class RedisJobStore
 
             var jobs = ((RedisResult[])reply!).Select(j => (RedisResult[])j!).Select(j => RedisJobRecord.From((string)j[0]!, j[1])!.ToJobInfo()).ToList();
             marked.AddRange(jobs);
-            if (marked.Count >= maxCount || candidates.Count < MaxJobsPerScript)
+            if (marked.Count >= maxCount || candidates.Count < _maxJobsPerScript)
             {
                 return marked;
             }

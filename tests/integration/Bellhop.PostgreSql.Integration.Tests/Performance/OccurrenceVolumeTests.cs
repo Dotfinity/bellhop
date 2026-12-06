@@ -15,12 +15,12 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 [Collection(Measurements.Name)]
 public sealed class OccurrenceVolumeTests(PostgresServer server)
 {
-    private const string Hot = "tenant-00042/report";
-    private const int History = 200_000;
-    private const int OtherNames = 100_000;
-    private const int Queried = 5;
+    private const string _hot = "tenant-00042/report";
+    private const int _history = 200_000;
+    private const int _otherNames = 100_000;
+    private const int _queried = 5;
 
-    private static readonly StoreSql Sql = new("bellhop");
+    private static readonly StoreSql _sql = new("bellhop");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -31,14 +31,14 @@ public sealed class OccurrenceVolumeTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var open = await occurrences.CreateAsync(Hot, OverlapPolicy.Allow);
-        var waiting = await occurrences.CreateAsync(Hot, OverlapPolicy.Queue);
+        var open = await occurrences.CreateAsync(_hot, OverlapPolicy.Allow);
+        var waiting = await occurrences.CreateAsync(_hot, OverlapPolicy.Queue);
         (open.Occurrence.State, waiting.Occurrence.State).Should().Be((RecurringOccurrenceState.Started, RecurringOccurrenceState.Waiting));
-        await CloneStartedAsync(db, open.Job!.Id, History, "'" + Hot + "'", JobState.Succeeded);
+        await CloneStartedAsync(db, open.Job!.Id, _history, "'" + _hot + "'", JobState.Succeeded);
 
-        var plan = await ExplainAsync(db, Hot);
+        var plan = await ExplainAsync(db, _hot);
 
-        Report($"{Hot} with {History} finished occurrences, 1 open and 1 waiting: {plan.ExecutionMilliseconds:F1} ms, {plan.Buffers} buffers:\n{plan.Describe()}");
+        Report($"{_hot} with {_history} finished occurrences, 1 open and 1 waiting: {plan.ExecutionMilliseconds:F1} ms, {plan.Buffers} buffers:\n{plan.Describe()}");
         ShouldScanNoTable(plan);
         plan.ActualRows.Should().Be(2, "the open occurrence and the waiting one are all that can be in the way");
         plan.Buffers.Should().BeLessThanOrEqualTo(50, "the read starts from the few active occurrence jobs, not the name's history, a walk of which is thousands of pages");
@@ -52,20 +52,20 @@ public sealed class OccurrenceVolumeTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
         OccurrenceDecision? first = null;
-        for (var i = 0; i < Queried; i++)
+        for (var i = 0; i < _queried; i++)
         {
-            var decision = await occurrences.CreateAsync(Hot, OverlapPolicy.Allow);
+            var decision = await occurrences.CreateAsync(_hot, OverlapPolicy.Allow);
             decision.Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
             first ??= decision;
         }
 
-        await CloneStartedAsync(db, first!.Job!.Id, OtherNames, "format('tenant-%s/sync', lpad(g::text, 6, '0'))", JobState.Enqueued);
+        await CloneStartedAsync(db, first!.Job!.Id, _otherNames, "format('tenant-%s/sync', lpad(g::text, 6, '0'))", JobState.Enqueued);
 
-        var plan = await ExplainAsync(db, Hot);
+        var plan = await ExplainAsync(db, _hot);
 
-        Report($"{Hot} with {Queried} open occurrences among {OtherNames} other names with one each: {plan.ExecutionMilliseconds:F1} ms, {plan.Buffers} buffers:\n{plan.Describe()}");
+        Report($"{_hot} with {_queried} open occurrences among {_otherNames} other names with one each: {plan.ExecutionMilliseconds:F1} ms, {plan.Buffers} buffers:\n{plan.Describe()}");
         ShouldScanNoTable(plan);
-        plan.ActualRows.Should().Be(Queried, "each of the name's started occurrences has an active job");
+        plan.ActualRows.Should().Be(_queried, "each of the name's started occurrences has an active job");
         plan.Buffers.Should().BeLessThanOrEqualTo(100, "the read starts from the name's occurrences, not every active occurrence job, a walk of which is thousands of pages");
     }
 
@@ -76,7 +76,7 @@ public sealed class OccurrenceVolumeTests(PostgresServer server)
     {
         await using var connection = await db.OpenAsync();
         await using var transaction = await connection.BeginTransactionAsync(Ct);
-        var plan = await QueryPlan.ExplainAsync(connection, Sql.GetOpenOccurrences, "ANALYZE, BUFFERS", p => p.AddWithValue("name", name), transaction);
+        var plan = await QueryPlan.ExplainAsync(connection, _sql.GetOpenOccurrences, "ANALYZE, BUFFERS", p => p.AddWithValue("name", name), transaction);
         await transaction.RollbackAsync(Ct);
         return plan;
     }

@@ -13,11 +13,11 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class ClaimLockingStoreTests(PostgresServer server)
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static JobClaim Claim(string node = "node-a", string queue = "default") => new(node, [queue], ["PlainJob"], Lease);
+    private static JobClaim Claim(string node = "node-a", string queue = "default") => new(node, [queue], ["PlainJob"], _lease);
 
     [Fact]
     [Trait("Req", "TECH-39")]

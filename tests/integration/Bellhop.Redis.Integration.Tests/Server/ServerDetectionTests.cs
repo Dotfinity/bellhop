@@ -15,8 +15,8 @@ namespace Bellhop.Redis.Tests.Server;
 /// </summary>
 public sealed class ServerDetectionTests(RedisServer server) : RedisTest(server)
 {
-    private const string PikaName = "pika";
-    private const string PikaVersion = "3.5.0";
+    private const string _pikaName = "pika";
+    private const string _pikaVersion = "3.5.0";
 
     [Fact]
     [Trait("Req", "TECH-69")]
@@ -128,9 +128,9 @@ public sealed class ServerDetectionTests(RedisServer server) : RedisTest(server)
 
         var warning = host.Logged("ServerFamilyNotRecognised").Should().ContainSingle().Subject;
         (warning.EventId.Id, warning.Level).Should().Be((4307, LogLevel.Warning));
-        (warning.Value("ServerName"), warning.Value("ServerVersion")).Should().Be(((object)PikaName, (object)PikaVersion));
+        (warning.Value("ServerName"), warning.Value("ServerVersion")).Should().Be(((object)_pikaName, (object)_pikaVersion));
         host.Host.Node().State.Should().Be(NodeState.Running, "the store works on a server it does not recognise");
-        host.Logged("NodeRunning").Should().ContainSingle().Which.Message.Should().Contain($"on {PikaName} {PikaVersion} (not a recognised server family)");
+        host.Logged("NodeRunning").Should().ContainSingle().Which.Message.Should().Contain($"on {_pikaName} {_pikaVersion} (not a recognised server family)");
         var store = (RedisJobStore)host.Store;
         store.Readiness.State.Should().Be(RedisStoreState.Ready);
 
@@ -210,8 +210,8 @@ public sealed class ServerDetectionTests(RedisServer server) : RedisTest(server)
             {
                 rewritten[i + 1] = (string?)parts[i] switch
                 {
-                    "server" => RedisResult.Create((RedisValue)PikaName),
-                    "version" => RedisResult.Create((RedisValue)PikaVersion),
+                    "server" => RedisResult.Create((RedisValue)_pikaName),
+                    "version" => RedisResult.Create((RedisValue)_pikaVersion),
                     _ => parts[i + 1],
                 };
             }

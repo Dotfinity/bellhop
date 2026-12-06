@@ -34,7 +34,7 @@ internal static class InventorySeed
     /// <summary>The recurring job with 20,000 occurrences.</summary>
     public const string BusyRecurringJob = "recurring-busy";
 
-    private static readonly string[] Statements =
+    private static readonly string[] _statements =
     [
         "CREATE TEMP TABLE seq (n INTEGER PRIMARY KEY)",
         "WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < @n / 2) INSERT INTO seq SELECT n FROM g",
@@ -243,7 +243,7 @@ internal static class InventorySeed
         await RunAsync(connection, "PRAGMA synchronous = OFF; PRAGMA cache_size = -1000000; PRAGMA temp_store = MEMORY", anchor, half);
         await using (var transaction = await connection.BeginTransactionAsync(Ct))
         {
-            foreach (var statement in Statements)
+            foreach (var statement in _statements)
             {
                 await RunAsync(connection, statement, anchor, half, (SqliteTransaction)transaction);
             }

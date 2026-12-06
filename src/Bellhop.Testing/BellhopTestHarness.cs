@@ -46,12 +46,12 @@ public sealed class BellhopTestHarness : IAsyncDisposable
     public const int MaxRunsBeyondPending = 10_000;
 
     // Bounds a drain's trigger passes as the worker's trigger duty does.
-    private const int MaxTriggerPassesAtOnce = 10;
+    private const int _maxTriggerPassesAtOnce = 10;
 
-    private const int PromotionBatchSize = 1000;
+    private const int _promotionBatchSize = 1000;
 
     // Any positive span: the harness moves its clock by the store's own next due time, not by the promotion's.
-    private static readonly TimeSpan PromotionLookAhead = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _promotionLookAhead = TimeSpan.FromSeconds(1);
 
     private readonly ServiceProvider _provider;
     private readonly BellhopHostedService _node;
@@ -363,7 +363,7 @@ public sealed class BellhopTestHarness : IAsyncDisposable
         bool more;
         do
         {
-            more = (await Store.PromoteDueJobsAsync(PromotionBatchSize, PromotionLookAhead, _nodeId, ct).ConfigureAwait(false)).Promoted.Count == PromotionBatchSize;
+            more = (await Store.PromoteDueJobsAsync(_promotionBatchSize, _promotionLookAhead, _nodeId, ct).ConfigureAwait(false)).Promoted.Count == _promotionBatchSize;
         }
         while (more);
 
@@ -378,7 +378,7 @@ public sealed class BellhopTestHarness : IAsyncDisposable
         {
             more = (await _trigger.TriggerDueAsync(Store, ct).ConfigureAwait(false)).RunAgain;
         }
-        while (more && ++passes < MaxTriggerPassesAtOnce);
+        while (more && ++passes < _maxTriggerPassesAtOnce);
     }
 
     private Busy Enter()

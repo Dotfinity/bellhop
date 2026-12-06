@@ -12,7 +12,7 @@ namespace Bellhop.RedisNotifications.Tests;
 /// </summary>
 public abstract class SqlNotificationTests(RedisServer redis)
 {
-    private static readonly string[] Expected =
+    private static readonly string[] _expected =
     [
         "->Enqueued:Created Enqueued>Processing:Claimed Processing>Succeeded:Succeeded",
         "->Enqueued:Created Enqueued>Processing:Claimed Processing>Failed:Failed Failed>Enqueued:Promoted Enqueued>Processing:Claimed Processing>Succeeded:Succeeded",
@@ -66,7 +66,7 @@ public abstract class SqlNotificationTests(RedisServer redis)
         var ids = await run.EnqueueAsync(plain: 6, flaky: 3);
         await run.DrainAsync(ids, () => InjectedSignals.PublishAsync(publisher, prefix, random, 5));
 
-        (await run.HistoriesAsync(ids)).Should().OnlyContain(h => Expected.Contains(h), "each job moved as a node polling the database moves it");
+        (await run.HistoriesAsync(ids)).Should().OnlyContain(h => _expected.Contains(h), "each job moved as a node polling the database moves it");
         foreach (var id in ids)
         {
             var held = await ReadAsync(db.Truth, id);

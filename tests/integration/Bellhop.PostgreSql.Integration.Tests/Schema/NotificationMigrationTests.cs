@@ -12,7 +12,7 @@ namespace Bellhop.PostgreSql.Tests.Schema;
 public sealed class NotificationMigrationTests(PostgresServer server)
 {
     /// <summary>The version of the dashboard launches, the oldest schema this release runs on.</summary>
-    private const int Launches = 19;
+    private const int _launches = 19;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -64,7 +64,7 @@ public sealed class NotificationMigrationTests(PostgresServer server)
     public async Task AnAlertsNodeOnTheSchemaBeforeTheLaunches_WithAutoMigrateOff_RefusesToStart_NamingTheVersions_AndRunsAndTakesTheLeaseOnceTheMigrationsAreApplied()
     {
         await using var db = await server.CreateDatabaseAsync();
-        foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version < Launches))
+        foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version < _launches))
         {
             await db.ExecuteAsync($"BEGIN;\n{migration.Render("bellhop")}\nCOMMIT;");
         }
@@ -73,16 +73,16 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         await using (var refused = AlertsNode(refusedStore))
         {
             var schema = await refusedStore.GetSchemaAsync(Ct);
-            (schema.StoredVersion, schema.MinimumVersion).Should().Be((Launches - 1, Launches), "this release needs the launches of 19");
+            (schema.StoredVersion, schema.MinimumVersion).Should().Be((_launches - 1, _launches), "this release needs the launches of 19");
 
             await FluentActions.Awaiting(() => refused.Host.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>()
-                .WithMessage($"The store's schema is version {Launches - 1}, but this version of Bellhop needs version {EmbeddedMigrations.ExpectedVersion} or {Launches}, and Bellhop:AutoMigrate is false.*");
+                .WithMessage($"The store's schema is version {_launches - 1}, but this version of Bellhop needs version {EmbeddedMigrations.ExpectedVersion} or {_launches}, and Bellhop:AutoMigrate is false.*");
             refused.Host.Node().State.Should().Be(NodeState.StartupFailed);
             refused.Logged("NotificationLeaseTaken").Should().BeEmpty();
             (await refusedStore.GetNotificationLeaseAsync(Ct)).Should().BeNull("the refused node took no lease");
         }
 
-        foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version >= Launches))
+        foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version >= _launches))
         {
             await db.ExecuteAsync($"BEGIN;\n{migration.Render("bellhop")}\nCOMMIT;");
         }

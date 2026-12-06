@@ -24,12 +24,12 @@ namespace Bellhop.Dashboard.Tests.TestSupport;
 /// </summary>
 internal static class ThrottleNodeChecks
 {
-    private const string Path = "/jobs";
-    private const string Key = "tenant:7";
-    private const string RateKey = "mail";
+    private const string _path = "/jobs";
+    private const string _key = "tenant:7";
+    private const string _rateKey = "mail";
 
     // Long enough that no handler waiting for the check is abandoned while the worker's clock moves on.
-    private static readonly EnqueueOptions Keyed = new() { ConcurrencyKey = Key, Timeout = TimeSpan.FromDays(30) };
+    private static readonly EnqueueOptions _keyed = new() { ConcurrencyKey = _key, Timeout = TimeSpan.FromDays(30) };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -50,16 +50,16 @@ internal static class ThrottleNodeChecks
             clock: now);
         try
         {
-            (await ChangeAsync(dashboard, "max", $$"""{"key":"{{Key}}","max":2}""")).Should().BeTrue();
+            (await ChangeAsync(dashboard, "max", $$"""{"key":"{{_key}}","max":2}""")).Should().BeTrue();
             for (var i = 1; i <= 4; i++)
             {
-                await worker.Client.EnqueueAsync(new HeldJob(i), Keyed, Ct);
+                await worker.Client.EnqueueAsync(new HeldJob(i), _keyed, Ct);
             }
 
             await RunUntilAsync(worker, () => runs.Running == 2, "the worker node started two jobs with the key");
             await PollAsync(worker);
             runs.Started.Should().HaveCount(2, "the Max of two set on the dashboard node holds on the worker node");
-            var listed = await KeyAsync(dashboard, Key);
+            var listed = await KeyAsync(dashboard, _key);
             (listed.GetProperty("max").GetInt32(), listed.GetProperty("running").GetInt64(), listed.GetProperty("waiting").GetInt64()).Should().Be((2, 2L, 2L));
             listed.GetProperty("holders").EnumerateArray().Select(h => h.GetString()).Should().BeEquivalentTo(runs.Ids.Values.Select(id => id.Value));
             listed.GetProperty("waitingSince").ValueKind.Should().Be(JsonValueKind.String);
@@ -69,7 +69,7 @@ internal static class ThrottleNodeChecks
                 holders.Add((await store.Store.GetJobAsync(id, Ct))!);
             }
 
-            (await ChangeAsync(dashboard, "max", $$"""{"key":"{{Key}}","max":3}""")).Should().BeTrue();
+            (await ChangeAsync(dashboard, "max", $$"""{"key":"{{_key}}","max":3}""")).Should().BeTrue();
 
             await RunUntilAsync(worker, () => runs.Running == 3, "the worker node's next claim admitted a third job with the raised Max");
             await PollAsync(worker);
@@ -80,7 +80,7 @@ internal static class ThrottleNodeChecks
                 (job.State, job.Attempt, job.LeaseOwner, job.CancellationRequested).Should().Be((JobState.Processing, 1, before.LeaseOwner, false), "a running job is left alone");
             }
 
-            (await ChangeAsync(dashboard, "max", $$"""{"key":"{{Key}}","max":1}""")).Should().BeTrue();
+            (await ChangeAsync(dashboard, "max", $$"""{"key":"{{_key}}","max":1}""")).Should().BeTrue();
 
             await PollAsync(worker);
             runs.Running.Should().Be(3, "lowering the Max stops no running job");
@@ -100,14 +100,14 @@ internal static class ThrottleNodeChecks
             runs.Release(runs.Started.ElementAt(2));
             await RunUntilAsync(worker, () => runs.Started.Count == 4, "the last job with the key started once none held it");
 
-            (await ChangeAsync(dashboard, "rate", $$"""{"key":"{{RateKey}}","limit":1,"window":"01:00:00","kind":"fixed"}""")).Should().BeTrue();
+            (await ChangeAsync(dashboard, "rate", $$"""{"key":"{{_rateKey}}","limit":1,"window":"01:00:00","kind":"fixed"}""")).Should().BeTrue();
             await worker.Client.EnqueueAsync(new RatedJob(5), new EnqueueOptions { Timeout = TimeSpan.FromDays(30) }, Ct);
             await worker.Client.EnqueueAsync(new RatedJob(6), new EnqueueOptions { Timeout = TimeSpan.FromDays(30) }, Ct);
             await RunUntilAsync(worker, () => runs.Started.Count == 5, "one job of the rate-limited key started");
             await PollAsync(worker);
             runs.Started.Should().HaveCount(5, "the rate limit of one start an hour set on the dashboard node holds on the worker node");
 
-            (await ChangeAsync(dashboard, "rate", $$"""{"key":"{{RateKey}}"}""")).Should().BeTrue();
+            (await ChangeAsync(dashboard, "rate", $$"""{"key":"{{_rateKey}}"}""")).Should().BeTrue();
 
             await RunUntilAsync(worker, () => runs.Started.Count == 6, "the worker node's next claim started the other once the rate limit was removed");
             worker.Logged("WorkerStarted").Should().ContainSingle("the worker node was not restarted");
@@ -129,7 +129,7 @@ internal static class ThrottleNodeChecks
         builder.Services.AddBellhop(b => b.UseStore(store));
         var app = builder.Build();
         app.UseRouting();
-        app.MapBellhopDashboard(Path);
+        app.MapBellhopDashboard(_path);
         await app.StartAsync(Ct);
         return app;
     }
@@ -164,7 +164,7 @@ internal static class ThrottleNodeChecks
     private static async Task<bool> ChangeAsync(WebApplication node, string action, string body)
     {
         using var client = node.GetTestClient();
-        using var response = await client.PostAsync($"{Path}/api/throttles/{action}", new StringContent(body, Encoding.UTF8, "application/json"), Ct);
+        using var response = await client.PostAsync($"{_path}/api/throttles/{action}", new StringContent(body, Encoding.UTF8, "application/json"), Ct);
         var text = await response.Content.ReadAsStringAsync(Ct);
         response.StatusCode.Should().Be(HttpStatusCode.OK, "{0} answered {1}", body, text);
         using var answer = JsonDocument.Parse(text);
@@ -174,7 +174,7 @@ internal static class ThrottleNodeChecks
     private static async Task<JsonElement> KeyAsync(WebApplication node, string key)
     {
         using var client = node.GetTestClient();
-        using var response = await client.GetAsync($"{Path}/api/throttles", Ct);
+        using var response = await client.GetAsync($"{_path}/api/throttles", Ct);
         var text = await response.Content.ReadAsStringAsync(Ct);
         response.StatusCode.Should().Be(HttpStatusCode.OK, text);
         using var document = JsonDocument.Parse(text);
@@ -184,8 +184,8 @@ internal static class ThrottleNodeChecks
     /// <summary>A job whose handler waits until the check releases its number.</summary>
     private sealed record HeldJob(int Number) : IJob;
 
-    /// <summary>A held job whose starts the rate limit of <see cref="RateKey"/> counts.</summary>
-    [RateLimit(RateKey)]
+    /// <summary>A held job whose starts the rate limit of <see cref="_rateKey"/> counts.</summary>
+    [RateLimit(_rateKey)]
     private sealed record RatedJob(int Number) : IJob;
 
     private sealed class HeldJobHandler(Runs runs) : IJobHandler<HeldJob>

@@ -61,19 +61,19 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
     /// </remarks>
     internal static readonly TimeSpan ExpiryGrace = TimeSpan.FromHours(1);
 
-    private const string LayoutField = "layout";
+    private const string _layoutField = "layout";
 
     // What a script answers when what the store read to name its keys changed before it ran; the store reads again.
-    private const string StaleReply = "STALE";
+    private const string _staleReply = "STALE";
 
     // How many times one call reads again before it gives up: only many other nodes changing the same keys at once,
     // call after call, get there.
-    private const int MaxReads = 50;
+    private const int _maxReads = 50;
 
     // Long enough for any migration's few round trips; short enough that a node that died holding it delays a start little.
-    private const int MigrationLockExpiryMilliseconds = 30_000;
+    private const int _migrationLockExpiryMilliseconds = 30_000;
 
-    private static readonly TimeSpan MigrationLockPoll = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan _migrationLockPoll = TimeSpan.FromMilliseconds(200);
 
     private readonly RedisConnection _connection;
     private readonly RedisReadiness _readiness;
@@ -352,7 +352,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
     /// <summary>The layout version in the store hash; 0 when it holds none.</summary>
     private async Task<int> ReadStoredVersionAsync(IDatabaseAsync database)
     {
-        var value = await database.HashGetAsync(_keys.Store, LayoutField).ConfigureAwait(false);
+        var value = await database.HashGetAsync(_keys.Store, _layoutField).ConfigureAwait(false);
         if (value.IsNull)
         {
             return 0;
@@ -365,7 +365,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
         int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var version)
             ? version
             : throw new InvalidOperationException(
-                $"The field {LayoutField} of the Redis hash {_keys.Store} holds \"{value}\", which is not a key-layout version. " +
+                $"The field {_layoutField} of the Redis hash {_keys.Store} holds \"{value}\", which is not a key-layout version. " +
                 $"Set it to the layout version the keys under the prefix \"{_keyPrefix}\" follow, as {MigrationScript} says.");
 
     /// <summary>Waits for the migration lock, logging once when another node holds it.</summary>
@@ -373,7 +373,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
     {
         var logged = false;
         // Sent as written: StringSetAsync turns a whole number of seconds into EX, and the store sets keys with NX PX only.
-        while ((await database.ExecuteAsync("SET", _keys.MigrationLock, token, "NX", "PX", MigrationLockExpiryMilliseconds)
+        while ((await database.ExecuteAsync("SET", _keys.MigrationLock, token, "NX", "PX", _migrationLockExpiryMilliseconds)
             .ConfigureAwait(false)).IsNull)
         {
             if (!logged)
@@ -383,7 +383,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
             }
 
             // The wait has no limit of its own: it ends when the holder releases the lock or it expires, or ct cancels it.
-            await Task.Delay(MigrationLockPoll, _timeProvider, ct).ConfigureAwait(false);
+            await Task.Delay(_migrationLockPoll, _timeProvider, ct).ConfigureAwait(false);
         }
     }
 
@@ -437,12 +437,12 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
     private sealed record Retention(TimeSpan Succeeded, TimeSpan Cancelled, TimeSpan DeadLettered);
 
     private static bool IsStale(RedisResult reply) =>
-        !reply.IsNull && reply.Resp2Type is ResultType.BulkString or ResultType.SimpleString && (string?)reply == StaleReply;
+        !reply.IsNull && reply.Resp2Type is ResultType.BulkString or ResultType.SimpleString && (string?)reply == _staleReply;
 
     /// <summary>Throws when a call has read <paramref name="reads"/> times, each made stale by other calls before its script ran.</summary>
     private static void RequireAnotherRead(int reads, string what)
     {
-        if (reads >= MaxReads)
+        if (reads >= _maxReads)
         {
             throw new InvalidOperationException(
                 $"The Redis store could not {what}: {reads} times in a row, other calls changed the keys it read before its " +

@@ -12,10 +12,10 @@ namespace Bellhop.Dashboard.Tests.TestSupport;
 /// </summary>
 internal sealed class StoreSnapshot
 {
-    private const int PageSize = 500;
+    private const int _pageSize = 500;
 
     // Past the newest a store keeps per namespace, so the snapshot holds every launch.
-    private const int LaunchPage = 10_000;
+    private const int _launchPage = 10_000;
 
     private StoreSnapshot(IReadOnlyList<string> lines) => Lines = lines;
 
@@ -32,14 +32,14 @@ internal sealed class StoreSnapshot
         JobId? after = null;
         while (true)
         {
-            var page = await store.QueryJobsAsync(new JobQuery(), new JobIndexPage(PageSize, after), Ct);
+            var page = await store.QueryJobsAsync(new JobQuery(), new JobIndexPage(_pageSize, after), Ct);
             foreach (var summary in page)
             {
                 lines.Add("job " + Serialize(await store.GetJobAsync(summary.Id, Ct)));
                 lines.Add("history " + Serialize(await store.GetJobHistoryAsync(summary.Id, Ct)));
             }
 
-            if (page.Count < PageSize)
+            if (page.Count < _pageSize)
             {
                 break;
             }
@@ -78,7 +78,7 @@ internal sealed class StoreSnapshot
             lines.Add("api key " + Serialize(key));
         }
 
-        foreach (var launch in await store.GetLaunchesAsync(LaunchPage, Ct))
+        foreach (var launch in await store.GetLaunchesAsync(_launchPage, Ct))
         {
             lines.Add("launch " + Serialize(launch));
         }

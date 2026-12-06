@@ -7,7 +7,7 @@ namespace Bellhop.StaticState.Tests;
 /// <summary>The scan's rule, on fixture fields whose verdict is known, so a pass of the real scan means something.</summary>
 public sealed class StaticStateScanTests
 {
-    private const BindingFlags Statics = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+    private const BindingFlags _statics = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
     public static TheoryData<string, string> SharedState => new()
     {
@@ -76,7 +76,7 @@ public sealed class StaticStateScanTests
     [Trait("Req", "NFR-53")]
     public void Judge_LambdasAndComparersWithNoCapture_GiveNoReason()
     {
-        var fields = typeof(StaticFixtures.Lambdas).GetFields(Statics);
+        var fields = typeof(StaticFixtures.Lambdas).GetFields(_statics);
 
         fields.Should().HaveCount(3).And.AllSatisfy(field => StaticStateScan.Judge(field).Should().BeNull(field.Name));
     }
@@ -87,7 +87,7 @@ public sealed class StaticStateScanTests
     {
         var caches = typeof(StaticFixtures.Lambdas).GetNestedTypes(BindingFlags.NonPublic)
             .Where(type => type.IsDefined(typeof(CompilerGeneratedAttribute)))
-            .SelectMany(type => type.GetFields(Statics))
+            .SelectMany(type => type.GetFields(_statics))
             .ToList();
 
         caches.Should().Contain(field => !field.IsInitOnly, "else this test proves nothing");
@@ -139,7 +139,7 @@ public sealed class StaticStateScanTests
     {
         var tools = BellhopAssemblies.Load().Assemblies
             .SelectMany(assembly => assembly.GetTypes())
-            .SelectMany(type => type.GetFields(Statics).Select(field => (Field: field, Tool: ToolOf(field))))
+            .SelectMany(type => type.GetFields(_statics).Select(field => (Field: field, Tool: ToolOf(field))))
             .Where(found => found.Tool is not null)
             .ToList();
 
@@ -163,5 +163,5 @@ public sealed class StaticStateScanTests
     }
 
     private static FieldInfo Field(Type type, string name) =>
-        type.GetField(name, Statics) ?? throw new InvalidOperationException($"{type.Name} has no static field {name}.");
+        type.GetField(name, _statics) ?? throw new InvalidOperationException($"{type.Name} has no static field {name}.");
 }

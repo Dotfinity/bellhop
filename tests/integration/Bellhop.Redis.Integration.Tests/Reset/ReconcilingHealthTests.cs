@@ -26,9 +26,9 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </remarks>
 public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(server)
 {
-    private const string Reconciling = "reconciling after a reset or on a new server";
+    private const string _reconciling = "reconciling after a reset or on a new server";
 
-    private static readonly TimeSpan StaleNodeAge = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _staleNodeAge = TimeSpan.FromMinutes(5);
 
     [Fact]
     [Trait("Req", "REQ-508")]
@@ -50,7 +50,7 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
         store.Readiness.LeaveReconciling().Should().BeTrue();
         var ended = await store.ReadServerAsync(Ct);
 
-        ready.Degraded.Should().Contain("MemoryDegradedShare").And.NotContain(Reconciling);
+        ready.Degraded.Should().Contain("MemoryDegradedShare").And.NotContain(_reconciling);
         reconciling.Degraded.Should().StartWith(ready.Degraded + "; ").And.EndWith(
             "the Redis store is reconciling after a reset or on a new server: claims and recurring occurrences are paused until it ends");
         ended.Degraded.Should().Be(ready.Degraded, "the reconciliation no longer holds the node Degraded");
@@ -85,8 +85,8 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
         var after = await RunsAsync(host, 3);
 
         reconciling.Status.Should().Be(HealthStatus.Degraded);
-        reconciling.Description.Should().Contain(Reconciling);
-        after.Should().AllSatisfy(r => r.Description.Should().NotContain(Reconciling));
+        reconciling.Description.Should().Contain(_reconciling);
+        after.Should().AllSatisfy(r => r.Description.Should().NotContain(_reconciling));
         after.Select(r => r.Status).Should().Equal([HealthStatus.Degraded, HealthStatus.Degraded, HealthStatus.Healthy],
             "recovery follows the node's passing runs in a row");
         host.Logged(newServer ? "StoreInitialised" : "StoreWasReset").Should().ContainSingle();
@@ -111,10 +111,10 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
         var joined = await CheckAsync(first);
 
         alone.Status.Should().Be(HealthStatus.Unhealthy, "fewer worker nodes are alive than MinNodesAlive, which reports Unhealthy on the same run");
-        alone.Description.Should().Contain("MinNodesAlive").And.NotContain(Reconciling);
+        alone.Description.Should().Contain("MinNodesAlive").And.NotContain(_reconciling);
         store.Readiness.State.Should().Be(RedisStoreState.Reconciling, "the wait of 30 seconds has not passed");
         joined.Status.Should().Be(HealthStatus.Degraded, "from Unhealthy a node that still reconciles drops to Degraded");
-        joined.Description.Should().Contain(Reconciling);
+        joined.Description.Should().Contain(_reconciling);
     }
 
     private RedisHost WorkerHost(string leaseDuration, int minNodesAlive = 1) =>
@@ -124,7 +124,7 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
                 b.UseRedis(Scope.ConnectionString(), o =>
                 {
                     o.KeyPrefix = Scope.Prefix;
-                    o.StaleNodeAge = StaleNodeAge;
+                    o.StaleNodeAge = _staleNodeAge;
                 }).AddWorker();
                 b.Services.AddHealthChecks().AddBellhopHealthCheck();
             },

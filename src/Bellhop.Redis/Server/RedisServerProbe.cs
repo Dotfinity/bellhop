@@ -21,7 +21,7 @@ internal static class RedisServerProbe
 
     // INFO through a script, for a multiplexer that refuses INFO itself (one without allowAdmin, which the application
     // gave the store): a script may call INFO but not CONFIG.
-    private const string InfoScript = "return redis.call('INFO')";
+    private const string _infoScript = "return redis.call('INFO')";
 
     /// <summary>
     /// Checks the server after its HELLO (<see cref="ReadHelloAsync"/>): INFO, the trivial script, then CONFIG GET for what
@@ -53,7 +53,7 @@ internal static class RedisServerProbe
         {
             try
             {
-                reply = await ExecuteAsync(server, "EVAL", InfoScript, 0).ConfigureAwait(false);
+                reply = await ExecuteAsync(server, "EVAL", _infoScript, 0).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is RedisServerException or RedisCommandException)
             {

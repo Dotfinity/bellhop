@@ -20,20 +20,20 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class DashboardBasicAuthStartupTests
 {
-    private const string Section = "Bellhop:Dashboard:BasicAuth";
+    private const string _section = "Bellhop:Dashboard:BasicAuth";
 
     // Configured as the second user's PasswordHash; each must stop the start. None of them is any test user's hash.
-    private const string PlainText = "plain-pw-6a0e93f1d2";
-    private const string Argon2 = "$argon2id$v=19$m=65536,t=3,p=4$YXJnb25zYWx0YXJnb25zYWx0$9Qk1pXc3wT7lBvRZy2mH0aE5uN8sDfGjKqLoPiUtYrW";
-    private const string Sha1 = "$pbkdf2-sha1$i=600000$c2hhMXNhbHRzaGExc2FsdA$q83vEclyCfmh1WnUrAn1+Q7jzOcVhPcK";
+    private const string _plainText = "plain-pw-6a0e93f1d2";
+    private const string _argon2 = "$argon2id$v=19$m=65536,t=3,p=4$YXJnb25zYWx0YXJnb25zYWx0$9Qk1pXc3wT7lBvRZy2mH0aE5uN8sDfGjKqLoPiUtYrW";
+    private const string _sha1 = "$pbkdf2-sha1$i=600000$c2hhMXNhbHRzaGExc2FsdA$q83vEclyCfmh1WnUrAn1+Q7jzOcVhPcK";
 
     public static TheoryData<string> OtherEnvironments => ["Production", "Staging", "Custom"];
 
     public static TheoryData<string, string> UnsupportedPasswords => new()
     {
-        { PlainText, "plain text" },
-        { Argon2, "Argon2" },
-        { Sha1, "PBKDF2-HMAC-SHA1" },
+        { _plainText, "plain text" },
+        { _argon2, "Argon2" },
+        { _sha1, "PBKDF2-HMAC-SHA1" },
         { "$pbkdf2-sha256$i=599999$c2hhMjU2c2FsdHNoYTI1Ng$" + new string('Q', 43), "fewer than 600,000 iterations" },
     };
 
@@ -41,9 +41,9 @@ public sealed class DashboardBasicAuthStartupTests
 
     static DashboardBasicAuthStartupTests()
     {
-        ApiKeySecrets.AddPassword(PlainText, "configured in plain text");
-        ApiKeySecrets.AddPasswordHash(Argon2, "configured as Argon2");
-        ApiKeySecrets.AddPasswordHash(Sha1, "configured as PBKDF2-HMAC-SHA1");
+        ApiKeySecrets.AddPassword(_plainText, "configured in plain text");
+        ApiKeySecrets.AddPasswordHash(_argon2, "configured as Argon2");
+        ApiKeySecrets.AddPasswordHash(_sha1, "configured as PBKDF2-HMAC-SHA1");
     }
 
     [Theory]
@@ -67,7 +67,7 @@ public sealed class DashboardBasicAuthStartupTests
         var failure = await app.StartFailsAsync();
 
         failure.Should().BeOfType<InvalidOperationException>();
-        failure.Message.Should().Contain($"the password of the user \"bob\" ({Section}:Users:1) is not a supported salted hash")
+        failure.Message.Should().Contain($"the password of the user \"bob\" ({_section}:Users:1) is not a supported salted hash")
             .And.Contain(problem)
             .And.Contain("DashboardPasswordHash.Create(")
             .And.Contain("/jobs");
@@ -108,10 +108,10 @@ public sealed class DashboardBasicAuthStartupTests
     [Trait("Req", "REQ-336")]
     public async Task TheCodesAction_RunsAfterConfiguration_AndCanAddUsersAndCorrectSettings()
     {
-        var configuration = new Dictionary<string, string?>(Users(("bob", PlainText, null)))
+        var configuration = new Dictionary<string, string?>(Users(("bob", _plainText, null)))
         {
-            [$"{Section}:MaxFailedLogins"] = "0",
-            [$"{Section}:LoginLockoutWindow"] = "00:05:00",
+            [$"{_section}:MaxFailedLogins"] = "0",
+            [$"{_section}:LoginLockoutWindow"] = "00:05:00",
         };
         DashboardBasicAuthOptions? seen = null;
         await using var app = TestApp.Create(
@@ -119,7 +119,7 @@ public sealed class DashboardBasicAuthStartupTests
             a => a.MapBellhopDashboard(TestApp.Path).RequireBasicAuth(o =>
             {
                 (o.Users.Single().Name, o.Users.Single().PasswordHash, o.MaxFailedLogins, o.LoginLockoutWindow)
-                    .Should().Be(("bob", PlainText, 0, TimeSpan.FromMinutes(5)), "configuration was read first");
+                    .Should().Be(("bob", _plainText, 0, TimeSpan.FromMinutes(5)), "configuration was read first");
                 o.Users.Clear();
                 o.Users.Add(BasicAuthUser.Alice.Configured);
                 o.MaxFailedLogins = 2;
@@ -158,7 +158,7 @@ public sealed class DashboardBasicAuthStartupTests
         await using var app = TestApp.Create(
             environment,
             a => a.MapBellhopDashboard(TestApp.Path).RequireAuthorization(TestAuth.StaffPolicy),
-            configuration: Users(("bob", PlainText, null), ("", Argon2, "Nonsense")));
+            configuration: Users(("bob", _plainText, null), ("", _argon2, "Nonsense")));
 
         await app.StartAsync();
 
@@ -266,7 +266,7 @@ public sealed class DashboardBasicAuthStartupTests
 
         var failure = await app.StartFailsAsync();
 
-        failure.Message.Should().Contain("it has no user").And.Contain($"{Section}:Users");
+        failure.Message.Should().Contain("it has no user").And.Contain($"{_section}:Users");
         app.Order.Should().NotContain("store created");
     }
 
@@ -326,11 +326,11 @@ public sealed class DashboardBasicAuthStartupTests
         var configuration = new Dictionary<string, string?>();
         for (var i = 0; i < users.Length; i++)
         {
-            configuration[$"{Section}:Users:{i}:Name"] = users[i].Name;
-            configuration[$"{Section}:Users:{i}:PasswordHash"] = users[i].Hash;
+            configuration[$"{_section}:Users:{i}:Name"] = users[i].Name;
+            configuration[$"{_section}:Users:{i}:PasswordHash"] = users[i].Hash;
             if (users[i].Permission is { } permission)
             {
-                configuration[$"{Section}:Users:{i}:Permission"] = permission;
+                configuration[$"{_section}:Users:{i}:Permission"] = permission;
             }
         }
 

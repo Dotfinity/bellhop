@@ -5,7 +5,7 @@ namespace Bellhop.Benchmarks.Tests.HarnessTests;
 
 public sealed class ClockOffsetTests
 {
-    private static readonly DateTimeOffset Before = SampleResults.StartedAt;
+    private static readonly DateTimeOffset _before = SampleResults.StartedAt;
 
     [Theory]
     [Trait("Req", "TECH-123")]
@@ -16,7 +16,7 @@ public sealed class ClockOffsetTests
     [InlineData(30, 15, 0)]
     public void ClockSample_OffsetIsTheStoresClockMinusTheRoundTripsMidpoint(double roundTripMs, double storeAfterBeforeMs, double expectedOffsetMs)
     {
-        var sample = Sample(Before, roundTripMs, storeAfterBeforeMs);
+        var sample = Sample(_before, roundTripMs, storeAfterBeforeMs);
 
         sample.RoundTrip.Should().Be(TimeSpan.FromMilliseconds(roundTripMs));
         sample.Offset.Should().Be(TimeSpan.FromMilliseconds(expectedOffsetMs));
@@ -28,9 +28,9 @@ public sealed class ClockOffsetTests
     {
         var samples = new[]
         {
-            Sample(Before, roundTripMs: 12, storeAfterBeforeMs: 20),
-            Sample(Before.AddSeconds(1), roundTripMs: 2, storeAfterBeforeMs: 3),
-            Sample(Before.AddSeconds(2), roundTripMs: 6, storeAfterBeforeMs: -10),
+            Sample(_before, roundTripMs: 12, storeAfterBeforeMs: 20),
+            Sample(_before.AddSeconds(1), roundTripMs: 2, storeAfterBeforeMs: 3),
+            Sample(_before.AddSeconds(2), roundTripMs: 6, storeAfterBeforeMs: -10),
         };
 
         var offset = ClockOffset.FromSamples(samples);
@@ -42,7 +42,7 @@ public sealed class ClockOffsetTests
     [Trait("Req", "TECH-123")]
     public void FromSamples_OneSample_IsThatSamplesOffset()
     {
-        var sample = Sample(Before, roundTripMs: 40, storeAfterBeforeMs: 50);
+        var sample = Sample(_before, roundTripMs: 40, storeAfterBeforeMs: 50);
 
         ClockOffset.FromSamples([sample]).Should().Be(new ClockOffset(sample.Offset, sample.RoundTrip));
     }

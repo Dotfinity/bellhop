@@ -6,7 +6,7 @@ namespace Bellhop.Benchmarks.Tests.HarnessTests;
 
 public sealed class ResultFormatTests
 {
-    private const string Canary = "canary-74";
+    private const string _canary = "canary-74";
 
     [Fact]
     [Trait("Req", "TECH-123")]
@@ -201,8 +201,8 @@ public sealed class ResultFormatTests
             name => name switch
             {
                 BenchmarkSettings.ModeVariable => "short",
-                BenchmarkSettings.PostgresVariable => "Host=bench-db;Username=bench;Password=" + Canary,
-                BenchmarkSettings.RedisVariable => "bench-redis:6379,password=" + Canary,
+                BenchmarkSettings.PostgresVariable => "Host=bench-db;Username=bench;Password=" + _canary,
+                BenchmarkSettings.RedisVariable => "bench-redis:6379,password=" + _canary,
                 "BELLHOP_BENCH_POSTGRES_IMAGE" => "postgres:17.2",
                 "BELLHOP_BENCH_SERVER_LOCATION" => "same host",
                 "RUNNER_ENVIRONMENT" => "github-hosted",
@@ -216,9 +216,9 @@ public sealed class ResultFormatTests
         var result = SampleResults.Result(
             value: value, jobs: new JobTally(10, executed, 0), machine: SampleResults.Machine(settings.Descriptive), server: server);
 
-        ResultFormat.ToJson(result).Should().NotContain(Canary).And.NotContain("bench-db").And.NotContain("bench-redis");
-        ResultFormat.ToMarkdown(result).Should().NotContain(Canary).And.NotContain("bench-db").And.NotContain("bench-redis");
-        ResultFormat.FailureMessage(result).Should().NotContain(Canary).And.NotContain("bench-db").And.NotContain("bench-redis");
+        ResultFormat.ToJson(result).Should().NotContain(_canary).And.NotContain("bench-db").And.NotContain("bench-redis");
+        ResultFormat.ToMarkdown(result).Should().NotContain(_canary).And.NotContain("bench-db").And.NotContain("bench-redis");
+        ResultFormat.FailureMessage(result).Should().NotContain(_canary).And.NotContain("bench-db").And.NotContain("bench-redis");
     }
 
     [Theory]

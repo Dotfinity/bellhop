@@ -10,13 +10,13 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class JobLifecycleStoreTests(PostgresServer server)
 {
-    private const string TraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    private const string _traceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static JobClaim Claim(string node = "runner") => new(node, ["default"], ["PlainJob"], Lease);
+    private static JobClaim Claim(string node = "runner") => new(node, ["default"], ["PlainJob"], _lease);
 
     private static NewJob Plain(int maxAttempts = 5) => new("PlainJob", "{}", "default", maxAttempts: maxAttempts);
 
@@ -37,7 +37,7 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
         var parent = (await store.CreateJobAsync(new NewJob("Parent", "{}", "other"), "client", Ct)).JobId;
         var id = (await store.CreateJobAsync(
             new NewJob(
-                "PlainJob", "{\"To\":\"ada\"}", "default", priority: 4, parentId: parent, traceParent: TraceParent, traceState: "congo=t61rcWkgMzE",
+                "PlainJob", "{\"To\":\"ada\"}", "default", priority: 4, parentId: parent, traceParent: _traceParent, traceState: "congo=t61rcWkgMzE",
                 maxAttempts: 3, retryDelays: [TimeSpan.FromSeconds(2), TimeSpan.FromTicks(123_456_789)], timeout: TimeSpan.FromMinutes(7)),
             "client",
             Ct)).JobId;
@@ -49,14 +49,14 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
         (stored.Id, stored.Name, stored.Queue, stored.Priority, stored.State, stored.Payload, stored.Attempt, stored.MaxAttempts)
             .Should().Be((id, "PlainJob", "default", 4, JobState.Processing, "{\"To\":\"ada\"}", 1, 3));
         (stored.Timeout, stored.ParentId, stored.TraceParent, stored.TraceState, stored.LeaseOwner, stored.RetryAt)
-            .Should().Be((TimeSpan.FromMinutes(7), parent, TraceParent, "congo=t61rcWkgMzE", "runner", (DateTimeOffset?)null));
+            .Should().Be((TimeSpan.FromMinutes(7), parent, _traceParent, "congo=t61rcWkgMzE", "runner", (DateTimeOffset?)null));
         stored.RetryDelays.Should().Equal(TimeSpan.FromSeconds(2), TimeSpan.FromTicks(123_456_789));
         stored.Parameters.Should().BeEmpty();
         var claim = (await store.GetJobHistoryAsync(id, Ct))![^1];
         (claim.From, claim.To, claim.Reason, claim.Node).Should().Be((JobState.Enqueued, JobState.Processing, JobTransitionReason.Claimed, "runner"));
-        stored.LeaseExpiresAt.Should().Be(claim.At + Lease, "the lease ends a lease duration after the store's time of the claim");
+        stored.LeaseExpiresAt.Should().Be(claim.At + _lease, "the lease ends a lease duration after the store's time of the claim");
 
-        (await store.RenewLeaseAsync(id, claimed.LeaseToken, Lease, Ct)).Should().NotBeNull("the claim's token is the job's");
+        (await store.RenewLeaseAsync(id, claimed.LeaseToken, _lease, Ct)).Should().NotBeNull("the claim's token is the job's");
         (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "runner", Cursor("\"done\""), Ct)).Should().NotBeNull();
         (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "runner", null, Ct)).Should().BeNull("repeating a success changes nothing");
 
@@ -183,12 +183,12 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
         longer.Should().NotBeNull().And.BeAfter(claimed.Job.LeaseExpiresAt!.Value);
         shorter.Should().Be(longer, "a renewal never moves the lease's end earlier");
         (await store.GetJobAsync(id, Ct))!.LeaseExpiresAt.Should().Be(longer);
-        (await store.RenewLeaseAsync(id, "another-token", Lease, Ct)).Should().BeNull();
-        (await store.RenewLeaseAsync(new JobId("0000000000000009999"), claimed.LeaseToken, Lease, Ct)).Should().BeNull();
+        (await store.RenewLeaseAsync(id, "another-token", _lease, Ct)).Should().BeNull();
+        (await store.RenewLeaseAsync(new JobId("0000000000000009999"), claimed.LeaseToken, _lease, Ct)).Should().BeNull();
         (await store.GetJobHistoryAsync(id, Ct))!.Should().HaveCount(2, "a renewal records no transition");
 
         await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "runner", null, Ct);
-        (await store.RenewLeaseAsync(id, claimed.LeaseToken, Lease, Ct)).Should().BeNull("the job is no longer processing");
+        (await store.RenewLeaseAsync(id, claimed.LeaseToken, _lease, Ct)).Should().BeNull("the job is no longer processing");
     }
 
     [Fact]
@@ -216,7 +216,7 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
         var current = (await store.ClaimJobAsync(Claim("other-node"), Ct))!;
         current.LeaseToken.Should().NotBe(stale.LeaseToken);
 
-        (await store.RenewLeaseAsync(id, stale.LeaseToken, Lease, Ct)).Should().BeNull();
+        (await store.RenewLeaseAsync(id, stale.LeaseToken, _lease, Ct)).Should().BeNull();
         (await store.MarkJobSucceededAsync(id, stale.LeaseToken, "lost-node", null, Ct)).Should().BeNull();
         (await store.MarkJobFailedAsync(id, stale.LeaseToken, "lost-node", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeNull();
 
@@ -283,7 +283,7 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
         (shutdown.From, shutdown.To, shutdown.Reason, shutdown.Node, shutdown.Failure).Should().Be(
             (JobState.Processing, JobState.Enqueued, JobTransitionReason.Shutdown, "node-a", (JobFailure?)null));
         (await store.MarkJobSucceededAsync(id, held.LeaseToken, "node-a", null, Ct)).Should().BeNull("the released run is stale");
-        (await store.RenewLeaseAsync(id, held.LeaseToken, Lease, Ct)).Should().BeNull();
+        (await store.RenewLeaseAsync(id, held.LeaseToken, _lease, Ct)).Should().BeNull();
         var again = (await store.ClaimJobAsync(Claim("node-b"), Ct))!;
         (again.Job.Id, again.Job.Attempt).Should().Be((waiting, 1), "a released job waits behind the jobs of its priority already enqueued");
         (await store.ClaimJobAsync(Claim("node-b"), Ct))!.Job.Attempt.Should().Be(1, "the interrupted attempt was not counted");

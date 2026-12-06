@@ -72,17 +72,17 @@ namespace Bellhop.SqlServer.Storage;
 internal sealed class SqlServerRuleEvaluator
 {
     // A failure-rate evaluation counts at most this many pages of transitions; the rest wait for the next one.
-    private const int RatePageSize = 10_000;
-    private const int MaxRatePages = 3;
+    private const int _ratePageSize = 10_000;
+    private const int _maxRatePages = 3;
 
     // The most counts per job name one evaluation drops: a minute's row each minute is all the steady state adds.
-    private const int RatePrunePerName = 100;
+    private const int _ratePrunePerName = 100;
 
     // A version's threshold for a trigger that reads none: no trigger that watches events reads a negative one.
-    private const double NoThreshold = -1;
+    private const double _noThreshold = -1;
 
     // The event keys the marks hold, at most a node's id and a prefix and a time.
-    private const int MaxEventKeyLength = 250;
+    private const int _maxEventKeyLength = 250;
 
     private readonly Func<SqlConnection, SqlTransaction, string, NotificationFiring, CancellationToken, Task<NotificationDelivery>> _decide;
     private readonly string _getVersion;
@@ -221,13 +221,13 @@ internal sealed class SqlServerRuleEvaluator
 
         _getMarks = $"""
             SELECT event FROM {s}.notification_event_marks
-            WHERE [rule] = @rule AND event IN (SELECT CAST(x.value AS nvarchar({MaxEventKeyLength})) COLLATE {StoreSql.Binary} FROM OPENJSON(@events) AS x)
+            WHERE [rule] = @rule AND event IN (SELECT CAST(x.value AS nvarchar({_maxEventKeyLength})) COLLATE {StoreSql.Binary} FROM OPENJSON(@events) AS x)
             """;
 
         _insertMarks = $"""
             INSERT INTO {s}.notification_event_marks ([rule], event, delivery_id)
             SELECT @rule, m.event, m.delivery_id
-            FROM OPENJSON(@marks) WITH (event nvarchar({MaxEventKeyLength}) '$.e', delivery_id bigint '$.d') AS m
+            FROM OPENJSON(@marks) WITH (event nvarchar({_maxEventKeyLength}) '$.e', delivery_id bigint '$.d') AS m
             """;
 
         // Locked past, so an open transaction's transition does not hold the start back: counting starts after the latest
@@ -253,7 +253,7 @@ internal sealed class SqlServerRuleEvaluator
                 attempts bigint NOT NULL, failures bigint NOT NULL, PRIMARY KEY (name, minute));
             BEGIN TRY
                 INSERT INTO @page (id, at, job_id, reason, from_state, to_state)
-                SELECT TOP ({RatePageSize}) t.id, t.at, t.job_id, t.reason, t.from_state, t.to_state
+                SELECT TOP ({_ratePageSize}) t.id, t.at, t.job_id, t.reason, t.from_state, t.to_state
                 FROM {s}.job_transitions AS t WITH (READPAST)
                 WHERE t.id > (SELECT p.last_transition FROM {s}.notification_rate_progress AS p WHERE p.singleton = 1)
                 ORDER BY t.id;
@@ -324,7 +324,7 @@ internal sealed class SqlServerRuleEvaluator
                     ORDER BY c.minute DESC
                 ) AS kept
                 CROSS APPLY (
-                    SELECT TOP ({RatePrunePerName}) c.name, c.minute FROM {s}.notification_rate_counts AS c
+                    SELECT TOP ({_ratePrunePerName}) c.name, c.minute FROM {s}.notification_rate_counts AS c
                     WHERE c.name = t.name AND c.minute < kept.minute
                     ORDER BY c.minute
                 ) AS d;
@@ -703,7 +703,7 @@ internal sealed class SqlServerRuleEvaluator
 
     /// <summary>
     /// Brings the failure-rate counts up to date: starts them at the latest transition when none were kept, counts up to
-    /// <see cref="MaxRatePages"/> pages of the transitions after the last one counted, and drops the counts no window can
+    /// <see cref="_maxRatePages"/> pages of the transitions after the last one counted, and drops the counts no window can
     /// reach.
     /// </summary>
     private async Task CountRatesAsync(Run run, CancellationToken ct)
@@ -714,15 +714,15 @@ internal sealed class SqlServerRuleEvaluator
         }
 
         var behind = true;
-        for (var page = 0; page < MaxRatePages && behind; page++)
+        for (var page = 0; page < _maxRatePages && behind; page++)
         {
             await using var command = run.Command(_countRates);
-            behind = await command.ExecuteScalarOrCancelAsync(ct).ConfigureAwait(false) is int counted && counted == RatePageSize;
+            behind = await command.ExecuteScalarOrCancelAsync(ct).ConfigureAwait(false) is int counted && counted == _ratePageSize;
         }
 
         if (behind && Interlocked.Exchange(ref _ratesBehind, 1) == 0)
         {
-            SqlServerLog.NotificationRatesBehind(_logger, _schema, MaxRatePages * RatePageSize);
+            SqlServerLog.NotificationRatesBehind(_logger, _schema, _maxRatePages * _ratePageSize);
         }
         else if (!behind && Interlocked.Exchange(ref _ratesBehind, 0) == 1)
         {
@@ -777,7 +777,7 @@ internal sealed class SqlServerRuleEvaluator
     {
         Add(parameters, "rule", SqlDbType.NVarChar, rule.Name, NotificationRule.MaxNameLength);
         Add(parameters, "trigger", SqlDbType.Int, (int)rule.Trigger);
-        Add(parameters, "threshold", SqlDbType.Float, rule.Threshold ?? NoThreshold);
+        Add(parameters, "threshold", SqlDbType.Float, rule.Threshold ?? _noThreshold);
         Add(parameters, "tolerance_ticks", SqlDbType.BigInt, rule.Tolerance?.Ticks ?? -1L);
     }
 

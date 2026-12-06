@@ -17,7 +17,7 @@ namespace Bellhop.Dashboard.Tests.Network;
 internal sealed class OutboundNetworkListener : EventListener
 {
     // Each source, and the event it writes when an operation starts.
-    private static readonly Dictionary<string, string> Starts = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, string> _starts = new(StringComparer.Ordinal)
     {
         ["System.Net.Sockets"] = "ConnectStart",
         ["System.Net.Http"] = "RequestStart",
@@ -25,7 +25,7 @@ internal sealed class OutboundNetworkListener : EventListener
         ["System.Net.Security"] = "HandshakeStart",
     };
 
-    private const int StackFrames = 40;
+    private const int _stackFrames = 40;
 
     private readonly ConcurrentQueue<NetworkEvent> _heard = new();
     private readonly AsyncLocal<bool> _marked = new();
@@ -43,7 +43,7 @@ internal sealed class OutboundNetworkListener : EventListener
     // Also called from the base constructor, for the sources that already exist.
     protected override void OnEventSourceCreated(EventSource eventSource)
     {
-        if (Starts.ContainsKey(eventSource.Name))
+        if (_starts.ContainsKey(eventSource.Name))
         {
             EnableEvents(eventSource, EventLevel.Verbose, EventKeywords.All);
         }
@@ -51,7 +51,7 @@ internal sealed class OutboundNetworkListener : EventListener
 
     protected override void OnEventWritten(EventWrittenEventArgs eventData)
     {
-        if (!Starts.TryGetValue(eventData.EventSource.Name, out var start) || eventData.EventName != start)
+        if (!_starts.TryGetValue(eventData.EventSource.Name, out var start) || eventData.EventName != start)
         {
             return;
         }
@@ -62,7 +62,7 @@ internal sealed class OutboundNetworkListener : EventListener
             payload[eventData.PayloadNames![i]] = eventData.Payload?[i];
         }
 
-        var stack = new StackTrace(1, fNeedFileInfo: false).ToString().Split(Environment.NewLine).Take(StackFrames);
+        var stack = new StackTrace(1, fNeedFileInfo: false).ToString().Split(Environment.NewLine).Take(_stackFrames);
         _heard.Enqueue(new NetworkEvent(
             eventData.EventSource.Name,
             start,

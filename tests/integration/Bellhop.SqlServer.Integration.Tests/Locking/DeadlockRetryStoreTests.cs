@@ -24,10 +24,10 @@ namespace Bellhop.SqlServer.Tests.Locking;
 public sealed class DeadlockRetryStoreTests(SqlServerServer server)
 {
     // The store's deadlock retries: a call's fifth deadlock fails it.
-    private const int MaxDeadlockAttempts = 5;
+    private const int _maxDeadlockAttempts = 5;
 
     // SQL Server's error for a deadlock's victim.
-    private const int DeadlockVictim = 1205;
+    private const int _deadlockVictim = 1205;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -54,11 +54,11 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
 
         var holder = await db.OpenAsync();
         var holding = await HoldAsync(holder);
-        await ExecuteAsync(holder, holding, HoldTransitionInserts);
+        await ExecuteAsync(holder, holding, _holdTransitionInserts);
         var run = Call(store, call, finished);
         try
         {
-            for (var round = 1; round <= MaxDeadlockAttempts; round++)
+            for (var round = 1; round <= _maxDeadlockAttempts; round++)
             {
                 var waiting = round;
                 var current = holder.ServerProcessId;
@@ -72,19 +72,19 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
                 SqlConnection? next = null;
                 SqlTransaction? nextTransaction = null;
                 Task? joining = null;
-                if (round < MaxDeadlockAttempts)
+                if (round < _maxDeadlockAttempts)
                 {
                     next = await db.OpenAsync();
                     nextTransaction = await HoldAsync(next);
-                    joining = ExecuteAsync(next, nextTransaction, HoldTransitionInserts);
+                    joining = ExecuteAsync(next, nextTransaction, _holdTransitionInserts);
                     var queued = next.ServerProcessId;
                     await Polling.UntilAsync(
                         async () => await db.ScalarAsync<int>($"SELECT COUNT(*) FROM sys.dm_exec_requests WHERE session_id = {queued} AND wait_type LIKE 'LCK[_]%'") > 0,
                         "the next session waits behind the run's insert");
                 }
 
-                await ExecuteAsync(holder, holding, HoldTheEndOfJobs);
-                await ExecuteAsync(holder, holding, HoldJobs);
+                await ExecuteAsync(holder, holding, _holdTheEndOfJobs);
+                await ExecuteAsync(holder, holding, _holdJobs);
                 if (next is null)
                 {
                     break;
@@ -98,7 +98,7 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
             }
 
             var failed = await FluentActions.Awaiting(() => run.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Should().ThrowAsync<SqlException>();
-            failed.Which.Number.Should().Be(DeadlockVictim, "the last deadlock's error is the call's");
+            failed.Which.Number.Should().Be(_deadlockVictim, "the last deadlock's error is the call's");
         }
         finally
         {
@@ -148,17 +148,17 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
 
     // Shared range locks over every key of job_transitions' clustered index, the end of the range included: any insert waits
     // for them, and sessions that hold them do not wait for each other.
-    private const string HoldTransitionInserts = "SELECT COUNT(*) FROM bellhop.job_transitions WITH (HOLDLOCK, ROWLOCK, INDEX(1));";
+    private const string _holdTransitionInserts = "SELECT COUNT(*) FROM bellhop.job_transitions WITH (HOLDLOCK, ROWLOCK, INDEX(1));";
 
     // The range past the newest job, the run's own included (read without a lock), so no job can be added after it. Taken
     // before HoldJobs waits on the run's job: once the deadlock lets that scan go on, the run's next try could otherwise add
     // its job past the scan's end before the scan locks it, and be made a victim twice in one round.
-    private const string HoldTheEndOfJobs =
+    private const string _holdTheEndOfJobs =
         "SELECT COUNT(*) FROM bellhop.jobs WITH (UPDLOCK, HOLDLOCK, ROWLOCK, INDEX(1)) WHERE id > (SELECT MAX(id) FROM bellhop.jobs WITH (NOLOCK));";
 
     // Update and range locks over every key of jobs: waits for the run's written job, and once granted keeps the run's next
     // try from writing one.
-    private const string HoldJobs = "SELECT COUNT(*) FROM bellhop.jobs WITH (UPDLOCK, HOLDLOCK, ROWLOCK, INDEX(1));";
+    private const string _holdJobs = "SELECT COUNT(*) FROM bellhop.jobs WITH (UPDLOCK, HOLDLOCK, ROWLOCK, INDEX(1));";
 
     private static async Task ExecuteAsync(SqlConnection connection, SqlTransaction transaction, string sql)
     {

@@ -34,18 +34,18 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     // A command's reads are counted in rows and in pages. A few more rows of an index's edge or a probe that finds nothing
     // are noise, and a B-tree that gains a level with twice the rows costs a page more per descent; a command that reads
     // the added rows reads thousands more of each.
-    private const double Slack = 50;
-    private const double PageSlack = 100;
-    private const long EdgeReads = 60;
-    private const int PageSize = 51;
+    private const double _slack = 50;
+    private const double _pageSlack = 100;
+    private const long _edgeReads = 60;
+    private const int _pageSize = 51;
 
     // The reads a series of the jobs list runs at a time: each only reads, and its counts are its own.
-    private const int ConcurrentReads = 6;
-    private const string CustomerTag = "customer:42";
-    private const string Flow = "flow-62500";
+    private const int _concurrentReads = 6;
+    private const string _customerTag = "customer:42";
+    private const string _flow = "flow-62500";
 
     // What FewestMatchesAsync answers for no filter: more than any count.
-    private const long NoFilter = long.MaxValue / 8;
+    private const long _noFilter = long.MaxValue / 8;
 
     private static StoreSql Sql => InventoryCases.Sql;
 
@@ -106,7 +106,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             var finished = plan.ReadsOf("job_transitions").Where(static o => o.Index == "job_transitions_finished").ToList();
             finished.Should().NotBeEmpty("the finished transitions are walked through their index: {0}", plan.Describe());
             finished.Should().OnlyContain(static o => o.Seek != null, "each finished state's walk seeks its state: {0}", plan.Describe());
-            plan.LogicalReads.Should().BeLessThanOrEqualTo(EdgeReads, "with nothing expired the walks stop at the index's edge: {0}", plan.Describe());
+            plan.LogicalReads.Should().BeLessThanOrEqualTo(_edgeReads, "with nothing expired the walks stop at the index's edge: {0}", plan.Describe());
         }
     }
 
@@ -130,7 +130,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         cached.Rows.Should().Be(own.Rows);
         cached.TableScans.Should().BeEmpty("a cached plan seeks as a fresh one does: {0}", cached.Describe());
         ((double)cached.LogicalReads).Should().BeLessThanOrEqualTo(
-            (own.LogicalReads * 3.0 / 2) + PageSlack,
+            (own.LogicalReads * 3.0 / 2) + _pageSlack,
             "the cached plan reads about the pages its own does, {0}: {1}",
             own.LogicalReads,
             cached.Describe());
@@ -185,12 +185,12 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             "the cached plan reads no row of the table but the window's transitions' jobs, each by its id: {0}",
             cached.Describe());
         ((double)cached.AllRowsRead).Should().BeLessThanOrEqualTo(
-            (own.AllRowsRead * 3.0 / 2) + Slack,
+            (own.AllRowsRead * 3.0 / 2) + _slack,
             "the cached plan reads about the rows its own does, {0}: {1}",
             own.AllRowsRead,
             cached.Describe());
         ((double)cached.LogicalReads).Should().BeLessThanOrEqualTo(
-            (own.LogicalReads * 3.0 / 2) + PageSlack,
+            (own.LogicalReads * 3.0 / 2) + _pageSlack,
             "the cached plan reads about the pages its own does, {0}: {1}",
             own.LogicalReads,
             cached.Describe());
@@ -282,7 +282,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             others.Add(await FewestMatchesAsync(combination));
         }
 
-        foreach (var (tag, correlationId) in new (string?, string?)[] { (CustomerTag, null), (null, Flow), (CustomerTag, Flow) })
+        foreach (var (tag, correlationId) in new (string?, string?)[] { (_customerTag, null), (null, _flow), (_customerTag, _flow) })
         {
             var walked = await CountAsync(correlationId is not null
                 ? $"SELECT COUNT_BIG(*) FROM bellhop.job_index WHERE index_name = N'{IJobIndex.CorrelationIdIndex}' AND value = N'{correlationId}'"
@@ -299,7 +299,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
                 for (var i = 0; i < combinations.Count; i++)
                 {
                     cases++;
-                    var fewest = others[i] == NoFilter ? walked : Math.Max(walked, others[i]);
+                    var fewest = others[i] == _noFilter ? walked : Math.Max(walked, others[i]);
                     var plan = plans[i];
                     var read = plan.RowsRead("jobs");
                     var label = $"tag {tag}, correlation id {correlationId}, {combinations[i]}, {(cached ? "the cached plan" : "its own plan")}";
@@ -338,7 +338,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         var failures = new List<string>();
         var report = new StringBuilder();
         var cases = 0;
-        foreach (var tag in new[] { null, CustomerTag })
+        foreach (var tag in new[] { null, _customerTag })
         {
             foreach (var names in new string[]?[] { null, ["task-7"], ["task-7", "task-8"] })
             {
@@ -365,7 +365,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
                                     var read = plan.RowsRead("jobs");
                                     report.AppendLine(Line(label, plan, read, fewest));
                                     var scanned = Scanned(plan, []);
-                                    if (scanned.Count > 0 || read > Math.Max(Bound(fewest), deadLetters + (2 * fewest) + PageSize + 100))
+                                    if (scanned.Count > 0 || read > Math.Max(Bound(fewest), deadLetters + (2 * fewest) + _pageSize + 100))
                                     {
                                         failures.Add(Failure(label, plan, read, fewest, scanned));
                                     }
@@ -436,7 +436,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             var plan = await InventoryCases.Dashboard.Single(c => c.Name == name).MeasureAsync(inventory.Db, inventory.Anchor);
             var read = plan.RowsRead("nodes");
             TestContext.Current.TestOutputHelper?.WriteLine($"{name}: {read} node records read, {recent} with a recent heartbeat, {plan.LogicalReads} logical reads{Environment.NewLine}{plan.Describe()}");
-            if (read > (2 * recent) + PageSize || !plan.ReadsOf("nodes").Any(static o => o.Index == "nodes_by_heartbeat" && o.Seek != null))
+            if (read > (2 * recent) + _pageSize || !plan.ReadsOf("nodes").Any(static o => o.Index == "nodes_by_heartbeat" && o.Seek != null))
             {
                 failures.Add($"{name} read {read} node records, {recent} of them recent:{Environment.NewLine}{plan.Describe()}");
             }
@@ -554,14 +554,14 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         if (inventoryCase.Grows is null)
         {
             ((double)full.AllRowsRead).Should().BeLessThanOrEqualTo(
-                (half.AllRowsRead * 3.0 / 2) + Slack,
+                (half.AllRowsRead * 3.0 / 2) + _slack,
                 "the command reads about as many rows with twice the jobs: {0}, then {1}{2}{3}",
                 half.AllRowsRead,
                 full.AllRowsRead,
                 Environment.NewLine,
                 full.Describe());
             ((double)full.LogicalReads).Should().BeLessThanOrEqualTo(
-                (half.LogicalReads * 3.0 / 2) + PageSlack,
+                (half.LogicalReads * 3.0 / 2) + _pageSlack,
                 "the command reads about as many pages with twice the jobs: {0}, then {1}{2}{3}",
                 half.LogicalReads,
                 full.LogicalReads,
@@ -581,7 +581,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     /// Four times the page or four times the fewest jobs a filter matches, and a thousand more: about one filter's jobs, far
     /// below a table; for no filter, a walk from the newest job or the cursor that keeps every job, twice the page.
     /// </summary>
-    private static double Bound(long fewest) => fewest == NoFilter ? (2 * PageSize) + 100 : (4.0 * Math.Max(PageSize, fewest)) + 1000;
+    private static double Bound(long fewest) => fewest == _noFilter ? (2 * _pageSize) + 100 : (4.0 * Math.Max(_pageSize, fewest)) + 1000;
 
     /// <summary>The value each filter takes when a combination gives it: rare names, a small queue, a parent of a thousand, a day's range a day back, a cursor below it.</summary>
     private JobFilterValues Filters() => new(
@@ -602,7 +602,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     }
 
     private static string Line(string label, QueryPlan plan, long read, long fewest) =>
-        string.Create(CultureInfo.InvariantCulture, $"{label}: {read} jobs read, fewest {(fewest == NoFilter ? "-" : fewest)}, {plan.LogicalReads} logical reads, {plan.Shape()}");
+        string.Create(CultureInfo.InvariantCulture, $"{label}: {read} jobs read, fewest {(fewest == _noFilter ? "-" : fewest)}, {plan.LogicalReads} logical reads, {plan.Shape()}");
 
     private static string Failure(string label, QueryPlan plan, long read, long fewest, List<string> scanned) =>
         string.Create(
@@ -650,7 +650,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         var query = new JobQuery(c.State, c.Names, c.Queue, null, null, c.Parent, c.From, c.Before);
         return new InventoryStatement(
             Sql.QueryJobs(query, c.Names?.Length ?? 0, c.After is not null),
-            p => InventoryCases.JobsList(p, c.After, c.State, c.Names, c.Queue, c.Parent?.Value, c.From, c.Before, PageSize));
+            p => InventoryCases.JobsList(p, c.After, c.State, c.Names, c.Queue, c.Parent?.Value, c.From, c.Before, _pageSize));
     }
 
     /// <summary><see cref="StoreSql.QueryJobsByIndex"/> for the combination, with the parameters <c>QueryJobsAsync</c> gives it.</summary>
@@ -672,7 +672,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             InventoryCases.Add(p, "parent_id", SqlDbType.NVarChar, c.Parent?.Value, JobId.MaxLength);
             SqlServerJobStore.AddTime(p, "from", c.From);
             SqlServerJobStore.AddTime(p, "before", c.Before);
-            InventoryCases.Add(p, "size", SqlDbType.Int, PageSize);
+            InventoryCases.Add(p, "size", SqlDbType.Int, _pageSize);
         });
     }
 
@@ -692,11 +692,11 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
 
             SqlServerJobStore.AddTime(p, "from", query.DeadLetteredFrom);
             SqlServerJobStore.AddTime(p, "before", query.DeadLetteredBefore);
-            InventoryCases.Add(p, "size", SqlDbType.Int, PageSize);
+            InventoryCases.Add(p, "size", SqlDbType.Int, _pageSize);
         });
 
     /// <summary>
-    /// The fewest jobs of the default namespace any one filter of the combination matches on its own; <see cref="NoFilter"/>
+    /// The fewest jobs of the default namespace any one filter of the combination matches on its own; <see cref="_noFilter"/>
     /// for none. The cursor is where the page starts, not a filter: a walk from it stops at the page's end.
     /// </summary>
     private async Task<long> FewestMatchesAsync(JobFilterCombination c)
@@ -727,7 +727,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             counts.Add(await CountJobsAsync($"created_at >= '{Literal(c.From ?? DateTimeOffset.MinValue)}' AND created_at < '{Literal(c.Before ?? DateTimeOffset.MaxValue)}'"));
         }
 
-        return counts.Count == 0 ? NoFilter : counts.Min();
+        return counts.Count == 0 ? _noFilter : counts.Min();
     }
 
     /// <summary>
@@ -771,7 +771,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     /// </summary>
     private async Task<IReadOnlyList<QueryPlan>> MeasureEachAsync(IEnumerable<InventoryStatement> statements)
     {
-        using var slots = new SemaphoreSlim(ConcurrentReads);
+        using var slots = new SemaphoreSlim(_concurrentReads);
         return await Task.WhenAll(statements.Select(async statement =>
         {
             await slots.WaitAsync(Ct);

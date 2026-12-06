@@ -10,7 +10,7 @@ namespace Bellhop.Sqlite.Schema;
 /// <param name="Template">The migration's SQL, with <c>{prefix}</c> where the table prefix goes.</param>
 internal sealed record Migration(int Version, string Description, string Template)
 {
-    private const string PrefixPlaceholder = "{prefix}";
+    private const string _prefixPlaceholder = "{prefix}";
 
     /// <summary>
     /// The exact SQL a node runs for this migration inside one write transaction, and that the DBA script holds: the
@@ -23,7 +23,7 @@ internal sealed record Migration(int Version, string Description, string Templat
     /// </remarks>
     public string Render(string prefix)
     {
-        var migration = Template.Replace(PrefixPlaceholder, prefix, StringComparison.Ordinal).TrimEnd();
+        var migration = Template.Replace(_prefixPlaceholder, prefix, StringComparison.Ordinal).TrimEnd();
         var stamp = string.Create(
             CultureInfo.InvariantCulture,
             $"UPDATE {TablePrefix.Quote(prefix, "store_state")} SET schema_version = {Version} WHERE schema_version < {Version};");

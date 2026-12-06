@@ -9,7 +9,7 @@ namespace Bellhop.SqlServer.Tests.TestSupport;
 /// </summary>
 internal static class DeadlockVictim
 {
-    private const int DeadlockRetried = 4101;
+    private const int _deadlockRetried = 4101;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -40,7 +40,7 @@ internal static class DeadlockVictim
 
     /// <summary>The operations whose deadlock retries the store logged (event 4101), in order.</summary>
     public static List<string> Retried(CapturingLoggerProvider logs) =>
-        [.. logs.Entries.Where(e => e.EventId.Id == DeadlockRetried).Select(e => (string)e.Value("Operation")!)];
+        [.. logs.Entries.Where(e => e.EventId.Id == _deadlockRetried).Select(e => (string)e.Value("Operation")!)];
 
     // A call that ended while the session still holds its locks did not wait as the test needs: say how it ended.
     private static async Task<bool> EndedAsync(Task run, string when)

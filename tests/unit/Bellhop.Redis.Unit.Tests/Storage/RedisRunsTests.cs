@@ -10,14 +10,14 @@ namespace Bellhop.Redis.Tests.Storage;
 /// </summary>
 public sealed class RedisRunsTests
 {
-    private const long Deadline = 1_000_000;
+    private const long _deadline = 1_000_000;
 
     [Fact]
     [Trait("Req", "TECH-130")]
     public void Remember_KeepsTheRunUnderItsToken_UntilItIsForgotten()
     {
         var runs = new RedisRuns();
-        var run = Run("0000000000000000001", Deadline);
+        var run = Run("0000000000000000001", _deadline);
 
         runs.Remember("token-1", run);
 
@@ -38,7 +38,7 @@ public sealed class RedisRunsTests
     public void Forget_OfATokenNotRemembered_ChangesNothing()
     {
         var runs = new RedisRuns();
-        runs.Remember("token-1", Run("0000000000000000001", Deadline));
+        runs.Remember("token-1", Run("0000000000000000001", _deadline));
 
         runs.Forget("token-2");
 
@@ -48,13 +48,13 @@ public sealed class RedisRunsTests
     [Theory]
     [Trait("Req", "TECH-130")]
     [Trait("Req", "REQ-522")]
-    [InlineData(Deadline + 1, Deadline + 1)]
-    [InlineData(Deadline, Deadline)]
-    [InlineData(Deadline - 1, Deadline)]
+    [InlineData(_deadline + 1, _deadline + 1)]
+    [InlineData(_deadline, _deadline)]
+    [InlineData(_deadline - 1, _deadline)]
     public void Renewed_MovesTheDeadlineOnlyToALaterOne(long renewedTo, long expected)
     {
         var runs = new RedisRuns();
-        var run = Run("0000000000000000001", Deadline);
+        var run = Run("0000000000000000001", _deadline);
         runs.Remember("token-1", run);
 
         runs.Renewed("token-1", renewedTo);
@@ -71,7 +71,7 @@ public sealed class RedisRunsTests
     {
         var runs = new RedisRuns();
 
-        runs.Renewed("token-1", Deadline);
+        runs.Renewed("token-1", _deadline);
 
         runs.Count.Should().Be(0);
     }
@@ -81,19 +81,19 @@ public sealed class RedisRunsTests
     public void ForgetLeasesEndedBefore_ForgetsOnlyTheRunsWhoseDeadlineIsEarlier_AndKeepsOneRenewedMeanwhile()
     {
         var runs = new RedisRuns();
-        runs.Remember("ended", Run("0000000000000000001", Deadline - 1));
-        runs.Remember("at-the-bound", Run("0000000000000000002", Deadline));
-        runs.Remember("later", Run("0000000000000000003", Deadline + 1));
-        runs.Remember("renewed", Run("0000000000000000004", Deadline - 10));
-        runs.Renewed("renewed", Deadline + 10);
+        runs.Remember("ended", Run("0000000000000000001", _deadline - 1));
+        runs.Remember("at-the-bound", Run("0000000000000000002", _deadline));
+        runs.Remember("later", Run("0000000000000000003", _deadline + 1));
+        runs.Remember("renewed", Run("0000000000000000004", _deadline - 10));
+        runs.Renewed("renewed", _deadline + 10);
 
-        runs.ForgetLeasesEndedBefore(Deadline);
+        runs.ForgetLeasesEndedBefore(_deadline);
 
         runs.TryGet("ended", out _).Should().BeFalse("its lease ended before the bound");
         runs.TryGet("at-the-bound", out _).Should().BeTrue("a lease ending at the bound did not end before it");
         runs.TryGet("later", out _).Should().BeTrue();
         runs.TryGet("renewed", out var renewed).Should().BeTrue("its renewal moved its deadline past the bound");
-        renewed!.LeaseExpiresAt.Should().Be(Deadline + 10);
+        renewed!.LeaseExpiresAt.Should().Be(_deadline + 10);
         runs.Count.Should().Be(3);
     }
 
@@ -121,7 +121,7 @@ public sealed class RedisRunsTests
         var turns = Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
         {
             start.Wait(TestContext.Current.CancellationToken);
-            return runs.PruneDue(Deadline);
+            return runs.PruneDue(_deadline);
         })).ToList();
 
         start.Set();

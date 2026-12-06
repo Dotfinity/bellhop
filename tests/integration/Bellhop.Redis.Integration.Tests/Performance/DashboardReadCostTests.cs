@@ -14,9 +14,9 @@ namespace Bellhop.Redis.Tests.Performance;
 /// </summary>
 public sealed class DashboardReadCostTests(RedisServer server) : RedisTest(server)
 {
-    private const string Node = "node-1";
+    private const string _node = "node-1";
 
-    private static readonly string[] Scans = ["KEYS", "SCAN", "SSCAN", "HSCAN", "ZSCAN"];
+    private static readonly string[] _scans = ["KEYS", "SCAN", "SSCAN", "HSCAN", "ZSCAN"];
 
     [Fact]
     [Trait("Req", "NFR-16")]
@@ -29,7 +29,7 @@ public sealed class DashboardReadCostTests(RedisServer server) : RedisTest(serve
         var store = Scope.CreateStore();
         for (var i = 0; i < occurrences; i++)
         {
-            await store.CreateOccurrenceAsync(new NewOccurrence("nightly", new NewJob("PlainJob", "{}", "recurring"), OverlapPolicy.Skip, 1), Node, Ct);
+            await store.CreateOccurrenceAsync(new NewOccurrence("nightly", new NewJob("PlainJob", "{}", "recurring"), OverlapPolicy.Skip, 1), _node, Ct);
         }
 
         IReadOnlyList<RecurringOccurrenceRun> latest = [];
@@ -39,7 +39,7 @@ public sealed class DashboardReadCostTests(RedisServer server) : RedisTest(serve
         latest.Select(r => r.Occurrence).Should().Equal(all.Reverse().Take(page), "the read gives the newest 50, newest first");
         var sent = CallRecording.Sent(lines);
         var occurrencesHash = store.Keys.Occurrences("nightly").ToString();
-        sent.Select(l => l.Command).Should().NotContain(["HGETALL", .. Scans], "the read never loads the occurrences hash or scans");
+        sent.Select(l => l.Command).Should().NotContain(["HGETALL", .. _scans], "the read never loads the occurrences hash or scans");
         sent.Where(l => l.Arguments.Count > 1 && l.Arguments[1] == occurrencesHash).Should().ContainSingle()
             .Which.Should().Match<MonitorLine>(l => l.Command == "HMGET" && l.Arguments.Count == 2 + page, "one HMGET of the page's records");
         sent.Should().ContainSingle(l => l.Command == "ZRANGE").Which.Arguments.Should().Equal(
@@ -74,7 +74,7 @@ public sealed class DashboardReadCostTests(RedisServer server) : RedisTest(serve
             "the page's nodes' samples since the time, by node, then by time");
         read.Should().HaveCount(10);
         var sent = CallRecording.Sent(lines);
-        sent.Select(l => l.Command).Should().NotContain(["HGETALL", .. Scans]);
+        sent.Select(l => l.Command).Should().NotContain(["HGETALL", .. _scans]);
         sent.Where(l => l.Command == "ZRANGEBYSCORE").Select(l => l.Arguments[1]).Should().BeEquivalentTo(
             page.Select(n => store.Keys.NodeSamplesOf(n).ToString()), "each node's own samples are read, once each");
         sent.Where(l => l.Command == "HMGET").SelectMany(l => l.Arguments.Skip(2)).Should().OnlyContain(
@@ -92,7 +92,7 @@ public sealed class DashboardReadCostTests(RedisServer server) : RedisTest(serve
         await store.CreateJobsAsync([.. Enumerable.Range(0, keys).Select(i => new NewJob("PlainJob", "{}", "default", concurrencyKey: Key(i)))], "client", Ct);
         for (var i = 0; i < keys; i++)
         {
-            (await store.ClaimJobAsync(new JobClaim(Node, ["default"], ["PlainJob"], TimeSpan.FromMinutes(30)), Ct)).Should().NotBeNull();
+            (await store.ClaimJobAsync(new JobClaim(_node, ["default"], ["PlainJob"], TimeSpan.FromMinutes(30)), Ct)).Should().NotBeNull();
         }
 
         await store.CreateJobsAsync([.. Enumerable.Range(0, 3 * keys).Select(i => new NewJob("PlainJob", "{}", "default", concurrencyKey: Key(i % keys)))], "client", Ct);
@@ -104,7 +104,7 @@ public sealed class DashboardReadCostTests(RedisServer server) : RedisTest(serve
         page.Select(k => k.Key).Should().Equal(Enumerable.Range(100, 10).Select(Key));
         page.Should().OnlyContain(k => k.Running == 1 && k.Holders.Count == 1 && k.Waiting == 3 && k.WaitingSince != null);
         var sent = CallRecording.Sent(lines);
-        sent.Select(l => l.Command).Should().NotContain(["HMGET", "HGET", "ZRANGEBYSCORE", .. Scans], "the page reads no job and no set of every job");
+        sent.Select(l => l.Command).Should().NotContain(["HMGET", "HGET", "ZRANGEBYSCORE", .. _scans], "the page reads no job and no set of every job");
         sent.Where(l => l.Command == "HGETALL").Should().ContainSingle().Which.Arguments[1].Should().Be(store.Keys.Throttles.ToString());
         sent.Where(l => l.Command == "SMEMBERS").Should().ContainSingle().Which.Arguments[1].Should().Be(store.Keys.HeldConcurrencyKeys.ToString());
         sent.Where(l => l.Command is "GET" or "ZRANGE" or "ZCARD").Should().HaveCount(4 * 10, "each key of the page is read four times, its counter, holders and waiting jobs");

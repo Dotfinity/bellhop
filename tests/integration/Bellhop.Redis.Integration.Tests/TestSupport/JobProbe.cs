@@ -21,7 +21,7 @@ internal sealed class JobProbe(
     RedisServer server, RedisKeys keys, IReadOnlyList<string> queues, IReadOnlyList<int> priorities, IReadOnlyList<string> nodes, IReadOnlyList<string> names)
 {
     // The PTTL of each key: -2 when it does not exist, -1 when it has no expiry.
-    private const string ReadTtls = """
+    private const string _readTtls = """
         local ttls = {}
         for i = 1, #KEYS do
           ttls[i] = redis.call('PTTL', KEYS[i])
@@ -30,7 +30,7 @@ internal sealed class JobProbe(
         """;
 
     // Whether each key lists the id in ARGV[1]: a list by LPOS, a sorted set by ZSCORE, as ARGV[i + 1] says.
-    private const string ReadPlaces = """
+    private const string _readPlaces = """
         local found = {}
         for i = 1, #KEYS do
           local hit
@@ -44,14 +44,14 @@ internal sealed class JobProbe(
         return found
         """;
 
-    private static readonly JobState[] FinishedStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
+    private static readonly JobState[] _finishedStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
 
     private IDatabase Admin => server.AdminDatabase;
 
     /// <summary>The PTTL, in milliseconds, of the job's hash, history, log and result: -2 for a key that does not exist, -1 for one with no expiry.</summary>
     public async Task<JobTtls> TtlsAsync(string id)
     {
-        var ttls = (long[])(await Admin.ScriptEvaluateAsync(ReadTtls, [keys.Job(id), keys.History(id), keys.Log(id), keys.Result(id)]))!;
+        var ttls = (long[])(await Admin.ScriptEvaluateAsync(_readTtls, [keys.Job(id), keys.History(id), keys.Log(id), keys.Result(id)]))!;
         return new JobTtls(ttls[0], ttls[1], ttls[2], ttls[3]);
     }
 
@@ -85,7 +85,7 @@ internal sealed class JobProbe(
     {
         var places = Places();
         var found = (long[])(await Admin.ScriptEvaluateAsync(
-            ReadPlaces, [.. places.Select(p => p.Key)], [id, .. places.Select(p => (RedisValue)(p.IsList ? "l" : "z"))]))!;
+            _readPlaces, [.. places.Select(p => p.Key)], [id, .. places.Select(p => (RedisValue)(p.IsList ? "l" : "z"))]))!;
         return [.. places.Where((_, i) => found[i] == 1).Select(p => Rest(p.Key))];
     }
 
@@ -158,7 +158,7 @@ internal sealed class JobProbe(
         places.AddRange(names.Select(n => (keys.Namespace(RedisKeys.NameJobsEntry(n)), false)));
         places.AddRange(names.Select(n => (keys.Unroutable(n), false)));
         places.AddRange(Enum.GetValues<JobState>().Select(s => (keys.State(s), false)));
-        places.AddRange(FinishedStates.Select(s => (keys.Finished(s), false)));
+        places.AddRange(_finishedStates.Select(s => (keys.Finished(s), false)));
         places.AddRange(new[] { keys.Scheduled, keys.Retry, keys.Leases, keys.Enqueued, keys.CancelRequested, keys.AllJobs }.Select(k => (k, false)));
         return places;
     }

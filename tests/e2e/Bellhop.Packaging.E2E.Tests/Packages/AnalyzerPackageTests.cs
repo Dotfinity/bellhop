@@ -10,10 +10,10 @@ namespace Bellhop.Packaging.Tests.Packages;
 /// <summary>The analyzers travel inside the core package, reach the applications that install it, and add it no dependency.</summary>
 public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClassFixture<PackedPackages>
 {
-    private const string AnalyzerEntry = "analyzers/dotnet/cs/Bellhop.Analyzers.dll";
+    private const string _analyzerEntry = "analyzers/dotnet/cs/Bellhop.Analyzers.dll";
 
     // What the compiler that loads an analyzer provides; an assembly referenced beyond these would not load.
-    private static readonly string[] CompilerAssemblies =
+    private static readonly string[] _compilerAssemblies =
         ["netstandard", "Microsoft.CodeAnalysis", "Microsoft.CodeAnalysis.CSharp", "System.Collections.Immutable", "System.Memory"];
 
     [Fact]
@@ -23,10 +23,10 @@ public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClass
     {
         var core = Package("Bellhop");
 
-        core.AssemblyEntries.Should().Contain(AnalyzerEntry);
+        core.AssemblyEntries.Should().Contain(_analyzerEntry);
         packed.Packages.Values.SelectMany(p => p.AssemblyEntries.Select(e => (p.Id, Entry: e)))
             .Where(e => e.Entry.EndsWith("/Bellhop.Analyzers.dll", StringComparison.Ordinal))
-            .Should().Equal([("Bellhop", AnalyzerEntry)], "the analyzers must not reach lib/, where they would be referenced at run time");
+            .Should().Equal([("Bellhop", _analyzerEntry)], "the analyzers must not reach lib/, where they would be referenced at run time");
         core.Dependencies.Select(d => d.Id).Should().NotContain(
             id => id.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal) || id == "Bellhop.Analyzers",
             "the compiler brings its own Roslyn, and the analyzers are inside the package");
@@ -39,7 +39,7 @@ public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClass
         var path = packed.Packages.Single(p => p.Value.Id == "Bellhop").Key;
         using var zip = ZipFile.OpenRead(path);
         using var buffer = new MemoryStream();
-        using (var entry = zip.GetEntry(AnalyzerEntry)!.Open())
+        using (var entry = zip.GetEntry(_analyzerEntry)!.Open())
         {
             entry.CopyTo(buffer);
         }
@@ -52,7 +52,7 @@ public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClass
             .Select(r => (Name: reader.GetString(r.Name), r.Version))
             .ToList();
 
-        references.Select(r => r.Name).Should().BeSubsetOf(CompilerAssemblies);
+        references.Select(r => r.Name).Should().BeSubsetOf(_compilerAssemblies);
         references.Where(r => r.Name.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal))
             .Should().AllSatisfy(r => r.Version.Should().BeLessThanOrEqualTo(new Version(5, 0, 0, 0), "the .NET 10.0.100 SDK ships Roslyn 5.0"));
     }
@@ -122,7 +122,7 @@ public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClass
         var root = Directory.CreateTempSubdirectory("bellhop-analyzers-").FullName;
         try
         {
-            WriteApplication(root, "Bellhop", version, Program);
+            WriteApplication(root, "Bellhop", version, _program);
 
             var (exitCode, output) = await BuildAsync(root);
 
@@ -140,7 +140,7 @@ public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClass
     }
 
     // Line numbers matter: the test expects each diagnostic on its line.
-    private const string Program = """
+    private const string _program = """
         using Bellhop.Attributes;
         using Bellhop.Jobs;
         using Microsoft.Extensions.DependencyInjection;

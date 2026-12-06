@@ -13,15 +13,15 @@ namespace Bellhop.Sqlite.Tests.Storage;
 /// </summary>
 public sealed class RateLimitStoreTests
 {
-    private const string Key = "api";
+    private const string _key = "api";
 
-    private static readonly DateTimeOffset AfterEpoch = new DateTimeOffset(2026, 3, 1, 12, 34, 56, TimeSpan.Zero).AddTicks(7_891_234);
+    private static readonly DateTimeOffset _afterEpoch = new DateTimeOffset(2026, 3, 1, 12, 34, 56, TimeSpan.Zero).AddTicks(7_891_234);
 
-    private static readonly DateTimeOffset BeforeEpoch = new DateTimeOffset(1969, 12, 31, 23, 59, 58, TimeSpan.Zero).AddTicks(1_234_567);
+    private static readonly DateTimeOffset _beforeEpoch = new DateTimeOffset(1969, 12, 31, 23, 59, 58, TimeSpan.Zero).AddTicks(1_234_567);
 
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
 
-    private static readonly JobClaim Claim = new("worker", ["default"], ["PlainJob"], TimeSpan.FromMinutes(5));
+    private static readonly JobClaim _claim = new("worker", ["default"], ["PlainJob"], TimeSpan.FromMinutes(5));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -36,16 +36,16 @@ public sealed class RateLimitStoreTests
     public async Task AFixedWindow_CountsAStartAtItsFirstTickUntilItsLastTick_AndAdmitsAgainAtTheNextWindowsFirstTick(long windowMilliseconds, bool beforeEpoch)
     {
         var limit = new RateLimit(1, TimeSpan.FromMilliseconds(windowMilliseconds), RateLimitWindow.Fixed);
-        var first = limit.WindowStart(beforeEpoch ? BeforeEpoch : AfterEpoch);
+        var first = limit.WindowStart(beforeEpoch ? _beforeEpoch : _afterEpoch);
         await using var db = SqliteTestDatabase.Create();
         var clock = new FakeTimeProvider(first);
         var (store, second) = await LimitedStoreAsync(db, clock, limit);
 
-        var opening = await store.ClaimJobAsync(Claim, Ct);
-        clock.SetUtcNow(first + limit.Window - Tick);
-        var lastTick = await store.ClaimJobAsync(Claim, Ct);
+        var opening = await store.ClaimJobAsync(_claim, Ct);
+        clock.SetUtcNow(first + limit.Window - _tick);
+        var lastTick = await store.ClaimJobAsync(_claim, Ct);
         clock.SetUtcNow(first + limit.Window);
-        var nextWindow = await store.ClaimJobAsync(Claim, Ct);
+        var nextWindow = await store.ClaimJobAsync(_claim, Ct);
 
         opening.Should().NotBeNull("the window's first claim is within the limit");
         lastTick.Should().BeNull("the start at the window's first tick still counts at its last tick");
@@ -61,14 +61,14 @@ public sealed class RateLimitStoreTests
     {
         var limit = new RateLimit(1, TimeSpan.FromMilliseconds(windowMilliseconds), RateLimitWindow.Sliding);
         await using var db = SqliteTestDatabase.Create();
-        var clock = new FakeTimeProvider(AfterEpoch);
+        var clock = new FakeTimeProvider(_afterEpoch);
         var (store, second) = await LimitedStoreAsync(db, clock, limit);
 
-        var opening = await store.ClaimJobAsync(Claim, Ct);
-        clock.SetUtcNow(AfterEpoch + limit.Window - Tick);
-        var justInside = await store.ClaimJobAsync(Claim, Ct);
-        clock.SetUtcNow(AfterEpoch + limit.Window);
-        var justOutside = await store.ClaimJobAsync(Claim, Ct);
+        var opening = await store.ClaimJobAsync(_claim, Ct);
+        clock.SetUtcNow(_afterEpoch + limit.Window - _tick);
+        var justInside = await store.ClaimJobAsync(_claim, Ct);
+        clock.SetUtcNow(_afterEpoch + limit.Window);
+        var justOutside = await store.ClaimJobAsync(_claim, Ct);
 
         opening.Should().NotBeNull();
         justInside.Should().BeNull("a start less than the window's length ago lies in the window");
@@ -80,9 +80,9 @@ public sealed class RateLimitStoreTests
     {
         var store = db.CreateStore(clock: clock);
         await store.MigrateAsync(Ct);
-        await store.SetRateLimitAsync(Key, limit, Ct);
-        await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", rateLimitKey: Key), "client", Ct);
-        var second = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", rateLimitKey: Key), "client", Ct)).JobId;
+        await store.SetRateLimitAsync(_key, limit, Ct);
+        await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", rateLimitKey: _key), "client", Ct);
+        var second = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", rateLimitKey: _key), "client", Ct)).JobId;
         return (store, second);
     }
 }

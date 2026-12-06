@@ -16,8 +16,8 @@ namespace Bellhop.PostgreSql.Tests.Hosting;
 /// </summary>
 public sealed class TwoInstanceTests(PostgresServer server)
 {
-    private static readonly TimeSpan PollA = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan PollB = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan _pollA = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _pollB = TimeSpan.FromSeconds(3);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -32,10 +32,10 @@ public sealed class TwoInstanceTests(PostgresServer server)
         var clockB = new TimerRecordingClock(timeB);
         var ranA = new InstanceRecorder();
         var ranB = new InstanceRecorder();
-        var a = Instance(clockA, ranA, PollA, bellhop => bellhop.UseInMemoryStore()
+        var a = Instance(clockA, ranA, _pollA, bellhop => bellhop.UseInMemoryStore()
             .AddJob<InstanceAJob, InstanceJobHandler<InstanceAJob>>()
             .AddRecurring<InstanceAJob>("a-nightly", "0 3 * * *", new InstanceAJob(0)));
-        var b = Instance(clockB, ranB, PollB, bellhop => bellhop.UsePostgres(db.ConnectionString)
+        var b = Instance(clockB, ranB, _pollB, bellhop => bellhop.UsePostgres(db.ConnectionString)
             .AddJob<InstanceBJob, InstanceJobHandler<InstanceBJob>>()
             .AddRecurring<InstanceBJob>("b-nightly", "0 4 * * *", new InstanceBJob(0)));
         try
@@ -45,8 +45,8 @@ public sealed class TwoInstanceTests(PostgresServer server)
 
             var jobA = (await Client(a).EnqueueAsync(new InstanceAJob(1), ct: Ct)).JobId;
             var jobB = (await Client(b).EnqueueAsync(new InstanceBJob(1), ct: Ct)).JobId;
-            await RunUntilAsync(() => ranA.Ran.Count == 1, timeA, PollA, "instance A ran its job");
-            await RunUntilAsync(() => ranB.Ran.Count == 1, timeB, PollB, "instance B ran its job");
+            await RunUntilAsync(() => ranA.Ran.Count == 1, timeA, _pollA, "instance A ran its job");
+            await RunUntilAsync(() => ranB.Ran.Count == 1, timeB, _pollB, "instance B ran its job");
 
             ranA.Ran.Should().Equal([(nameof(InstanceAJob), jobA)]);
             ranB.Ran.Should().Equal([(nameof(InstanceBJob), jobB)]);
@@ -59,14 +59,14 @@ public sealed class TwoInstanceTests(PostgresServer server)
                 .Should().ThrowAsync<InvalidOperationException>("B registered only its own job type");
             (await Manager(a).ListAsync(Ct)).Select(j => j.Name).Should().Equal("a-nightly");
             (await Manager(b).ListAsync(Ct)).Select(j => j.Name).Should().Equal("b-nightly");
-            clockA.StartsOf(PollA).Should().NotBeEmpty("A waits its own PollInterval");
-            clockA.StartsOf(PollB).Should().BeEmpty("A never waits B's PollInterval");
-            clockB.StartsOf(PollB).Should().NotBeEmpty("B waits its own PollInterval");
-            clockB.StartsOf(PollA).Should().BeEmpty("B never waits A's PollInterval");
+            clockA.StartsOf(_pollA).Should().NotBeEmpty("A waits its own PollInterval");
+            clockA.StartsOf(_pollB).Should().BeEmpty("A never waits B's PollInterval");
+            clockB.StartsOf(_pollB).Should().NotBeEmpty("B waits its own PollInterval");
+            clockB.StartsOf(_pollA).Should().BeEmpty("B never waits A's PollInterval");
 
             await a.StopAsync(Ct);
             var lateB = (await Client(b).EnqueueAsync(new InstanceBJob(2), ct: Ct)).JobId;
-            await RunUntilAsync(() => ranB.Ran.Count == 2, timeB, PollB, "instance B ran a job after A stopped");
+            await RunUntilAsync(() => ranB.Ran.Count == 2, timeB, _pollB, "instance B ran a job after A stopped");
 
             ranB.Ran.Select(r => r.Id).Should().Equal(jobB, lateB);
             ranA.Ran.Should().ContainSingle("A ran nothing more");

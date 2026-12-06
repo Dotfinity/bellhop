@@ -17,18 +17,18 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// </summary>
 public sealed partial class NotificationsPageBrowserTests(BrowserFixture browser)
 {
-    private const string NoLeaseTitle =
+    private const string _noLeaseTitle =
         "No node with the alerts registration holds the notification lease, so no notification rule is evaluated.";
 
     /// <summary>What can be operated on a page: every link, button, form field and focusable element.</summary>
-    private const string Interactive = "a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])";
+    private const string _interactive = "a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])";
 
     // A JavaScript expression over `element`: its tag, its id when it has one, and its accessible name or text.
-    private const string DescribeElement =
+    private const string _describeElement =
         "`${element.tagName.toLowerCase()}${element.id ? '#' + element.id : ''} \"${(element.getAttribute('aria-label') || element.innerText || element.getAttribute('name') || '').trim().replace(/\\s+/g, ' ').slice(0, 60)}\"`";
 
     // Each table scrolled sideways, with its width and the widest cell text in it.
-    private const string OverflowingTables =
+    private const string _overflowingTables =
         """
         () => [...document.querySelectorAll('[data-slot=table-container]')].filter(t => t.scrollWidth > t.clientWidth).map(t => {
             const widest = [...t.querySelectorAll('td span, th span, td code')].reduce((w, e) => e.scrollWidth > (w?.scrollWidth ?? 0) ? e : w, null);
@@ -122,7 +122,7 @@ public sealed partial class NotificationsPageBrowserTests(BrowserFixture browser
         await host.ReleaseNotificationLeaseAsync();
 
         await Expect(Banner(page)).ToBeVisibleAsync(DashboardPages.Visible);
-        await Expect(Banner(page).Locator("[data-slot=alert-title]")).ToHaveTextAsync(NoLeaseTitle);
+        await Expect(Banner(page).Locator("[data-slot=alert-title]")).ToHaveTextAsync(_noLeaseTitle);
         await Expect(page.GetByTestId("no-lease-detail")).ToContainTextAsync($"Node {NotificationExamples.Node}, the last to hold the lease, published the rules below at ");
         await Expect(page.Locator("tr[data-rule]")).ToHaveCountAsync(NotificationExamples.Rules.Count);
         await Expect(page.GetByTestId("lease")).ToHaveCountAsync(0);
@@ -462,10 +462,10 @@ public sealed partial class NotificationsPageBrowserTests(BrowserFixture browser
 
             (await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"))
                 .Should().BeTrue("the page has no horizontal scroll: {0}", because);
-            (await page.EvaluateAsync<string[]>(OverflowingTables)).Should().BeEmpty("every table fits without scrolling sideways: {0}", because);
+            (await page.EvaluateAsync<string[]>(_overflowingTables)).Should().BeEmpty("every table fits without scrolling sideways: {0}", because);
             foreach (var control in await ControlsAsync(page))
             {
-                var element = page.Locator(Interactive).Nth(control.Index);
+                var element = page.Locator(_interactive).Nth(control.Index);
                 await element.ScrollIntoViewIfNeededAsync();
                 var box = (await element.BoundingBoxAsync())!;
                 box.X.Should().BeGreaterThanOrEqualTo(0, "{0} starts inside the viewport: {1}", control.Description, because);
@@ -590,13 +590,13 @@ public sealed partial class NotificationsPageBrowserTests(BrowserFixture browser
                 const rect = element.getBoundingClientRect();
                 return {
                     index,
-                    description: {{DescribeElement}},
+                    description: {{_describeElement}},
                     shown: rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility !== 'hidden'
                         && (screenReaderOnly || !element.classList.contains('sr-only')) && !element.matches(':disabled'),
                 };
             })
             """,
-            new object[] { Interactive, screenReaderOnly });
+            new object[] { _interactive, screenReaderOnly });
         return [.. json.EnumerateArray()
             .Where(e => e.GetProperty("shown").GetBoolean())
             .Select(e => (e.GetProperty("index").GetInt32(), e.GetProperty("description").GetString()!))];
@@ -606,7 +606,7 @@ public sealed partial class NotificationsPageBrowserTests(BrowserFixture browser
         $$"""
         () => {
             const element = document.activeElement;
-            return !element || element === document.body ? 'body' : {{DescribeElement}};
+            return !element || element === document.body ? 'body' : {{_describeElement}};
         }
         """);
 
@@ -625,7 +625,7 @@ public sealed partial class NotificationsPageBrowserTests(BrowserFixture browser
                 return { x: r.x, y: r.y, width: r.width, height: r.height, viewportWidth: innerWidth, viewportHeight: innerHeight };
             }
             """,
-            new object?[] { Interactive, index });
+            new object?[] { _interactive, index });
         const float Margin = 6;
         var x = Math.Max(0, rect.GetProperty("x").GetSingle() - Margin);
         var y = Math.Max(0, rect.GetProperty("y").GetSingle() - Margin);

@@ -88,12 +88,12 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// <summary>The message of the family job's latest progress, 0.5 in its second attempt, which holds markup.</summary>
     public const string FamilyProgressMessage = "<i>half</i> of the parts sent";
 
-    private const long LogLimit = 1024 * 1024;
+    private const long _logLimit = 1024 * 1024;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
     // Far past every jump of the clock a test makes, so the lease only ends when the test releases it.
-    private static readonly TimeSpan NotificationLeaseDuration = TimeSpan.FromDays(1);
+    private static readonly TimeSpan _notificationLeaseDuration = TimeSpan.FromDays(1);
 
     private readonly WebApplication _app;
     private readonly HttpClient _client;
@@ -223,7 +223,7 @@ internal sealed class BrowserHost : IAsyncDisposable
     public async Task PublishRulesAsync(IReadOnlyList<PublishedNotificationRule> rules, bool holdLease)
     {
         var ct = TestContext.Current.CancellationToken;
-        _notificationLease ??= await Store.TakeNotificationLeaseAsync(NotificationExamples.Node, NotificationLeaseDuration, ct)
+        _notificationLease ??= await Store.TakeNotificationLeaseAsync(NotificationExamples.Node, _notificationLeaseDuration, ct)
             ?? throw new InvalidOperationException("Another node holds the notification lease, which only this host takes.");
         (await Store.PublishNotificationRulesAsync(_notificationLease.Token, rules, ct)).Should().BeTrue("the host holds the lease");
         if (!holdLease)
@@ -288,17 +288,17 @@ internal sealed class BrowserHost : IAsyncDisposable
             "client",
             ct);
         var job = batch.Members[0].JobId;
-        var first = (await Store.ClaimJobByIdAsync(job, "node-a", Lease, ct)).Claimed!;
-        (await Store.AppendJobLogAsync(job, first.LeaseToken, new JobLogAppend { Lines = FamilyLog.Where(l => l.Attempt == 1).ToList(), Limit = LogLimit }, ct))
+        var first = (await Store.ClaimJobByIdAsync(job, "node-a", _lease, ct)).Claimed!;
+        (await Store.AppendJobLogAsync(job, first.LeaseToken, new JobLogAppend { Lines = FamilyLog.Where(l => l.Attempt == 1).ToList(), Limit = _logLimit }, ct))
             .Should().Be(JobLogAppendOutcome.Appended);
         var parameters = new Dictionary<string, string> { ["step"] = "1" };
         (await Store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", FamilyFailure, TimeSpan.Zero, JobTransitionReason.Failed, parameters, ct)).Should().NotBeNull();
         (await Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", ct)).Promoted.Should().Contain(job);
-        var second = (await Store.ClaimJobByIdAsync(job, "node-b", Lease, ct)).Claimed!;
-        var cut = new JobLogAppend { Lines = FamilyLog.Where(l => l.Attempt == 2).ToList(), Truncated = true, Limit = LogLimit };
+        var second = (await Store.ClaimJobByIdAsync(job, "node-b", _lease, ct)).Claimed!;
+        var cut = new JobLogAppend { Lines = FamilyLog.Where(l => l.Attempt == 2).ToList(), Truncated = true, Limit = _logLimit };
         (await Store.AppendJobLogAsync(job, second.LeaseToken, cut, ct)).Should().Be(JobLogAppendOutcome.Truncated);
         (await Store.SetJobProgressAsync(job, second.LeaseToken, 0.5, FamilyProgressMessage, ct)).Should().BeTrue();
-        Clock.Jump(Lease + TimeSpan.FromSeconds(1));
+        Clock.Jump(_lease + TimeSpan.FromSeconds(1));
         (await Store.RecoverExpiredLeasesAsync(100, "sweeper", ct)).Should().Contain(j => j.Id == job && j.State == JobState.Enqueued);
         var children = new List<JobId>();
         for (var i = 0; i < 2; i++)
@@ -349,11 +349,11 @@ internal sealed class BrowserHost : IAsyncDisposable
 
         // Each claim's lease outlives the clock's jumps, so the attempt ends under it.
         var succeeded = (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Job!.Id;
-        var run = (await Store.ClaimJobByIdAsync(succeeded, node, NotificationLeaseDuration, ct)).Claimed!;
+        var run = (await Store.ClaimJobByIdAsync(succeeded, node, _notificationLeaseDuration, ct)).Claimed!;
         Clock.Jump(TimeSpan.FromSeconds(1.5));
         (await Store.MarkJobSucceededAsync(succeeded, run.LeaseToken, node, null, ct)).Should().NotBeNull();
         var dead = (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Job!.Id;
-        run = (await Store.ClaimJobByIdAsync(dead, node, NotificationLeaseDuration, ct)).Claimed!;
+        run = (await Store.ClaimJobByIdAsync(dead, node, _notificationLeaseDuration, ct)).Claimed!;
         (await Store.MarkJobFailedAsync(dead, run.LeaseToken, node, FamilyFailure, null, JobTransitionReason.AttemptsExhausted, null, ct)).Should().NotBeNull();
         (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
         (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Occurrence.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Overlap);

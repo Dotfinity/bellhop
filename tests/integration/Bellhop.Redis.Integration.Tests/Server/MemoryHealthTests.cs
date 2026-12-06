@@ -14,7 +14,7 @@ namespace Bellhop.Redis.Tests.Server;
 /// </summary>
 public sealed class MemoryHealthTests(DedicatedRedisServer server) : IClassFixture<DedicatedRedisServer>, IAsyncLifetime
 {
-    private const int Megabyte = 1024 * 1024;
+    private const int _megabyte = 1024 * 1024;
 
     private RedisTestScope? _scope;
 
@@ -29,12 +29,12 @@ public sealed class MemoryHealthTests(DedicatedRedisServer server) : IClassFixtu
     [Trait("Req", "REQ-506")]
     public async Task MemoryFilledPastTheDefaultShare_ReportsAHealthyNodeDegraded_AndBelowItTheNodeRecoversThroughItsPassingRuns()
     {
-        var maxmemory = await UsedMemoryAsync() + (8L * Megabyte);
+        var maxmemory = await UsedMemoryAsync() + (8L * _megabyte);
         await SetAsync("maxmemory", Text(maxmemory));
         await using var host = await StartAsync(Scope.ConnectionString());
         var healthy = await RunsAsync(host, 3);
 
-        await FillAsync(7 * Megabyte);
+        await FillAsync(7 * _megabyte);
         var filled = await CheckAsync(host);
         await server.AdminDatabase.KeyDeleteAsync(FillKey);
         var emptied = await RunsAsync(host, 3);
@@ -55,7 +55,7 @@ public sealed class MemoryHealthTests(DedicatedRedisServer server) : IClassFixtu
     public async Task NoMaxmemory_ReportsNoDegraded_HoweverMuchMemoryIsUsed()
     {
         await using var host = await StartAsync(Scope.ConnectionString());
-        await FillAsync(7 * Megabyte);
+        await FillAsync(7 * _megabyte);
 
         var runs = await RunsAsync(host, 3);
 
@@ -69,10 +69,10 @@ public sealed class MemoryHealthTests(DedicatedRedisServer server) : IClassFixtu
     [Trait("Req", "REQ-31")]
     public async Task MemoryPastTheShare_WhileTheStoreDoesNotAnswer_ReportsUnhealthy()
     {
-        var maxmemory = await UsedMemoryAsync() + (8L * Megabyte);
+        var maxmemory = await UsedMemoryAsync() + (8L * _megabyte);
         await SetAsync("maxmemory", Text(maxmemory));
         await using var host = await StartAsync(Scope.ConnectionString("asyncTimeout=500,syncTimeout=500"));
-        await FillAsync(7 * Megabyte);
+        await FillAsync(7 * _megabyte);
         (await CheckAsync(host)).Status.Should().Be(HealthStatus.Degraded, "the memory alone is past the share");
 
         await server.AdminServer.ExecuteAsync("CLIENT", "PAUSE", "4000", "ALL");

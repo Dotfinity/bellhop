@@ -13,7 +13,7 @@ namespace Bellhop.Sqlite.Tests;
 /// </summary>
 public sealed class ConnectionStringTests
 {
-    private const string Password = "canary-5f1c0e7d";
+    private const string _password = "canary-5f1c0e7d";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -31,12 +31,12 @@ public sealed class ConnectionStringTests
     public async Task InMemoryOrTemporaryDatabase_StoreCreation_ThrowsArgumentException_WithoutEchoingTheConnectionString(string connectionString)
     {
         await using var db = SqliteTestDatabase.Create();
-        var withPassword = $"{connectionString};Password={Password}";
+        var withPassword = $"{connectionString};Password={_password}";
 
         var refusal = FluentActions.Invoking(() => db.CreateStore(connectionString: withPassword))
             .Should().Throw<ArgumentException>().WithParameterName(nameof(connectionString)).Which;
 
-        refusal.Message.Should().Contain("needs a database file").And.NotContain(Password);
+        refusal.Message.Should().Contain("needs a database file").And.NotContain(_password);
         var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource.Trim();
         if (dataSource.Length > 0)
         {
@@ -54,12 +54,12 @@ public sealed class ConnectionStringTests
     {
         await using var db = SqliteTestDatabase.Create();
         var path = db.FilePath.Replace('\\', '/');
-        var readOnly = string.Format(CultureInfo.InvariantCulture, format, path) + $";Password={Password}";
+        var readOnly = string.Format(CultureInfo.InvariantCulture, format, path) + $";Password={_password}";
 
         var refusal = FluentActions.Invoking(() => db.CreateStore(connectionString: readOnly))
             .Should().Throw<ArgumentException>().WithParameterName("connectionString").Which;
 
-        refusal.Message.Should().Contain("read-only").And.NotContain(Password).And.NotContain(path)
+        refusal.Message.Should().Contain("read-only").And.NotContain(_password).And.NotContain(path)
             .And.NotContain(Path.GetFileName(db.Directory), "the message names no part of the connection string");
     }
 

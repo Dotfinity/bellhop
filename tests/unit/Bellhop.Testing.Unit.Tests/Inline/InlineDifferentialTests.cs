@@ -9,15 +9,15 @@ namespace Bellhop.Testing.Tests.Inline;
 /// </summary>
 public sealed class InlineDifferentialTests
 {
-    private const int Cases = 30;
+    private const int _cases = 30;
 
-    private const int CallsPerCase = 12;
+    private const int _callsPerCase = 12;
 
-    private static readonly string?[] UniqueKeys = [null, "u0", "u1", "u2"];
+    private static readonly string?[] _uniqueKeys = [null, "u0", "u1", "u2"];
 
-    private static readonly DuplicatePolicy[] Policies = Enum.GetValues<DuplicatePolicy>();
+    private static readonly DuplicatePolicy[] _policies = Enum.GetValues<DuplicatePolicy>();
 
-    private static readonly ContinuationCondition[] Conditions =
+    private static readonly ContinuationCondition[] _conditions =
         [ContinuationCondition.OnSuccess, ContinuationCondition.OnFailure, ContinuationCondition.OnCompletion];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -28,7 +28,7 @@ public sealed class InlineDifferentialTests
     public async Task TheSameCalls_InlineAndInTheNormalMode_GiveTheSameAnswers_AndLeaveTheSameJobsInTheSameStates()
     {
         var answers = new List<string>();
-        for (var seed = 1; seed <= Cases; seed++)
+        for (var seed = 1; seed <= _cases; seed++)
         {
             var calls = Generate(new Random(seed));
 
@@ -48,18 +48,18 @@ public sealed class InlineDifferentialTests
 
     private static List<Call> Generate(Random random)
     {
-        var calls = new List<Call>(CallsPerCase);
-        for (var i = 0; i < CallsPerCase; i++)
+        var calls = new List<Call>(_callsPerCase);
+        for (var i = 0; i < _callsPerCase; i++)
         {
             var kind = (CallKind)random.Next(Enum.GetValues<CallKind>().Length);
             calls.Add(new Call(
                 kind,
                 Key: (i + 1) * 10,
-                UniqueKeys[random.Next(UniqueKeys.Length)],
-                Policies[random.Next(Policies.Length)],
-                OtherUnique: UniqueKeys[random.Next(UniqueKeys.Length)],
+                _uniqueKeys[random.Next(_uniqueKeys.Length)],
+                _policies[random.Next(_policies.Length)],
+                OtherUnique: _uniqueKeys[random.Next(_uniqueKeys.Length)],
                 Parent: random.Next(int.MaxValue),
-                Conditions[random.Next(Conditions.Length)]));
+                _conditions[random.Next(_conditions.Length)]));
         }
 
         return calls;

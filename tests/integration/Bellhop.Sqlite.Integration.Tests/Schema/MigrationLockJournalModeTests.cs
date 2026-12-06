@@ -8,7 +8,7 @@ namespace Bellhop.Sqlite.Tests.Schema;
 /// </summary>
 public sealed class MigrationLockJournalModeTests
 {
-    private const int MigrationLockWaiting = 4200;
+    private const int _migrationLockWaiting = 4200;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,14 +25,14 @@ public sealed class MigrationLockJournalModeTests
 
         var migration = Task.Run(() => store.MigrateAsync(Ct), Ct);
         await Eventually.Async(
-            () => logs.Entries.Any(e => e.EventId.Id == MigrationLockWaiting) || migration.IsCompleted,
+            () => logs.Entries.Any(e => e.EventId.Id == _migrationLockWaiting) || migration.IsCompleted,
             "the migration waits for the write lock",
             timeout: TimeSpan.FromSeconds(10));
         migration.IsCompleted.Should().BeFalse("the migration waits as long as the lock is held");
         await holder.ReleaseAsync();
 
         (await migration).Select(m => m.Version).Should().Equal(1, 2, 3, 4, 5);
-        logs.Entries.Where(e => e.EventId.Id == MigrationLockWaiting).Should().ContainSingle();
+        logs.Entries.Where(e => e.EventId.Id == _migrationLockWaiting).Should().ContainSingle();
         (await db.ReadAsync("PRAGMA journal_mode")).Should().Equal("wal");
     }
 }

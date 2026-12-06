@@ -13,9 +13,9 @@ internal sealed class QueryPlan
     /// <summary>The column a plan of <c>SET STATISTICS XML ON</c> comes back in.</summary>
     public const string ShowplanColumn = "Microsoft SQL Server 2005 XML Showplan";
 
-    private static readonly XNamespace Showplan = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+    private static readonly XNamespace _showplan = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
 
-    private static readonly string[] Scans = ["Table Scan", "Clustered Index Scan", "Index Scan"];
+    private static readonly string[] _scans = ["Table Scan", "Clustered Index Scan", "Index Scan"];
 
     public QueryPlan(IEnumerable<XDocument> plans, long rows)
     {
@@ -27,9 +27,9 @@ internal sealed class QueryPlan
             {
                 var text = Squeeze((string?)statement.Attribute("StatementText") ?? "");
                 // A statement's operators, subqueries' included, in tree order; a condition's statements are statements of their own.
-                foreach (var relOp in statement.Descendants(Showplan + "RelOp").Where(r => r.Ancestors().TakeWhile(a => a != statement).All(static a => !IsStatement(a))))
+                foreach (var relOp in statement.Descendants(_showplan + "RelOp").Where(r => r.Ancestors().TakeWhile(a => a != statement).All(static a => !IsStatement(a))))
                 {
-                    operators.Add(Read(relOp, relOp.Ancestors(Showplan + "RelOp").TakeWhile(a => a.Ancestors().Contains(statement)).Count(), text));
+                    operators.Add(Read(relOp, relOp.Ancestors(_showplan + "RelOp").TakeWhile(a => a.Ancestors().Contains(statement)).Count(), text));
                 }
             }
         }
@@ -59,7 +59,7 @@ internal sealed class QueryPlan
     /// The operators that read a store table or one of its indexes without a seek: a scan from one end of the index,
     /// whether it reads all of it or stops early under a TOP.
     /// </summary>
-    public IEnumerable<PlanOperator> TableScans => Operators.Where(static o => o.Table is not null && Scans.Contains(o.PhysicalOp));
+    public IEnumerable<PlanOperator> TableScans => Operators.Where(static o => o.Table is not null && _scans.Contains(o.PhysicalOp));
 
     /// <summary>
     /// The rows the operators that read <paramref name="table"/> or one of its indexes read: by a scan or seek, those it
@@ -113,24 +113,24 @@ internal sealed class QueryPlan
             .Select(static o => $"{o.PhysicalOp} {o.Index ?? o.Table}")
             .Distinct(StringComparer.Ordinal));
 
-    private static bool IsStatement(XElement element) => element.Name == Showplan + "StmtSimple" || element.Name == Showplan + "StmtCond";
+    private static bool IsStatement(XElement element) => element.Name == _showplan + "StmtSimple" || element.Name == _showplan + "StmtCond";
 
     private static PlanOperator Read(XElement relOp, int depth, string statement)
     {
         var physical = (string)relOp.Attribute("PhysicalOp")!;
         // The element that says what the operator does holds the object it reads or writes, and its seek and predicate.
-        var action = relOp.Elements().FirstOrDefault(static e => e.Element(Showplan + "Object") is not null);
-        var target = action?.Element(Showplan + "Object");
+        var action = relOp.Elements().FirstOrDefault(static e => e.Element(_showplan + "Object") is not null);
+        var target = action?.Element(_showplan + "Object");
         var storeTable = target is not null && (string?)target.Attribute("Schema") == "[bellhop]";
-        var counters = relOp.Element(Showplan + "RunTimeInformation")?.Elements(Showplan + "RunTimeCountersPerThread").ToList() ?? [];
+        var counters = relOp.Element(_showplan + "RunTimeInformation")?.Elements(_showplan + "RunTimeCountersPerThread").ToList() ?? [];
         var modifies = physical.Contains("Insert", StringComparison.Ordinal) || physical.Contains("Update", StringComparison.Ordinal)
             || physical.Contains("Delete", StringComparison.Ordinal) || physical.Contains("Merge", StringComparison.Ordinal);
         var rows = Sum(counters, "ActualRows");
         var read = counters.Any(static c => c.Attribute("ActualRowsRead") is not null) ? Sum(counters, "ActualRowsRead") : rows;
-        var seek = action?.Element(Showplan + "SeekPredicates")?.Descendants().Where(static e => e.Attribute("ScanType") is not null)
-            .Select(static range => Squeeze(string.Join(", ", range.Element(Showplan + "RangeColumns")?.Elements().Select(static c => (string?)c.Attribute("Column")) ?? [])
+        var seek = action?.Element(_showplan + "SeekPredicates")?.Descendants().Where(static e => e.Attribute("ScanType") is not null)
+            .Select(static range => Squeeze(string.Join(", ", range.Element(_showplan + "RangeColumns")?.Elements().Select(static c => (string?)c.Attribute("Column")) ?? [])
                 + " " + (string)range.Attribute("ScanType")! + " "
-                + string.Join(", ", range.Element(Showplan + "RangeExpressions")?.Elements().Select(static s => (string?)s.Attribute("ScalarString")) ?? [])))
+                + string.Join(", ", range.Element(_showplan + "RangeExpressions")?.Elements().Select(static s => (string?)s.Attribute("ScalarString")) ?? [])))
             .ToList();
         return new PlanOperator(
             depth,
@@ -139,7 +139,7 @@ internal sealed class QueryPlan
             storeTable ? Unquote((string?)target!.Attribute("Index")) : null,
             storeTable && !modifies,
             seek is { Count: > 0 } ? string.Join(" AND ", seek) : null,
-            action?.Element(Showplan + "Predicate")?.Element(Showplan + "ScalarOperator")?.Attribute("ScalarString")?.Value is { } predicate ? Squeeze(predicate) : null,
+            action?.Element(_showplan + "Predicate")?.Element(_showplan + "ScalarOperator")?.Attribute("ScalarString")?.Value is { } predicate ? Squeeze(predicate) : null,
             rows,
             read,
             Sum(counters, "ActualExecutions"),

@@ -18,11 +18,11 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class DashboardJobsTests
 {
-    private const string WriteFailed = "The dashboard could not show what the store returned; see the server's log.";
-    private const string Stopping = "The host is stopping.";
+    private const string _writeFailed = "The dashboard could not show what the store returned; see the server's log.";
+    private const string _stopping = "The host is stopping.";
 
     /// <summary>A state no version of Bellhop has, as a newer node or another store could still write.</summary>
-    private const JobState UnknownState = (JobState)99;
+    private const JobState _unknownState = (JobState)99;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -192,7 +192,7 @@ public sealed class DashboardJobsTests
         await app.Memory.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: id), "client", Ct);
         app.Store.ChangeSummaries = jobs => [.. jobs.Select(j => WithProgress(j, fraction))];
 
-        (await ProblemAsync(app, where == "a child's" ? "jobs/" + id.Value : "jobs", HttpStatusCode.InternalServerError)).Should().Be(WriteFailed);
+        (await ProblemAsync(app, where == "a child's" ? "jobs/" + id.Value : "jobs", HttpStatusCode.InternalServerError)).Should().Be(_writeFailed);
 
         var error = app.App.Logged("DashboardJobsWriteFailed").Should().ContainSingle().Subject;
         (error.EventId.Id, error.Level).Should().Be((3011, LogLevel.Error));
@@ -293,7 +293,7 @@ public sealed class DashboardJobsTests
                 break;
         }
 
-        (await ProblemAsync(app, "jobs/" + id.Value, HttpStatusCode.InternalServerError)).Should().Be(WriteFailed);
+        (await ProblemAsync(app, "jobs/" + id.Value, HttpStatusCode.InternalServerError)).Should().Be(_writeFailed);
 
         var error = app.App.Logged("DashboardJobsWriteFailed").Should().ContainSingle().Subject;
         (error.EventId.Id, error.Level).Should().Be((3011, LogLevel.Error));
@@ -503,7 +503,7 @@ public sealed class DashboardJobsTests
                 break;
         }
 
-        (await ProblemAsync(app, path, HttpStatusCode.InternalServerError)).Should().Be(WriteFailed);
+        (await ProblemAsync(app, path, HttpStatusCode.InternalServerError)).Should().Be(_writeFailed);
 
         var error = app.App.Logged("DashboardJobsWriteFailed").Should().ContainSingle().Subject;
         (error.EventId.Id, error.Level).Should().Be((3011, LogLevel.Error));
@@ -531,8 +531,8 @@ public sealed class DashboardJobsTests
             app.App.App.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
 
             // Bounded, so a read the stopping host does not end fails the test instead of hanging it.
-            (await list.WaitAsync(TimeSpan.FromSeconds(10), Ct)).Should().Be(Stopping);
-            (await detail.WaitAsync(TimeSpan.FromSeconds(10), Ct)).Should().Be(Stopping);
+            (await list.WaitAsync(TimeSpan.FromSeconds(10), Ct)).Should().Be(_stopping);
+            (await detail.WaitAsync(TimeSpan.FromSeconds(10), Ct)).Should().Be(_stopping);
         }
         finally
         {
@@ -629,11 +629,11 @@ public sealed class DashboardJobsTests
 
     private static IReadOnlyList<JobSummary> WithUnknownStates(IReadOnlyList<JobSummary> jobs) =>
     [
-        .. jobs.Select(j => new JobSummary { Id = j.Id, Name = j.Name, State = UnknownState, Queue = j.Queue, CreatedAt = j.CreatedAt }),
+        .. jobs.Select(j => new JobSummary { Id = j.Id, Name = j.Name, State = _unknownState, Queue = j.Queue, CreatedAt = j.CreatedAt }),
     ];
 
     private static JobInfo WithUnknownState(JobInfo job) =>
-        new() { Id = job.Id, Name = job.Name, State = UnknownState, Queue = job.Queue, Payload = job.Payload, CreatedAt = job.CreatedAt };
+        new() { Id = job.Id, Name = job.Name, State = _unknownState, Queue = job.Queue, Payload = job.Payload, CreatedAt = job.CreatedAt };
 
     private static JobInfo Related(JobInfo job, ContinuationCondition? condition, string? batchId) => new()
     {

@@ -12,13 +12,13 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// </summary>
 public sealed class StoreResetBannerBrowserTests(BrowserFixture browser)
 {
-    private const string FirstText = "2026-11-10T08:30:00.123456Z";
-    private const string LaterText = "2026-11-10T08:45:00.654321Z";
+    private const string _firstText = "2026-11-10T08:30:00.123456Z";
+    private const string _laterText = "2026-11-10T08:45:00.654321Z";
 
-    private static readonly DateTimeOffset First = DateTimeOffset.Parse(FirstText, CultureInfo.InvariantCulture);
-    private static readonly DateTimeOffset Later = DateTimeOffset.Parse(LaterText, CultureInfo.InvariantCulture);
+    private static readonly DateTimeOffset _first = DateTimeOffset.Parse(_firstText, CultureInfo.InvariantCulture);
+    private static readonly DateTimeOffset _later = DateTimeOffset.Parse(_laterText, CultureInfo.InvariantCulture);
 
-    private static readonly LocatorAssertionsToBeHiddenOptions Hidden = new() { Timeout = DashboardPages.Timeout };
+    private static readonly LocatorAssertionsToBeHiddenOptions _hidden = new() { Timeout = DashboardPages.Timeout };
 
     [Fact]
     [Trait("Req", "REQ-525")]
@@ -27,7 +27,7 @@ public sealed class StoreResetBannerBrowserTests(BrowserFixture browser)
     {
         await using var host = await StartAsync();
         var resets = ResetRecordingStore.Of(host.Services);
-        resets.Record(First);
+        resets.Record(_first);
         await using var context = await browser.NewContextAsync();
         var page = await context.NewPageAsync();
 
@@ -45,17 +45,17 @@ public sealed class StoreResetBannerBrowserTests(BrowserFixture browser)
         await Button(page, "Acknowledge the store reset at 2026-11-10 08:30:00 UTC").ClickAsync();
         await Expect(page.GetByTestId("confirm")).ToContainTextAsync("Acknowledge the store reset at 2026-11-10 08:30:00 UTC?");
         await Button(page, "Cancel acknowledgement of the store reset at 2026-11-10 08:30:00 UTC").ClickAsync();
-        await Expect(page.GetByTestId("confirm")).ToBeHiddenAsync(Hidden);
-        resets.Reset.Should().Be(new StoreReset(First, false, null), "nothing changes before it is confirmed");
+        await Expect(page.GetByTestId("confirm")).ToBeHiddenAsync(_hidden);
+        resets.Reset.Should().Be(new StoreReset(_first, false, null), "nothing changes before it is confirmed");
         resets.AcknowledgeCalls.Should().Be(0);
 
         await Button(page, "Acknowledge the store reset at 2026-11-10 08:30:00 UTC").ClickAsync();
         await Button(page, "Confirm acknowledgement of the store reset at 2026-11-10 08:30:00 UTC").ClickAsync();
 
-        await Expect(banner).ToBeHiddenAsync(Hidden);
+        await Expect(banner).ToBeHiddenAsync(_hidden);
         await Expect(page.GetByTestId("left-result"))
             .ToHaveTextAsync("Acknowledged. The store reset at 2026-11-10 08:30:00 UTC is no longer shown as unacknowledged.");
-        resets.Reset.Should().BeEquivalentTo(new { ResetAt = First, Acknowledged = true }, "the page named the reset it showed");
+        resets.Reset.Should().BeEquivalentTo(new { ResetAt = _first, Acknowledged = true }, "the page named the reset it showed");
         resets.AcknowledgeCalls.Should().Be(1);
     }
 
@@ -65,7 +65,7 @@ public sealed class StoreResetBannerBrowserTests(BrowserFixture browser)
     public async Task OnAReadOnlyDashboard_TheBannerShows_WithNoAcknowledgeButton()
     {
         await using var host = await StartAsync(readOnly: true);
-        ResetRecordingStore.Of(host.Services).Record(First);
+        ResetRecordingStore.Of(host.Services).Record(_first);
         await using var context = await browser.NewContextAsync();
         var page = await context.NewPageAsync();
 
@@ -90,8 +90,8 @@ public sealed class StoreResetBannerBrowserTests(BrowserFixture browser)
         var resets = ResetRecordingStore.Of(host.Services);
         if (acknowledgedRecorded)
         {
-            resets.Record(First);
-            (await resets.AcknowledgeResetAsync(First, TestContext.Current.CancellationToken)).Outcome.Should().Be(StoreResetAcknowledgementOutcome.Acknowledged);
+            resets.Record(_first);
+            (await resets.AcknowledgeResetAsync(_first, TestContext.Current.CancellationToken)).Outcome.Should().Be(StoreResetAcknowledgementOutcome.Acknowledged);
         }
 
         await using var context = await browser.NewContextAsync();
@@ -103,7 +103,7 @@ public sealed class StoreResetBannerBrowserTests(BrowserFixture browser)
         await Expect(page.GetByTestId("store-reset-banner")).ToHaveCountAsync(0);
 
         // A later reset shows once the page reads again, as it does when the overview changes.
-        resets.Record(Later);
+        resets.Record(_later);
         await host.InStateAsync(JobState.Enqueued);
 
         await Expect(page.GetByTestId("store-reset-banner")).ToContainTextAsync("The store was reset at 2026-11-10 08:45:00 UTC", new() { Timeout = DashboardPages.Timeout });

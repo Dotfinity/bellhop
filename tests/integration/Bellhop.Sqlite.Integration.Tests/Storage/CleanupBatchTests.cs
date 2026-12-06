@@ -13,11 +13,11 @@ namespace Bellhop.Sqlite.Tests.Storage;
 /// </summary>
 public sealed class CleanupBatchTests
 {
-    private const int Expired = 1_234;
-    private const int Kept = 10;
-    private static readonly TimeSpan Week = TimeSpan.FromDays(7);
-    private static readonly TimeSpan Month = TimeSpan.FromDays(30);
-    private static readonly DateTimeOffset Now = new(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+    private const int _expired = 1_234;
+    private const int _kept = 10;
+    private static readonly TimeSpan _week = TimeSpan.FromDays(7);
+    private static readonly TimeSpan _month = TimeSpan.FromDays(30);
+    private static readonly DateTimeOffset _now = new(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -44,7 +44,7 @@ public sealed class CleanupBatchTests
     public async Task MoreExpiredRecordsThanABatch_AreRemovedAtMostTheCountAskedPerCall_UntilACallRemovesNone(string cleanup, int batch)
     {
         await using var db = SqliteTestDatabase.Create();
-        var store = db.CreateStore(clock: new FakeTimeProvider(Now));
+        var store = db.CreateStore(clock: new FakeTimeProvider(_now));
         await store.MigrateAsync(Ct);
         var (expiredSql, keptSql, remaining) = Seed(cleanup);
         await db.ExecuteAsync(expiredSql);
@@ -55,37 +55,37 @@ public sealed class CleanupBatchTests
         {
             removed.Add(cleanup switch
             {
-                "jobs" => (await store.RemoveExpiredJobsAsync(Week, Week, Month, batch, "cleaner", Ct)).Jobs.Count,
-                "batches" => (await store.RemoveExpiredBatchesAsync(Week, Week, Month, batch, "cleaner", Ct)).Sum(r => r.Members.Count),
-                "missed instants" => await store.RemoveExpiredRecurringMissesAsync(Month, batch, Ct),
-                _ => await store.RemoveNodeSamplesAsync(Now - Week, batch, Ct),
+                "jobs" => (await store.RemoveExpiredJobsAsync(_week, _week, _month, batch, "cleaner", Ct)).Jobs.Count,
+                "batches" => (await store.RemoveExpiredBatchesAsync(_week, _week, _month, batch, "cleaner", Ct)).Sum(r => r.Members.Count),
+                "missed instants" => await store.RemoveExpiredRecurringMissesAsync(_month, batch, Ct),
+                _ => await store.RemoveNodeSamplesAsync(_now - _week, batch, Ct),
             });
         }
 
-        var full = Enumerable.Repeat(batch, Expired / batch);
+        var full = Enumerable.Repeat(batch, _expired / batch);
         removed.Should().Equal(
-            [.. full, Expired % batch, 0],
+            [.. full, _expired % batch, 0],
             "each call removes a full batch of {0} while more than one is left, then the rest, then none", batch);
-        (await db.ReadAsync(remaining)).Should().Equal([Kept.ToString(CultureInfo.InvariantCulture)], "only the records not yet expired are left");
+        (await db.ReadAsync(remaining)).Should().Equal([_kept.ToString(CultureInfo.InvariantCulture)], "only the records not yet expired are left");
     }
 
     /// <summary>
-    /// The statements that store <see cref="Expired"/> records past their retention and <see cref="Kept"/> within it, and
+    /// The statements that store <see cref="_expired"/> records past their retention and <see cref="_kept"/> within it, and
     /// the count of what is left: jobs that succeeded 8 days ago and 1; batches of one member each, succeeded 8 days ago
     /// and 1, so a batch's members count one per batch; instants missed 31 days ago and 1; samples taken 8 days ago and 1.
     /// </summary>
     private static (string Expired, string Kept, string Remaining) Seed(string cleanup) => cleanup switch
     {
-        "jobs" => (Jobs(Expired, 8, batched: false), Jobs(Kept, 1, batched: false), "SELECT count(*) FROM \"bellhop_jobs\""),
-        "batches" => (Jobs(Expired, 8, batched: true), Jobs(Kept, 1, batched: true), "SELECT count(*) FROM \"bellhop_batches\""),
-        "missed instants" => (Misses(Expired, 31), Misses(Kept, 1), "SELECT count(*) FROM \"bellhop_recurring_misses\""),
-        _ => (Samples(Expired, 8), Samples(Kept, 1), "SELECT count(*) FROM \"bellhop_node_samples\""),
+        "jobs" => (Jobs(_expired, 8, batched: false), Jobs(_kept, 1, batched: false), "SELECT count(*) FROM \"bellhop_jobs\""),
+        "batches" => (Jobs(_expired, 8, batched: true), Jobs(_kept, 1, batched: true), "SELECT count(*) FROM \"bellhop_batches\""),
+        "missed instants" => (Misses(_expired, 31), Misses(_kept, 1), "SELECT count(*) FROM \"bellhop_recurring_misses\""),
+        _ => (Samples(_expired, 8), Samples(_kept, 1), "SELECT count(*) FROM \"bellhop_node_samples\""),
     };
 
     private static string Count(int count) =>
         FormattableString.Invariant($"WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < {count})");
 
-    private static long DaysAgo(int days) => (Now - TimeSpan.FromDays(days)).UtcTicks;
+    private static long DaysAgo(int days) => (_now - TimeSpan.FromDays(days)).UtcTicks;
 
     private static string Jobs(int count, int daysAgo, bool batched) => FormattableString.Invariant(
         $"""

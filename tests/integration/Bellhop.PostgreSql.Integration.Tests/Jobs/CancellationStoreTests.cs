@@ -13,14 +13,14 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class CancellationStoreTests(PostgresServer server)
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _fiveMinutes = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public static TheoryData<JobState> NotProcessing => new(JobState.Scheduled, JobState.Enqueued, JobState.Awaiting, JobState.Failed, JobState.Unroutable);
 
-    private static JobClaim Claim(string node = "node-a") => new(node, ["default"], ["PlainJob"], Lease);
+    private static JobClaim Claim(string node = "node-a") => new(node, ["default"], ["PlainJob"], _lease);
 
     private static NewJob Plain(int maxAttempts = 5) => new("PlainJob", "{}", "default", maxAttempts: maxAttempts);
 
@@ -88,7 +88,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
         (await store.GetJobHistoryAsync(ids[2], Ct))!.Should().HaveCount(transitions, "a request is not a transition");
         (await store.GetCancellationRequestsAsync("node-a", Ct)).Should().Equal(ids[0], ids[2]);
         (await store.GetCancellationRequestsAsync("node-b", Ct)).Should().Equal(other);
-        (await store.RenewLeaseAsync(other, held.LeaseToken, Lease, Ct)).Should().NotBeNull("the run still holds the job");
+        (await store.RenewLeaseAsync(other, held.LeaseToken, _lease, Ct)).Should().NotBeNull("the run still holds the job");
 
         (await store.MarkJobSucceededAsync(other, held.LeaseToken, "node-b", null, Ct)).Should().NotBeNull("a normal return still succeeds");
         (await store.GetCancellationRequestsAsync("node-b", Ct)).Should().BeEmpty();
@@ -126,7 +126,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
         var cancelled = history[^1];
         (cancelled.From, cancelled.To, cancelled.Reason, cancelled.Node).Should().Be((JobState.Processing, JobState.Cancelled, JobTransitionReason.Cancelled, "node-a"));
         cancelled.Failure.Should().BeEquivalentTo(Failure());
-        (await store.RenewLeaseAsync(id, claimed.LeaseToken, Lease, Ct)).Should().BeNull();
+        (await store.RenewLeaseAsync(id, claimed.LeaseToken, _lease, Ct)).Should().BeNull();
         (await store.ClaimJobAsync(Claim("node-b"), Ct)).Should().BeNull();
     }
 
@@ -346,7 +346,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
             case JobState.Unroutable:
                 var unroutable = (await store.CreateJobAsync(new NewJob("NobodyHandlesThis", "{}", "default"), "client", Ct)).JobId;
                 await db.ExecuteAsync("UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 hour'");
-                (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "sweeper", Ct)).Should().ContainSingle();
+                (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "sweeper", Ct)).Should().ContainSingle();
                 return unroutable;
             case JobState.Awaiting:
                 var awaiting = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;

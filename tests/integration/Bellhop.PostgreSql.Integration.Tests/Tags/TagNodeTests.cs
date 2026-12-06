@@ -12,7 +12,7 @@ namespace Bellhop.PostgreSql.Tests.Tags;
 /// </summary>
 public sealed class TagNodeTests(PostgresServer server)
 {
-    private const int Seeds = 4;
+    private const int _seeds = 4;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -24,7 +24,7 @@ public sealed class TagNodeTests(PostgresServer server)
     public async Task OverRandomJobsAndTagSources_AQueryByATag_ItsCount_AndTheListFilteredByIt_GiveExactlyTheJobsCarryingIt()
     {
         var seen = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
-        await RandomCases.ForAllAsync(Seeds, async random =>
+        await RandomCases.ForAllAsync(_seeds, async random =>
         {
             var run = new TagPropertyRun(random, seen);
             await using var db = await server.CreateDatabaseAsync();

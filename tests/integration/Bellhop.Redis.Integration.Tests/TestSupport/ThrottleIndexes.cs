@@ -15,11 +15,11 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// </summary>
 internal static partial class ThrottleIndexes
 {
-    private const string Enqueued = "1";
+    private const string _enqueued = "1";
 
-    private const string Processing = "2";
+    private const string _processing = "2";
 
-    private static readonly RedisValue[] Fields = ["state", "concurrency", "rate-limit", "seq", "enqueued"];
+    private static readonly RedisValue[] _fields = ["state", "concurrency", "rate-limit", "seq", "enqueued"];
 
     /// <summary>One line per set entry that differs from what the job hashes say; reads only.</summary>
     /// <param name="keys">Every key under the prefix, with its type as TYPE names it.</param>
@@ -36,14 +36,14 @@ internal static partial class ThrottleIndexes
 
             var ns = match.Groups["ns"].Value;
             var id = match.Groups["id"].Value;
-            var values = await admin.HashGetAsync(key, Fields);
+            var values = await admin.HashGetAsync(key, _fields);
             var (state, concurrency, rate) = ((string?)values[0], (string?)values[1], (string?)values[2]);
-            if (state == Processing && concurrency is not null)
+            if (state == _processing && concurrency is not null)
             {
                 Expect(expected, $"{{_shared}}{{{ns}}}:concurrency:{RedisText.Part(concurrency)}:holders", id, (string?)values[3]);
                 held.Add(concurrency);
             }
-            else if (state == Enqueued)
+            else if (state == _enqueued)
             {
                 if (concurrency is not null)
                 {

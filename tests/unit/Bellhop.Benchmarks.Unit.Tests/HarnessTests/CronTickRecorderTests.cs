@@ -5,7 +5,7 @@ namespace Bellhop.Benchmarks.Tests.HarnessTests;
 
 public sealed class CronTickRecorderTests
 {
-    private const int Tasks = 16;
+    private const int _tasks = 16;
 
     [Fact]
     [Trait("Req", "TECH-123")]
@@ -13,9 +13,9 @@ public sealed class CronTickRecorderTests
     {
         const int perTask = 250;
         var recorder = new CronTickRecorder(TimeProvider.System);
-        var ids = Ids(Tasks * perTask);
+        var ids = Ids(_tasks * perTask);
 
-        await Together.RunAsync(Tasks, task =>
+        await Together.RunAsync(_tasks, task =>
         {
             for (var i = 0; i < perTask; i++)
             {
@@ -35,7 +35,7 @@ public sealed class CronTickRecorderTests
         var recorder = new CronTickRecorder(TimeProvider.System);
         var ids = Ids(200);
 
-        await Together.RunAsync(Tasks, _ =>
+        await Together.RunAsync(_tasks, _ =>
         {
             foreach (var id in ids)
             {
@@ -44,7 +44,7 @@ public sealed class CronTickRecorderTests
         });
 
         recorder.Starts().Should().HaveCount(ids.Length);
-        recorder.DuplicatesAmong(ids).Should().Be(ids.Length * (Tasks - 1));
+        recorder.DuplicatesAmong(ids).Should().Be(ids.Length * (_tasks - 1));
     }
 
     [Fact]

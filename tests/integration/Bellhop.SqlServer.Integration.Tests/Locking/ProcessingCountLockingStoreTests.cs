@@ -15,10 +15,10 @@ namespace Bellhop.SqlServer.Tests.Locking;
 /// </summary>
 public sealed class ProcessingCountLockingStoreTests(SqlServerServer server)
 {
-    private const string Limited = "limited";
-    private const string Key = "one-at-a-time";
+    private const string _limited = "limited";
+    private const string _key = "one-at-a-time";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(10);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -45,14 +45,14 @@ public sealed class ProcessingCountLockingStoreTests(SqlServerServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        NewJob Job() => limit == "queue limit" ? new("PlainJob", "{}", Limited) : new("PlainJob", "{}", Limited, concurrencyKey: Key);
+        NewJob Job() => limit == "queue limit" ? new("PlainJob", "{}", _limited) : new("PlainJob", "{}", _limited, concurrencyKey: _key);
         if (limit == "queue limit")
         {
-            (await store.SetQueueConcurrencyLimitAsync(Limited, 1, Ct)).Should().BeTrue();
+            (await store.SetQueueConcurrencyLimitAsync(_limited, 1, Ct)).Should().BeTrue();
         }
         else
         {
-            (await store.SetConcurrencyKeyMaxAsync(Key, 1, Ct)).Should().BeTrue();
+            (await store.SetConcurrencyKeyMaxAsync(_key, 1, Ct)).Should().BeTrue();
         }
 
         await store.CreateJobAsync(Job(), "client", Ct);
@@ -76,7 +76,7 @@ public sealed class ProcessingCountLockingStoreTests(SqlServerServer server)
         (await claim).Should().BeNull($"the job under the {write} is still processing, so the {limit} is reached");
     }
 
-    private static JobClaim Claim(string node) => new(node, [Limited], ["PlainJob"], Lease);
+    private static JobClaim Claim(string node) => new(node, [_limited], ["PlainJob"], _lease);
 
     private static async Task HoldAsync(SqlConnection session, SqlTransaction writing, string write, ClaimedJob job)
     {
@@ -98,7 +98,7 @@ public sealed class ProcessingCountLockingStoreTests(SqlServerServer server)
         {
             case "lease renewal":
                 p.Add(new SqlParameter("@lease_token", SqlDbType.NVarChar, ClaimedJob.MaxLeaseTokenLength) { Value = job.LeaseToken });
-                p.Add(new SqlParameter("@lease", SqlDbType.BigInt) { Value = Lease.Ticks });
+                p.Add(new SqlParameter("@lease", SqlDbType.BigInt) { Value = _lease.Ticks });
                 break;
             case "cancel request":
                 p.Add(new SqlParameter("@node", SqlDbType.NVarChar, JobTransition.MaxNodeLength) { Value = "admin" });

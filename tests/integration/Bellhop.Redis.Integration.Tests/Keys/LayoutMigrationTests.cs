@@ -15,12 +15,12 @@ public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
     // Its tests check that nothing but what they name is written, and none claims.
     protected override bool SeedsGeneration => false;
 
-    private const string Migrated =
+    private const string _migrated =
         "Bellhop migrated the store's schema from version 0 to version 1: applied 1 (records key-layout version 1, whose keys are created as they are first written)";
 
-    private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan _poll = TimeSpan.FromMilliseconds(200);
 
-    private static readonly string[] LockOptions = ["NX", "PX", "30000"];
+    private static readonly string[] _lockOptions = ["NX", "PX", "30000"];
 
     private string StoreHash => Scope.Prefix + "{_shared}:store";
 
@@ -59,13 +59,13 @@ public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
             var starts = Task.WhenAll(hosts.Select(h => Task.Run(h.StartAsync, Ct)));
             while (!starts.IsCompleted)
             {
-                hosts.ForEach(h => h.Clock.Advance(Poll));
+                hosts.ForEach(h => h.Clock.Advance(_poll));
                 await Task.Delay(5, Ct);
             }
 
             await starts;
 
-            hosts.SelectMany(h => h.Logged("SchemaMigrated")).Should().ContainSingle().Which.Message.Should().Be(Migrated + ".");
+            hosts.SelectMany(h => h.Logged("SchemaMigrated")).Should().ContainSingle().Which.Message.Should().Be(_migrated + ".");
             hosts.Should().OnlyContain(h => h.Host.Node().State == NodeState.Running);
             (await LayoutWritesAsync()).Should().Be(1);
         }
@@ -94,7 +94,7 @@ public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
         await Polling.UntilAsync(
             async () =>
             {
-                clock.Advance(Poll);
+                clock.Advance(_poll);
                 return (await Scope.RecordedAsync()).Count(l => l.Command == "SET") >= 3;
             },
             "the store tried to take the lock again");
@@ -108,7 +108,7 @@ public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
         (waiting.EventId.Name, waiting.Level, waiting.Value("KeyPrefix")).Should().Be(("LayoutMigrationLockWaiting", LogLevel.Information, Scope.Prefix));
         var takes = (await Scope.RecordedAsync()).Where(l => l.Command == "SET").ToList();
         takes.Should().HaveCountGreaterThan(1, "the store tried again while the lock was held")
-            .And.OnlyContain(l => l.Arguments.Count == 6 && l.Arguments[1] == Lock && l.Arguments.Skip(3).SequenceEqual(LockOptions));
+            .And.OnlyContain(l => l.Arguments.Count == 6 && l.Arguments[1] == Lock && l.Arguments.Skip(3).SequenceEqual(_lockOptions));
         (await Server.AdminDatabase.KeyExistsAsync(Lock)).Should().BeFalse();
     }
 
@@ -282,7 +282,7 @@ public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
 
         await host.StartAsync();
 
-        host.Logged("SchemaMigrated").Should().ContainSingle().Which.Message.Should().Be(Migrated + ".");
+        host.Logged("SchemaMigrated").Should().ContainSingle().Which.Message.Should().Be(_migrated + ".");
         host.Host.Node().State.Should().Be(NodeState.Running);
         var schema = await host.Store.GetSchemaAsync(Ct);
         (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((1, 1, 1));
@@ -381,7 +381,7 @@ public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         while (!task.IsCompleted && DateTime.UtcNow < deadline)
         {
-            clock.Advance(Poll);
+            clock.Advance(_poll);
             await Task.Delay(5, Ct);
         }
     }

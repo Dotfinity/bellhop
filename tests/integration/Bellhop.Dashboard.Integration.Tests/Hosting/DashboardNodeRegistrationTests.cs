@@ -25,24 +25,24 @@ namespace Bellhop.Dashboard.Tests.Hosting;
 /// </summary>
 public sealed class DashboardNodeRegistrationTests
 {
-    private const string DashboardOnly = "the dashboard only";
-    private const string WithClient = "with the client";
-    private const string WithWorker = "with the worker";
-    private const string WithBoth = "with the client and the worker";
-    private const string RecurringName = "daily-report";
-    private const string KeyBody = """{"name":"ops-bot","scope":"operate"}""";
+    private const string _dashboardOnly = "the dashboard only";
+    private const string _withClient = "with the client";
+    private const string _withWorker = "with the worker";
+    private const string _withBoth = "with the client and the worker";
+    private const string _recurringName = "daily-report";
+    private const string _keyBody = """{"name":"ops-bot","scope":"operate"}""";
 
-    private static readonly Principal Operator = OperateApi.Operator;
+    private static readonly Principal _operator = OperateApi.Operator;
 
     /// <summary>When the scheduled launch is due: an hour after the node's start, 09:00 UTC.</summary>
-    private static readonly DateTimeOffset Due = new(2026, 11, 10, 10, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _due = new(2026, 11, 10, 10, 0, 0, TimeSpan.Zero);
 
     /// <summary>When the recurring launch, daily at noon UTC, next runs.</summary>
-    private static readonly DateTimeOffset Noon = new(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _noon = new(2026, 11, 10, 12, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public static TheoryData<string> Registrations => [DashboardOnly, WithClient, WithWorker, WithBoth];
+    public static TheoryData<string> Registrations => [_dashboardOnly, _withClient, _withWorker, _withBoth];
 
     [Theory]
     [MemberData(nameof(Registrations))]
@@ -64,14 +64,14 @@ public sealed class DashboardNodeRegistrationTests
 
         var runNow = new JobId(now.GetProperty("jobId").GetString()!);
         var later = new JobId(scheduled.GetProperty("jobId").GetString()!);
-        recurring.GetProperty("recurringJobName").GetString().Should().Be(RecurringName);
+        recurring.GetProperty("recurringJobName").GetString().Should().Be(_recurringName);
         var enqueued = (await app.Memory.GetJobAsync(runNow, Ct))!;
         (enqueued.Name, enqueued.State, enqueued.Parameters[JobParameters.LaunchedByKey]).Should().Be((SendReport.Name, JobState.Enqueued, "\"olga\""));
         var waiting = (await app.Memory.GetJobAsync(later, Ct))!;
-        (waiting.State, waiting.ScheduledAt, waiting.Parameters[JobParameters.LaunchedByKey]).Should().Be((JobState.Scheduled, Due, "\"olga\""));
+        (waiting.State, waiting.ScheduledAt, waiting.Parameters[JobParameters.LaunchedByKey]).Should().Be((JobState.Scheduled, _due, "\"olga\""));
         var added = (await app.Memory.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Subject;
         (added.Name, added.Origin, added.State, added.JobName, added.NextRunAt)
-            .Should().Be((RecurringName, RecurringJobOrigin.Runtime, RecurringJobState.Active, SendReport.Name, (DateTimeOffset?)Noon));
+            .Should().Be((_recurringName, RecurringJobOrigin.Runtime, RecurringJobState.Active, SendReport.Name, (DateTimeOffset?)_noon));
         (await ReadAsync(app, "/api/launches")).GetProperty("launches").EnumerateArray()
             .Select(l => (l.GetProperty("kind").GetString(), l.GetProperty("launchedBy").GetString()))
             .Should().Equal(("recurring", "olga"), ("schedule", "olga"), ("now", "olga"));
@@ -89,12 +89,12 @@ public sealed class DashboardNodeRegistrationTests
             clock: OverviewApp.Start);
 
         await SucceededAsync(app, worker, runNow);
-        app.Clock.Advance(Due - app.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+        app.Clock.Advance(_due - app.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
         await worker.RunPromotionAsync();
         await SucceededAsync(app, worker, later);
-        app.Clock.Advance(Noon - app.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+        app.Clock.Advance(_noon - app.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
         await worker.RunTriggersAsync();
-        var occurrence = (await app.Memory.GetOccurrencesAsync(RecurringName, Ct)).Should().ContainSingle().Subject.JobId!;
+        var occurrence = (await app.Memory.GetOccurrencesAsync(_recurringName, Ct)).Should().ContainSingle().Subject.JobId!;
         await SucceededAsync(app, worker, occurrence);
 
         runs.Runs.Should().Equal(
@@ -123,11 +123,11 @@ public sealed class DashboardNodeRegistrationTests
         await LaunchAsync(app, Body(LaunchRequest.Recurring, Report("daily@example.com", "Every day", 3)));
         var launched = (await app.Memory.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Subject;
         var editPreview = Runs(await ReadAsync(
-            app, $"/api/recurring/preview?schedule=30%2014%20*%20*%20*&timeMode=local&timeZone=Europe%2FBerlin&name={RecurringName}"));
+            app, $"/api/recurring/preview?schedule=30%2014%20*%20*%20*&timeMode=local&timeZone=Europe%2FBerlin&name={_recurringName}"));
         var (edited, answer) = await PostAsync(
-            app, TestApp.Path + "/api/recurring/edit", $$"""{"name":"{{RecurringName}}","schedule":"30 14 * * *","timeMode":"local","timeZone":"Europe/Berlin"}""", Operator);
+            app, TestApp.Path + "/api/recurring/edit", $$"""{"name":"{{_recurringName}}","schedule":"30 14 * * *","timeMode":"local","timeZone":"Europe/Berlin"}""", _operator);
 
-        launchPreview.Should().Equal(Enumerable.Range(0, 5).Select(d => Noon.AddDays(d)), "Make recurring's schedule runs daily at noon UTC from today");
+        launchPreview.Should().Equal(Enumerable.Range(0, 5).Select(d => _noon.AddDays(d)), "Make recurring's schedule runs daily at noon UTC from today");
         launched.NextRunAt.Should().Be(launchPreview[0], "Make recurring stored the first previewed run");
         editPreview.Select(r => r.ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture)).Should().Equal(
             "2026-11-10T14:30:00+01:00", "2026-11-11T14:30:00+01:00", "2026-11-12T14:30:00+01:00", "2026-11-13T14:30:00+01:00", "2026-11-14T14:30:00+01:00");
@@ -151,12 +151,12 @@ public sealed class DashboardNodeRegistrationTests
         {
             app.Clock.Advance(due - app.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
             await worker.RunTriggersAsync();
-            var occurrence = (await app.Memory.GetOccurrencesAsync(RecurringName, Ct)).Should().ContainSingle(o => o.ScheduledFor == due).Subject;
+            var occurrence = (await app.Memory.GetOccurrencesAsync(_recurringName, Ct)).Should().ContainSingle(o => o.ScheduledFor == due).Subject;
             await SucceededAsync(app, worker, occurrence.JobId!);
             ran.Add(occurrence.JobId!);
         }
 
-        var history = (await ReadAsync(app, "/api/recurring/history?name=" + RecurringName)).GetProperty("occurrences").EnumerateArray().ToList();
+        var history = (await ReadAsync(app, "/api/recurring/history?name=" + _recurringName)).GetProperty("occurrences").EnumerateArray().ToList();
 
         runs.Runs.Select(r => r.Id).Should().Equal(ran, "the worker host ran each occurrence's job");
         history.Select(o => o.GetProperty("jobId").GetString()).Should().Equal(ran.Select(j => j.Value).Reverse(), "the history lists them newest first");
@@ -188,10 +188,10 @@ public sealed class DashboardNodeRegistrationTests
         var bodies = await DashboardAccessTests.SampleBodiesAsync(app.App);
         var before = await StoreSnapshot.TakeAsync(app.Memory);
 
-        foreach (var (path, body) in bodies.Append(new(TestApp.Path + DashboardAccessTests.KeyCreate, KeyBody)))
+        foreach (var (path, body) in bodies.Append(new(TestApp.Path + DashboardAccessTests.KeyCreate, _keyBody)))
         {
             (await PostAsync(app, path, body, OperateApi.Viewer)).Status.Should().Be(HttpStatusCode.Forbidden, "a viewer may not {0}", path);
-            (await PostAsync(readOnly, path, body, Operator)).Status.Should().Be(HttpStatusCode.Forbidden, "a read-only dashboard refuses {0}", path);
+            (await PostAsync(readOnly, path, body, _operator)).Status.Should().Be(HttpStatusCode.Forbidden, "a read-only dashboard refuses {0}", path);
         }
 
         await before.ShouldBeUnchangedAsync(app.Memory, "a refused action changes nothing");
@@ -199,12 +199,12 @@ public sealed class DashboardNodeRegistrationTests
 
         foreach (var (path, body) in bodies)
         {
-            var (status, answer) = await PostAsync(app, path, body, Operator);
+            var (status, answer) = await PostAsync(app, path, body, _operator);
 
             status.Should().Be(DashboardAccessTests.Performed(path), "{0} answered {1}", path, answer);
         }
 
-        var (created, key) = await PostAsync(app, TestApp.Path + DashboardAccessTests.KeyCreate, KeyBody, Operator);
+        var (created, key) = await PostAsync(app, TestApp.Path + DashboardAccessTests.KeyCreate, _keyBody, _operator);
         created.Should().Be(HttpStatusCode.OK, key);
 
         var sample = (await app.Memory.GetRecurringJobsAsync(Ct)).Should().ContainSingle(j => j.Name == "sample-recurring").Subject;
@@ -268,14 +268,14 @@ public sealed class DashboardNodeRegistrationTests
         foreach (var (path, body, _) in actions)
         {
             (await PostAsync(app, TestApp.Path + path, body, OperateApi.Viewer)).Status.Should().Be(HttpStatusCode.Forbidden, "a viewer may not {0}", path);
-            (await PostAsync(readOnly, TestApp.Path + path, body, Operator)).Status.Should().Be(HttpStatusCode.Forbidden, "a read-only dashboard refuses {0}", path);
+            (await PostAsync(readOnly, TestApp.Path + path, body, _operator)).Status.Should().Be(HttpStatusCode.Forbidden, "a read-only dashboard refuses {0}", path);
         }
 
         await before.ShouldBeUnchangedAsync(app.Memory, "a refused action changes nothing", tagged);
 
         foreach (var (path, body, expected) in actions)
         {
-            var (status, answer) = await PostAsync(app, TestApp.Path + path, body, Operator);
+            var (status, answer) = await PostAsync(app, TestApp.Path + path, body, _operator);
 
             (status, answer).Should().Be((HttpStatusCode.OK, expected), path);
         }
@@ -304,12 +304,12 @@ public sealed class DashboardNodeRegistrationTests
             {
                 b.Services.AddSingleton<LaunchRuns>();
                 ResetRecordingStore.Decorate(b.AddJob<SendReport, SendReportHandler>().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>());
-                if (registration is WithClient or WithBoth)
+                if (registration is _withClient or _withBoth)
                 {
                     b.AddClient();
                 }
 
-                if (registration is WithWorker or WithBoth)
+                if (registration is _withWorker or _withBoth)
                 {
                     b.AddWorker(o => o.Queues = [JobNode.NoClaimsQueue]);
                 }
@@ -325,7 +325,7 @@ public sealed class DashboardNodeRegistrationTests
     private static void ShouldBeRegistered(OverviewApp app, string registration)
     {
         var services = app.App.App.Services;
-        var client = registration is not DashboardOnly;
+        var client = registration is not _dashboardOnly;
         (services.GetService<IJobClient>() is not null).Should().Be(client, "{0} registers the client: {1}", registration, client);
         (services.GetService<IQueueManager>() is not null).Should().Be(client);
         (services.GetService<IRecurringJobManager>() is not null).Should().Be(client);
@@ -345,7 +345,7 @@ public sealed class DashboardNodeRegistrationTests
                 body["timeZone"] = "UTC";
                 break;
             case LaunchRequest.Recurring:
-                body["name"] = RecurringName;
+                body["name"] = _recurringName;
                 body["schedule"] = "0 12 * * *";
                 body["timeMode"] = "utc";
                 break;
@@ -356,7 +356,7 @@ public sealed class DashboardNodeRegistrationTests
 
     private static async Task<JsonElement> LaunchAsync(OverviewApp app, string body)
     {
-        var (status, answer) = await PostAsync(app, TestApp.Path + "/api/launch", body, Operator);
+        var (status, answer) = await PostAsync(app, TestApp.Path + "/api/launch", body, _operator);
         status.Should().Be(HttpStatusCode.OK, answer);
         using var document = JsonDocument.Parse(answer);
         return document.RootElement.Clone();

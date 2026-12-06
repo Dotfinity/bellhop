@@ -15,7 +15,7 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class DashboardApiKeyStartupTests
 {
-    private const string KeysSentence = " API keys (RequireApiKey()) authenticate scripts but do not protect the pages, so the dashboard still needs one of these.";
+    private const string _keysSentence = " API keys (RequireApiKey()) authenticate scripts but do not protect the pages, so the dashboard still needs one of these.";
 
     public static TheoryData<string> OtherEnvironments => ["Production", "Staging", "Custom"];
 
@@ -33,7 +33,7 @@ public sealed class DashboardApiKeyStartupTests
         var failure = await with.StartFailsAsync();
 
         failure.Should().BeOfType<InvalidOperationException>();
-        failure.Message.Should().Be(plain.Message + KeysSentence);
+        failure.Message.Should().Be(plain.Message + _keysSentence);
         with.State.Should().Be(NodeState.StartupFailed);
         with.Order.Should().NotContain("store created");
         with.Logged("NodeStartFailed").Should().ContainSingle().Which.Exception.Should().BeSameAs(failure);
@@ -52,7 +52,7 @@ public sealed class DashboardApiKeyStartupTests
             "The Bellhop dashboard at /jobs has no authorization requirement, and the environment is Production, not " +
             "Development, so the host does not start with it open to anyone. Protect it with an authorization requirement, " +
             "such as app.MapBellhopDashboard(\"/jobs\").RequireAuthorization(\"YourPolicy\") or .RequireBasicAuth(), or call " +
-            ".AllowAnonymous() on it to let anonymous requests view it, read-only." + KeysSentence);
+            ".AllowAnonymous() on it to let anonymous requests view it, read-only." + _keysSentence);
     }
 
     [Theory]

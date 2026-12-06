@@ -12,9 +12,9 @@ namespace Bellhop.Docs.Tests.TestSupport;
 /// </summary>
 internal static partial class DocSnippets
 {
-    private static readonly string[] Languages = ["csharp", "json", "bash", ""];
-    private static readonly string[] CSharpSpellings = ["csharp", "cs", "c#"];
-    private static readonly char[] LanguageEnd = [' ', '\t', '{', ','];
+    private static readonly string[] _languages = ["csharp", "json", "bash", ""];
+    private static readonly string[] _csharpSpellings = ["csharp", "cs", "c#"];
+    private static readonly char[] _languageEnd = [' ', '\t', '{', ','];
 
     /// <summary>The blocks of <paramref name="markdown"/>, in page order.</summary>
     /// <exception cref="FormatException">A fence is never closed.</exception>
@@ -99,11 +99,11 @@ internal static partial class DocSnippets
             {
                 CheckCSharp(page, block, readSource, problems);
             }
-            else if (CSharpSpellings.Contains(block.Language, StringComparer.OrdinalIgnoreCase))
+            else if (_csharpSpellings.Contains(block.Language, StringComparer.OrdinalIgnoreCase))
             {
                 problems.Add($"{page}:{block.Line}: the ```{block.Language} block: use csharp, the one C# language name this check reads.");
             }
-            else if (!Languages.Contains(block.Language, StringComparer.Ordinal))
+            else if (!_languages.Contains(block.Language, StringComparer.Ordinal))
             {
                 problems.Add($"{page}:{block.Line}: the ```{block.Language} block's language is not one the docs allow: csharp, json, bash or none.");
             }
@@ -227,7 +227,7 @@ internal static partial class DocSnippets
     }
 
     // The info string's first word: what follows the backticks, up to whitespace, an attribute block or a comma.
-    private static string Language(string fence) => fence.TrimStart()[3..].Trim().Split(LanguageEnd, 2)[0];
+    private static string Language(string fence) => fence.TrimStart()[3..].Trim().Split(_languageEnd, 2)[0];
 
     private static bool IsFence(string line)
     {

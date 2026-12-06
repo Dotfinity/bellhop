@@ -13,10 +13,10 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 internal sealed class NodeProcess : IAsyncDisposable
 {
     // Configuration the test process inherited would otherwise reach the app's host, or change its runtime.
-    private static readonly string[] InheritedPrefixes = ["Bellhop__", "Logging__", "ConnectionStrings__", "Acceptance__", "DOTNET_", "ASPNETCORE_"];
+    private static readonly string[] _inheritedPrefixes = ["Bellhop__", "Logging__", "ConnectionStrings__", "Acceptance__", "DOTNET_", "ASPNETCORE_"];
 
-    private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(90);
-    private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _startTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan _answerTimeout = TimeSpan.FromSeconds(60);
 
     private readonly Process _process;
     private readonly Channel<string> _answers = Channel.CreateUnbounded<string>();
@@ -79,7 +79,7 @@ internal sealed class NodeProcess : IAsyncDisposable
             start.ArgumentList.Add(argument);
         }
 
-        foreach (var inherited in start.Environment.Keys.Where(k => InheritedPrefixes.Any(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase))).ToList())
+        foreach (var inherited in start.Environment.Keys.Where(k => _inheritedPrefixes.Any(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase))).ToList())
         {
             start.Environment.Remove(inherited);
         }
@@ -121,11 +121,11 @@ internal sealed class NodeProcess : IAsyncDisposable
     {
         if (web)
         {
-            await _listening.Task.WaitAsync(StartTimeout, AcceptanceRun.Ct);
+            await _listening.Task.WaitAsync(_startTimeout, AcceptanceRun.Ct);
             return;
         }
 
-        (await AnswerAsync(StartTimeout)).Should().Be("ready", "{0} prints ready once its host has started", Name);
+        (await AnswerAsync(_startTimeout)).Should().Be("ready", "{0} prints ready once its host has started", Name);
     }
 
     /// <summary>Sends one command and returns the line it answers.</summary>
@@ -133,7 +133,7 @@ internal sealed class NodeProcess : IAsyncDisposable
     {
         await _process.StandardInput.WriteLineAsync(command);
         await _process.StandardInput.FlushAsync(AcceptanceRun.Ct);
-        return await AnswerAsync(AnswerTimeout);
+        return await AnswerAsync(_answerTimeout);
     }
 
     /// <summary>The job id of an <c>enqueue</c>, <c>schedule-in</c> or <c>schedule-at</c> command's answer.</summary>

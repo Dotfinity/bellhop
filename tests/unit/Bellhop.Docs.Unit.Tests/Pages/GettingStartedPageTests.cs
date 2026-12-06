@@ -11,13 +11,13 @@ namespace Bellhop.Docs.Tests.Pages;
 /// </summary>
 public sealed class GettingStartedPageTests
 {
-    private const string Project = GettingStartedPage.Project;
+    private const string _project = GettingStartedPage.Project;
 
-    private const string Setup = "```bash\ndotnet new web -o MyApp\ncd MyApp\ndotnet add package Bellhop.PostgreSql --prerelease\n```\n\n";
+    private const string _setup = "```bash\ndotnet new web -o MyApp\ncd MyApp\ndotnet add package Bellhop.PostgreSql --prerelease\n```\n\n";
 
-    private const string Run = "```bash\ncurl -X POST \"http://localhost:<port>/users\"\n```\n";
+    private const string _run = "```bash\ncurl -X POST \"http://localhost:<port>/users\"\n```\n";
 
-    private const string ProjectFile = """
+    private const string _projectFile = """
         <Project Sdk="Microsoft.NET.Sdk.Web">
           <PropertyGroup>
             <RootNamespace>Sample</RootNamespace>
@@ -28,7 +28,7 @@ public sealed class GettingStartedPageTests
         </Project>
         """;
 
-    private static readonly string Complete = Setup + "Add `Jobs/A.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + Run;
+    private static readonly string _complete = _setup + "Add `Jobs/A.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + _run;
 
     [Fact]
     [Trait("Req", "NFR-24")]
@@ -37,7 +37,7 @@ public sealed class GettingStartedPageTests
     {
         var problems = GettingStartedPage.Check(
             Repository.Read(GettingStartedPage.PagePath),
-            Repository.CSharpFiles(Project),
+            Repository.CSharpFiles(_project),
             Repository.Read(GettingStartedPage.ProjectFile));
 
         problems.Should().BeEmpty("a reader with only the page must be able to create every file the application needs");
@@ -61,14 +61,14 @@ public sealed class GettingStartedPageTests
     [Trait("Req", "NFR-28")]
     public void ACompletePage_HasNoProblem()
     {
-        Check(Complete).Should().BeEmpty();
+        Check(_complete).Should().BeEmpty();
     }
 
     [Fact]
     [Trait("Req", "NFR-28")]
     public void AFileOfTheApplicationThatThePageDoesNotShow_IsAProblem()
     {
-        GettingStartedPage.Check(Complete, [Project + "Jobs/A.cs", Project + "Jobs/B.cs"], ProjectFile)
+        GettingStartedPage.Check(_complete, [_project + "Jobs/A.cs", _project + "Jobs/B.cs"], _projectFile)
             .Should().ContainSingle().Which.Should().Contain("Jobs/B.cs is in the page's application but not on the page");
     }
 
@@ -76,9 +76,9 @@ public sealed class GettingStartedPageTests
     [Trait("Req", "NFR-28")]
     public void AFileShownOnlyByARegion_IsAccountedFor_AndIsNotOneOfTheReadersFiles()
     {
-        var page = Setup + "An illustration:\n\n<!-- snippet: " + Project + "Split.cs#split -->\n```csharp\nx\n```\n\n" + Run;
+        var page = _setup + "An illustration:\n\n<!-- snippet: " + _project + "Split.cs#split -->\n```csharp\nx\n```\n\n" + _run;
 
-        GettingStartedPage.Check(page, [Project + "Split.cs"], ProjectFile).Should().BeEmpty();
+        GettingStartedPage.Check(page, [_project + "Split.cs"], _projectFile).Should().BeEmpty();
         GettingStartedPage.Read(page).Files.Should().BeEmpty();
     }
 
@@ -89,7 +89,7 @@ public sealed class GettingStartedPageTests
     [Trait("Req", "NFR-28")]
     public void AFileWhosePathTheLineAboveDoesNotName_IsAProblem(string above)
     {
-        Check(Setup + above + Block("Jobs/A.cs") + "\n" + Run)
+        Check(_setup + above + Block("Jobs/A.cs") + "\n" + _run)
             .Should().Contain(p => p.Contains("does not name `Jobs/A.cs`", StringComparison.Ordinal));
     }
 
@@ -97,7 +97,7 @@ public sealed class GettingStartedPageTests
     [Trait("Req", "NFR-28")]
     public void ProseThatNamesAFileThePageDoesNotShow_IsAProblem()
     {
-        Check(Setup + "Add `Jobs/A.cs`, and see `Jobs/Missing.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + Run)
+        Check(_setup + "Add `Jobs/A.cs`, and see `Jobs/Missing.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + _run)
             .Should().ContainSingle().Which.Should().Contain("names Jobs/Missing.cs, which the page does not show whole");
     }
 
@@ -114,7 +114,7 @@ public sealed class GettingStartedPageTests
     [Trait("Req", "NFR-28")]
     public void ASetupTheRunCannotFollow_IsAProblem(string setup, string problem)
     {
-        Check(setup + "Add `Jobs/A.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + Run).Should().Contain(p => p.Contains(problem, StringComparison.Ordinal));
+        Check(setup + "Add `Jobs/A.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + _run).Should().Contain(p => p.Contains(problem, StringComparison.Ordinal));
     }
 
     [Theory]
@@ -125,7 +125,7 @@ public sealed class GettingStartedPageTests
     [Trait("Req", "NFR-28")]
     public void ARequestTheRunCannotSend_OrNone_IsAProblem(string run, string problem)
     {
-        Check(Setup + "Add `Jobs/A.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + run).Should().Contain(p => p.Contains(problem, StringComparison.Ordinal));
+        Check(_setup + "Add `Jobs/A.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + run).Should().Contain(p => p.Contains(problem, StringComparison.Ordinal));
     }
 
     [Theory]
@@ -135,32 +135,32 @@ public sealed class GettingStartedPageTests
     [Trait("Req", "NFR-28")]
     public void AProjectFileThatNeedsMoreThanThePageAdds_IsAProblem(string item, string problem)
     {
-        var projectFile = ProjectFile.Replace("</ItemGroup>", item + "\n  </ItemGroup>", StringComparison.Ordinal);
+        var projectFile = _projectFile.Replace("</ItemGroup>", item + "\n  </ItemGroup>", StringComparison.Ordinal);
 
-        GettingStartedPage.Check(Complete, [Project + "Jobs/A.cs"], projectFile).Should().Contain(p => p.Contains(problem, StringComparison.Ordinal));
+        GettingStartedPage.Check(_complete, [_project + "Jobs/A.cs"], projectFile).Should().Contain(p => p.Contains(problem, StringComparison.Ordinal));
     }
 
     [Fact]
     [Trait("Req", "NFR-28")]
     public void AProjectFileThatSetsAPropertyTheTemplateDoesNot_IsAProblem()
     {
-        var projectFile = ProjectFile.Replace("</PropertyGroup>", "<LangVersion>preview</LangVersion>\n  </PropertyGroup>", StringComparison.Ordinal);
+        var projectFile = _projectFile.Replace("</PropertyGroup>", "<LangVersion>preview</LangVersion>\n  </PropertyGroup>", StringComparison.Ordinal);
 
-        GettingStartedPage.Check(Complete, [Project + "Jobs/A.cs"], projectFile).Should().ContainSingle().Which.Should().Contain("sets LangVersion");
+        GettingStartedPage.Check(_complete, [_project + "Jobs/A.cs"], projectFile).Should().ContainSingle().Which.Should().Contain("sets LangVersion");
     }
 
     [Fact]
     [Trait("Req", "NFR-28")]
     public void APageWithAFenceLeftOpen_IsAProblem_NotAnException()
     {
-        Check(Setup + "```csharp\nnever closed\n").Should().ContainSingle().Which.Should().Contain("never closed");
+        Check(_setup + "```csharp\nnever closed\n").Should().ContainSingle().Which.Should().Contain("never closed");
     }
 
     [Fact]
     [Trait("Req", "NFR-28")]
     public void TheSetupsWords_AreSplitAsAShellSplitsThem()
     {
-        var page = "```bash\ndotnet new web -o MyApp\ndotnet user-secrets set \"ConnectionStrings:Default\" \"Host=h;Password=<p w>\"\n```\n\n" + Run;
+        var page = "```bash\ndotnet new web -o MyApp\ndotnet user-secrets set \"ConnectionStrings:Default\" \"Host=h;Password=<p w>\"\n```\n\n" + _run;
 
         GettingStartedPage.Read(page).Setup[1].Should().Equal("dotnet", "user-secrets", "set", "ConnectionStrings:Default", "Host=h;Password=<p w>");
     }
@@ -169,12 +169,12 @@ public sealed class GettingStartedPageTests
     [Trait("Req", "NFR-28")]
     public void ReadingAPageWithAProblem_Throws_NamingIt()
     {
-        var read = () => GettingStartedPage.Read(Setup + "Add this:\n\n" + Block("Jobs/A.cs") + "\n" + Run);
+        var read = () => GettingStartedPage.Read(_setup + "Add this:\n\n" + Block("Jobs/A.cs") + "\n" + _run);
 
         read.Should().Throw<FormatException>().WithMessage("*does not name `Jobs/A.cs`*");
     }
 
-    private static IReadOnlyList<string> Check(string page) => GettingStartedPage.Check(page, [Project + "Jobs/A.cs"], ProjectFile);
+    private static IReadOnlyList<string> Check(string page) => GettingStartedPage.Check(page, [_project + "Jobs/A.cs"], _projectFile);
 
-    private static string Block(string file) => $"<!-- snippet: {Project}{file} -->\n```csharp\n// {file}\n```\n";
+    private static string Block(string file) => $"<!-- snippet: {_project}{file} -->\n```csharp\n// {file}\n```\n";
 }

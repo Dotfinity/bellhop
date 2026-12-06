@@ -9,11 +9,11 @@ namespace Bellhop.Acceptance.Tests.Scenarios;
 /// </summary>
 public sealed class BoundaryTests(DemoApps apps)
 {
-    private const string TooLarge = "error Bellhop.Serialization.JobPayloadTooLargeException";
+    private const string _tooLarge = "error Bellhop.Serialization.JobPayloadTooLargeException";
 
     // Over every store's hard limit, 1 MB, and over Redis's alone, 256 KB, but under the others'.
-    private const int TwoMegabytes = 2 * 1024 * 1024;
-    private const int ThreeHundredKilobytes = 300 * 1024;
+    private const int _twoMegabytes = 2 * 1024 * 1024;
+    private const int _threeHundredKilobytes = 300 * 1024;
 
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(ScenarioStores.Selected), MemberType = typeof(ScenarioStores))]
@@ -97,15 +97,15 @@ public sealed class BoundaryTests(DemoApps apps)
                 : "SCN-116: a 2 MB payload, over the hard limit of 1 MB, is rejected and nothing is stored; a 300 KB one is stored and run",
             async observed =>
             {
-                var twoMegabytes = await cluster.Client.AskAsync($"enqueue-sized {TwoMegabytes} two-megabytes");
-                var threeHundred = await cluster.Client.AskAsync($"enqueue-sized {ThreeHundredKilobytes} three-hundred-kilobytes");
+                var twoMegabytes = await cluster.Client.AskAsync($"enqueue-sized {_twoMegabytes} two-megabytes");
+                var threeHundred = await cluster.Client.AskAsync($"enqueue-sized {_threeHundredKilobytes} three-hundred-kilobytes");
                 var stored = (Large: await cluster.Client.CountTaggedAsync("sized:two-megabytes"), Middle: await cluster.Client.CountTaggedAsync("sized:three-hundred-kilobytes"));
                 observed.Add($"2 MB: {twoMegabytes}, {stored.Large} stored; 300 KB: {threeHundred}, {stored.Middle} stored");
-                twoMegabytes.Should().Be(TooLarge);
+                twoMegabytes.Should().Be(_tooLarge);
                 stored.Large.Should().Be(0);
                 if (store == ScenarioStore.Redis)
                 {
-                    threeHundred.Should().Be(TooLarge, "the Redis store's hard limit is 256 KB");
+                    threeHundred.Should().Be(_tooLarge, "the Redis store's hard limit is 256 KB");
                     stored.Middle.Should().Be(0);
                 }
                 else

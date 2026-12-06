@@ -10,9 +10,9 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class JobCountsStoreTests(PostgresServer server)
 {
-    private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan Microsecond = TimeSpan.FromMicroseconds(1);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly TimeSpan _window = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _microsecond = TimeSpan.FromMicroseconds(1);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -26,11 +26,11 @@ public sealed class JobCountsStoreTests(PostgresServer server)
         var now = await FrozenNow.InstallAsync(db);
         await using var store = now.CreateStore();
 
-        var counts = await store.GetJobCountsAsync(Window, Ct);
+        var counts = await store.GetJobCountsAsync(_window, Ct);
 
         counts.ByState.Keys.Should().BeEquivalentTo(Enum.GetValues<JobState>(), "a missing state never stands for none");
         counts.ByState.Values.Should().AllSatisfy(count => count.Should().Be(0));
-        (counts.Succeeded, counts.FailedAttempts, counts.Window).Should().Be((0L, 0L, Window));
+        (counts.Succeeded, counts.FailedAttempts, counts.Window).Should().Be((0L, 0L, _window));
         counts.At.Should().Be(now.At, "the counts carry the database's now()");
     }
 
@@ -52,7 +52,7 @@ public sealed class JobCountsStoreTests(PostgresServer server)
             }
         }
 
-        var counts = await store.GetJobCountsAsync(Window, Ct);
+        var counts = await store.GetJobCountsAsync(_window, Ct);
 
         foreach (var (state, i) in states.Select((s, i) => (s, i)))
         {
@@ -77,13 +77,13 @@ public sealed class JobCountsStoreTests(PostgresServer server)
         await using var frozen = await FrozenStoreAsync(db);
 
         (await frozen.CountsAtAsync(succeededAt)).Succeeded.Should().Be(1, "now() itself is in the window");
-        (await frozen.CountsAtAsync(succeededAt + Window - Microsecond)).Succeeded.Should().Be(1, "still later than the window's start");
-        (await frozen.CountsAtAsync(succeededAt + Window)).Succeeded.Should().Be(0, "exactly at the window's start is out");
-        (await frozen.CountsAtAsync(succeededAt - Microsecond)).Succeeded.Should().Be(0, "a transition later than now() is out");
+        (await frozen.CountsAtAsync(succeededAt + _window - _microsecond)).Succeeded.Should().Be(1, "still later than the window's start");
+        (await frozen.CountsAtAsync(succeededAt + _window)).Succeeded.Should().Be(0, "exactly at the window's start is out");
+        (await frozen.CountsAtAsync(succeededAt - _microsecond)).Succeeded.Should().Be(0, "a transition later than now() is out");
 
-        (await frozen.CountsAtAsync(failedAt + Window - Microsecond)).FailedAttempts.Should().Be(1);
-        (await frozen.CountsAtAsync(failedAt + Window)).FailedAttempts.Should().Be(0, "exactly at the window's start is out");
-        (await frozen.CountsAtAsync(failedAt + Window)).At.Should().Be(failedAt + Window, "the counts carry the database's now()");
+        (await frozen.CountsAtAsync(failedAt + _window - _microsecond)).FailedAttempts.Should().Be(1);
+        (await frozen.CountsAtAsync(failedAt + _window)).FailedAttempts.Should().Be(0, "exactly at the window's start is out");
+        (await frozen.CountsAtAsync(failedAt + _window)).At.Should().Be(failedAt + _window, "the counts carry the database's now()");
     }
 
     public static TheoryData<JobTransitionReason> FailedAttemptReasons =>
@@ -114,12 +114,12 @@ public sealed class JobCountsStoreTests(PostgresServer server)
         else
         {
             var retryDelay = reason is JobTransitionReason.Failed or JobTransitionReason.Timeout ? TimeSpan.FromHours(1) : (TimeSpan?)null;
-            (await store.MarkJobFailedAsync(id, leaseToken, "node-a", Failure, retryDelay, reason, null, Ct)).Should().NotBeNull();
+            (await store.MarkJobFailedAsync(id, leaseToken, "node-a", _failure, retryDelay, reason, null, Ct)).Should().NotBeNull();
         }
 
         (await store.GetJobHistoryAsync(id, Ct))![^1].Reason.Should().Be(reason, "the attempt ended for that reason");
 
-        var counts = await store.GetJobCountsAsync(Window, Ct);
+        var counts = await store.GetJobCountsAsync(_window, Ct);
 
         (counts.FailedAttempts, counts.Succeeded).Should().Be((1L, 0L));
     }
@@ -184,7 +184,7 @@ public sealed class JobCountsStoreTests(PostgresServer server)
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        var count = () => store.GetJobCountsAsync(Window, cancelled.Token);
+        var count = () => store.GetJobCountsAsync(_window, cancelled.Token);
 
         await count.Should().ThrowAsync<OperationCanceledException>();
     }
@@ -210,7 +210,7 @@ public sealed class JobCountsStoreTests(PostgresServer server)
         public async Task<JobCounts> CountsAtAsync(DateTimeOffset at)
         {
             await now.SetAsync(at);
-            return await store.GetJobCountsAsync(Window, Ct);
+            return await store.GetJobCountsAsync(_window, Ct);
         }
 
         public ValueTask DisposeAsync() => store.DisposeAsync();

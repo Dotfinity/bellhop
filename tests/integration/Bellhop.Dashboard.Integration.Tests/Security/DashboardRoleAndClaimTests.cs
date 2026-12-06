@@ -15,17 +15,17 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class DashboardRoleAndClaimTests
 {
-    private const string Role = "role";
-    private const string Claim = "claim";
-    private const string Viewers = "jobs-view";
-    private const string Operators = "jobs-operate";
-    private const string ProbePath = TestApp.Path + Probes.OperateRoute;
-    private const string QueuePause = TestApp.Path + "/api/queues/pause";
-    private const string QueueBody = "{\"queue\":\"default\"}";
+    private const string _role = "role";
+    private const string _claim = "claim";
+    private const string _viewers = "jobs-view";
+    private const string _operators = "jobs-operate";
+    private const string _probePath = TestApp.Path + Probes.OperateRoute;
+    private const string _queuePause = TestApp.Path + "/api/queues/pause";
+    private const string _queueBody = "{\"queue\":\"default\"}";
 
-    private static readonly string[] Reads = [TestApp.Path + "/", TestApp.Path + "/api/access", TestApp.Path + "/api/overview", TestApp.Path + "/api/jobs"];
+    private static readonly string[] _reads = [TestApp.Path + "/", TestApp.Path + "/api/access", TestApp.Path + "/api/overview", TestApp.Path + "/api/jobs"];
 
-    public static TheoryData<string> Kinds => [Role, Claim];
+    public static TheoryData<string> Kinds => [_role, _claim];
 
     [Theory]
     [MemberData(nameof(Kinds))]
@@ -34,10 +34,10 @@ public sealed class DashboardRoleAndClaimTests
     [Trait("Req", "INV-301")]
     public async Task AViewGrant_ServesPagesReadsAndTheStream_AndRefusesEveryOperateActionWith403(string kind)
     {
-        await using var app = await StartAsync(d => Grant(Grant(d, kind, DashboardPermission.View, Viewers), kind, DashboardPermission.Operate, Operators));
-        var viewer = Holding("vic", kind, Viewers);
+        await using var app = await StartAsync(d => Grant(Grant(d, kind, DashboardPermission.View, _viewers), kind, DashboardPermission.Operate, _operators));
+        var viewer = Holding("vic", kind, _viewers);
 
-        foreach (var read in Reads)
+        foreach (var read in _reads)
         {
             (await app.GetAsync(read, viewer)).StatusCode.Should().Be(HttpStatusCode.OK, read);
         }
@@ -49,8 +49,8 @@ public sealed class DashboardRoleAndClaimTests
         }
 
         (await Json.ReadAsync(await app.GetAsync(TestApp.Path + "/api/access", viewer))).GetProperty("permission").GetString().Should().Be("view");
-        (await app.SendAsync(HttpMethod.Post, ProbePath, viewer)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await app.SendAsync(HttpMethod.Post, QueuePause, viewer, body: QueueBody)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.SendAsync(HttpMethod.Post, _probePath, viewer)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.SendAsync(HttpMethod.Post, _queuePause, viewer, body: _queueBody)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await app.WrittenAsync()).Should().Be(0);
         (await QueuePausedAsync(app, viewer)).Should().BeFalse("a refused action changes nothing");
     }
@@ -61,17 +61,17 @@ public sealed class DashboardRoleAndClaimTests
     [Trait("Req", "INV-301")]
     public async Task AnOperateGrant_ServesPagesAndReads_AndPerformsOperateActions(string kind)
     {
-        await using var app = await StartAsync(d => Grant(Grant(d, kind, DashboardPermission.View, Viewers), kind, DashboardPermission.Operate, Operators));
-        var operatorPrincipal = Holding("olga", kind, Operators);
+        await using var app = await StartAsync(d => Grant(Grant(d, kind, DashboardPermission.View, _viewers), kind, DashboardPermission.Operate, _operators));
+        var operatorPrincipal = Holding("olga", kind, _operators);
 
-        foreach (var read in Reads)
+        foreach (var read in _reads)
         {
             (await app.GetAsync(read, operatorPrincipal)).StatusCode.Should().Be(HttpStatusCode.OK, read);
         }
 
         (await Json.ReadAsync(await app.GetAsync(TestApp.Path + "/api/access", operatorPrincipal))).GetProperty("permission").GetString().Should().Be("operate");
-        (await app.SendAsync(HttpMethod.Post, ProbePath, operatorPrincipal)).StatusCode.Should().Be(HttpStatusCode.NoContent);
-        (await app.SendAsync(HttpMethod.Post, QueuePause, operatorPrincipal, body: QueueBody)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await app.SendAsync(HttpMethod.Post, _probePath, operatorPrincipal)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await app.SendAsync(HttpMethod.Post, _queuePause, operatorPrincipal, body: _queueBody)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await app.WrittenAsync()).Should().Be(1);
         (await QueuePausedAsync(app, operatorPrincipal)).Should().BeTrue();
     }
@@ -82,14 +82,14 @@ public sealed class DashboardRoleAndClaimTests
     [Trait("Req", "INV-302")]
     public async Task ReadOnly_StillRefusesTheActionsOfAnOperateGrant(string kind)
     {
-        await using var app = await StartAsync(d => Grant(d, kind, DashboardPermission.Operate, Operators).ReadOnly());
-        var operatorPrincipal = Holding("olga", kind, Operators);
+        await using var app = await StartAsync(d => Grant(d, kind, DashboardPermission.Operate, _operators).ReadOnly());
+        var operatorPrincipal = Holding("olga", kind, _operators);
 
         var access = await Json.ReadAsync(await app.GetAsync(TestApp.Path + "/api/access", operatorPrincipal));
         access.GetProperty("permission").GetString().Should().Be("operate");
         access.GetProperty("readOnly").GetBoolean().Should().BeTrue();
-        (await app.SendAsync(HttpMethod.Post, ProbePath, operatorPrincipal)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await app.SendAsync(HttpMethod.Post, QueuePause, operatorPrincipal, body: QueueBody)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.SendAsync(HttpMethod.Post, _probePath, operatorPrincipal)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.SendAsync(HttpMethod.Post, _queuePause, operatorPrincipal, body: _queueBody)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await app.WrittenAsync()).Should().Be(0);
     }
 
@@ -99,18 +99,18 @@ public sealed class DashboardRoleAndClaimTests
     [Trait("Req", "INV-300")]
     public async Task APrincipalWithNoneOfTheGrants_Gets403OnEveryPageReadStreamAndAction(string kind)
     {
-        await using var app = await StartAsync(d => Grant(Grant(d, kind, DashboardPermission.View, Viewers), kind, DashboardPermission.Operate, Operators));
+        await using var app = await StartAsync(d => Grant(Grant(d, kind, DashboardPermission.View, _viewers), kind, DashboardPermission.Operate, _operators));
 
         foreach (var principal in new[] { new Principal("nobody"), Holding("other", kind, "jobs-other") })
         {
-            foreach (var read in Reads.Append(TestApp.Path + "/api/events"))
+            foreach (var read in _reads.Append(TestApp.Path + "/api/events"))
             {
                 using var response = await app.GetAsync(read, principal);
                 response.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"{principal} -> {read}");
             }
 
-            (await app.SendAsync(HttpMethod.Post, ProbePath, principal)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-            (await app.SendAsync(HttpMethod.Post, QueuePause, principal, body: QueueBody)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await app.SendAsync(HttpMethod.Post, _probePath, principal)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await app.SendAsync(HttpMethod.Post, _queuePause, principal, body: _queueBody)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         }
 
         (await app.WrittenAsync()).Should().Be(0);
@@ -122,17 +122,17 @@ public sealed class DashboardRoleAndClaimTests
     public async Task AViewGrantAndAnOperateGrant_TogetherGiveOperate()
     {
         await using var app = await StartAsync(d => d
-            .RequireRole(DashboardPermission.View, Viewers)
-            .RequireClaim(DashboardPermission.Operate, TestAuth.ClaimType, Operators)
+            .RequireRole(DashboardPermission.View, _viewers)
+            .RequireClaim(DashboardPermission.Operate, TestAuth.ClaimType, _operators)
             .RequireRole(DashboardPermission.Operate, "jobs-admin"));
 
-        var both = new Principal("olga", Operators) { Roles = [Viewers] };
-        var twoRoles = new Principal("ada") { Roles = [Viewers, "jobs-admin"] };
+        var both = new Principal("olga", _operators) { Roles = [_viewers] };
+        var twoRoles = new Principal("ada") { Roles = [_viewers, "jobs-admin"] };
 
         foreach (var principal in new[] { both, twoRoles })
         {
             (await Json.ReadAsync(await app.GetAsync(TestApp.Path + "/api/access", principal))).GetProperty("permission").GetString().Should().Be("operate");
-            (await app.SendAsync(HttpMethod.Post, ProbePath, principal)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+            (await app.SendAsync(HttpMethod.Post, _probePath, principal)).StatusCode.Should().Be(HttpStatusCode.NoContent);
         }
 
         (await app.WrittenAsync()).Should().Be(2);
@@ -148,10 +148,10 @@ public sealed class DashboardRoleAndClaimTests
             a =>
             {
                 a.MapPost("/control/role", () => Results.NoContent()).RequireAuthorization(p => p.RequireRole("Admins"));
-                a.MapPost("/control/claim", () => Results.NoContent()).RequireAuthorization(p => p.RequireClaim("PERM", Operators));
+                a.MapPost("/control/claim", () => Results.NoContent()).RequireAuthorization(p => p.RequireClaim("PERM", _operators));
                 return a.MapBellhopDashboard(TestApp.Path)
                     .RequireRole(DashboardPermission.Operate, "Admins")
-                    .RequireClaim(DashboardPermission.Operate, "PERM", Operators)
+                    .RequireClaim(DashboardPermission.Operate, "PERM", _operators)
                     .WithOperateProbe();
             },
             recordingStore: false);
@@ -163,8 +163,8 @@ public sealed class DashboardRoleAndClaimTests
             new("lower") { Roles = ["admins"] },
             new("upper") { Roles = ["ADMINS"] },
             new("spaced") { Roles = [" Admins"] },
-            new("claim", Operators),
-            new("claim-upper", Operators.ToUpperInvariant()),
+            new("claim", _operators),
+            new("claim-upper", _operators.ToUpperInvariant()),
         ];
         var expected = new Dictionary<string, bool>
         {
@@ -175,7 +175,7 @@ public sealed class DashboardRoleAndClaimTests
         {
             var control = (await app.SendAsync(HttpMethod.Post, "/control/role", principal)).IsSuccessStatusCode
                 || (await app.SendAsync(HttpMethod.Post, "/control/claim", principal)).IsSuccessStatusCode;
-            var dashboard = await app.SendAsync(HttpMethod.Post, ProbePath, principal);
+            var dashboard = await app.SendAsync(HttpMethod.Post, _probePath, principal);
 
             control.Should().Be(expected[principal.Name!], $"{principal} on the control endpoints");
             dashboard.IsSuccessStatusCode.Should().Be(control, $"{principal} is granted on the dashboard exactly where ASP.NET Core grants it");
@@ -206,14 +206,14 @@ public sealed class DashboardRoleAndClaimTests
         foreach (var app in new[] { guarded, development, lenient })
         {
             (await app.GetAsync(TestApp.Path + "/api/access", impostor)).IsSuccessStatusCode.Should().BeFalse();
-            (await app.SendAsync(HttpMethod.Post, ProbePath, impostor)).IsSuccessStatusCode.Should().BeFalse();
+            (await app.SendAsync(HttpMethod.Post, _probePath, impostor)).IsSuccessStatusCode.Should().BeFalse();
             (await app.WrittenAsync()).Should().Be(0);
         }
 
         var access = await Json.ReadAsync(await viewers.GetAsync(TestApp.Path + "/api/access", impostor));
         access.GetProperty("permission").GetString().Should().Be("view", "the anonymous grant, and no more");
         access.GetProperty("authenticated").GetBoolean().Should().BeFalse();
-        (await viewers.SendAsync(HttpMethod.Post, ProbePath, impostor)).IsSuccessStatusCode.Should().BeFalse();
+        (await viewers.SendAsync(HttpMethod.Post, _probePath, impostor)).IsSuccessStatusCode.Should().BeFalse();
         (await viewers.WrittenAsync()).Should().Be(0);
     }
 
@@ -239,7 +239,7 @@ public sealed class DashboardRoleAndClaimTests
         var access = await Json.ReadAsync(await app.GetAsync(TestApp.Path + "/api/access", transformed));
         access.GetProperty("permission").GetString().Should().Be("operate");
         access.GetProperty("principal").GetString().Should().Be("olga");
-        (await app.SendAsync(HttpMethod.Post, ProbePath, transformed)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await app.SendAsync(HttpMethod.Post, _probePath, transformed)).StatusCode.Should().Be(HttpStatusCode.NoContent);
         (await app.WrittenAsync()).Should().Be(1);
     }
 
@@ -267,10 +267,10 @@ public sealed class DashboardRoleAndClaimTests
         await using var app = await StartAsync(d => d
             .RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy)
             .RequireRole(DashboardPermission.Operate, "Admins")
-            .RequireClaim(DashboardPermission.View, TestAuth.ClaimType, Viewers));
+            .RequireClaim(DashboardPermission.View, TestAuth.ClaimType, _viewers));
 
         await ExpectAsync(app, new Principal("vic", "view"), read: HttpStatusCode.OK, operate: HttpStatusCode.Forbidden);
-        await ExpectAsync(app, new Principal("val", Viewers), read: HttpStatusCode.OK, operate: HttpStatusCode.Forbidden);
+        await ExpectAsync(app, new Principal("val", _viewers), read: HttpStatusCode.OK, operate: HttpStatusCode.Forbidden);
         await ExpectAsync(app, new Principal("olga", "operate"), read: HttpStatusCode.OK, operate: HttpStatusCode.NoContent);
         await ExpectAsync(app, new Principal("ada") { Roles = ["Admins"] }, read: HttpStatusCode.OK, operate: HttpStatusCode.NoContent);
         await ExpectAsync(app, new Principal("both", "view") { Roles = ["Admins"] }, read: HttpStatusCode.OK, operate: HttpStatusCode.NoContent);
@@ -305,7 +305,7 @@ public sealed class DashboardRoleAndClaimTests
 
         (await app.SendAsync(HttpMethod.Post, "/control/operate", mallory)).IsSuccessStatusCode.Should().BeFalse();
         (await app.GetAsync(TestApp.Path + "/api/access", mallory)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await app.SendAsync(HttpMethod.Post, ProbePath, mallory)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.SendAsync(HttpMethod.Post, _probePath, mallory)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await app.WrittenAsync()).Should().Be(0);
     }
 
@@ -336,7 +336,7 @@ public sealed class DashboardRoleAndClaimTests
         var access = await Json.ReadAsync(await app.GetAsync(TestApp.Path + "/api/access", ada));
         access.GetProperty("permission").GetString().Should().Be("operate");
         access.GetProperty("principal").GetString().Should().Be("ada");
-        (await app.SendAsync(HttpMethod.Post, ProbePath, ada)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await app.SendAsync(HttpMethod.Post, _probePath, ada)).StatusCode.Should().Be(HttpStatusCode.NoContent);
     }
 
     [Fact]
@@ -415,8 +415,8 @@ public sealed class DashboardRoleAndClaimTests
         await using var app = await StartAsync(d => d.RequireRole(DashboardPermission.Operate, roles));
         roles[0] = "Everyone";
 
-        (await app.SendAsync(HttpMethod.Post, ProbePath, new Principal("eve") { Roles = ["Everyone"] })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await app.SendAsync(HttpMethod.Post, ProbePath, new Principal("ada") { Roles = ["Admins"] })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await app.SendAsync(HttpMethod.Post, _probePath, new Principal("eve") { Roles = ["Everyone"] })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.SendAsync(HttpMethod.Post, _probePath, new Principal("ada") { Roles = ["Admins"] })).StatusCode.Should().Be(HttpStatusCode.NoContent);
     }
 
     [Fact]
@@ -435,10 +435,10 @@ public sealed class DashboardRoleAndClaimTests
     }
 
     private static BellhopDashboardConventionBuilder Grant(BellhopDashboardConventionBuilder dashboard, string kind, DashboardPermission permission, string value) =>
-        kind == Role ? dashboard.RequireRole(permission, value) : dashboard.RequireClaim(permission, TestAuth.ClaimType, value);
+        kind == _role ? dashboard.RequireRole(permission, value) : dashboard.RequireClaim(permission, TestAuth.ClaimType, value);
 
     private static Principal Holding(string name, string kind, string value) =>
-        kind == Role ? new Principal(name) { Roles = [value] } : new Principal(name, value);
+        kind == _role ? new Principal(name) { Roles = [value] } : new Principal(name, value);
 
     private static BellhopDashboardConventionBuilder Map()
     {
@@ -465,7 +465,7 @@ public sealed class DashboardRoleAndClaimTests
     private static async Task ExpectAsync(TestApp app, Principal principal, HttpStatusCode read, HttpStatusCode operate)
     {
         (await app.GetAsync(TestApp.Path + "/api/access", principal)).StatusCode.Should().Be(read, principal.ToString());
-        (await app.SendAsync(HttpMethod.Post, ProbePath, principal)).StatusCode.Should().Be(operate, principal.ToString());
+        (await app.SendAsync(HttpMethod.Post, _probePath, principal)).StatusCode.Should().Be(operate, principal.ToString());
     }
 
     private static async Task<bool> QueuePausedAsync(TestApp app, Principal principal)

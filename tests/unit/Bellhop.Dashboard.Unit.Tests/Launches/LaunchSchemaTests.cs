@@ -14,7 +14,7 @@ namespace Bellhop.Dashboard.Tests.Launches;
 /// </summary>
 public sealed class LaunchSchemaTests
 {
-    private const string DashboardPath = "/jobs";
+    private const string _dashboardPath = "/jobs";
 
     public static TheoryData<string> Kinds => LaunchMetadata.Kinds;
 
@@ -131,7 +131,7 @@ public sealed class LaunchSchemaTests
         var described = registry.Register(typeof(LaunchForm), typeof(NoopHandler<LaunchForm>));
         var left = registry.Register(typeof(SendWelcomeEmail), typeof(NoopHandler<SendWelcomeEmail>));
         var logs = new CapturingLoggerProvider();
-        var schemas = new LaunchSchemas(LaunchMetadata.Options(LaunchMetadata.SourceGenerated), DashboardPath, logs.CreateLogger("test"));
+        var schemas = new LaunchSchemas(LaunchMetadata.Options(LaunchMetadata.SourceGenerated), _dashboardPath, logs.CreateLogger("test"));
 
         schemas.For(left).Should().BeNull("the context leaves the type out");
         var first = schemas.For(described);
@@ -142,7 +142,7 @@ public sealed class LaunchSchemaTests
         logged.EventId.Should().Be(new EventId(3019, "DashboardLaunchSchemaUnavailable"));
         logged.Level.Should().Be(LogLevel.Debug);
         logged.Value("JobName").Should().Be(left.Name);
-        new LaunchSchemas(null, DashboardPath, logs.CreateLogger("test")).For(described).Should().BeNull("without metadata there is no schema");
+        new LaunchSchemas(null, _dashboardPath, logs.CreateLogger("test")).For(described).Should().BeNull("without metadata there is no schema");
     }
 
     [Theory]

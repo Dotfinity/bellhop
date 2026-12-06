@@ -17,9 +17,9 @@ internal static class PostgresJobs
 
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
 
-    private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _fiveMinutes = TimeSpan.FromMinutes(5);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static int _queues;
 
@@ -67,9 +67,9 @@ internal static class PostgresJobs
                     JobState.Processing => true,
                     JobState.Succeeded => await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct) is not null,
                     JobState.Failed => await store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, "node-a", Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
+                        id, claimed.LeaseToken, "node-a", _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
                     JobState.DeadLettered => await store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, "node-a", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
+                        id, claimed.LeaseToken, "node-a", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
                     _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
                 };
                 ended.Should().BeTrue();
@@ -89,7 +89,7 @@ internal static class PostgresJobs
         await db.ExecuteAsync(FormattableString.Invariant(
             $"UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 hour' WHERE id = {Number(id)}"));
         await db.ExecuteAsync("UPDATE bellhop.nodes SET last_heartbeat_at = last_heartbeat_at - interval '1 hour'");
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 100, "sweeper", Ct)).Select(j => j.Id).Should().Contain(id);
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 100, "sweeper", Ct)).Select(j => j.Id).Should().Contain(id);
     }
 
     /// <summary>Every job the default schema holds, in the order they were created.</summary>

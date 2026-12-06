@@ -21,17 +21,17 @@ internal sealed partial record GettingStartedPage(IReadOnlyList<IReadOnlyList<st
 
     public const string ProjectFile = Project + "Bellhop.Docs.GettingStarted.csproj";
 
-    private const string Localhost = "http://localhost:<port>";
+    private const string _localhost = "http://localhost:<port>";
 
     // The dotnet commands the setup may run: each finishes on its own, and the run follows it as written.
-    private static readonly string[] SetupVerbs = ["new", "add", "user-secrets"];
+    private static readonly string[] _setupVerbs = ["new", "add", "user-secrets"];
 
     // What a shell would read as more than words, outside double quotes; the run passes words to dotnet as they are.
-    private static readonly char[] ShellCharacters = ['&', '|', ';', '\\', '\'', '$', '`', '<', '>', '#', '(', ')', '*', '?'];
+    private static readonly char[] _shellCharacters = ['&', '|', ';', '\\', '\'', '$', '`', '<', '>', '#', '(', ')', '*', '?'];
 
     // What the template's project file has, or what the page's commands add: anything else in the page's project file
     // would build in the repository and not in a reader's project.
-    private static readonly string[] ReadersProperties = ["RootNamespace", "NoWarn"];
+    private static readonly string[] _readersProperties = ["RootNamespace", "NoWarn"];
 
     /// <summary>Reads the page.</summary>
     /// <exception cref="FormatException">The page has a problem <see cref="Check"/> reports.</exception>
@@ -123,7 +123,7 @@ internal sealed partial record GettingStartedPage(IReadOnlyList<IReadOnlyList<st
             problems.Add($"{ProjectFile}: has a {item.Name.LocalName} item, which a reader's project does not have.");
         }
 
-        foreach (var property in project.Elements("PropertyGroup").Elements().Where(e => !ReadersProperties.Contains(e.Name.LocalName)))
+        foreach (var property in project.Elements("PropertyGroup").Elements().Where(e => !_readersProperties.Contains(e.Name.LocalName)))
         {
             problems.Add($"{ProjectFile}: sets {property.Name.LocalName}, which a reader's project does not.");
         }
@@ -142,9 +142,9 @@ internal sealed partial record GettingStartedPage(IReadOnlyList<IReadOnlyList<st
         }
 
         var setup = setups.Count == 1 ? Commands(setups[0]) : [];
-        foreach (var command in setup.Where(c => !(c is ["dotnet", var verb, ..] && SetupVerbs.Contains(verb)) && !IsCdDown(c)))
+        foreach (var command in setup.Where(c => !(c is ["dotnet", var verb, ..] && _setupVerbs.Contains(verb)) && !IsCdDown(c)))
         {
-            problems.Add($"{PagePath}:{setups[0].Line}: the setup runs \"{string.Join(' ', command)}\"; the acceptance run follows only dotnet {string.Join(", ", SetupVerbs)}, and cd into a folder below.");
+            problems.Add($"{PagePath}:{setups[0].Line}: the setup runs \"{string.Join(' ', command)}\"; the acceptance run follows only dotnet {string.Join(", ", _setupVerbs)}, and cd into a folder below.");
         }
 
         var files = new List<PageFile>();
@@ -171,13 +171,13 @@ internal sealed partial record GettingStartedPage(IReadOnlyList<IReadOnlyList<st
         {
             foreach (var command in Commands(block).Where(c => c is ["curl", ..]))
             {
-                if (command is ["curl", "-X", var method, var url] && url.StartsWith(Localhost + "/", StringComparison.Ordinal))
+                if (command is ["curl", "-X", var method, var url] && url.StartsWith(_localhost + "/", StringComparison.Ordinal))
                 {
-                    requests.Add(new PageRequest(method, url[Localhost.Length..]));
+                    requests.Add(new PageRequest(method, url[_localhost.Length..]));
                 }
                 else
                 {
-                    problems.Add($"{PagePath}:{block.Line}: \"{string.Join(' ', command)}\" is not curl -X <method> \"{Localhost}/<path>\", the one form the acceptance run sends.");
+                    problems.Add($"{PagePath}:{block.Line}: \"{string.Join(' ', command)}\" is not curl -X <method> \"{_localhost}/<path>\", the one form the acceptance run sends.");
                 }
             }
         }
@@ -216,7 +216,7 @@ internal sealed partial record GettingStartedPage(IReadOnlyList<IReadOnlyList<st
             {
                 quoted = !quoted;
             }
-            else if (!quoted && ShellCharacters.Contains(c))
+            else if (!quoted && _shellCharacters.Contains(c))
             {
                 return false;
             }

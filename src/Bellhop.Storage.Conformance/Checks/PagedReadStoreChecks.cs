@@ -21,7 +21,7 @@ internal static class PagedReadStoreChecks
     /// <summary>The largest count a paged read takes.</summary>
     public const int MaxCount = 1000;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromHours(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromHours(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -233,12 +233,12 @@ internal static class PagedReadStoreChecks
         await store.SetQueuePausedAsync("q-paused-only", true, Ct);
         var held = await CreateAsync(store, "q-limited-only");
         await store.SetQueueConcurrencyLimitAsync("q-limited-only", 2, Ct);
-        (await store.ClaimJobByIdAsync(held, "runner", Lease, Ct)).Claimed.Should().NotBeNull();
+        (await store.ClaimJobByIdAsync(held, "runner", _lease, Ct)).Claimed.Should().NotBeNull();
 
         // Not listed: queues whose jobs are scheduled, processing or finished, and one whose setting was removed.
         await store.CreateJobAsync(new NewJob(Name, "{}", "q-scheduled", delay: TimeSpan.FromDays(1)), "client", Ct);
         var claimed = await CreateAsync(store, "q-processing");
-        (await store.ClaimJobByIdAsync(claimed, "runner", Lease, Ct)).Claimed.Should().NotBeNull();
+        (await store.ClaimJobByIdAsync(claimed, "runner", _lease, Ct)).Claimed.Should().NotBeNull();
         var cancelled = await CreateAsync(store, "q-cancelled");
         (await store.CancelJobAsync(cancelled, "operator", Ct))!.Changed.Should().BeTrue();
         await store.SetQueuePausedAsync("q-resumed", true, Ct);
@@ -556,7 +556,7 @@ internal static class PagedReadStoreChecks
         }
 
         var id = started.Job!.Id;
-        var claim = (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed;
+        var claim = (await store.ClaimJobByIdAsync(id, "runner", _lease, Ct)).Claimed;
         claim.Should().NotBeNull("the occurrence's job {0} is enqueued", id);
         return (id, claim!.LeaseToken);
     }

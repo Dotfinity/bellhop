@@ -19,13 +19,13 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// </summary>
 internal static class AlertEventsPropertyRun
 {
-    private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _leaseDuration = TimeSpan.FromMinutes(1);
 
-    private static readonly ImmutableArray<string> NodeIds = ["a1", "a2", "a3"];
+    private static readonly ImmutableArray<string> _nodeIds = ["a1", "a2", "a3"];
 
     // Each name's versions. Every version of a name watches one kind of event, but "fail" at 2, which a job of one
     // attempt never reaches: its edit to 1 and back moves the name between owing everything and owing nothing.
-    private static readonly IReadOnlyList<(string Name, ImmutableArray<NotificationRule> Versions)> Names =
+    private static readonly IReadOnlyList<(string Name, ImmutableArray<NotificationRule> Versions)> _names =
     [
         ("dl", [DeadLetters("dl")]),
         ("dl-renamed", [DeadLetters("dl-renamed")]),
@@ -39,10 +39,10 @@ internal static class AlertEventsPropertyRun
     public static async Task RunAsync(EvaluationStore s, int seed, int steps, IDictionary<string, int> seen)
     {
         var random = new Random(seed);
-        var nodes = NodeIds.ToDictionary(id => id, _ => new Node());
+        var nodes = _nodeIds.ToDictionary(id => id, _ => new Node());
         foreach (var node in nodes.Values)
         {
-            foreach (var (name, versions) in Names)
+            foreach (var (name, versions) in _names)
             {
                 node.Versions[name] = versions[0];
             }
@@ -52,14 +52,14 @@ internal static class AlertEventsPropertyRun
         var starts = new Dictionary<NotificationRule, int>();
         var lastEvaluated = new Dictionary<string, NotificationRule>();
         var deadLettered = new List<JobId>();
-        var lastTaker = NodeIds[0];
+        var lastTaker = _nodeIds[0];
 
         void Count(string move) => seen[move] = seen.TryGetValue(move, out var n) ? n + 1 : 1;
 
         for (var step = 0; step < steps; step++)
         {
             // Most moves are the latest taker's, so most evaluations land; the others' are refused or take a free lease.
-            var nodeId = random.Next(4) == 0 ? NodeIds[random.Next(NodeIds.Length)] : lastTaker;
+            var nodeId = random.Next(4) == 0 ? _nodeIds[random.Next(_nodeIds.Length)] : lastTaker;
             var node = nodes[nodeId];
             switch (random.Next(16))
             {
@@ -94,7 +94,7 @@ internal static class AlertEventsPropertyRun
                 }
 
                 case 5:
-                    if (await s.Store.TakeNotificationLeaseAsync(nodeId, LeaseDuration, Ct) is { } taken)
+                    if (await s.Store.TakeNotificationLeaseAsync(nodeId, _leaseDuration, Ct) is { } taken)
                     {
                         node.Token = taken.Token;
                         lastTaker = nodeId;
@@ -105,7 +105,7 @@ internal static class AlertEventsPropertyRun
 
                 case 6 or 7 or 8 or 9 or 10 or 11 when node.Token is { } token:
                 {
-                    var name = Names[random.Next(Names.Count)].Name;
+                    var name = _names[random.Next(_names.Count)].Name;
                     if (node.Versions[name] is not { } rule)
                     {
                         break;
@@ -151,7 +151,7 @@ internal static class AlertEventsPropertyRun
                 }
 
                 case 12:
-                    await s.PassTimeAsync(LeaseDuration + TimeSpan.FromSeconds(1));
+                    await s.PassTimeAsync(_leaseDuration + TimeSpan.FromSeconds(1));
                     Count("paused past the lease");
                     break;
 
@@ -163,7 +163,7 @@ internal static class AlertEventsPropertyRun
                 case 14:
                 {
                     // A rolling deploy of an edit, or its rollback: the node runs the name's other version.
-                    var (name, versions) = Names.Where(n => n.Versions.Length == 2).ElementAt(random.Next(2));
+                    var (name, versions) = _names.Where(n => n.Versions.Length == 2).ElementAt(random.Next(2));
                     node.Versions[name] = node.Versions[name] == versions[0] ? versions[1] : versions[0];
                     Count("edited or rolled back");
                     break;
@@ -171,7 +171,7 @@ internal static class AlertEventsPropertyRun
 
                 case 15:
                 {
-                    var (name, versions) = Names[random.Next(Names.Count)];
+                    var (name, versions) = _names[random.Next(_names.Count)];
                     var pick = random.Next(versions.Length + 1);
                     node.Versions[name] = pick < versions.Length ? versions[pick] : null;
                     Count(pick < versions.Length ? "configured" : "removed");
@@ -181,9 +181,9 @@ internal static class AlertEventsPropertyRun
         }
 
         // Every node now runs one version of each name for good, and the lease stays with one of them.
-        var final = Names.ToDictionary(n => n.Name, n => n.Versions[random.Next(n.Versions.Length)]);
-        await s.PassTimeAsync(LeaseDuration + TimeSpan.FromSeconds(1));
-        var lease = await s.LeaseAsync(NodeIds[random.Next(NodeIds.Length)], LeaseDuration);
+        var final = _names.ToDictionary(n => n.Name, n => n.Versions[random.Next(n.Versions.Length)]);
+        await s.PassTimeAsync(_leaseDuration + TimeSpan.FromSeconds(1));
+        var lease = await s.LeaseAsync(_nodeIds[random.Next(_nodeIds.Length)], _leaseDuration);
         foreach (var rule in final.Values)
         {
             NotificationEvaluationResult result;
@@ -201,7 +201,7 @@ internal static class AlertEventsPropertyRun
         var delivered = (await s.DeliveriesAsync()).GroupBy(d => (d.Rule, d.Subject)).ToDictionary(g => g.Key, g => g.Count());
         foreach (var ((name, subject), count) in delivered)
         {
-            var kind = Kind(Names.Single(n => n.Name == name).Versions[0]);
+            var kind = Kind(_names.Single(n => n.Name == name).Versions[0]);
             count.Should().BeLessThanOrEqualTo(
                 events.Count(e => e.Kind == kind && e.Subject == subject), "seed {0}: no event is delivered twice for {1} ({2})", seed, name, subject);
         }

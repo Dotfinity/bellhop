@@ -19,14 +19,14 @@ namespace Bellhop.Sqlite.Tests.Performance;
 public sealed partial class QueryIndexIsolationTests
 {
     /// <summary>Migration 5 (0005-query-indexes.sql) as the store renders it.</summary>
-    private static readonly string QueryIndexScript = EmbeddedMigrations.All.Single(static m => m.Version == 5).Render("bellhop");
+    private static readonly string _queryIndexScript = EmbeddedMigrations.All.Single(static m => m.Version == 5).Render("bellhop");
 
     /// <summary>The indexes migration 5 creates, read from its script.</summary>
-    private static readonly string[] QueryIndexes =
-        [.. CreatedIndex().Matches(QueryIndexScript).Select(static m => m.Groups["name"].Value)];
+    private static readonly string[] _queryIndexes =
+        [.. CreatedIndex().Matches(_queryIndexScript).Select(static m => m.Groups["name"].Value)];
 
     /// <summary>The statements written to read through those indexes: retention's walk of expired jobs and the dashboard's reads.</summary>
-    private static readonly string[] ReadThroughQueryIndexes =
+    private static readonly string[] _readThroughQueryIndexes =
     [
         nameof(SqliteStoreSql.GetExpiredJobs),
         nameof(SqliteStoreSql.GetRecentCounts),
@@ -38,7 +38,7 @@ public sealed partial class QueryIndexIsolationTests
         nameof(SqliteStoreSql.ExpireApiKeys),
     ];
 
-    private static readonly string[] StatementWords = ["SELECT", "INSERT", "UPDATE", "DELETE", "WITH"];
+    private static readonly string[] _statementWords = ["SELECT", "INSERT", "UPDATE", "DELETE", "WITH"];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -51,11 +51,11 @@ public sealed partial class QueryIndexIsolationTests
     {
         await using var db = SqliteTestDatabase.Create();
         await db.CreateStore().MigrateAsync(Ct);
-        QueryIndexes.Should().NotBeEmpty().And.HaveCount(QueryIndexScript.Split("CREATE INDEX").Length - 1, "every index migration 5 creates is compared");
+        _queryIndexes.Should().NotBeEmpty().And.HaveCount(_queryIndexScript.Split("CREATE INDEX").Length - 1, "every index migration 5 creates is compared");
         var statements = Statements();
 
         var withIndexes = await PlansAsync(db, statements);
-        await db.ExecuteAsync(string.Concat(QueryIndexes.Select(index => $"DROP INDEX \"{index}\";")));
+        await db.ExecuteAsync(string.Concat(_queryIndexes.Select(index => $"DROP INDEX \"{index}\";")));
         var withoutIndexes = await PlansAsync(db, statements);
 
         var changed = statements.Keys.Where(name => !withIndexes[name].SequenceEqual(withoutIndexes[name])).Order(StringComparer.Ordinal).ToList();
@@ -66,9 +66,9 @@ public sealed partial class QueryIndexIsolationTests
         }
 
         statements.Should().HaveCountGreaterThan(150, "every statement of the store is compared");
-        changed.Should().BeEquivalentTo(ReadThroughQueryIndexes, "no other statement may be planned with an index added for retention or the dashboard");
-        var others = statements.Keys.Except(ReadThroughQueryIndexes)
-            .Where(name => withIndexes[name].Any(step => QueryIndexes.Any(index => step.Contains($"INDEX {index} ", StringComparison.Ordinal) || step.EndsWith($"INDEX {index}", StringComparison.Ordinal))))
+        changed.Should().BeEquivalentTo(_readThroughQueryIndexes, "no other statement may be planned with an index added for retention or the dashboard");
+        var others = statements.Keys.Except(_readThroughQueryIndexes)
+            .Where(name => withIndexes[name].Any(step => _queryIndexes.Any(index => step.Contains($"INDEX {index} ", StringComparison.Ordinal) || step.EndsWith($"INDEX {index}", StringComparison.Ordinal))))
             .ToList();
         others.Should().BeEmpty("no other statement reads a query index");
     }
@@ -100,7 +100,7 @@ public sealed partial class QueryIndexIsolationTests
         void Add(string name, string text)
         {
             var start = text.TrimStart();
-            if (StatementWords.Any(word => start.StartsWith(word, StringComparison.Ordinal)))
+            if (_statementWords.Any(word => start.StartsWith(word, StringComparison.Ordinal)))
             {
                 statements.Add(name, text);
             }

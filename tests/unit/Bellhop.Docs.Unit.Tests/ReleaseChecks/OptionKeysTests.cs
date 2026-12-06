@@ -11,9 +11,9 @@ namespace Bellhop.Docs.Tests.ReleaseChecks;
 /// </summary>
 public sealed class OptionKeysTests
 {
-    private const string OptionsPage = "docs/options.md";
+    private const string _optionsPage = "docs/options.md";
 
-    private static readonly string Page = """
+    private static readonly string _page = """
         # Option reference
 
         ## Setting options
@@ -52,8 +52,8 @@ public sealed class OptionKeysTests
 
     private static string Replacing(string old, string replacement)
     {
-        Page.Should().Contain(old);
-        return Page.Replace(old, replacement, StringComparison.Ordinal);
+        _page.Should().Contain(old);
+        return _page.Replace(old, replacement, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -69,8 +69,8 @@ public sealed class OptionKeysTests
                 "and the major's breaking-change list in docs/upgrading/ is required instead.");
         }
 
-        IReadOnlyList<(string Key, string Option)> before = [.. OptionKeys.Of(baseline.ReadFile(OptionsPage)), .. KeyedSections.Of(baseline.ReadFile)];
-        IReadOnlyList<(string Key, string Option)> after = [.. OptionKeys.Of(Repository.Read(OptionsPage)), .. KeyedSections.Of(Repository.Read)];
+        IReadOnlyList<(string Key, string Option)> before = [.. OptionKeys.Of(baseline.ReadFile(_optionsPage)), .. KeyedSections.Of(baseline.ReadFile)];
+        IReadOnlyList<(string Key, string Option)> after = [.. OptionKeys.Of(Repository.Read(_optionsPage)), .. KeyedSections.Of(Repository.Read)];
 
         before.Select(key => key.Key).Should().Contain(
             ["Bellhop:PollInterval", "Bellhop:Worker:Queues", "Bellhop:Dashboard:BasicAuth:MaxFailedLogins", "EnqueueOptions.Queue", "PostgreSqlStoreOptions.Schema",
@@ -89,7 +89,7 @@ public sealed class OptionKeysTests
 
         types.Where(type => OptionKeys.SectionName(type) is not null).Select(type => type.Name).Should().Contain(
             ["BellhopOptions", "BellhopWorkerOptions", "DashboardBasicAuthOptions"], "the check compares the sections the code binds");
-        OptionKeys.SectionViolations(OptionsPage, Repository.Read(OptionsPage), types).Should().BeEmpty();
+        OptionKeys.SectionViolations(_optionsPage, Repository.Read(_optionsPage), types).Should().BeEmpty();
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public sealed class OptionKeysTests
         foreach (var (sectionFile, readerFile) in KeyedSections.Sources)
         {
             var section = core.GetType(TypeName(sectionFile), throwOnError: true)!.GetField("SectionPath", BindingFlags.Public | BindingFlags.Static)!.GetRawConstantValue();
-            var keys = (IEnumerable<string>)core.GetType(TypeName(readerFile), throwOnError: true)!.GetField("Keys", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+            var keys = (IEnumerable<string>)core.GetType(TypeName(readerFile), throwOnError: true)!.GetField("_keys", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
 
             KeyedSections.SectionPath(sectionFile, Repository.Read(sectionFile)).Should().Be((string?)section, "the source of {0} is what the code reads", sectionFile);
             KeyedSections.SettingKeys(readerFile, Repository.Read(readerFile)).Should().Equal(keys, "the source of {0} is what the code reads", readerFile);
@@ -116,7 +116,7 @@ public sealed class OptionKeysTests
     [Trait("Req", "TECH-10")]
     public void TheKeys_AreTheConfigurationSectionsPaths_OrTheTypesNameForATypeSetInCode()
     {
-        OptionKeys.Of(Page).Should().Equal(
+        OptionKeys.Of(_page).Should().Equal(
             ("Bellhop:PollInterval", "BellhopOptions.PollInterval"),
             ("Bellhop:LeaseDuration", "BellhopOptions.LeaseDuration"),
             ("Bellhop:Worker:Queues", "BellhopWorkerOptions.Queues"),
@@ -133,7 +133,7 @@ public sealed class OptionKeysTests
     [InlineData("rows reordered", "| `PollInterval` | `00:00:01` | Rarely. |\n| `LeaseDuration` | `00:01:00` | In tests. |", "| `LeaseDuration` | `00:01:00` | In tests. |\n| `PollInterval` | `00:00:01` | Rarely. |")]
     [InlineData("a section heading reworded", "## The node: `BellhopOptions`", "## Node: `BellhopOptions`")]
     public void ABuildThatKeepsEveryKey_IsAccepted(string what, string old, string replacement) =>
-        OptionKeys.Violations(Page, Replacing(old, replacement)).Should().BeEmpty("{0} keeps every key", what);
+        OptionKeys.Violations(_page, Replacing(old, replacement)).Should().BeEmpty("{0} keeps every key", what);
 
     [Theory]
     [Trait("Req", "NFR-20")]
@@ -145,7 +145,7 @@ public sealed class OptionKeysTests
     [InlineData("a type no longer read from configuration", "read from the `Bellhop:Worker` configuration section and set", "set", "Bellhop:Worker:Queues (BellhopWorkerOptions.Queues in the baseline)")]
     [InlineData("a renamed type set in code", "## Per call: `EnqueueOptions`", "## Per call: `CallOptions`", "EnqueueOptions.Queue (EnqueueOptions.Queue in the baseline)")]
     public void ABuildThatLosesAKey_IsRefused_NamingTheKey(string what, string old, string replacement, string key) =>
-        OptionKeys.Violations(Page, Replacing(old, replacement)).Should().ContainSingle(what)
+        OptionKeys.Violations(_page, Replacing(old, replacement)).Should().ContainSingle(what)
             .Which.Should().Be($"renamed or removed option: {key} is not in the build.");
 
     [Fact]
@@ -155,7 +155,7 @@ public sealed class OptionKeysTests
     {
         var build = Replacing("## The node: `BellhopOptions`", "## The node, no longer an options type");
 
-        OptionKeys.Violations(Page, build).Should().Equal(
+        OptionKeys.Violations(_page, build).Should().Equal(
             "renamed or removed option: Bellhop:PollInterval (BellhopOptions.PollInterval in the baseline) is not in the build.",
             "renamed or removed option: Bellhop:LeaseDuration (BellhopOptions.LeaseDuration in the baseline) is not in the build.");
     }
@@ -170,10 +170,10 @@ public sealed class OptionKeysTests
     {
         var page = changed switch
         {
-            "Bellhop:Worker" => Page,
+            "Bellhop:Worker" => _page,
             "EnqueueOptions" => Replacing("Package Bellhop. Given with one call.", "Package Bellhop, read from the `Bellhop:Enqueue` configuration section."),
             "Bellhop" => Replacing("Package Bellhop, read from the `Bellhop` configuration section.", "Package Bellhop."),
-            _ => Page,
+            _ => _page,
         };
         Type[] types = changed == "Bellhop:Worker"
             ? [typeof(BellhopOptions), typeof(RenamedWorker.BellhopWorkerOptions), typeof(EnqueueOptions)]
@@ -196,8 +196,8 @@ public sealed class OptionKeysTests
     [Trait("Req", "TECH-10")]
     public void AKeyedSectionsKeys_AreReadFromItsSectionPathAndItsReadersKeys()
     {
-        KeyedSections.SectionPath("s.cs", RecurringSection).Should().Be("Bellhop:RecurringJobs");
-        KeyedSections.SettingKeys("r.cs", RecurringReader).Should().Equal("Job", "Schedule", "TimeZone", "Payload");
+        KeyedSections.SectionPath("s.cs", _recurringSection).Should().Be("Bellhop:RecurringJobs");
+        KeyedSections.SettingKeys("r.cs", _recurringReader).Should().Equal("Job", "Schedule", "TimeZone", "Payload");
     }
 
     [Theory]
@@ -208,15 +208,15 @@ public sealed class OptionKeysTests
     [InlineData("a removed setting", "        nameof(RecurringJobOptions.TimeZone),\n", "", "Bellhop:RecurringJobs:<name>:TimeZone", 1)]
     public void AKeyedSectionsRenamedOrRemovedKey_IsReported(string what, string old, string replacement, string key, int count)
     {
-        var baseline = KeyedKeys(RecurringSection, RecurringReader);
+        var baseline = KeyedKeys(_recurringSection, _recurringReader);
         var build = old.Contains("RecurringJobs", StringComparison.Ordinal)
-            ? KeyedKeys(RecurringSection.Replace(old, replacement, StringComparison.Ordinal), RecurringReader)
-            : KeyedKeys(RecurringSection, RecurringReader.Replace(old, replacement, StringComparison.Ordinal));
+            ? KeyedKeys(_recurringSection.Replace(old, replacement, StringComparison.Ordinal), _recurringReader)
+            : KeyedKeys(_recurringSection, _recurringReader.Replace(old, replacement, StringComparison.Ordinal));
 
         var violations = OptionKeys.Violations(baseline, build);
 
         violations.Should().HaveCount(count, what).And.Contain(v => v.Contains(key + " (", StringComparison.Ordinal));
-        OptionKeys.Violations(baseline, KeyedKeys(RecurringSection, RecurringReader.Replace("        PayloadKey,\n", "        PayloadKey,\n        \"Tags\",\n", StringComparison.Ordinal)))
+        OptionKeys.Violations(baseline, KeyedKeys(_recurringSection, _recurringReader.Replace("        PayloadKey,\n", "        PayloadKey,\n        \"Tags\",\n", StringComparison.Ordinal)))
             .Should().BeEmpty("an added setting keeps every key");
     }
 
@@ -234,14 +234,14 @@ public sealed class OptionKeysTests
         read.Should().Throw<InvalidDataException>();
     }
 
-    private static readonly string RecurringSection = """
+    private static readonly string _recurringSection = """
         internal sealed class RecurringJobsConfiguration : KeyedConfiguration
         {
             public const string SectionPath = "Bellhop:RecurringJobs";
         }
         """.ReplaceLineEndings("\n");
 
-    private static readonly string RecurringReader = """
+    private static readonly string _recurringReader = """
         internal static class ConfiguredRecurringJobReader
         {
             public const string JobKey = "Job";

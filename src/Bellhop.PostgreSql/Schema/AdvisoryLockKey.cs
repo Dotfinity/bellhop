@@ -13,8 +13,8 @@ namespace Bellhop.PostgreSql.Schema;
 /// </remarks>
 internal static class AdvisoryLockKey
 {
-    private const ulong OffsetBasis = 14695981039346656037;
-    private const ulong Prime = 1099511628211;
+    private const ulong _offsetBasis = 14695981039346656037;
+    private const ulong _prime = 1099511628211;
 
     /// <summary>Held while migrations are applied, by a node or by a script from <see cref="BellhopSchema.GetScript"/>.</summary>
     public static long Migration(string schema) => Hash($"bellhop:migration:{schema}");
@@ -42,10 +42,10 @@ internal static class AdvisoryLockKey
 
     private static long Hash(string text)
     {
-        var hash = OffsetBasis;
+        var hash = _offsetBasis;
         foreach (var b in Encoding.UTF8.GetBytes(text))
         {
-            hash = (hash ^ b) * Prime;
+            hash = (hash ^ b) * _prime;
         }
 
         return unchecked((long)hash);

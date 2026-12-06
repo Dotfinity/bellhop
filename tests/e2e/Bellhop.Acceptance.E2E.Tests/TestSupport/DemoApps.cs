@@ -56,7 +56,7 @@ public sealed partial class DemoApps : IAsyncDisposable
     public static readonly IReadOnlyList<string> PostgresAdapter = ["PostgresConformanceStore.cs", "FrozenNow.cs", "Polling.cs"];
 
     // Directory.Packages.props above the run's folder would otherwise pin the reader's package versions.
-    private const string ReadersBuildProps = """
+    private const string _readersBuildProps = """
         <Project>
           <PropertyGroup>
             <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
@@ -372,7 +372,7 @@ public sealed partial class DemoApps : IAsyncDisposable
         var start = Path.Combine(_root!, FromPage);
         Directory.CreateDirectory(start);
         // A reader's machine has none of the acceptance apps' build rules, so these keep the run folder's from applying.
-        await File.WriteAllTextAsync(Path.Combine(start, "Directory.Build.props"), ReadersBuildProps, AcceptanceRun.Ct);
+        await File.WriteAllTextAsync(Path.Combine(start, "Directory.Build.props"), _readersBuildProps, AcceptanceRun.Ct);
         await File.WriteAllTextAsync(Path.Combine(start, "Directory.Build.targets"), "<Project />\n", AcceptanceRun.Ct);
         await File.WriteAllTextAsync(Path.Combine(start, ".editorconfig"), "root = true\n", AcceptanceRun.Ct);
         // User secrets are kept under APPDATA wherever it is set, so the page's secret stays in the run's folder.

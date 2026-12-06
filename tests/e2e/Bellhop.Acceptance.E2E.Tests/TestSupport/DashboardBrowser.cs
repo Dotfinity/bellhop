@@ -17,7 +17,7 @@ internal static class DashboardBrowser
     /// What each page renders once its own data has arrived, as the dashboard's browser tests wait for it, and the API keys
     /// page's list, or its note that there is none or that the dashboard takes no keys.
     /// </summary>
-    private const string Ready =
+    private const string _ready =
         "[data-state=enqueued] [data-count], [data-testid=job-detail], [data-testid=recurring-list], [data-testid=recurring-empty], " +
         "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty], " +
         "[data-testid=notification-rules], [data-testid=notification-rules-empty], [data-testid=nodes-table], [data-testid=nodes-empty], " +
@@ -63,7 +63,7 @@ internal static class DashboardBrowser
     public static async Task LoadedAsync(IPage page)
     {
         await Expect(page.Locator("[data-transport]")).ToHaveAttributeAsync("data-transport", "stream", new LocatorAssertionsToHaveAttributeOptions { Timeout = Timeout });
-        await Expect(page.Locator(Ready).First).ToBeVisibleAsync(Visible);
+        await Expect(page.Locator(_ready).First).ToBeVisibleAsync(Visible);
     }
 
     public static ILocator Banner(IPage page) => page.GetByTestId("no-worker-banner");
@@ -80,7 +80,7 @@ internal static class DashboardBrowser
                 const style = getComputedStyle(element);
                 return {
                     index,
-                    description: {{DescribeElement}},
+                    description: {{_describeElement}},
                     rendered: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden',
                     screenReaderOnly: element.classList.contains('sr-only'),
                     disabled: element.matches(':disabled'),
@@ -124,7 +124,7 @@ internal static class DashboardBrowser
         $$"""
         () => {
             const element = document.activeElement;
-            return !element || element === document.body ? 'body' : {{DescribeElement}};
+            return !element || element === document.body ? 'body' : {{_describeElement}};
         }
         """);
 
@@ -160,6 +160,6 @@ internal static class DashboardBrowser
     }
 
     // A JavaScript expression over `element`: its tag, its id when it has one, and its accessible name or text.
-    private const string DescribeElement =
+    private const string _describeElement =
         "`${element.tagName.toLowerCase()}${element.id ? '#' + element.id : ''} \"${(element.getAttribute('aria-label') || element.innerText || element.getAttribute('name') || '').trim().replace(/\\s+/g, ' ').slice(0, 60)}\"`";
 }

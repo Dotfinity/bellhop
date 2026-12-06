@@ -18,14 +18,14 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class ResetConcurrencyTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const string Queue = "default";
-    private const string Limited = "limited";
-    private const string Tenant = "tenant42";
-    private const string Invoice = "invoice7";
-    private const string Nightly = "nightly-cleanup";
+    private const string _queue = "default";
+    private const string _limited = "limited";
+    private const string _tenant = "tenant42";
+    private const string _invoice = "invoice7";
+    private const string _nightly = "nightly-cleanup";
 
-    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _leaseDuration = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     private readonly List<ResetNode> _nodes = [];
 
@@ -51,20 +51,20 @@ public sealed class ResetConcurrencyTests(RedisServer server) : RedisTest(server
             await node.IdleClaimAsync();
         }
 
-        (await client.SetQueueConcurrencyLimitAsync(Limited, 1, Ct)).Should().BeTrue();
-        var occurrence = new NewOccurrence(Nightly, new NewJob("PlainJob", "{}", Queue), OverlapPolicy.Skip);
+        (await client.SetQueueConcurrencyLimitAsync(_limited, 1, Ct)).Should().BeTrue();
+        var occurrence = new NewOccurrence(_nightly, new NewJob("PlainJob", "{}", _queue), OverlapPolicy.Skip);
         JobId[] held =
         [
-            await CreateAsync(client, Limited),
-            await CreateAsync(client, Queue, concurrencyKey: Tenant),
-            await CreateAsync(client, Queue, uniqueKey: Invoice),
+            await CreateAsync(client, _limited),
+            await CreateAsync(client, _queue, concurrencyKey: _tenant),
+            await CreateAsync(client, _queue, uniqueKey: _invoice),
             (await client.CreateOccurrenceAsync(occurrence, "client", Ct)).Job!.Id,
         ];
         var runs = new List<(JobId Job, ResetNode Node, string Token)>();
         for (var i = 0; i < held.Length; i++)
         {
             var node = nodes[i % workers];
-            runs.Add((held[i], node, (await node.Store.ClaimJobByIdAsync(held[i], node.Name, Lease, Ct)).Claimed!.LeaseToken));
+            runs.Add((held[i], node, (await node.Store.ClaimJobByIdAsync(held[i], node.Name, _lease, Ct)).Claimed!.LeaseToken));
         }
 
         var holders = new List<IReadOnlyList<string>>();
@@ -74,22 +74,22 @@ public sealed class ResetConcurrencyTests(RedisServer server) : RedisTest(server
             for (var flush = 0; flush < flushes; flush++)
             {
                 await Scope.FlushAsync();
-                holders.Add(await ResetRuns.ActiveHoldersAsync(Scope, Invoice));
+                holders.Add(await ResetRuns.ActiveHoldersAsync(Scope, _invoice));
 
                 // What the operator and the application do during the pause: the queue's limit is set again, as a flush
                 // takes runtime throttle limits back to their defaults, and jobs with the runs' keys are enqueued.
-                (await client.SetQueueConcurrencyLimitAsync(Limited, 1, Ct)).Should().BeTrue();
-                var unique = await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Invoice), "client", Ct);
+                (await client.SetQueueConcurrencyLimitAsync(_limited, 1, Ct)).Should().BeTrue();
+                var unique = await client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: _invoice), "client", Ct);
                 unique.Outcome.Should().Be(JobCreationOutcome.Created, "the flush took the unique key's lock");
-                duplicates = (await CreateAsync(client, Limited), await CreateAsync(client, Queue, concurrencyKey: Tenant), unique.JobId, await CreateAsync(client, Queue));
-                holders.Add(await ResetRuns.ActiveHoldersAsync(Scope, Invoice));
+                duplicates = (await CreateAsync(client, _limited), await CreateAsync(client, _queue, concurrencyKey: _tenant), unique.JobId, await CreateAsync(client, _queue));
+                holders.Add(await ResetRuns.ActiveHoldersAsync(Scope, _invoice));
                 await FluentActions.Awaiting(() => client.CreateOccurrenceAsync(occurrence, "client", Ct)).Should().ThrowAsync<InvalidOperationException>(
                     "no occurrence is created while the marker is missing");
 
                 var renewed = await ReleaseTogetherAsync(nodes, runs);
 
                 renewed.Should().AllSatisfy(r => r.Should().NotBeNull("every run's renewal re-creates its record"), $"flush {flush + 1}");
-                holders.Add(await ResetRuns.ActiveHoldersAsync(Scope, Invoice));
+                holders.Add(await ResetRuns.ActiveHoldersAsync(Scope, _invoice));
             }
         });
         var claimed = await ClaimUntilReadyAsync(nodes, duplicates.Free!, holders);
@@ -104,8 +104,8 @@ public sealed class ResetConcurrencyTests(RedisServer server) : RedisTest(server
         }
 
         var admin = Server.AdminDatabase;
-        (await admin.StringGetAsync(client.Keys.Concurrency(Tenant))).Should().Be(1, "the run alone holds tenant42");
-        (await admin.HashGetAsync(client.Keys.Running, Limited)).Should().Be(1, "the run alone takes the queue's one slot");
+        (await admin.StringGetAsync(client.Keys.Concurrency(_tenant))).Should().Be(1, "the run alone holds tenant42");
+        (await admin.HashGetAsync(client.Keys.Running, _limited)).Should().Be(1, "the run alone takes the queue's one slot");
         (await client.GetJobAsync(duplicates.Keyed!, Ct))!.State.Should().Be(JobState.Enqueued);
         (await client.GetJobAsync(duplicates.Limited!, Ct))!.State.Should().Be(JobState.Enqueued);
         var cancelled = (await client.GetJobHistoryAsync(duplicates.Unique!, Ct))!;
@@ -113,7 +113,7 @@ public sealed class ResetConcurrencyTests(RedisServer server) : RedisTest(server
         cancelled.Should().NotContain(t => t.To == JobState.Processing, "the duplicate never ran");
         var skipped = await client.CreateOccurrenceAsync(occurrence, "client", Ct);
         (skipped.Occurrence.State, skipped.Job).Should().Be((RecurringOccurrenceState.Skipped, null), "the run's occurrence is active again, so overlap Skip skips");
-        (await admin.SortedSetLengthAsync(client.Keys.ActiveOccurrences(Nightly))).Should().Be(1);
+        (await admin.SortedSetLengthAsync(client.Keys.ActiveOccurrences(_nightly))).Should().Be(1);
 
         nodes.Sum(n => n.Logged("StoreWasReset").Count).Should().Be(flushes, "one node reports each flush");
         nodes.Sum(n => n.Logged("StoreReconciliationJoined").Count).Should().Be((workers - 1) * flushes, "every other node joins the value it wrote");
@@ -137,7 +137,7 @@ public sealed class ResetConcurrencyTests(RedisServer server) : RedisTest(server
 
     private ResetNode Node(string name)
     {
-        var node = new ResetNode(Scope, name, LeaseDuration);
+        var node = new ResetNode(Scope, name, _leaseDuration);
         _nodes.Add(node);
         return node;
     }
@@ -160,14 +160,14 @@ public sealed class ResetConcurrencyTests(RedisServer server) : RedisTest(server
         foreach (var node in nodes)
         {
             claims.Add(Task.Run(async () => { await gate.Task; await node.IdleClaimAsync(); }, Ct));
-            claims.Add(Task.Run(async () => { await gate.Task; await node.ClaimAsync(Lease, Queue, Limited); }, Ct));
+            claims.Add(Task.Run(async () => { await gate.Task; await node.ClaimAsync(_lease, _queue, _limited); }, Ct));
         }
 
         var renewals = runs.Select(r => Task.Run(
             async () =>
             {
                 await gate.Task;
-                return await r.Node.Store.RenewLeaseAsync(r.Job, r.Token, Lease, Ct);
+                return await r.Node.Store.RenewLeaseAsync(r.Job, r.Token, _lease, Ct);
             },
             Ct)).ToList();
         gate.SetResult();
@@ -187,17 +187,17 @@ public sealed class ResetConcurrencyTests(RedisServer server) : RedisTest(server
             node.Reseed();
         }
 
-        Scope.PassTime(LeaseDuration + TimeSpan.FromSeconds(1));
+        Scope.PassTime(_leaseDuration + TimeSpan.FromSeconds(1));
         var claimed = new List<JobId>();
         for (var round = 0; round < 20 && (nodes.Any(n => n.Store.Readiness.State != RedisStoreState.Ready) || !claimed.Contains(free)); round++)
         {
-            var taken = await Task.WhenAll(nodes.Select(n => Task.Run(() => n.ClaimAsync(Lease, Queue, Limited), Ct)));
+            var taken = await Task.WhenAll(nodes.Select(n => Task.Run(() => n.ClaimAsync(_lease, _queue, _limited), Ct)));
             claimed.AddRange(taken.OfType<ClaimedJob>().Select(c => c.Job.Id));
-            holders.Add(await ResetRuns.ActiveHoldersAsync(Scope, Invoice));
+            holders.Add(await ResetRuns.ActiveHoldersAsync(Scope, _invoice));
         }
 
         nodes.Should().AllSatisfy(n => n.Store.Readiness.State.Should().Be(RedisStoreState.Ready));
-        var more = await Task.WhenAll(nodes.Select(n => Task.Run(() => n.ClaimAsync(Lease, Queue, Limited), Ct)));
+        var more = await Task.WhenAll(nodes.Select(n => Task.Run(() => n.ClaimAsync(_lease, _queue, _limited), Ct)));
         claimed.AddRange(more.OfType<ClaimedJob>().Select(c => c.Job.Id));
         return claimed;
     }

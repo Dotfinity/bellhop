@@ -17,12 +17,12 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class DashboardApiKeyCreateTests
 {
-    private const string Create = "/api/keys/create";
+    private const string _create = "/api/keys/create";
 
     /// <summary>Recognisable in a value a request sends, so a test can show no answer quotes it.</summary>
-    private const string Sent = "qx7";
+    private const string _sent = "qx7";
 
-    private static readonly DateTimeOffset Start = OverviewApp.Start;
+    private static readonly DateTimeOffset _start = OverviewApp.Start;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -45,13 +45,13 @@ public sealed class DashboardApiKeyCreateTests
         created.EnumerateObject().Select(p => p.Name).Should().Equal("key", "name", "scope", "state", "createdBy", "createdAt", "expiresAt");
         (created.GetProperty("name").GetString(), created.GetProperty("scope").GetString(), created.GetProperty("state").GetString(), created.GetProperty("createdBy").GetString())
             .Should().Be((name, scope, "active", "olga"));
-        created.GetProperty("createdAt").GetDateTimeOffset().Should().Be(Start);
+        created.GetProperty("createdAt").GetDateTimeOffset().Should().Be(_start);
         var expiresAt = created.GetProperty("expiresAt").GetDateTimeOffset();
-        (expiresAt, expiresAt.Offset).Should().Be((Start.AddDays(90), TimeSpan.Zero));
+        (expiresAt, expiresAt.Offset).Should().Be((_start.AddDays(90), TimeSpan.Zero));
 
         var record = (await app.StoredAsync()).Should().ContainSingle().Subject;
         (record.Name, record.Scope, record.State, record.CreatedBy, record.CreatedAt, record.ExpiresAt)
-            .Should().Be((name, stored, ApiKeyState.Active, "olga", Start, (DateTimeOffset?)Start.AddDays(90)));
+            .Should().Be((name, stored, ApiKeyState.Active, "olga", _start, (DateTimeOffset?)_start.AddDays(90)));
         record.KeyHash.Should().Be(ApiKeySecrets.Hash(key), "the store keeps the SHA-256 of the key's text");
         JsonSerializer.Serialize(record).Should().NotContain(key).And.NotContain(key["bellhop_".Length..], "no field of the record holds the key");
 
@@ -110,7 +110,7 @@ public sealed class DashboardApiKeyCreateTests
     {
         await using var app = await ApiKeyApp.StartAsync();
         var key = await app.CreateKeyAsync("default-expiry", "operate");
-        var expiry = Start.AddDays(90);
+        var expiry = _start.AddDays(90);
 
         app.Clock.Advance(expiry - TimeSpan.FromSeconds(1) - app.Clock.GetUtcNow());
         (await app.PostAsync(Probes.OperateRoute, "{}", key: key)).Status.Should().Be(HttpStatusCode.NoContent, "one second before its expiry");
@@ -140,7 +140,7 @@ public sealed class DashboardApiKeyCreateTests
         var key = created.GetProperty("key").GetString()!;
         foreach (var days in new[] { 91, 365, 3650 })
         {
-            app.Clock.Advance(Start.AddDays(days) - app.Clock.GetUtcNow());
+            app.Clock.Advance(_start.AddDays(days) - app.Clock.GetUtcNow());
             (await app.AccessAsync(key)).GetProperty("principal").GetString().Should().Be("apikey:forever", "{0} days on", days);
             (await app.ListedStateAsync("forever")).Should().Be("active", "reading the list marks expired keys, never this one");
             (await app.Memory.ExpireApiKeysAsync(app.Clock.GetUtcNow(), Ct)).Should().Be(0);
@@ -183,23 +183,23 @@ public sealed class DashboardApiKeyCreateTests
         { "no name", OperateApiChecks.Body(("scope", "view")), "no name" },
         { "a null name", OperateApiChecks.Body(("name", null), ("scope", "view")), "no name" },
         { "an empty name", OperateApiChecks.Body(("name", ""), ("scope", "view")), "1 to 64 characters" },
-        { "an uppercase name", OperateApiChecks.Body(("name", $"Reports-{Sent}"), ("scope", "view")), "lowercase" },
-        { "a name starting with a dash", OperateApiChecks.Body(("name", $"-{Sent}"), ("scope", "view")), "starts with" },
-        { "a name too long", OperateApiChecks.Body(("name", string.Concat(Enumerable.Repeat(Sent, 22))), ("scope", "view")), "1 to 64 characters" },
-        { "a name with a space", OperateApiChecks.Body(("name", $"{Sent} key"), ("scope", "view")), "only lowercase" },
-        { "a name with a colon", OperateApiChecks.Body(("name", $"apikey:{Sent}"), ("scope", "view")), "only lowercase" },
-        { "no scope", OperateApiChecks.Body(("name", Sent)), "no scope" },
-        { "a scope in another case", OperateApiChecks.Body(("name", Sent), ("scope", "View")), "neither view nor operate" },
-        { "another scope", OperateApiChecks.Body(("name", Sent), ("scope", $"admin{Sent}")), "neither view nor operate" },
-        { "a scope that is a number", $"{{\"name\":\"{Sent}\",\"scope\":1}}", "scope is not a string" },
-        { "an expiry in the past", OperateApiChecks.Body(("name", Sent), ("scope", "view"), ("expiresAt", "2026-11-10T08:59:59Z")), "not later than now" },
-        { "an expiry of now", OperateApiChecks.Body(("name", Sent), ("scope", "view"), ("expiresAt", "2026-11-10T10:00:00+01:00")), "not later than now" },
-        { "never in another case", OperateApiChecks.Body(("name", Sent), ("scope", "view"), ("expiresAt", "Never")), "neither never nor" },
-        { "an expiry without its offset", OperateApiChecks.Body(("name", Sent), ("scope", "view"), ("expiresAt", "2027-01-01T00:00:00")), "neither never nor" },
-        { "a date only", OperateApiChecks.Body(("name", Sent), ("scope", "view"), ("expiresAt", "2027-01-01")), "neither never nor" },
-        { "a duration", OperateApiChecks.Body(("name", Sent), ("scope", "view"), ("expiresAt", "P1D")), "neither never nor" },
-        { "an empty expiry", OperateApiChecks.Body(("name", Sent), ("scope", "view"), ("expiresAt", "")), "neither never nor" },
-        { "an unknown property", OperateApiChecks.Body(("name", Sent), ("scope", "view"), ("keyHash", new string('a', 64))), "takes only" },
+        { "an uppercase name", OperateApiChecks.Body(("name", $"Reports-{_sent}"), ("scope", "view")), "lowercase" },
+        { "a name starting with a dash", OperateApiChecks.Body(("name", $"-{_sent}"), ("scope", "view")), "starts with" },
+        { "a name too long", OperateApiChecks.Body(("name", string.Concat(Enumerable.Repeat(_sent, 22))), ("scope", "view")), "1 to 64 characters" },
+        { "a name with a space", OperateApiChecks.Body(("name", $"{_sent} key"), ("scope", "view")), "only lowercase" },
+        { "a name with a colon", OperateApiChecks.Body(("name", $"apikey:{_sent}"), ("scope", "view")), "only lowercase" },
+        { "no scope", OperateApiChecks.Body(("name", _sent)), "no scope" },
+        { "a scope in another case", OperateApiChecks.Body(("name", _sent), ("scope", "View")), "neither view nor operate" },
+        { "another scope", OperateApiChecks.Body(("name", _sent), ("scope", $"admin{_sent}")), "neither view nor operate" },
+        { "a scope that is a number", $"{{\"name\":\"{_sent}\",\"scope\":1}}", "scope is not a string" },
+        { "an expiry in the past", OperateApiChecks.Body(("name", _sent), ("scope", "view"), ("expiresAt", "2026-11-10T08:59:59Z")), "not later than now" },
+        { "an expiry of now", OperateApiChecks.Body(("name", _sent), ("scope", "view"), ("expiresAt", "2026-11-10T10:00:00+01:00")), "not later than now" },
+        { "never in another case", OperateApiChecks.Body(("name", _sent), ("scope", "view"), ("expiresAt", "Never")), "neither never nor" },
+        { "an expiry without its offset", OperateApiChecks.Body(("name", _sent), ("scope", "view"), ("expiresAt", "2027-01-01T00:00:00")), "neither never nor" },
+        { "a date only", OperateApiChecks.Body(("name", _sent), ("scope", "view"), ("expiresAt", "2027-01-01")), "neither never nor" },
+        { "a duration", OperateApiChecks.Body(("name", _sent), ("scope", "view"), ("expiresAt", "P1D")), "neither never nor" },
+        { "an empty expiry", OperateApiChecks.Body(("name", _sent), ("scope", "view"), ("expiresAt", "")), "neither never nor" },
+        { "an unknown property", OperateApiChecks.Body(("name", _sent), ("scope", "view"), ("keyHash", new string('a', 64))), "takes only" },
     };
 
     [Theory]
@@ -212,11 +212,11 @@ public sealed class DashboardApiKeyCreateTests
         await using var app = await ApiKeyApp.StartAsync();
         var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
 
-        var (status, text) = await app.PostAsync(Create, body, ApiKeyApp.Operator);
+        var (status, text) = await app.PostAsync(_create, body, ApiKeyApp.Operator);
 
         status.Should().Be(HttpStatusCode.BadRequest, "{0}: {1}", refused, text);
         var detail = ApiKeyApp.Detail(text);
-        detail.Should().Contain(names, refused).And.NotContain(Sent, "the answer never quotes what was sent ({0})", refused);
+        detail.Should().Contain(names, refused).And.NotContain(_sent, "the answer never quotes what was sent ({0})", refused);
         detail.Should().NotContain("2026-11-10").And.NotContain("2027-01-01");
         text.Should().NotContain("bellhop_", "no key is shown ({0})", refused);
         await snapshot.ShouldBeUnchangedAsync(app.Memory, $"{refused} stores nothing");
@@ -231,14 +231,14 @@ public sealed class DashboardApiKeyCreateTests
         await app.CreateKeyAsync("active", "operate");
         await app.CreateKeyAsync("revoked", "view");
         (await app.RevokeAsync("revoked")).Should().BeTrue();
-        await app.CreateKeyAsync("expired", "view", ApiKeyApp.Text(Start.AddHours(1)));
+        await app.CreateKeyAsync("expired", "view", ApiKeyApp.Text(_start.AddHours(1)));
         app.Clock.Advance(TimeSpan.FromHours(2));
         (await app.ListedStateAsync("expired")).Should().Be("expired");
         var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
 
         foreach (var name in new[] { "active", "revoked", "expired" })
         {
-            var (status, body) = await app.PostAsync(Create, ApiKeyApp.CreateBody(name, "operate", DashboardApiKeys.NeverExpires), ApiKeyApp.Operator);
+            var (status, body) = await app.PostAsync(_create, ApiKeyApp.CreateBody(name, "operate", DashboardApiKeys.NeverExpires), ApiKeyApp.Operator);
 
             (status, ApiKeyApp.Detail(body)).Should().Be((HttpStatusCode.Conflict, DashboardApiKeys.NameTaken), name);
             body.Should().NotContain("bellhop_", "no key is shown for a name that is taken");
@@ -256,7 +256,7 @@ public sealed class DashboardApiKeyCreateTests
     {
         await using var app = await ApiKeyApp.StartAsync(d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy));
 
-        var (status, body) = await app.PostAsync(Create, ApiKeyApp.CreateBody("script", "view"), ApiKeyApp.Operator);
+        var (status, body) = await app.PostAsync(_create, ApiKeyApp.CreateBody("script", "view"), ApiKeyApp.Operator);
 
         (status, ApiKeyApp.Detail(body)).Should().Be((HttpStatusCode.Conflict, DashboardApiKeys.NotAccepted));
         (await app.StoredAsync()).Should().BeEmpty();
@@ -280,7 +280,7 @@ public sealed class DashboardApiKeyCreateTests
     {
         await using var app = await ApiKeyApp.StartAsync(refusal == "a read-only dashboard" ? d => ApiKeyApp.Protected(d).ReadOnly() : null);
         var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
-        using var request = new HttpRequestMessage(HttpMethod.Post, ApiKeyApp.Path + Create);
+        using var request = new HttpRequestMessage(HttpMethod.Post, ApiKeyApp.Path + _create);
         var body = ApiKeyApp.CreateBody("refused", "operate");
         request.Content = refusal switch
         {
@@ -344,7 +344,7 @@ public sealed class DashboardApiKeyCreateTests
         await using var app = await ApiKeyApp.StartAsync();
         var longName = new Principal(new string('o', NewApiKey.MaxCreatedByLength + 1), "operate");
 
-        var (status, body) = await app.PostAsync(Create, ApiKeyApp.CreateBody("long-creator", "view"), longName);
+        var (status, body) = await app.PostAsync(_create, ApiKeyApp.CreateBody("long-creator", "view"), longName);
 
         (status, ApiKeyApp.Detail(body)).Should().Match<(HttpStatusCode, string)>(r =>
             r.Item1 == HttpStatusCode.BadRequest && r.Item2.StartsWith("This request's principal name cannot be kept as the key's creator.", StringComparison.Ordinal));
@@ -362,7 +362,7 @@ public sealed class DashboardApiKeyCreateTests
         var failure = new InvalidOperationException("The store at db-host-7 refused the connection.");
         app.Store.ApiKeyFailure = failure;
 
-        var (status, body) = await app.PostAsync(Create, ApiKeyApp.CreateBody("unlucky", "operate"), ApiKeyApp.Operator);
+        var (status, body) = await app.PostAsync(_create, ApiKeyApp.CreateBody("unlucky", "operate"), ApiKeyApp.Operator);
 
         (status, ApiKeyApp.Detail(body)).Should().Be((HttpStatusCode.ServiceUnavailable, "The action failed; it may or may not have been made. See the server's log."));
         body.Should().NotContain("bellhop_").And.NotContain("db-host-7");

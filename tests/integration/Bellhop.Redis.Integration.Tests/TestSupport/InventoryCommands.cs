@@ -37,9 +37,9 @@ internal sealed record InventoryCommands(IReadOnlyList<MonitorLine> Lines, IRead
         (KeyOf(@"\{_shared\}\{[^}]+\}:queue:[^:]+:priorities"), "one queue's priorities that have a ready list"),
     ];
 
-    private static readonly HashSet<string> WholeCommands = new(StringComparer.Ordinal) { "HGETALL", "HKEYS", "HVALS", "SMEMBERS", "SUNION", "SINTER", "SDIFF" };
+    private static readonly HashSet<string> _wholeCommands = new(StringComparer.Ordinal) { "HGETALL", "HKEYS", "HVALS", "SMEMBERS", "SUNION", "SINTER", "SDIFF" };
 
-    private static readonly HashSet<string> RangeCommands = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> _rangeCommands = new(StringComparer.Ordinal)
     {
         "ZRANGE", "ZREVRANGE", "ZRANGEBYSCORE", "ZREVRANGEBYSCORE", "ZRANGEBYLEX", "ZREVRANGEBYLEX", "LRANGE", "ZRANGESTORE",
     };
@@ -66,7 +66,7 @@ internal sealed record InventoryCommands(IReadOnlyList<MonitorLine> Lines, IRead
     public int Commands => Lines.Count;
 
     /// <summary>How many entries the range reads asked for, and how many hash reads were sent: the read's work.</summary>
-    public long Entries => Lines.Sum(l => RangeCommands.Contains(l.Command) ? Math.Max(0, RangeCount(l) ?? 0) : l.Command is "HMGET" or "HGET" or "ZSCORE" ? 1 : 0);
+    public long Entries => Lines.Sum(l => _rangeCommands.Contains(l.Command) ? Math.Max(0, RangeCount(l) ?? 0) : l.Command is "HMGET" or "HGET" or "ZSCORE" ? 1 : 0);
 
     /// <summary>The commands by name, with how often each was sent or run, for a failure message.</summary>
     public string Describe(int samples = 3)
@@ -82,7 +82,7 @@ internal sealed record InventoryCommands(IReadOnlyList<MonitorLine> Lines, IRead
 
     /// <summary>Whether a read loads a whole collection or a range of one without a bound.</summary>
     public static bool IsUnbounded(MonitorLine line) =>
-        line.Arguments.Count > 1 && (WholeCommands.Contains(line.Command) || (RangeCommands.Contains(line.Command) && RangeCount(line) is null));
+        line.Arguments.Count > 1 && (_wholeCommands.Contains(line.Command) || (_rangeCommands.Contains(line.Command) && RangeCount(line) is null));
 
     /// <summary>
     /// The most entries a range read can answer: its LIMIT's count, or the span of a read by rank or index whose ends are

@@ -42,7 +42,7 @@ public partial class RedisServer : IAsyncLifetime
     public const string AdminName = "bellhop-tests-admin";
 
     /// <summary>The key whose slot holds every key of a store: the hash tag they all carry.</summary>
-    private const string RouteKey = "{_shared}";
+    private const string _routeKey = "{_shared}";
 
     private readonly bool _dedicated;
     private readonly bool _records;
@@ -365,7 +365,7 @@ public partial class RedisServer : IAsyncLifetime
                 if (_certificates is { } certificates)
                 {
                     _certificates = null;
-                    Environment.SetEnvironmentVariable(IssuerPathVariable, _issuerPathBefore);
+                    Environment.SetEnvironmentVariable(_issuerPathVariable, _issuerPathBefore);
                     certificates.Dispose();
                 }
 
@@ -480,7 +480,7 @@ public partial class RedisServer : IAsyncLifetime
                 await Polling.UntilAsync(
                     () =>
                     {
-                        owner = Admin.GetServer((RedisKey)RouteKey);
+                        owner = Admin.GetServer((RedisKey)_routeKey);
                         return Task.FromResult(owner is { IsConnected: true, IsReplica: false } && Admin.GetServers().All(s => s.IsConnected));
                     },
                     "the admin connection knows the Cluster's servers and the primary that owns the stores' slot",

@@ -6,8 +6,8 @@ namespace Bellhop.Benchmarks.Tests.Measures;
 [Collection(Measurements.Name)]
 public sealed class EnqueueLatencyTests
 {
-    private const string Store = "PostgreSQL, UsePostgres with LISTEN/NOTIFY";
-    private static readonly MeasureName Name = new("NFR-5-postgres-enqueue", "NFR-5", "Enqueue latency, PostgreSQL");
+    private const string _store = "PostgreSQL, UsePostgres with LISTEN/NOTIFY";
+    private static readonly MeasureName _name = new("NFR-5-postgres-enqueue", "NFR-5", "Enqueue latency, PostgreSQL");
 
     [Fact]
     [Trait("Req", "NFR-5")]
@@ -15,7 +15,7 @@ public sealed class EnqueueLatencyTests
     public async Task EnqueueOnPostgres_ReturnsWithin2MsAtTheMedian()
     {
         var run = BenchmarkRun.Begin();
-        await run.RunAsync(Name, () => MeasureAsync(run, BenchmarkRun.Ct));
+        await run.RunAsync(_name, () => MeasureAsync(run, BenchmarkRun.Ct));
     }
 
     private static async Task<MeasureResult> MeasureAsync(BenchmarkRun run, CancellationToken ct)
@@ -47,15 +47,15 @@ public sealed class EnqueueLatencyTests
         }
 
         await recorder.WaitForExecutedAsync(0, total, sizes.OutstandingWait, ct);
-        var options = node.OptionsInForce(Store);
+        var options = node.OptionsInForce(_store);
         await node.StopAsync(ct);
 
         var distribution = Distribution.Of(samples);
         return new MeasureResult
         {
-            MeasureId = Name.MeasureId,
-            Requirement = Name.Requirement,
-            Title = Name.Title,
+            MeasureId = _name.MeasureId,
+            Requirement = _name.Requirement,
+            Title = _name.Title,
             Mode = run.ModeName,
             StartedAt = run.StartedAt,
             EndedAt = time.GetUtcNow(),

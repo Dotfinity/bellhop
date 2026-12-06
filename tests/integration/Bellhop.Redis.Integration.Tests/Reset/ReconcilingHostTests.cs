@@ -17,9 +17,9 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
 {
-    private const string Recurring = "hourly-report";
+    private const string _recurring = "hourly-report";
 
-    private static readonly TimeSpan Step = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan _step = TimeSpan.FromMilliseconds(200);
 
     [Fact]
     [Trait("Req", "LIV-501")]
@@ -88,7 +88,7 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "REQ-203")]
     public async Task AfterAFlush_AWorkerReseedsItsRecurringJobsAndRegistration_ClearsTheFlag_AndClaimsAgain()
     {
-        await using var host = WorkerHost(b => b.AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
+        await using var host = WorkerHost(b => b.AddRecurring(_recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
         await host.StartAsync();
         var store = (RedisJobStore)host.Store;
         await Pacing.HostsUntilAsync([host], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1 && store.Generation.LastSeen is not null, "the node stored its recurring job");
@@ -112,7 +112,7 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
 
         host.Logged("StoreWasReset").Should().ContainSingle();
         host.Logged("StoreReconciled").Should().ContainSingle();
-        (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Name.Should().Be(Recurring);
+        (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Name.Should().Be(_recurring);
 
         // The registry itself: GetNodesAsync leaves out a registration StaleNodeAge (LeaseDuration here) old by the
         // server's clock, which passes in real time once the test stops moving the node's clock to its next heartbeat.
@@ -125,7 +125,7 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "REQ-203")]
     public async Task ACodeDefinedRecurringJobRemovedFromTheStore_ExistsAgainOnAWorker_WithinRecurringReconcileInterval()
     {
-        await using var host = WorkerHost(b => b.AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
+        await using var host = WorkerHost(b => b.AddRecurring(_recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
         await host.StartAsync();
         var store = (RedisJobStore)host.Store;
         await Pacing.HostsUntilAsync([host], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "the node stored its recurring job");
@@ -142,8 +142,8 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "REQ-203")]
     public async Task TwoWorkersBringingBackTheSameRemovedDefinition_StoreItOnce_AndNeitherFails()
     {
-        await using var first = WorkerHost(b => b.AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
-        await using var second = WorkerHost(b => b.AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
+        await using var first = WorkerHost(b => b.AddRecurring(_recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
+        await using var second = WorkerHost(b => b.AddRecurring(_recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
         await first.StartAsync();
         await second.StartAsync();
         var store = (RedisJobStore)first.Store;
@@ -153,8 +153,8 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         await Pacing.HostsUntilAsync([first, second], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "a node stored the recurring job again");
         for (var i = 0; i < 10; i++)
         {
-            first.Clock.Advance(Step);
-            second.Clock.Advance(Step);
+            first.Clock.Advance(_step);
+            second.Clock.Advance(_step);
             await Task.Delay(20, Ct);
         }
 
@@ -184,7 +184,7 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
             {
                 o.KeyPrefix = Scope.Prefix;
                 o.RecurringReconcileInterval = TimeSpan.FromSeconds(1);
-            }).AddClient().AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)),
+            }).AddClient().AddRecurring(_recurring, "0 * * * *", new PlainJob("ada@example.com", 1)),
             new Dictionary<string, string?> { ["Bellhop:LeaseDuration"] = "00:00:01" });
         await host.StartAsync();
         var store = (RedisJobStore)host.Store;

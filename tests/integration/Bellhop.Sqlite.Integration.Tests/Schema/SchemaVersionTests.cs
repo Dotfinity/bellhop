@@ -14,9 +14,9 @@ namespace Bellhop.Sqlite.Tests.Schema;
 /// </summary>
 public sealed class SchemaVersionTests
 {
-    private static readonly DateTimeOffset Start = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _start = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
 
-    private static readonly JobClaim Claim = new("worker", ["default"], ["PlainJob"], TimeSpan.FromMinutes(5));
+    private static readonly JobClaim _claim = new("worker", ["default"], ["PlainJob"], TimeSpan.FromMinutes(5));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -26,7 +26,7 @@ public sealed class SchemaVersionTests
     public async Task OnASchemaALaterReleaseWidened_TheStoreReadsAndWritesJobs_AndLeavesTheVersionAndTheAddedObjectsAsTheyAre()
     {
         await using var db = SqliteTestDatabase.Create();
-        var store = db.CreateStore(clock: new FakeTimeProvider(Start));
+        var store = db.CreateStore(clock: new FakeTimeProvider(_start));
         await store.MigrateAsync(Ct);
         var before = (await store.CreateJobAsync(new NewJob("PlainJob", "{\"To\":\"before\"}", "default"), "client", Ct)).JobId;
         await WidenAsync(db);
@@ -34,7 +34,7 @@ public sealed class SchemaVersionTests
         var schema = await store.GetSchemaAsync(Ct);
         var applied = await store.MigrateAsync(Ct);
         var after = (await store.CreateJobAsync(new NewJob("PlainJob", "{\"To\":\"after\"}", "default", uniqueKey: "k"), "client", Ct)).JobId;
-        var first = (await store.ClaimJobAsync(Claim, Ct))!;
+        var first = (await store.ClaimJobAsync(_claim, Ct))!;
         await store.MarkJobSucceededAsync(first.Job.Id, first.LeaseToken, "worker", null, Ct);
 
         (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((6, 5, 4), "the stored version is reported as it is");
@@ -58,7 +58,7 @@ public sealed class SchemaVersionTests
         await WidenAsync(db);
         var schemaBefore = await db.SnapshotAsync();
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
-        builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Start));
+        builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(_start));
         builder.Services.AddBellhop(bellhop => bellhop.UseSqlite(db.ConnectionString).AddWorker());
         using var host = builder.Build();
 

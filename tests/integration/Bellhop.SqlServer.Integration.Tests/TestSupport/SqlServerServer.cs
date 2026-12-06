@@ -26,11 +26,11 @@ public sealed class SqlServerServer : IAsyncLifetime
 
     // The server starts in a few seconds on a warm machine, but recovering its system databases can take much longer on
     // one busy with the rest of the gate.
-    private static readonly TimeSpan StartTimeout = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan _startTimeout = TimeSpan.FromMinutes(3);
 
     // The first line sqlservr writes to stderr as it dies, and the first the image's crash handler writes to stdout.
-    private const string CrashReportStart = "This program has encountered a fatal error";
-    private const string CrashHandlerStart = "Executing: /opt/mssql/bin/handle-crash.sh";
+    private const string _crashReportStart = "This program has encountered a fatal error";
+    private const string _crashHandlerStart = "Executing: /opt/mssql/bin/handle-crash.sh";
 
     private string? _container;
 
@@ -176,7 +176,7 @@ public sealed class SqlServerServer : IAsyncLifetime
         var probe = new SqlConnectionStringBuilder(ConnectionString) { Pooling = false, ConnectTimeout = 15 }.ConnectionString;
         Exception? last = null;
         string? inspectFailure = null;
-        while (waited.Elapsed < StartTimeout)
+        while (waited.Elapsed < _startTimeout)
         {
             try
             {
@@ -213,7 +213,7 @@ public sealed class SqlServerServer : IAsyncLifetime
         }
 
         throw new InvalidOperationException(
-            $"The SQL Server for the tests did not accept logins within {StartTimeout.TotalMinutes:0} minutes." +
+            $"The SQL Server for the tests did not accept logins within {_startTimeout.TotalMinutes:0} minutes." +
             (inspectFailure is null ? "" : $" The last look at its container failed: {inspectFailure}"),
             last);
     }
@@ -231,8 +231,8 @@ public sealed class SqlServerServer : IAsyncLifetime
         // sqlservr writes its crash report to stderr, and the image's crash handler then writes hundreds of lines to both
         // streams: the server's last lines are those on stdout before the handler starts, and the report is read from its start.
         var (output, errors) = await DockerOutputsAsync(ct, "logs", "--tail", "3000", _container!);
-        var handler = output.FindIndex(line => line.StartsWith(CrashHandlerStart, StringComparison.Ordinal));
-        var crash = errors.FindIndex(line => line.StartsWith(CrashReportStart, StringComparison.Ordinal));
+        var handler = output.FindIndex(line => line.StartsWith(_crashHandlerStart, StringComparison.Ordinal));
+        var crash = errors.FindIndex(line => line.StartsWith(_crashReportStart, StringComparison.Ordinal));
         var report = new StringBuilder()
             .Append(CultureInfo.InvariantCulture, $"Its state (status, exit code, OOM-killed, error): {state}.").AppendLine()
             .AppendLine(handler < 0 ? "Its last log lines:" : "Its last log lines before its crash handler ran:")

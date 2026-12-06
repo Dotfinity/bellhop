@@ -11,7 +11,7 @@ namespace Bellhop.Acceptance.Tests.Resilience;
 public sealed class NodeKilledMidJobTests(DemoApps apps)
 {
     // A short lease keeps the wait for the expiry short; recovery runs every PollInterval, 1 second by default.
-    private const string Lease = "--Bellhop:LeaseDuration=00:00:06";
+    private const string _lease = "--Bellhop:LeaseDuration=00:00:06";
 
     public static TheoryData<string, string> Pairs => new()
     {
@@ -29,7 +29,7 @@ public sealed class NodeKilledMidJobTests(DemoApps apps)
     public async Task AJobWhoseNodeIsKilledMidRun_IsRecoveredByTheOtherNodeAsInterrupted_AndCompletesThere(string killed, string recovering)
     {
         await using var cluster = await AcceptanceCluster.StartAsync(apps, $"node-killed-{killed}-recovered-by-{recovering}");
-        var first = await cluster.StartNodeAsync(killed, $"killed-{killed.ToLowerInvariant()}", [Lease]);
+        var first = await cluster.StartNodeAsync(killed, $"killed-{killed.ToLowerInvariant()}", [_lease]);
         await first.WaitForEventAsync(1004, "logs that its node runs");
 
         var job = await first.CreateAsync("enqueue holds-first-attempt held-1");
@@ -38,7 +38,7 @@ public sealed class NodeKilledMidJobTests(DemoApps apps)
         held.State.Should().Be(JobState.Processing);
         held.LeaseOwner.Should().Contain($":{first.Id}:", "the first node holds the lease");
 
-        var second = await cluster.StartNodeAsync(recovering, $"recovering-{recovering.ToLowerInvariant()}", [Lease]);
+        var second = await cluster.StartNodeAsync(recovering, $"recovering-{recovering.ToLowerInvariant()}", [_lease]);
         await second.WaitForEventAsync(1004, "logs that its node runs");
         await first.KillAsync();
 

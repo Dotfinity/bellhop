@@ -60,15 +60,15 @@ namespace Bellhop.PostgreSql.Storage;
 /// </remarks>
 internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposable
 {
-    private const int IdLength = 19;
+    private const int _idLength = 19;
 
     // A statement that loses a race on the unique index to a write it could not see is run again; after this many, the
     // key is changing faster than the store can decide, and the call fails. The count is per call, so a bulk call of many
     // contended keys shares it among them.
-    private const int MaxKeyAttempts = 10;
+    private const int _maxKeyAttempts = 10;
 
     // The unique index over the active jobs' keys (migration 3): only a violation of it is a lost race worth running again.
-    private const string UniqueKeyIndex = "jobs_unique_key";
+    private const string _uniqueKeyIndex = "jobs_unique_key";
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly NpgsqlDataSource _migrationDataSource;
@@ -329,7 +329,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// </summary>
     private async Task<JobCreation> RunCreateJobAsync(NewJob job, string node, Func<NpgsqlCommand> createCommand, CancellationToken ct)
     {
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        for (var attempt = 1; attempt <= _maxKeyAttempts; attempt++)
         {
             await using var command = createCommand();
             var parameters = command.Parameters;
@@ -422,7 +422,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var parameterKeys = Array.ConvertAll(parameterEntries, static e => e.Key);
         var parameterValues = Array.ConvertAll(parameterEntries, static e => e.Value);
 
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        for (var attempt = 1; attempt <= _maxKeyAttempts; attempt++)
         {
             await using var command = Command(_sql.CreateJobs);
             var parameters = command.Parameters;
@@ -971,7 +971,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return null;
         }
 
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        for (var attempt = 1; attempt <= _maxKeyAttempts; attempt++)
         {
             await using var command = Command(_sql.RequeueJob);
             Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
@@ -2301,7 +2301,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         ct.ThrowIfCancellationRequested();
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        for (var attempt = 1; attempt <= _maxKeyAttempts; attempt++)
         {
             try
             {
@@ -2395,7 +2395,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         ct.ThrowIfCancellationRequested();
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        for (var attempt = 1; attempt <= _maxKeyAttempts; attempt++)
         {
             try
             {
@@ -2462,7 +2462,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         // rows of the batches it removes.
         var skipped = new List<long>();
         List<(long Id, long[] Locked)> taken = [];
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        for (var attempt = 1; attempt <= _maxKeyAttempts; attempt++)
         {
             IReadOnlyList<(long Id, long Stored, bool BatchLocked, long[] Locked)> picked;
             await using (var batch = new NpgsqlBatch(connection, transaction))
@@ -2492,7 +2492,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             // A batch whose row or a member was skipped, or with a member deleted since the snapshot, cannot go whole.
             taken = [.. picked.Where(static b => b.BatchLocked && b.Locked.Length == b.Stored).Select(static b => (b.Id, b.Locked))];
             var blocked = picked.Where(static b => !b.BatchLocked || b.Locked.Length != b.Stored).Select(static b => b.Id).ToList();
-            if (blocked.Count == 0 || attempt == MaxKeyAttempts)
+            if (blocked.Count == 0 || attempt == _maxKeyAttempts)
             {
                 // On the last attempt the blocked batches' partial locks stay until the commit; they are few and brief.
                 break;
@@ -3394,7 +3394,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     private static bool IsUniqueKeyViolation(PostgresException exception) =>
-        exception.SqlState == PostgresErrorCodes.UniqueViolation && exception.ConstraintName == UniqueKeyIndex;
+        exception.SqlState == PostgresErrorCodes.UniqueViolation && exception.ConstraintName == _uniqueKeyIndex;
 
     private static bool IsLostKeyRace(PostgresException exception) =>
         IsUniqueKeyViolation(exception) || exception.SqlState == PostgresErrorCodes.DeadlockDetected;
@@ -3792,7 +3792,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         string node,
         CancellationToken ct)
     {
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        for (var attempt = 1; attempt <= _maxKeyAttempts; attempt++)
         {
             await using var command = Command(_sql.CreateStoredJob, connection, transaction);
             AddStoredJob(command.Parameters, job, state, reason, condition, parentId, continues, batchId: null, node);
@@ -4212,7 +4212,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private static bool TryParseId(JobId jobId, out long id)
     {
         id = 0;
-        return jobId.Value.Length == IdLength
+        return jobId.Value.Length == _idLength
             && long.TryParse(jobId.Value, NumberStyles.None, CultureInfo.InvariantCulture, out id);
     }
 
@@ -4224,7 +4224,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private static bool TryParseBatchId(string batchId, out long id)
     {
         id = 0;
-        return batchId.Length == IdLength && long.TryParse(batchId, NumberStyles.None, CultureInfo.InvariantCulture, out id);
+        return batchId.Length == _idLength && long.TryParse(batchId, NumberStyles.None, CultureInfo.InvariantCulture, out id);
     }
 
     /// <summary>The store id of a job this store read: its ids are always 19 digits.</summary>

@@ -18,50 +18,50 @@ namespace Bellhop.Acceptance.Tests.Compatibility;
 /// </para>
 /// <para>
 /// N's part: a client-only node creates a RoutedLater job, which no worker of N has a handler for; N's worker marks it
-/// Unroutable, creates the other jobs and runs those it can, leaves the queue <see cref="Later"/> undrained, and is
+/// Unroutable, creates the other jobs and runs those it can, leaves the queue <see cref="_later"/> undrained, and is
 /// killed while it holds the first attempt of HoldsFirstAttempt; then a client-only node of N reads what N left. The
-/// build under test's worker has every handler, drains <see cref="Later"/> too, and keeps finished jobs one minute.
+/// build under test's worker has every handler, drains <see cref="_later"/> too, and keeps finished jobs one minute.
 /// </para>
 /// </remarks>
 public sealed class UpgradeTests(DemoApps apps)
 {
     // The queue only the build under test drains, so jobs in it stay Enqueued while N runs.
-    private const string Later = "upgrade-later";
+    private const string _later = "upgrade-later";
 
     // How long after N creates it the scheduled job is due, and after its failure the failed one is retried:
     // FailsFirstAttempt's delay is the same. N's worker must be killed before either can come due.
-    private const int DueAfterSeconds = 120;
+    private const int _dueAfterSeconds = 120;
 
     // The retry delay less its largest jitter, a fifth: the earliest either job can come due after N created it.
-    private static readonly TimeSpan DueWindow = TimeSpan.FromSeconds(DueAfterSeconds * 0.8);
+    private static readonly TimeSpan _dueWindow = TimeSpan.FromSeconds(_dueAfterSeconds * 0.8);
 
     // How long the build under test may take, from its process start, to read the finished jobs N left. Its retention
     // is this longer than their age, so its first retention pass, at its start, cannot remove them before they are read.
-    private static readonly TimeSpan NextReadBudget = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _nextReadBudget = TimeSpan.FromSeconds(60);
 
     // Retention's minimum.
-    private static readonly TimeSpan MinRetention = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _minRetention = TimeSpan.FromMinutes(1);
 
     // N's worker has no handler for RoutedLater and leaves it Unroutable at its first heartbeat. Its lease is long enough
     // that the build under test starts before the killed worker's lease ends, and so has to wait for it.
-    private static readonly string[] BaselineWorker =
+    private static readonly string[] _baselineWorker =
         ["--Upgrade:RouteLater=false", "--Bellhop:LeaseDuration=00:00:15", "--Bellhop:UnroutableAfter=00:00:01"];
 
-    private static readonly string[] ClientOnly = ["--Upgrade:Worker=false"];
+    private static readonly string[] _clientOnly = ["--Upgrade:Worker=false"];
 
     // A short lease bounds the claim pause a Redis store may take.
-    private static readonly string[] NextWorker =
+    private static readonly string[] _nextWorker =
     [
         "--Bellhop:LeaseDuration=00:00:15",
         "--Bellhop:Worker:Queues:0=default",
-        $"--Bellhop:Worker:Queues:1={Later}",
+        $"--Bellhop:Worker:Queues:1={_later}",
     ];
 
-    private static readonly JobState[] Finished = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
+    private static readonly JobState[] _finished = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
 
     // The attempts each job's handler runs on each side. Only the job N's worker was running when it was killed runs an
     // attempt on both; the failed job's second attempt is its retry.
-    private static readonly Dictionary<JobState, int[]> BaselineRuns = new()
+    private static readonly Dictionary<JobState, int[]> _baselineRuns = new()
     {
         [JobState.Processing] = [1],
         [JobState.Succeeded] = [1],
@@ -69,7 +69,7 @@ public sealed class UpgradeTests(DemoApps apps)
         [JobState.DeadLettered] = [1],
     };
 
-    private static readonly Dictionary<JobState, int[]> NextRuns = new()
+    private static readonly Dictionary<JobState, int[]> _nextRuns = new()
     {
         [JobState.Scheduled] = [1],
         [JobState.Enqueued] = [1],
@@ -164,7 +164,7 @@ public sealed class UpgradeTests(DemoApps apps)
         var clock = Stopwatch.StartNew();
 
         // N: a client-only node creates the job no worker of N can run, and stops.
-        var creator = await StartAsync(baselineApp, "baseline-client", ClientOnly);
+        var creator = await StartAsync(baselineApp, "baseline-client", _clientOnly);
         var jobs = new Dictionary<JobState, string>
         {
             [JobState.Unroutable] = await creator.CreateJobAsync($"enqueue routed-later default {JobState.Unroutable}"),
@@ -172,18 +172,18 @@ public sealed class UpgradeTests(DemoApps apps)
         (await creator.StopAsync()).Should().Be(0, "the baseline's client-only node stops gracefully");
 
         // N's worker creates the rest and runs what it can.
-        var worker = await StartAsync(baselineApp, "baseline-worker", BaselineWorker);
+        var worker = await StartAsync(baselineApp, "baseline-worker", _baselineWorker);
         var sinceDue = Stopwatch.StartNew();
-        jobs[JobState.Scheduled] = await worker.CreateJobAsync($"schedule-in {DueAfterSeconds} {JobState.Scheduled}");
+        jobs[JobState.Scheduled] = await worker.CreateJobAsync($"schedule-in {_dueAfterSeconds} {JobState.Scheduled}");
         jobs[JobState.Failed] = await worker.CreateJobAsync($"enqueue fails-first-attempt default {JobState.Failed}");
         jobs[JobState.Processing] = await worker.CreateJobAsync($"enqueue holds-first-attempt default {JobState.Processing}");
         // The finished jobs' age, by the test's clock, is never more than this.
         var sinceFinished = Stopwatch.StartNew();
         jobs[JobState.Succeeded] = await worker.CreateJobAsync($"enqueue step default {JobState.Succeeded}");
         jobs[JobState.DeadLettered] = await worker.CreateJobAsync($"enqueue gives-up default {JobState.DeadLettered}");
-        jobs[JobState.Enqueued] = await worker.CreateJobAsync($"enqueue step {Later} {JobState.Enqueued}");
+        jobs[JobState.Enqueued] = await worker.CreateJobAsync($"enqueue step {_later} {JobState.Enqueued}");
         jobs[JobState.Awaiting] = await worker.CreateJobAsync($"continue {jobs[JobState.Enqueued]} {JobState.Awaiting}");
-        jobs[JobState.Cancelled] = await worker.CreateJobAsync($"enqueue step {Later} {JobState.Cancelled}");
+        jobs[JobState.Cancelled] = await worker.CreateJobAsync($"enqueue step {_later} {JobState.Cancelled}");
         (await worker.CancelJobAsync(jobs[JobState.Cancelled])).Should().Be(nameof(JobState.Cancelled), "a job no worker has claimed is cancelled at once");
         jobs.Keys.Should().BeEquivalentTo(Enum.GetValues<JobState>(), "the baseline writes a job in every state of the jobs module");
 
@@ -199,20 +199,20 @@ public sealed class UpgradeTests(DemoApps apps)
                 return states;
             },
             states => states.All(s => s.Key == s.Value),
-            $"the baseline's worker has left each job in its state, within the {DueWindow.TotalSeconds:0} s before the scheduled job or the failed job's retry can come due",
-            DueWindow - sinceDue.Elapsed);
+            $"the baseline's worker has left each job in its state, within the {_dueWindow.TotalSeconds:0} s before the scheduled job or the failed job's retry can come due",
+            _dueWindow - sinceDue.Elapsed);
         worker.Runs().Should().Contain(r => r.Job == jobs[JobState.Processing] && r.Attempt == 1, "the processing job's handler is running");
 
         // Killed mid-job: the processing job keeps the lease N's worker last renewed.
         await worker.KillAsync();
         sinceDue.Elapsed.Should().BeLessThan(
-            DueWindow,
+            _dueWindow,
             "the baseline's worker must be killed within the {0:0} s before the scheduled job or the failed job's retry can come due, so the build under test runs them",
-            DueWindow.TotalSeconds);
+            _dueWindow.TotalSeconds);
         Record(log, $"{clock.Elapsed:mm\\:ss} the baseline's worker was killed");
 
         // What N left, as a client-only node of N reads it.
-        var reader = await StartAsync(baselineApp, "baseline-reader", ClientOnly);
+        var reader = await StartAsync(baselineApp, "baseline-reader", _clientOnly);
         var left = new Dictionary<JobState, JobRead>();
         foreach (var (state, job) in jobs)
         {
@@ -229,13 +229,13 @@ public sealed class UpgradeTests(DemoApps apps)
         left[JobState.Processing].LeaseExpiresAt.Should().NotBeNull("the killed worker's lease is still on the job");
 
         // N+1, after its migrations, keeping the finished jobs N left until it has read them.
-        var retention = TimeSpan.FromSeconds(Math.Ceiling((sinceFinished.Elapsed + NextReadBudget).TotalSeconds));
-        retention = retention < MinRetention ? MinRetention : retention;
+        var retention = TimeSpan.FromSeconds(Math.Ceiling((sinceFinished.Elapsed + _nextReadBudget).TotalSeconds));
+        retention = retention < _minRetention ? _minRetention : retention;
         var next = await StartAsync(
             nextApp,
             "next",
             [
-                .. NextWorker,
+                .. _nextWorker,
                 $"--Bellhop:RetentionSucceeded={retention:c}",
                 $"--Bellhop:RetentionCancelled={retention:c}",
                 $"--Bellhop:RetentionDeadLettered={retention:c}",
@@ -250,7 +250,7 @@ public sealed class UpgradeTests(DemoApps apps)
                 : "it had nothing to migrate"));
 
         var finished = new Dictionary<JobState, JobRead?>();
-        foreach (var state in Finished)
+        foreach (var state in _finished)
         {
             finished[state] = await next.ReadJobAsync(jobs[state]);
         }
@@ -259,16 +259,16 @@ public sealed class UpgradeTests(DemoApps apps)
             retention,
             "the build under test must read the finished jobs within its retention of {0}, which it set {1} longer than their age when it started",
             retention,
-            NextReadBudget);
+            _nextReadBudget);
         Record(log, $"{clock.Elapsed:mm\\:ss} the build under test read the finished jobs; it keeps them {retention:c}");
-        foreach (var state in Finished)
+        foreach (var state in _finished)
         {
             finished[state].Should().BeEquivalentTo(left[state], "the build under test reads finished job {0} as the baseline left it", state);
         }
 
         // Each job is read, with its history, as soon as it has succeeded: retention removes the early ones while the
         // late ones still wait to come due. One that is gone before it succeeded was dropped.
-        var unfinished = NextRuns.Keys.ToList();
+        var unfinished = _nextRuns.Keys.ToList();
         var histories = new Dictionary<JobState, IReadOnlyList<TransitionRow>>();
         await Poll.UntilAsync(
             async () =>
@@ -324,7 +324,7 @@ public sealed class UpgradeTests(DemoApps apps)
             async () =>
             {
                 var remaining = new List<string>();
-                foreach (var state in Finished)
+                foreach (var state in _finished)
                 {
                     if (await next.ReadJobAsync(jobs[state]) is { } read)
                     {
@@ -345,8 +345,8 @@ public sealed class UpgradeTests(DemoApps apps)
             l => l.IsBellhop && (l.Level == "Error" || l.Level == "Critical"),
             "the build under test handles every job the baseline wrote without an error");
 
-        CheckRuns(jobs, worker, BaselineRuns, "the baseline's worker");
-        CheckRuns(jobs, next, NextRuns, "the build under test");
+        CheckRuns(jobs, worker, _baselineRuns, "the baseline's worker");
+        CheckRuns(jobs, next, _nextRuns, "the build under test");
         if (store.Password is { } password)
         {
             foreach (var node in nodes)

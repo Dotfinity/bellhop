@@ -18,12 +18,12 @@ namespace Bellhop.Redis.Tests.Storage;
 /// </summary>
 public sealed class CleanupBatchTests(RedisServer server) : RedisTest(server)
 {
-    private const int Expired = 1_234;
-    private const int Kept = 10;
-    private const string Node = "cleaner";
-    private const string Recurring = "nightly";
-    private static readonly TimeSpan Retention = TimeSpan.FromHours(1);
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private const int _expired = 1_234;
+    private const int _kept = 10;
+    private const string _node = "cleaner";
+    private const string _recurring = "nightly";
+    private static readonly TimeSpan _retention = TimeSpan.FromHours(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     public static TheoryData<string, int> Cleanups => new()
     {
@@ -48,10 +48,10 @@ public sealed class CleanupBatchTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "TECH-70")]
     public async Task MoreExpiredRecordsThanABatch_AreRemovedAtMostTheCountAskedPerCall_UntilACallRemovesNone(string cleanup, int batch)
     {
-        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = Retention });
-        await SeedAsync(store, cleanup, Expired);
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = _retention });
+        await SeedAsync(store, cleanup, _expired);
         Scope.PassTime(TimeSpan.FromDays(2));
-        await SeedAsync(store, cleanup, Kept);
+        await SeedAsync(store, cleanup, _kept);
         var before = await store.GetUtcNowAsync(Ct) - TimeSpan.FromDays(1);
 
         var removed = new List<int>();
@@ -61,19 +61,19 @@ public sealed class CleanupBatchTests(RedisServer server) : RedisTest(server)
             {
                 removed.Add(cleanup switch
                 {
-                    "jobs" => (await store.RemoveExpiredJobsAsync(Retention, Retention, Retention, batch, Node, Ct)).Jobs.Count,
-                    "batches" => (await store.RemoveExpiredBatchesAsync(Retention, Retention, Retention, batch, Node, Ct)).Sum(r => r.Members.Count),
+                    "jobs" => (await store.RemoveExpiredJobsAsync(_retention, _retention, _retention, batch, _node, Ct)).Jobs.Count,
+                    "batches" => (await store.RemoveExpiredBatchesAsync(_retention, _retention, _retention, batch, _node, Ct)).Sum(r => r.Members.Count),
                     "missed instants" => await store.RemoveExpiredRecurringMissesAsync(TimeSpan.FromDays(1), batch, Ct),
                     _ => await store.RemoveNodeSamplesAsync(before, batch, Ct),
                 });
             }
         });
 
-        var full = Enumerable.Repeat(batch, Expired / batch);
+        var full = Enumerable.Repeat(batch, _expired / batch);
         removed.Should().Equal(
-            [.. full, Expired % batch, 0],
+            [.. full, _expired % batch, 0],
             "each call removes a full batch of {0} while more than one is left, then the rest, then none", batch);
-        (await Server.AdminDatabase.SortedSetLengthAsync(TimeScored(store, cleanup))).Should().Be(Kept, "only the records not yet expired are left");
+        (await Server.AdminDatabase.SortedSetLengthAsync(TimeScored(store, cleanup))).Should().Be(_kept, "only the records not yet expired are left");
         var sent = CallRecording.Sent(lines);
         sent.Select(l => l.Command).Should().NotContain(["KEYS", "SCAN", "SSCAN", "HSCAN", "ZSCAN"]);
         var reads = sent.Where(l => l.Command == "ZRANGEBYSCORE" && l.Arguments[1] == TimeScored(store, cleanup).ToString()).ToList();
@@ -116,17 +116,17 @@ public sealed class CleanupBatchTests(RedisServer server) : RedisTest(server)
                 });
                 break;
             case "missed instants":
-                if (await store.GetRecurringJobAsync(Recurring, Ct) is null)
+                if (await store.GetRecurringJobAsync(_recurring, Ct) is null)
                 {
-                    (await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(Recurring, await store.GetUtcNowAsync(Ct)), Ct)).Should().BeTrue();
+                    (await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(_recurring, await store.GetUtcNowAsync(Ct)), Ct)).Should().BeTrue();
                 }
 
-                var missing = (await store.GetRecurringJobAsync(Recurring, Ct))!;
+                var missing = (await store.GetRecurringJobAsync(_recurring, Ct))!;
                 for (var i = 0; i < count; i++)
                 {
                     var at = missing.NextRunAt!.Value;
                     var write = await store.WriteRecurringJobAsync(
-                        new RecurringJobWrite(missing, missing with { NextRunAt = at.AddHours(1) }, missed: new MissedInstants(at, at, 1, 1, RecurringMissDropReason.ScheduleChange)), Node, Ct);
+                        new RecurringJobWrite(missing, missing with { NextRunAt = at.AddHours(1) }, missed: new MissedInstants(at, at, 1, 1, RecurringMissDropReason.ScheduleChange)), _node, Ct);
                     missing = write!.Written!;
                 }
 
@@ -144,8 +144,8 @@ public sealed class CleanupBatchTests(RedisServer server) : RedisTest(server)
 
     private static async Task SucceedAsync(RedisJobStore store, JobId id, CancellationToken ct)
     {
-        var claim = (await store.ClaimJobByIdAsync(id, Node, Lease, ct)).Claimed!;
-        (await store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, ct)).Should().NotBeNull();
+        var claim = (await store.ClaimJobByIdAsync(id, _node, _lease, ct)).Claimed!;
+        (await store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, ct)).Should().NotBeNull();
     }
 
     private static ParallelOptions SixteenAtATime() => new() { MaxDegreeOfParallelism = 16, CancellationToken = Ct };

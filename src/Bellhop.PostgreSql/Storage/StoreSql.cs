@@ -53,19 +53,19 @@ internal sealed class StoreSql
     /// The transaction-local setting a claim's lock statement turns on when it takes the limits lock. A custom setting
     /// left by an earlier transaction of the session reads as empty, never as on.
     /// </summary>
-    private const string LimitsLockedSetting = "bellhop.limits_locked";
+    private const string _limitsLockedSetting = "bellhop.limits_locked";
 
-    private const string ThrottledSetting = "bellhop.throttled";
+    private const string _throttledSetting = "bellhop.throttled";
 
     /// <summary>The API key columns in the order <see cref="PostgreSqlJobStore"/> reads them.</summary>
-    private const string ApiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state, dashboard";
+    private const string _apiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state, dashboard";
 
     /// <summary>The node sample columns in the order <see cref="PostgreSqlJobStore"/> reads them.</summary>
-    private const string NodeSampleColumns =
+    private const string _nodeSampleColumns =
         "node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation";
 
     /// <summary>The launch columns in the order <see cref="PostgreSqlJobStore"/> reads them.</summary>
-    private const string LaunchColumns = "id, kind, job_name, job_id, recurring_job_name, launched_by, launched_at";
+    private const string _launchColumns = "id, kind, job_name, job_id, recurring_job_name, launched_by, launched_at";
 
     /// <summary>
     /// The clock the throttle rules judge by, a CTE named clock: the statement's time, and the same in microseconds since
@@ -346,8 +346,8 @@ internal sealed class StoreSql
         // claims nothing, and the store claims again with ClaimJob. Only the claim's namespace's jobs are looked for, as
         // only they can be claimed; the lock itself, and what it guards, is the whole store's.
         TakeConcurrencyLimitsIfLimited = $"""
-            SELECT pg_advisory_xact_lock(@limits_key), set_config('{LimitsLockedSetting}', 'on', true),
-                set_config('{ThrottledSetting}', CASE WHEN waiting.throttled THEN 'on' ELSE 'off' END, true) = 'on'
+            SELECT pg_advisory_xact_lock(@limits_key), set_config('{_limitsLockedSetting}', 'on', true),
+                set_config('{_throttledSetting}', CASE WHEN waiting.throttled THEN 'on' ELSE 'off' END, true) = 'on'
             FROM (
                 SELECT EXISTS (
                     SELECT 1 FROM {s}.jobs
@@ -404,7 +404,7 @@ internal sealed class StoreSql
         // order led by the queue's position, so a single ORDER BY would read and sort the first queue's whole backlog.
         // The queues come sorted into the lateral join, so the LIMIT stops at the first queue with a job to lock, and
         // no job of a later queue is locked.
-        var limitsLocked = $"coalesce(current_setting('{LimitsLockedSetting}', true), '') = 'on'";
+        var limitsLocked = $"coalesce(current_setting('{_limitsLockedSetting}', true), '') = 'on'";
 
         // A claimed job whose rate-limit key has a rate limit records a start, and the key keeps its latest rate_limit
         // starts. The delete cannot see the new start, which shares its snapshot, so it keeps one fewer.
@@ -440,7 +440,7 @@ internal sealed class StoreSql
                 FROM unnest(@queues) WITH ORDINALITY AS q(name, position)
                 LEFT JOIN {s}.queues AS c ON c.name = q.name
                 WHERE NOT (SELECT maintenance_on FROM {s}.store_state)
-                    AND coalesce(current_setting('{ThrottledSetting}', true), '') <> 'on'
+                    AND coalesce(current_setting('{_throttledSetting}', true), '') <> 'on'
                     AND (c.name IS NULL OR (NOT c.is_paused AND (c.concurrency_limit IS NULL
                         OR (SELECT count(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.queue = q.name) < c.concurrency_limit)))
             ), candidate AS (
@@ -1936,19 +1936,19 @@ internal sealed class StoreSql
             """;
 
         FindApiKey = $"""
-            SELECT {ApiKeyColumns} FROM {s}.api_keys
+            SELECT {_apiKeyColumns} FROM {s}.api_keys
             WHERE namespace = @namespace AND key_hash = @key_hash
             """;
 
         GetApiKeys = $"""
-            SELECT {ApiKeyColumns} FROM {s}.api_keys
+            SELECT {_apiKeyColumns} FROM {s}.api_keys
             WHERE namespace = @namespace
             ORDER BY name
             """;
 
         // Read through api_keys_by_dashboard from the cursor, so no other dashboard's key is read.
         GetApiKeyPage = $"""
-            SELECT {ApiKeyColumns} FROM {s}.api_keys
+            SELECT {_apiKeyColumns} FROM {s}.api_keys
             WHERE namespace = @namespace AND dashboard = @dashboard AND name > coalesce(@after, '')
             ORDER BY name
             LIMIT @max_count
@@ -1956,7 +1956,7 @@ internal sealed class StoreSql
 
         // One probe of the primary key.
         FindApiKeyByName = $"""
-            SELECT {ApiKeyColumns} FROM {s}.api_keys
+            SELECT {_apiKeyColumns} FROM {s}.api_keys
             WHERE namespace = @namespace AND name = @name
             """;
 
@@ -1990,7 +1990,7 @@ internal sealed class StoreSql
             """;
 
         GetNodeSamples = $"""
-            SELECT {NodeSampleColumns} FROM {s}.node_samples
+            SELECT {_nodeSampleColumns} FROM {s}.node_samples
             WHERE namespace = @namespace AND taken_at >= @since
             ORDER BY node, taken_at
             """;
@@ -1999,7 +1999,7 @@ internal sealed class StoreSql
         GetSamplesOfNodes = $"""
             SELECT s.* FROM unnest(@nodes) AS n(node)
             CROSS JOIN LATERAL (
-                SELECT {NodeSampleColumns} FROM {s}.node_samples AS t
+                SELECT {_nodeSampleColumns} FROM {s}.node_samples AS t
                 WHERE t.namespace = @namespace AND t.node = n.node AND t.taken_at >= @since
                 ORDER BY t.taken_at
             ) AS s
@@ -2036,7 +2036,7 @@ internal sealed class StoreSql
             """;
 
         GetLaunches = $"""
-            SELECT {LaunchColumns} FROM {s}.launches
+            SELECT {_launchColumns} FROM {s}.launches
             WHERE namespace = @namespace
             ORDER BY id DESC
             LIMIT @max_count
@@ -2372,19 +2372,19 @@ internal sealed class StoreSql
     /// <summary>Stores an active API key unless the namespace holds its name or its hash; one row affected when it did.</summary>
     public string CreateApiKey { get; }
 
-    /// <summary>The namespace's API key with the hash <c>@key_hash</c>, in <see cref="ApiKeyColumns"/>; no row for none.</summary>
+    /// <summary>The namespace's API key with the hash <c>@key_hash</c>, in <see cref="_apiKeyColumns"/>; no row for none.</summary>
     public string FindApiKey { get; }
 
-    /// <summary>The namespace's API keys in <see cref="ApiKeyColumns"/>, by name in byte order.</summary>
+    /// <summary>The namespace's API keys in <see cref="_apiKeyColumns"/>, by name in byte order.</summary>
     public string GetApiKeys { get; }
 
     /// <summary>
     /// The namespace's API keys of the dashboard <c>@dashboard</c> after <c>@after</c> (null for the first) in
-    /// <see cref="ApiKeyColumns"/>, by name, at most <c>@max_count</c>.
+    /// <see cref="_apiKeyColumns"/>, by name, at most <c>@max_count</c>.
     /// </summary>
     public string GetApiKeyPage { get; }
 
-    /// <summary>The namespace's API key named <c>@name</c>, in <see cref="ApiKeyColumns"/>; no row for none.</summary>
+    /// <summary>The namespace's API key named <c>@name</c>, in <see cref="_apiKeyColumns"/>; no row for none.</summary>
     public string FindApiKeyByName { get; }
 
     /// <summary>Revokes the API key <c>@name</c> when it is active; one row with the <see cref="ApiKeyRevocationOutcome"/> as a number.</summary>
@@ -2396,7 +2396,7 @@ internal sealed class StoreSql
     /// <summary>Stores a node sample unless the namespace holds one of its node and time; nothing else changes.</summary>
     public string WriteNodeSample { get; }
 
-    /// <summary>The namespace's samples taken at or after <c>@since</c>, in <see cref="NodeSampleColumns"/>, by node in byte order and then time.</summary>
+    /// <summary>The namespace's samples taken at or after <c>@since</c>, in <see cref="_nodeSampleColumns"/>, by node in byte order and then time.</summary>
     public string GetNodeSamples { get; }
 
     /// <summary><see cref="GetNodeSamples"/> of the nodes <c>@nodes</c> only.</summary>
@@ -2414,7 +2414,7 @@ internal sealed class StoreSql
     /// <summary>Removes the namespace's launches other than the newest <c>@keep</c> by id.</summary>
     public string PruneLaunches { get; }
 
-    /// <summary>The namespace's newest <c>@max_count</c> launches in <see cref="LaunchColumns"/>, newest first.</summary>
+    /// <summary>The namespace's newest <c>@max_count</c> launches in <see cref="_launchColumns"/>, newest first.</summary>
     public string GetLaunches { get; }
 
     /// <summary>

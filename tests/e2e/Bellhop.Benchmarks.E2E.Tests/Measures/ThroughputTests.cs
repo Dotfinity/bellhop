@@ -9,12 +9,12 @@ namespace Bellhop.Benchmarks.Tests.Measures;
 [Collection(Measurements.Name)]
 public sealed class ThroughputTests
 {
-    private const string Store = "PostgreSQL, UsePostgres with LISTEN/NOTIFY";
-    private static readonly MeasureName Name = new("NFR-7-postgres-throughput", "NFR-7", "Throughput of no-op jobs, PostgreSQL");
-    private const int FillChunk = 1_000;
+    private const string _store = "PostgreSQL, UsePostgres with LISTEN/NOTIFY";
+    private static readonly MeasureName _name = new("NFR-7-postgres-throughput", "NFR-7", "Throughput of no-op jobs, PostgreSQL");
+    private const int _fillChunk = 1_000;
 
     // How long the drain may take: a run slower than this ends incomplete rather than holding the machine for hours.
-    private const double SlowestRateWaitedFor = 100;
+    private const double _slowestRateWaitedFor = 100;
 
     [Fact]
     [Trait("Req", "NFR-7")]
@@ -22,7 +22,7 @@ public sealed class ThroughputTests
     public async Task NoOpJobsOnPostgres_RunAtLeast1000PerSecond()
     {
         var run = BenchmarkRun.Begin();
-        await run.RunAsync(Name, () => MeasureAsync(run, BenchmarkRun.Ct));
+        await run.RunAsync(_name, () => MeasureAsync(run, BenchmarkRun.Ct));
     }
 
     private static async Task<MeasureResult> MeasureAsync(BenchmarkRun run, CancellationToken ct)
@@ -43,9 +43,9 @@ public sealed class ThroughputTests
             ct))
         {
             await filler.Client.EnqueueAsync(new BenchJob(BenchJob.ProbeSequence), ct: ct);
-            for (var first = 0; first < count; first += FillChunk)
+            for (var first = 0; first < count; first += _fillChunk)
             {
-                var size = Math.Min(FillChunk, count - first);
+                var size = Math.Min(_fillChunk, count - first);
                 await filler.Client.EnqueueManyAsync(Enumerable.Range(first, size).Select(i => new BenchJob(i)), ct: ct);
             }
 
@@ -61,8 +61,8 @@ public sealed class ThroughputTests
             cronRecorder: null,
             ct);
         await BenchNode.WaitForProbeAsync(recorder, BenchNode.ProbeWait, ct);
-        await recorder.WaitForExecutedAsync(0, count, TimeSpan.FromSeconds(count / SlowestRateWaitedFor) + run.Sizes.OutstandingWait, ct);
-        var options = node.OptionsInForce(Store);
+        await recorder.WaitForExecutedAsync(0, count, TimeSpan.FromSeconds(count / _slowestRateWaitedFor) + run.Sizes.OutstandingWait, ct);
+        var options = node.OptionsInForce(_store);
         await node.StopAsync(ct);
 
         var ends = recorder.Executions(0, count).Values
@@ -73,9 +73,9 @@ public sealed class ThroughputTests
 
         return new MeasureResult
         {
-            MeasureId = Name.MeasureId,
-            Requirement = Name.Requirement,
-            Title = Name.Title,
+            MeasureId = _name.MeasureId,
+            Requirement = _name.Requirement,
+            Title = _name.Title,
             Mode = run.ModeName,
             StartedAt = run.StartedAt,
             EndedAt = time.GetUtcNow(),

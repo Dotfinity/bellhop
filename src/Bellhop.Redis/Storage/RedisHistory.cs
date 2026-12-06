@@ -17,7 +17,7 @@ namespace Bellhop.Redis.Storage;
 /// </remarks>
 internal static class RedisHistory
 {
-    private const int FieldCount = 9;
+    private const int _fieldCount = 9;
 
     /// <summary>The middle of an entry, which a script completes.</summary>
     public static string Middle(JobState? from, long at, string node, JobTransitionReason reason, JobFailure? failure = null) =>
@@ -48,9 +48,9 @@ internal static class RedisHistory
         foreach (var entry in entries)
         {
             var fields = RedisText.Unpack(entry);
-            if (fields.Count != FieldCount)
+            if (fields.Count != _fieldCount)
             {
-                throw new FormatException($"A stored transition has {fields.Count} fields rather than {FieldCount}.");
+                throw new FormatException($"A stored transition has {fields.Count} fields rather than {_fieldCount}.");
             }
 
             transitions.Add(new JobTransition
@@ -70,7 +70,7 @@ internal static class RedisHistory
 
     /// <summary>The lease tokens of the claims a history records.</summary>
     public static IEnumerable<string> Tokens(IEnumerable<string> entries) =>
-        entries.Select(e => RedisText.Unpack(e)).Where(f => f.Count == FieldCount && f[8] is not null).Select(f => f[8]!);
+        entries.Select(e => RedisText.Unpack(e)).Where(f => f.Count == _fieldCount && f[8] is not null).Select(f => f[8]!);
 
     private static string Pack(string? text) => RedisText.Pack(text);
 

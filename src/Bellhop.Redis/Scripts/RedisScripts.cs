@@ -6,29 +6,29 @@ namespace Bellhop.Redis.Scripts;
 internal static class RedisScripts
 {
     // The part that resolves continuations and batches, which every script that finishes or removes jobs begins with.
-    private const string Resolve = "resolve";
+    private const string _resolve = "resolve";
 
     // The part that writes a new job from its record, which every script that creates jobs begins with.
-    private const string Create = "create";
+    private const string _create = "create";
 
     // The part that cancels a job, which the scripts that cancel jobs begin with, after the parts it uses.
-    private const string Cancel = "cancel";
+    private const string _cancel = "cancel";
 
     // The part that records a recurring job's last outcome and which of its occurrences hold later ones back.
-    private const string Outcome = "outcome";
+    private const string _outcome = "outcome";
 
     // The part that decides a recurring job's occurrences, after every part it uses.
-    private const string Occur = "occur";
+    private const string _occur = "occur";
 
     // The part that logs the events alert rules watch, and counts the ended attempts of failure rates.
-    private const string Alert = "alert";
+    private const string _alert = "alert";
 
     // The part that checks the notification lease and writes deliveries as the cooldowns decide.
-    private const string Notify = "notify";
+    private const string _notify = "notify";
 
     // The part that reads the generation marker, and replaces a missing or older one for a worker, which every script
     // that claims, renews a lease, ends a run or writes a recurring job begins with.
-    private const string GenerationPart = "generation";
+    private const string _generationPart = "generation";
 
     /// <summary>Records the next layout version while the caller holds the migration lock.</summary>
     public static RedisScript MigrateLayout { get; } = Load("migrate-layout");
@@ -43,38 +43,38 @@ internal static class RedisScripts
     /// Creates the jobs of one create call, checking their unique keys. It spans store-wide keys: a store's first create
     /// records its namespace in the store-wide register of namespaces in the same step.
     /// </summary>
-    public static RedisScript CreateJobs { get; } = Load("create-jobs", spansStoreWideKeys: true, Create);
+    public static RedisScript CreateJobs { get; } = Load("create-jobs", spansStoreWideKeys: true, _create);
 
     /// <summary>
     /// Claims the next job a claim may take, or one given job. It spans store-wide keys: the processing controls, the
     /// queues' running counts, the throttles, the concurrency counters and the rate-limit starts are store-wide.
     /// </summary>
-    public static RedisScript ClaimJob { get; } = Load("claim-job", spansStoreWideKeys: true, GenerationPart);
+    public static RedisScript ClaimJob { get; } = Load("claim-job", spansStoreWideKeys: true, _generationPart);
 
     /// <summary>
     /// Ends processing runs: success, failure, cancellation, hand-back and recovery, resolving the continuations and
     /// batches of the jobs they finish. It spans store-wide keys: a run that ends frees its slot in the store-wide
     /// running counts and concurrency counters, and logs its dead-letter or failed attempt in the store-wide alert logs.
     /// </summary>
-    public static RedisScript EndRuns { get; } = Load("end-runs", spansStoreWideKeys: true, GenerationPart, Resolve, Outcome, Alert);
+    public static RedisScript EndRuns { get; } = Load("end-runs", spansStoreWideKeys: true, _generationPart, _resolve, _outcome, _alert);
 
     /// <summary>Renews a processing job's lease.</summary>
-    public static RedisScript RenewLease { get; } = Load("renew-lease", spansStoreWideKeys: false, GenerationPart);
+    public static RedisScript RenewLease { get; } = Load("renew-lease", spansStoreWideKeys: false, _generationPart);
 
     /// <summary>Records an attempt's detachment.</summary>
     public static RedisScript RecordDetachment { get; } = Load("record-detachment");
 
     /// <summary>Cancels a job, resolving its continuations and batch, or records the request of a processing one's cancellation.</summary>
-    public static RedisScript CancelJob { get; } = Load("cancel-job", spansStoreWideKeys: false, Resolve, Outcome, Cancel);
+    public static RedisScript CancelJob { get; } = Load("cancel-job", spansStoreWideKeys: false, _resolve, _outcome, _cancel);
 
     /// <summary>Requeues a finished job.</summary>
-    public static RedisScript RequeueJob { get; } = Load("requeue-job", spansStoreWideKeys: false, Outcome);
+    public static RedisScript RequeueJob { get; } = Load("requeue-job", spansStoreWideKeys: false, _outcome);
 
     /// <summary>
     /// Removes jobs with every key of them, resolving their continuations and batches: a job deleted, the finished jobs
     /// whose retention has passed, or a finished batch with its members.
     /// </summary>
-    public static RedisScript RemoveJobs { get; } = Load("remove-jobs", spansStoreWideKeys: false, Resolve);
+    public static RedisScript RemoveJobs { get; } = Load("remove-jobs", spansStoreWideKeys: false, _resolve);
 
     /// <summary>Moves due and returning Unroutable jobs into Enqueued.</summary>
     public static RedisScript EnqueueJobs { get; } = Load("enqueue-jobs");
@@ -119,16 +119,16 @@ internal static class RedisScripts
     /// occurrence's start are logged in the store-wide alert logs, and a store's first write records its namespace in the
     /// store-wide register of namespaces.
     /// </summary>
-    public static RedisScript WriteRecurring { get; } = Load("write-recurring", spansStoreWideKeys: true, GenerationPart, Resolve, Outcome, Cancel, Create, Alert, Occur);
+    public static RedisScript WriteRecurring { get; } = Load("write-recurring", spansStoreWideKeys: true, _generationPart, _resolve, _outcome, _cancel, _create, _alert, _occur);
 
     /// <summary>
     /// Creates and decides one occurrence, or starts or skips a recurring job's waiting occurrences. It spans store-wide
     /// keys: an occurrence's start is logged, with its lateness, in the store-wide alert logs.
     /// </summary>
-    public static RedisScript DecideOccurrences { get; } = Load("decide-occurrences", spansStoreWideKeys: true, GenerationPart, Resolve, Outcome, Cancel, Create, Alert, Occur);
+    public static RedisScript DecideOccurrences { get; } = Load("decide-occurrences", spansStoreWideKeys: true, _generationPart, _resolve, _outcome, _cancel, _create, _alert, _occur);
 
     /// <summary>Reads the generation marker, and advances it, or ends the reconciliation of its value.</summary>
-    public static RedisScript Generation { get; } = Load("generation", spansStoreWideKeys: false, GenerationPart);
+    public static RedisScript Generation { get; } = Load("generation", spansStoreWideKeys: false, _generationPart);
 
     /// <summary>
     /// Writes the reset record again for a node that remembers the reset it detected, or records the reset an operator saw
@@ -141,7 +141,7 @@ internal static class RedisScripts
     /// took its unique key during the pause. It spans store-wide keys: the run counts again in the store-wide running
     /// counts and concurrency counters.
     /// </summary>
-    public static RedisScript RecreateRun { get; } = Load("recreate-run", spansStoreWideKeys: true, GenerationPart, Resolve, Outcome, Cancel);
+    public static RedisScript RecreateRun { get; } = Load("recreate-run", spansStoreWideKeys: true, _generationPart, _resolve, _outcome, _cancel);
 
     /// <summary>Removes expired miss records.</summary>
     public static RedisScript RemoveMisses { get; } = Load("remove-misses");
@@ -150,16 +150,16 @@ internal static class RedisScripts
     public static RedisScript NotificationLease { get; } = Load("notification-lease");
 
     /// <summary>Records the notification rules the lease holder publishes.</summary>
-    public static RedisScript PublishNotificationRules { get; } = Load("publish-notification-rules", spansStoreWideKeys: false, Notify);
+    public static RedisScript PublishNotificationRules { get; } = Load("publish-notification-rules", spansStoreWideKeys: false, _notify);
 
     /// <summary>
     /// Creates, decides or updates a notification delivery, ends the rule cooldowns that ended with their digests, or
     /// creates a test delivery.
     /// </summary>
-    public static RedisScript WriteNotificationDelivery { get; } = Load("write-notification-delivery", spansStoreWideKeys: false, Notify);
+    public static RedisScript WriteNotificationDelivery { get; } = Load("write-notification-delivery", spansStoreWideKeys: false, _notify);
 
     /// <summary>Starts an alert rule's version, or fires it for its events, lost nodes and condition, as the lease holder.</summary>
-    public static RedisScript EvaluateNotificationRule { get; } = Load("evaluate-notification-rule", spansStoreWideKeys: false, Notify);
+    public static RedisScript EvaluateNotificationRule { get; } = Load("evaluate-notification-rule", spansStoreWideKeys: false, _notify);
 
     /// <summary>Stores a dashboard API key's record unless its name or its key hash is taken.</summary>
     public static RedisScript CreateApiKey { get; } = Load("create-api-key");

@@ -12,7 +12,7 @@ namespace Bellhop.Sqlite.Tests.Schema;
 /// </summary>
 public sealed class NodeSampleMigrationTests
 {
-    private static readonly DateTimeOffset TakenAt = new(2026, 12, 3, 9, 30, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _takenAt = new(2026, 12, 3, 9, 30, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -36,9 +36,9 @@ public sealed class NodeSampleMigrationTests
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(before, Ct))!.State.Should().Be(JobState.Enqueued, "the migration only adds a table");
         (await SchemaAsync(db)).Should().Equal(await SchemaAsync(reference), "a file migrated from version 2 has the schema of one migrated from 0");
-        (await store.GetNodeSamplesAsync(TakenAt.AddDays(-1), Ct)).Should().BeEmpty();
+        (await store.GetNodeSamplesAsync(_takenAt.AddDays(-1), Ct)).Should().BeEmpty();
         await store.WriteNodeSampleAsync(Sample("node-1"), Ct);
-        (await store.GetNodeSamplesAsync(TakenAt, Ct)).Should().ContainSingle().Which.Node.Should().Be("node-1");
+        (await store.GetNodeSamplesAsync(_takenAt, Ct)).Should().ContainSingle().Which.Node.Should().Be("node-1");
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public sealed class NodeSampleMigrationTests
     private static NodeSample Sample(string node) => new()
     {
         Node = node,
-        TakenAt = TakenAt,
+        TakenAt = _takenAt,
         Cpu = 0.5,
         WorkingSet = 100_000_000,
         GcHeap = 20_000_000,

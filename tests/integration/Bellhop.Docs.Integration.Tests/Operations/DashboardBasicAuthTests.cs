@@ -16,9 +16,9 @@ namespace Bellhop.Docs.Tests.Operations;
 [Collection(typeof(ConsoleRedirection))]
 public sealed class DashboardBasicAuthTests : IAsyncLifetime
 {
-    private const string AlicePassword = "docs-alice-pw-0b5e";
-    private const string SupportPassword = "docs-support-pw-7d21";
-    private const string Placeholder = "$pbkdf2-sha256$i=600000$<salt>$<hash>";
+    private const string _alicePassword = "docs-alice-pw-0b5e";
+    private const string _supportPassword = "docs-support-pw-7d21";
+    private const string _placeholder = "$pbkdf2-sha256$i=600000$<salt>$<hash>";
 
     private WebApplication? _app;
     private HttpClient? _http;
@@ -31,10 +31,10 @@ public sealed class DashboardBasicAuthTests : IAsyncLifetime
     {
         var host = TestWebHost.Create("Production", b => b.AddClient());
         var json = PagesConfiguration();
-        json.Split(Placeholder).Should().HaveCount(3, "the page shows one placeholder hash per user");
-        var first = json.IndexOf(Placeholder, StringComparison.Ordinal);
-        json = json[..first] + WritePasswordHash(AlicePassword) + json[(first + Placeholder.Length)..];
-        json = json.Replace(Placeholder, WritePasswordHash(SupportPassword), StringComparison.Ordinal);
+        json.Split(_placeholder).Should().HaveCount(3, "the page shows one placeholder hash per user");
+        var first = json.IndexOf(_placeholder, StringComparison.Ordinal);
+        json = json[..first] + WritePasswordHash(_alicePassword) + json[(first + _placeholder.Length)..];
+        json = json.Replace(_placeholder, WritePasswordHash(_supportPassword), StringComparison.Ordinal);
         host.Builder.Configuration.AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json)));
 
         _app = DashboardAccess.BuildWithBasicAuth(host.Builder);
@@ -58,8 +58,8 @@ public sealed class DashboardBasicAuthTests : IAsyncLifetime
     [Trait("Req", "TECH-94")]
     public async Task Alice_ReadsAndOperates()
     {
-        (await SendAsync(HttpMethod.Get, "queues", "alice", AlicePassword)).Should().Be(HttpStatusCode.OK);
-        (await SendAsync(HttpMethod.Post, "queues/pause", "alice", AlicePassword)).Should().Be(HttpStatusCode.OK);
+        (await SendAsync(HttpMethod.Get, "queues", "alice", _alicePassword)).Should().Be(HttpStatusCode.OK);
+        (await SendAsync(HttpMethod.Post, "queues/pause", "alice", _alicePassword)).Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -67,14 +67,14 @@ public sealed class DashboardBasicAuthTests : IAsyncLifetime
     [Trait("Req", "REQ-303")]
     public async Task Support_ConfiguredWithoutAPermission_ReadsButIsRefusedAnOperateAction()
     {
-        (await SendAsync(HttpMethod.Get, "queues", "support", SupportPassword)).Should().Be(HttpStatusCode.OK);
-        (await SendAsync(HttpMethod.Post, "queues/pause", "support", SupportPassword)).Should().Be(HttpStatusCode.Forbidden);
+        (await SendAsync(HttpMethod.Get, "queues", "support", _supportPassword)).Should().Be(HttpStatusCode.OK);
+        (await SendAsync(HttpMethod.Post, "queues/pause", "support", _supportPassword)).Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Theory]
     [InlineData(null, null)]
-    [InlineData("alice", SupportPassword)]
-    [InlineData("eve", AlicePassword)]
+    [InlineData("alice", _supportPassword)]
+    [InlineData("eve", _alicePassword)]
     [Trait("Req", "NFR-28")]
     [Trait("Req", "REQ-303")]
     public async Task AnyoneElse_IsAskedToSignIn(string? user, string? password)

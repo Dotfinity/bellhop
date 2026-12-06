@@ -4,9 +4,9 @@ namespace Bellhop.Benchmarks.Tests.HarnessTests;
 
 public sealed class AbortedMeasureTests
 {
-    private const string Canary = "canary-74";
-    private const string PostgresConnection = "Host=bench-db;Username=bench;Password=" + Canary;
-    private const string RedisConnection = "bench-redis:6379,password=" + Canary;
+    private const string _canary = "canary-74";
+    private const string _postgresConnection = "Host=bench-db;Username=bench;Password=" + _canary;
+    private const string _redisConnection = "bench-redis:6379,password=" + _canary;
 
     [Fact]
     [Trait("Req", "TECH-123")]
@@ -71,18 +71,18 @@ public sealed class AbortedMeasureTests
         // Built as BenchmarkRun builds the record, which needs BELLHOP_BENCHMARK set to construct.
         var settings = Settings();
         var exception = new InvalidOperationException(
-            "Could not connect with '" + PostgresConnection + "'.",
+            "Could not connect with '" + _postgresConnection + "'.",
             new InvalidOperationException(
-                "Redis at " + RedisConnection + " refused AUTH.",
-                new UnauthorizedAccessException("password authentication failed: " + Canary)));
+                "Redis at " + _redisConnection + " refused AUTH.",
+                new UnauthorizedAccessException("password authentication failed: " + _canary)));
 
         var aborted = SampleResults.Aborted(error: settings.Redact(AbortedMeasure.Describe(exception)));
 
         aborted.Error.Should().Be(
             "InvalidOperationException: Could not connect with '***'. Inner: InvalidOperationException: Redis at *** refused AUTH. " +
             "Inner: UnauthorizedAccessException: password authentication failed: ***");
-        ResultFormat.ToJson(aborted).Should().NotContain(Canary).And.NotContain("bench-db").And.NotContain("bench-redis");
-        ResultFormat.ToMarkdown(aborted).Should().NotContain(Canary).And.NotContain("bench-db").And.NotContain("bench-redis");
+        ResultFormat.ToJson(aborted).Should().NotContain(_canary).And.NotContain("bench-db").And.NotContain("bench-redis");
+        ResultFormat.ToMarkdown(aborted).Should().NotContain(_canary).And.NotContain("bench-db").And.NotContain("bench-redis");
     }
 
     private static BenchmarkSettings Settings() =>
@@ -90,8 +90,8 @@ public sealed class AbortedMeasureTests
             name => name switch
             {
                 BenchmarkSettings.ModeVariable => "short",
-                BenchmarkSettings.PostgresVariable => PostgresConnection,
-                BenchmarkSettings.RedisVariable => RedisConnection,
+                BenchmarkSettings.PostgresVariable => _postgresConnection,
+                BenchmarkSettings.RedisVariable => _redisConnection,
                 _ => null,
             },
             Path.GetTempPath());

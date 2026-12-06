@@ -21,7 +21,7 @@ internal static partial class DashboardPages
     public const float Timeout = 15_000;
 
     /// <summary>What each page renders once its own data has arrived; see <see cref="LoadedAsync"/>.</summary>
-    private const string Ready =
+    private const string _ready =
         "[data-state=enqueued] [data-count], [data-testid=job-detail], [data-testid=recurring-list], [data-testid=recurring-empty], " +
         "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty], " +
         "[data-testid=notification-rules], [data-testid=notification-rules-empty], [data-testid=nodes-table], [data-testid=nodes-empty], " +
@@ -260,7 +260,7 @@ internal static partial class DashboardPages
     public static async Task LoadedAsync(IPage page, string transport)
     {
         await Expect(Shell(page)).ToHaveAttributeAsync("data-transport", transport, Attribute);
-        await Expect(page.Locator(Ready).First).ToBeVisibleAsync(Visible);
+        await Expect(page.Locator(_ready).First).ToBeVisibleAsync(Visible);
     }
 
     /// <summary>Waits until the page shows the store's own count of <paramref name="state"/>.</summary>

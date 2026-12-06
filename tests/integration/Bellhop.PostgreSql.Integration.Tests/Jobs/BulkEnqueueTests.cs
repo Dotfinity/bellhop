@@ -13,7 +13,7 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class BulkEnqueueTests(PostgresServer server)
 {
-    private const string Key = "order-42";
+    private const string _key = "order-42";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -40,14 +40,14 @@ public sealed class BulkEnqueueTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         await using var node = await JobNode.StartAsync(store, clock: await db.NowAsync());
-        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Processing, Key);
-        EnqueueOptions? Keyed(PlainJob job, DuplicatePolicy policy) => job.Count == 1 ? new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = policy } : null;
+        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Processing, _key);
+        EnqueueOptions? Keyed(PlainJob job, DuplicatePolicy policy) => job.Count == 1 ? new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = policy } : null;
 
         var refused = (await FluentActions.Awaiting(() => node.Client.EnqueueManyAsync(Jobs("refused", 3), job => Keyed(job, DuplicatePolicy.Error), Ct))
             .Should().ThrowAsync<DuplicateJobException>()).Which;
         var ignored = await node.Client.EnqueueManyAsync(Jobs("ignored", 3), job => Keyed(job, DuplicatePolicy.Ignore), Ct);
 
-        (refused.JobName, refused.UniqueKey, refused.ExistingJobId).Should().Be(("PlainJob", Key, holder));
+        (refused.JobName, refused.UniqueKey, refused.ExistingJobId).Should().Be(("PlainJob", _key, holder));
         (await StoredOfAsync(db, "refused")).Should().Be(0, "a held key under Error stores none of the call");
         ignored[1].Should().Be(new EnqueueResult(holder, WasDuplicate: true));
         (ignored[0].WasDuplicate, ignored[2].WasDuplicate).Should().Be((false, false));
@@ -87,9 +87,9 @@ public sealed class BulkEnqueueTests(PostgresServer server)
         await RowFault.InstallAsync(db);
         await using var session = await db.OpenAsync();
         await using var inserting = await session.BeginTransactionAsync(Ct);
-        await PostgresJobs.InsertActiveHolderAsync(session, inserting, Key);
+        await PostgresJobs.InsertActiveHolderAsync(session, inserting, _key);
 
-        var enqueue = Task.Run(() => node.Client.EnqueueManyAsync(Jobs("cut", 6), job => job.Count == 5 ? new EnqueueOptions { UniqueKey = Key } : null, Ct), Ct);
+        var enqueue = Task.Run(() => node.Client.EnqueueManyAsync(Jobs("cut", 6), job => job.Count == 5 ? new EnqueueOptions { UniqueKey = _key } : null, Ct), Ct);
         await Polling.UntilAsync(
             async () => await db.ScalarAsync<long>(
                 "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'transactionid'") == 1,

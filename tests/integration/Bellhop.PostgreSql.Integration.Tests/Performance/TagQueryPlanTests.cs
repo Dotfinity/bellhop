@@ -17,19 +17,19 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 [Collection(Measurements.Name)]
 public sealed class TagQueryPlanTests(PostgresServer server)
 {
-    private const int Jobs = 200_000;
-    private const int PageSize = 50;
-    private const string RareTag = "rare:audit";
-    private const string CommonTag = "team:1";
-    private const string RareCorrelationId = "flow-12345";
-    private const string IndexKey = "job_index_pkey";
-    private const string JobsKey = "jobs_pkey";
+    private const int _jobs = 200_000;
+    private const int _pageSize = 50;
+    private const string _rareTag = "rare:audit";
+    private const string _commonTag = "team:1";
+    private const string _rareCorrelationId = "flow-12345";
+    private const string _indexKey = "job_index_pkey";
+    private const string _jobsKey = "jobs_pkey";
 
     // A dead letter is probed by its id in the index of the namespace's jobs by state, which ends with the id: a key probe
     // too, and one that reads no table row.
-    private const string JobsByState = "jobs_by_state";
+    private const string _jobsByState = "jobs_by_state";
 
-    private static readonly StoreSql Sql = new("bellhop");
+    private static readonly StoreSql _sql = new("bellhop");
 
     /// <summary>The statements and filters whose reads must not grow with the table, by name: see <see cref="Case"/>.</summary>
     public static TheoryData<string> BoundedCases => new(
@@ -53,14 +53,14 @@ public sealed class TagQueryPlanTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await SeedAsync(db, 1, Jobs, withRareTag: true);
+        await SeedAsync(db, 1, _jobs, withRareTag: true);
         var query = Case(name);
 
         var before = await ExplainAsync(db, query);
-        Report($"{name} at {Jobs} jobs", before);
-        await SeedAsync(db, Jobs + 1, 2 * Jobs, withRareTag: false);
+        Report($"{name} at {_jobs} jobs", before);
+        await SeedAsync(db, _jobs + 1, 2 * _jobs, withRareTag: false);
         var after = await ExplainAsync(db, query);
-        Report($"{name} at {2 * Jobs} jobs", after);
+        Report($"{name} at {2 * _jobs} jobs", after);
 
         foreach (var plan in new[] { before, after })
         {
@@ -73,7 +73,7 @@ public sealed class TagQueryPlanTests(PostgresServer server)
         after.Buffers.Should().BeLessThanOrEqualTo(
             (before.Buffers * 3 / 2) + 10,
             "the pages read follow the entries walked, not the {0} jobs added: {1} then {2}\n{3}",
-            Jobs,
+            _jobs,
             before.Buffers,
             after.Buffers,
             after.Describe());
@@ -94,8 +94,8 @@ public sealed class TagQueryPlanTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await SeedAsync(db, 1, Jobs, withRareTag: false, skewed: true);
-        await SeedAsync(db, Jobs + 1, 2 * Jobs, withRareTag: false, skewed: true);
+        await SeedAsync(db, 1, _jobs, withRareTag: false, skewed: true);
+        await SeedAsync(db, _jobs + 1, 2 * _jobs, withRareTag: false, skewed: true);
         var query = await SkewedPage(db, name);
 
         var plan = await ExplainAsync(db, query);
@@ -103,7 +103,7 @@ public sealed class TagQueryPlanTests(PostgresServer server)
         Report(name, plan);
         plan.ActualRows.Should().Be(query.Rows);
         ShouldWalkIndexEntriesAndTheJobsKey(plan);
-        plan.Buffers.Should().BeLessThanOrEqualTo(query.MaxBuffers, "the page has {0} jobs, and {1} entries of other values lie past the cursor: {2}", query.Rows, 2 * Jobs, plan.Describe());
+        plan.Buffers.Should().BeLessThanOrEqualTo(query.MaxBuffers, "the page has {0} jobs, and {1} entries of other values lie past the cursor: {2}", query.Rows, 2 * _jobs, plan.Describe());
     }
 
     /// <summary>
@@ -119,10 +119,10 @@ public sealed class TagQueryPlanTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await SeedAsync(db, 1, Jobs, withRareTag: true);
-        var entries = await db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.job_index WHERE index_name = '{IJobIndex.TagIndex}' AND value = '{CommonTag}'");
+        await SeedAsync(db, 1, _jobs, withRareTag: true);
+        var entries = await db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.job_index WHERE index_name = '{IJobIndex.TagIndex}' AND value = '{_commonTag}'");
         // A tenth of the jobs are enqueued, but none of the common tag's: those have odd numbers, enqueued ones even.
-        var query = JobsByIndex(IJobIndex.TagIndex, CommonTag, rows: 0, maxBuffers: long.MaxValue, state: JobState.Enqueued);
+        var query = JobsByIndex(IJobIndex.TagIndex, _commonTag, rows: 0, maxBuffers: long.MaxValue, state: JobState.Enqueued);
 
         var plan = await ExplainAsync(db, query);
 
@@ -132,7 +132,7 @@ public sealed class TagQueryPlanTests(PostgresServer server)
         var walk = plan.ScansOf("job_index").Should().ContainSingle("only the tag's entries are walked: {0}", plan.Describe()).Subject;
         (walk.GetProperty("Actual Rows").GetDouble() * walk.GetProperty("Actual Loops").GetDouble())
             .Should().Be(entries, "every entry of the tag is read once, and no other: {0}", plan.Describe());
-        entries.Should().Be(Jobs / 4, "the tag is on a quarter of the jobs, so walking it is not reading the table");
+        entries.Should().Be(_jobs / 4, "the tag is on a quarter of the jobs, so walking it is not reading the table");
     }
 
     private static void ShouldWalkIndexEntriesAndTheJobsKey(QueryPlan plan)
@@ -140,9 +140,9 @@ public sealed class TagQueryPlanTests(PostgresServer server)
         plan.Nodes.Select(n => QueryPlan.Text(n, "Node Type")).Should().NotContain(
             ["Seq Scan", "Bitmap Heap Scan"], "a filtered query scans no table: {0}", plan.Describe());
         plan.ScansOf("job_index").Should().NotBeEmpty().And.OnlyContain(
-            n => QueryPlan.Text(n, "Index Name") == IndexKey, "the entries are read through the index's key: {0}", plan.Describe());
+            n => QueryPlan.Text(n, "Index Name") == _indexKey, "the entries are read through the index's key: {0}", plan.Describe());
         var jobs = plan.ScansOf("jobs").Should().ContainSingle("each job is read once: {0}", plan.Describe()).Subject;
-        QueryPlan.Text(jobs, "Index Name").Should().BeOneOf([JobsKey, JobsByState], "jobs are reached by their key: {0}", plan.Describe());
+        QueryPlan.Text(jobs, "Index Name").Should().BeOneOf([_jobsKey, _jobsByState], "jobs are reached by their key: {0}", plan.Describe());
         QueryPlan.Text(jobs, "Index Cond").Should().Contain("(id = ", "each job is probed by its id: {0}", plan.Describe());
     }
 
@@ -153,17 +153,17 @@ public sealed class TagQueryPlanTests(PostgresServer server)
     private static PlanCase Case(string name) => name switch
     {
         // 40 jobs carry the rare tag, so one page holds them all and nothing is walked past them.
-        "jobs by a rare tag" => JobsByIndex(IJobIndex.TagIndex, RareTag, rows: 40, maxBuffers: 400),
-        "jobs by a common tag" => JobsByIndex(IJobIndex.TagIndex, CommonTag, rows: PageSize, maxBuffers: 450),
+        "jobs by a rare tag" => JobsByIndex(IJobIndex.TagIndex, _rareTag, rows: 40, maxBuffers: 400),
+        "jobs by a common tag" => JobsByIndex(IJobIndex.TagIndex, _commonTag, rows: _pageSize, maxBuffers: 450),
         // The four jobs of one flow.
-        "jobs by a rare correlation id" => JobsByIndex(IJobIndex.CorrelationIdIndex, RareCorrelationId, rows: 4, maxBuffers: 60),
+        "jobs by a rare correlation id" => JobsByIndex(IJobIndex.CorrelationIdIndex, _rareCorrelationId, rows: 4, maxBuffers: 60),
         // The store walks the correlation id's entries and probes the tag's for each, as QueryJobsAsync passes them.
         "jobs by a common tag and a correlation id" => JobsByIndex(
-            IJobIndex.CorrelationIdIndex, RareCorrelationId, rows: 1, maxBuffers: 60, alsoValue: CommonTag),
+            IJobIndex.CorrelationIdIndex, _rareCorrelationId, rows: 1, maxBuffers: 60, alsoValue: _commonTag),
         // Half the rare tag's jobs are dead-lettered.
-        "dead letters by a rare tag" => DeadLettersByTag(RareTag, rows: 20, maxBuffers: 600),
+        "dead letters by a rare tag" => DeadLettersByTag(_rareTag, rows: 20, maxBuffers: 600),
         // A fifth of the common tag's jobs are dead-lettered, so a page walks about 250 entries.
-        "dead letters by a common tag" => DeadLettersByTag(CommonTag, rows: PageSize, maxBuffers: 2_400),
+        "dead letters by a common tag" => DeadLettersByTag(_commonTag, rows: _pageSize, maxBuffers: 2_400),
         _ => throw new ArgumentOutOfRangeException(nameof(name), name, null),
     };
 
@@ -177,7 +177,7 @@ public sealed class TagQueryPlanTests(PostgresServer server)
         var after = await db.ScalarAsync<string>(FormattableString.Invariant(
             $"""
             SELECT {(newestFirst ? "min" : "max")}(job_id) FROM bellhop.job_index
-            WHERE index_name = '{IJobIndex.TagIndex}' AND value = '{tag}' AND job_id {(newestFirst ? ">" : "<=")} '{Jobs.ToString("D19", CultureInfo.InvariantCulture)}'
+            WHERE index_name = '{IJobIndex.TagIndex}' AND value = '{tag}' AND job_id {(newestFirst ? ">" : "<=")} '{_jobs.ToString("D19", CultureInfo.InvariantCulture)}'
             """));
         // The 20 jobs on the far side of the cursor, of which 2 are dead-lettered.
         return newestFirst
@@ -188,7 +188,7 @@ public sealed class TagQueryPlanTests(PostgresServer server)
     /// <summary><see cref="StoreSql.QueryJobsByIndex"/> with the parameters <c>QueryJobsAsync</c> gives it.</summary>
     private static PlanCase JobsByIndex(
         string index, string value, int rows, long maxBuffers, string? after = null, string? alsoValue = null, JobState? state = null) =>
-        new(Sql.QueryJobsByIndex, rows, maxBuffers, p =>
+        new(_sql.QueryJobsByIndex, rows, maxBuffers, p =>
         {
             Add(p, "index_name", NpgsqlDbType.Text, index);
             Add(p, "value", NpgsqlDbType.Text, value);
@@ -201,12 +201,12 @@ public sealed class TagQueryPlanTests(PostgresServer server)
             Add(p, "parent_id", NpgsqlDbType.Text, null);
             Add(p, "from", NpgsqlDbType.TimestampTz, null);
             Add(p, "before", NpgsqlDbType.TimestampTz, null);
-            Add(p, "size", NpgsqlDbType.Integer, PageSize);
+            Add(p, "size", NpgsqlDbType.Integer, _pageSize);
         });
 
     /// <summary><see cref="StoreSql.QueryDeadLetteredJobsByTag"/> with the parameters <c>QueryDeadLetteredJobsAsync</c> gives it.</summary>
     private static PlanCase DeadLettersByTag(string tag, int rows, long maxBuffers, string? after = null) =>
-        new(Sql.QueryDeadLetteredJobsByTag, rows, maxBuffers, p =>
+        new(_sql.QueryDeadLetteredJobsByTag, rows, maxBuffers, p =>
         {
             Add(p, "after", NpgsqlDbType.Text, after);
             Add(p, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, null);
@@ -214,7 +214,7 @@ public sealed class TagQueryPlanTests(PostgresServer server)
             Add(p, "tag", NpgsqlDbType.Text, tag);
             Add(p, "from", NpgsqlDbType.TimestampTz, null);
             Add(p, "before", NpgsqlDbType.TimestampTz, null);
-            Add(p, "size", NpgsqlDbType.Integer, PageSize);
+            Add(p, "size", NpgsqlDbType.Integer, _pageSize);
         });
 
     private static void Add(NpgsqlParameterCollection parameters, string name, NpgsqlDbType type, object? value) =>
@@ -231,8 +231,8 @@ public sealed class TagQueryPlanTests(PostgresServer server)
     /// enqueued (g % 10 of 0 enqueued, 1 dead-lettered, 2 cancelled, else succeeded), each with a transition at its
     /// creation, the tag <c>team:(g % 4)</c> and the correlation id <c>flow-(g / 4)</c>, filed under both as the store
     /// files them, then analyzes, as autovacuum would, without a vacuum. With <paramref name="withRareTag"/>, the jobs with
-    /// g % 10000 of 1 (dead-lettered) or 7 (succeeded) also carry <see cref="RareTag"/>; with <paramref name="skewed"/>,
-    /// the jobs past <see cref="Jobs"/> and the first 20 carry <c>skew</c>, the jobs up to <see cref="Jobs"/> and the last
+    /// g % 10000 of 1 (dead-lettered) or 7 (succeeded) also carry <see cref="_rareTag"/>; with <paramref name="skewed"/>,
+    /// the jobs past <see cref="_jobs"/> and the first 20 carry <c>skew</c>, the jobs up to <see cref="_jobs"/> and the last
     /// 20 of twice as many carry <c>oldskew</c>.
     /// </summary>
     private static async Task SeedAsync(TestDatabase db, int from, int to, bool withRareTag, bool skewed = false)
@@ -241,7 +241,7 @@ public sealed class TagQueryPlanTests(PostgresServer server)
             ((int)JobState.Enqueued, (int)JobState.Succeeded, (int)JobState.DeadLettered, (int)JobState.Cancelled);
         var rare = withRareTag ? "g % 10000 IN (1, 7)" : "false";
         var (skew, oldSkew) = skewed
-            ? (FormattableString.Invariant($"g > {Jobs} OR g <= 20"), FormattableString.Invariant($"g <= {Jobs} OR g > {(2 * Jobs) - 20}"))
+            ? (FormattableString.Invariant($"g > {_jobs} OR g <= 20"), FormattableString.Invariant($"g <= {_jobs} OR g > {(2 * _jobs) - 20}"))
             : ("false", "false");
         await db.ExecuteAsync(FormattableString.Invariant(
             $"""
@@ -253,7 +253,7 @@ public sealed class TagQueryPlanTests(PostgresServer server)
                 CASE WHEN s.state = {enqueued} THEN now() END, CASE WHEN s.state = {enqueued} THEN nextval('bellhop.enqueue_order') END,
                 5, ARRAY[]::bigint[], 0,
                 ARRAY['team:' || (g % 4)]
-                    || CASE WHEN {rare} THEN ARRAY['{RareTag}'] ELSE ARRAY[]::text[] END
+                    || CASE WHEN {rare} THEN ARRAY['{_rareTag}'] ELSE ARRAY[]::text[] END
                     || CASE WHEN {skew} THEN ARRAY['skew'] ELSE ARRAY[]::text[] END
                     || CASE WHEN {oldSkew} THEN ARRAY['oldskew'] ELSE ARRAY[]::text[] END,
                 'flow-' || (g / 4)

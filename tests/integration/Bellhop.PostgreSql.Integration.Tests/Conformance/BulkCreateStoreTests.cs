@@ -17,7 +17,7 @@ namespace Bellhop.PostgreSql.Tests.Conformance;
 [Trait("Req", "TECH-37")]
 public sealed class BulkCreateStoreTests(PostgresServer server) : BulkCreateConformance
 {
-    private const string Key = "order-42";
+    private const string _key = "order-42";
 
     protected override async Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => await PostgresConformanceStore.CreateAsync(server);
 
@@ -70,8 +70,8 @@ public sealed class BulkCreateStoreTests(PostgresServer server) : BulkCreateConf
         await RowFault.InstallAsync(db);
         await using var session = await db.OpenAsync();
         await using var inserting = await session.BeginTransactionAsync(Ct);
-        var holder = await PostgresJobs.InsertActiveHolderAsync(session, inserting, Key);
-        var jobs = Enumerable.Range(0, 5).Select(i => BulkCreateStoreChecks.Job(i)).Append(BulkCreateStoreChecks.Job(5, key: Key)).ToList();
+        var holder = await PostgresJobs.InsertActiveHolderAsync(session, inserting, _key);
+        var jobs = Enumerable.Range(0, 5).Select(i => BulkCreateStoreChecks.Job(i)).Append(BulkCreateStoreChecks.Job(5, key: _key)).ToList();
 
         var create = Task.Run(() => store.CreateJobsAsync(jobs, "client", Ct), Ct);
         await WaitsOnTheKeyIndexAsync(db, rowsReached: 1 + jobs.Count);
@@ -82,7 +82,7 @@ public sealed class BulkCreateStoreTests(PostgresServer server) : BulkCreateConf
         creations.SkipLast(1).Should().OnlyContain(c => c.Outcome == JobCreationOutcome.Created);
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(6, "the holder and the five jobs, once: the lost run kept nothing");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.job_transitions")).Should().Be(5);
-        (await PostgresJobs.ActiveHoldersAsync(db, Key)).Should().Be(1);
+        (await PostgresJobs.ActiveHoldersAsync(db, _key)).Should().Be(1);
     }
 
     [Fact]
@@ -95,8 +95,8 @@ public sealed class BulkCreateStoreTests(PostgresServer server) : BulkCreateConf
         await RowFault.InstallAsync(db);
         await using var session = await db.OpenAsync();
         await using var inserting = await session.BeginTransactionAsync(Ct);
-        await PostgresJobs.InsertActiveHolderAsync(session, inserting, Key);
-        var jobs = Enumerable.Range(0, 5).Select(i => BulkCreateStoreChecks.Job(i)).Append(BulkCreateStoreChecks.Job(5, key: Key)).ToList();
+        await PostgresJobs.InsertActiveHolderAsync(session, inserting, _key);
+        var jobs = Enumerable.Range(0, 5).Select(i => BulkCreateStoreChecks.Job(i)).Append(BulkCreateStoreChecks.Job(5, key: _key)).ToList();
 
         var create = Task.Run(() => store.CreateJobsAsync(jobs, "client", Ct), Ct);
         var writer = await WaitsOnTheKeyIndexAsync(db, rowsReached: 1 + jobs.Count);
@@ -282,7 +282,7 @@ public sealed class BulkCreateStoreTests(PostgresServer server) : BulkCreateConf
             await using var store = new PostgreSqlJobStore(
                 StatementStatistics.ConnectionStringOf(db, role), new PostgreSqlStoreOptions(), NullLoggerFactory.Instance);
             var creations = await store.CreateJobsAsync(
-                [new NewJob("PlainJob", Owned(0, 0, 0), "default"), new NewJob("PlainJob", Owned(0, 0, 1), "default", uniqueKey: Key)], "client", Ct);
+                [new NewJob("PlainJob", Owned(0, 0, 0), "default"), new NewJob("PlainJob", Owned(0, 0, 1), "default", uniqueKey: _key)], "client", Ct);
             (await store.CreateJobAsync(new NewJob("PlainJob", Owned(0, 0, 2), "default"), "client", Ct)).Outcome.Should().Be(JobCreationOutcome.Created);
 
             foreach (var _ in Enumerable.Range(0, 3))

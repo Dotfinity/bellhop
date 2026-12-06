@@ -22,12 +22,12 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const string Queue = "default";
-    private const string Tenant = "tenant42";
-    private const string Invoice = "invoice7";
-    private const string Nightly = "nightly-cleanup";
+    private const string _queue = "default";
+    private const string _tenant = "tenant42";
+    private const string _invoice = "invoice7";
+    private const string _nightly = "nightly-cleanup";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     private readonly List<ResetNode> _nodes = [];
 
@@ -45,7 +45,7 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         await using var n2 = WorkerHost(leaseDuration);
         await n1.StartAsync();
         var store = (RedisJobStore)n1.Store;
-        var j1 = (await n1.Client.EnqueueAsync(new HeldJob(), new EnqueueOptions { ConcurrencyKey = Tenant }, Ct)).JobId;
+        var j1 = (await n1.Client.EnqueueAsync(new HeldJob(), new EnqueueOptions { ConcurrencyKey = _tenant }, Ct)).JobId;
         await Pacing.HostsUntilAsync([n1], () => hold.Started.Task.IsCompleted, "n1 processes j1");
 
         // From here j1's lease ends by the server's clock, so n1's clock moves through every step that takes real time, n2's
@@ -62,7 +62,7 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
             async () =>
             {
                 await Scope.FlushAsync();
-                var waiting = (await n2.Client.EnqueueAsync(new PlainJob("bob@example.com", 2), new EnqueueOptions { ConcurrencyKey = Tenant }, Ct)).JobId;
+                var waiting = (await n2.Client.EnqueueAsync(new PlainJob("bob@example.com", 2), new EnqueueOptions { ConcurrencyKey = _tenant }, Ct)).JobId;
                 var unkeyed = (await n2.Client.EnqueueAsync(new PlainJob("eve@example.com", 3), ct: Ct)).JobId;
                 return (waiting, unkeyed);
             },
@@ -123,19 +123,19 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         var client = Scope.CreateStore();
         await n1.IdleClaimAsync();
         var seen = n1.Store.Generation.LastSeen!.Value;
-        var j1 = await CreateAsync(client, concurrencyKey: Tenant);
-        var token = (await n1.Store.ClaimJobByIdAsync(j1, n1.Name, Lease, Ct)).Claimed!.LeaseToken;
+        var j1 = await CreateAsync(client, concurrencyKey: _tenant);
+        var token = (await n1.Store.ClaimJobByIdAsync(j1, n1.Name, _lease, Ct)).Claimed!.LeaseToken;
         n2.Store.Generation.LastSeen.Should().BeNull("n2 has started but not read the marker");
 
         await Scope.FlushAsync();
-        var j2 = await CreateAsync(client, concurrencyKey: Tenant);
+        var j2 = await CreateAsync(client, concurrencyKey: _tenant);
         var free = await CreateAsync(client);
         await n2.IdleClaimAsync();
         var first = await Scope.GenerationAsync();
         var firstRecord = await Scope.ResetAsync();
         await n1.IdleClaimAsync();
         var reset = await Scope.GenerationAsync();
-        (await n1.Store.RenewLeaseAsync(j1, token, Lease, Ct)).Should().NotBeNull("j1's renewal re-creates its record");
+        (await n1.Store.RenewLeaseAsync(j1, token, _lease, Ct)).Should().NotBeNull("j1's renewal re-creates its record");
         var recreated = await client.GetJobAsync(j1, Ct);
         var held = await ConcurrencyAsync(client);
         var claims = await ClaimUntilReadyAsync([n1, n2], j2, free);
@@ -170,19 +170,19 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         var n1 = Node("n1", leaseDuration);
         var client = Scope.CreateStore();
         await n1.IdleClaimAsync();
-        var j1 = await CreateAsync(client, uniqueKey: Invoice);
-        var token = (await n1.Store.ClaimJobByIdAsync(j1, n1.Name, Lease, Ct)).Claimed!.LeaseToken;
+        var j1 = await CreateAsync(client, uniqueKey: _invoice);
+        var token = (await n1.Store.ClaimJobByIdAsync(j1, n1.Name, _lease, Ct)).Claimed!.LeaseToken;
         var samples = new List<(string Step, IReadOnlyList<string> Holders)>();
-        async Task SampleAsync(string step) => samples.Add((step, await ResetRuns.ActiveHoldersAsync(Scope, Invoice)));
+        async Task SampleAsync(string step) => samples.Add((step, await ResetRuns.ActiveHoldersAsync(Scope, _invoice)));
 
         await Scope.FlushAsync();
         await SampleAsync("flushed");
-        var created = await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Invoice), "client", Ct);
+        var created = await client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: _invoice), "client", Ct);
         var j2 = created.JobId;
         await SampleAsync("j2 enqueued");
         await n1.IdleClaimAsync();
         await SampleAsync("detected");
-        var lines = await CallRecording.RecordAsync(Scope, async () => (await n1.Store.RenewLeaseAsync(j1, token, Lease, Ct)).Should().NotBeNull());
+        var lines = await CallRecording.RecordAsync(Scope, async () => (await n1.Store.RenewLeaseAsync(j1, token, _lease, Ct)).Should().NotBeNull());
         await SampleAsync("renewed");
         var claimed = new List<JobId>();
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
@@ -190,7 +190,7 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         {
             DateTime.UtcNow.Should().BeBefore(deadline, "the reconciliation ends");
             n1.Reseed();
-            if (await n1.ClaimAsync(Lease, Queue) is { } claim)
+            if (await n1.ClaimAsync(_lease, _queue) is { } claim)
             {
                 claimed.Add(claim.Job.Id);
             }
@@ -199,7 +199,7 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
             await Task.Delay(100, Ct);
         }
 
-        if (await n1.ClaimAsync(Lease, Queue) is { } after)
+        if (await n1.ClaimAsync(_lease, _queue) is { } after)
         {
             claimed.Add(after.Job.Id);
         }
@@ -207,7 +207,7 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         await SampleAsync("claimed after the clear");
         (await n1.Store.MarkJobSucceededAsync(j1, token, n1.Name, null, Ct)).Should().NotBeNull();
         await SampleAsync("j1 succeeded");
-        if (await n1.ClaimAsync(Lease, Queue) is { } last)
+        if (await n1.ClaimAsync(_lease, _queue) is { } last)
         {
             claimed.Add(last.Job.Id);
         }
@@ -257,14 +257,14 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         var client = Scope.CreateStore();
         await n1.IdleClaimAsync();
         await n2.IdleClaimAsync();
-        var j1 = await CreateAsync(client, concurrencyKey: Tenant);
-        var token = (await n2.Store.ClaimJobByIdAsync(j1, n2.Name, Lease, Ct)).Claimed!.LeaseToken;
+        var j1 = await CreateAsync(client, concurrencyKey: _tenant);
+        var token = (await n2.Store.ClaimJobByIdAsync(j1, n2.Name, _lease, Ct)).Claimed!.LeaseToken;
 
         await Scope.FlushAsync();
         await n1.IdleClaimAsync();
         var t1 = (await Scope.GenerationAsync()).Marker!.Value;
         var pass = n1.Store.ReseedPassStarting();
-        (await n2.Store.RenewLeaseAsync(j1, token, Lease, Ct)).Should().NotBeNull("j1's renewal re-creates its record with its hold");
+        (await n2.Store.RenewLeaseAsync(j1, token, _lease, Ct)).Should().NotBeNull("j1's renewal re-creates its record with its hold");
         (await ConcurrencyAsync(client)).Should().Be(1);
         Scope.PassTime(leaseDuration);
 
@@ -276,11 +276,11 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         var lines = await CallRecording.RecordAsync(Scope, async () =>
         {
             await Scope.FlushAsync();
-            waiting = await CreateAsync(client, concurrencyKey: Tenant);
+            waiting = await CreateAsync(client, concurrencyKey: _tenant);
             free = await CreateAsync(client);
             await n1.IdleClaimAsync();
             t2 = (await Scope.GenerationAsync()).Marker!.Value;
-            (await n2.Store.RenewLeaseAsync(j1, token, Lease, Ct)).Should().NotBeNull("j1's renewal re-creates its record again");
+            (await n2.Store.RenewLeaseAsync(j1, token, _lease, Ct)).Should().NotBeNull("j1's renewal re-creates its record again");
 
             // n1 finishes the re-seeding it started before T2, then re-seeds again at once: neither ends the wait.
             n1.Store.Reseeded(pass);
@@ -323,7 +323,7 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         var client = Scope.CreateStore();
         await n1.IdleClaimAsync();
         await n2.IdleClaimAsync();
-        var occurrence = new NewOccurrence(Nightly, new NewJob("PlainJob", "{}", Queue), OverlapPolicy.Skip);
+        var occurrence = new NewOccurrence(_nightly, new NewJob("PlainJob", "{}", _queue), OverlapPolicy.Skip);
         var j1 = (await client.CreateOccurrenceAsync(occurrence, "client", Ct)).Job!.Id;
         var token = (await n2.Store.ClaimJobByIdAsync(j1, n2.Name, leaseDuration, Ct)).Claimed!.LeaseToken;
 
@@ -352,16 +352,16 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().Contain("recreate-run", "the store remembers the run, so the script decides");
         ResetRuns.DataWrites(Scope, lines).Should().BeEmpty();
         (await Server.AdminDatabase.KeyExistsAsync(client.Keys.Job(j1))).Should().BeFalse();
-        (await Server.AdminDatabase.SortedSetLengthAsync(client.Keys.ActiveOccurrences(Nightly))).Should().Be(0, "no occurrence of nightly-cleanup is active");
+        (await Server.AdminDatabase.SortedSetLengthAsync(client.Keys.ActiveOccurrences(_nightly))).Should().Be(0, "no occurrence of nightly-cleanup is active");
         n2.Logged("RunRecordRecreated").Should().BeEmpty();
 
         n1.Reseed();
         await EndReconciliationAsync(n1, t2.Marker!.Value + RedisText.Microseconds(leaseDuration));
         var next = await client.CreateOccurrenceAsync(occurrence, "client", Ct);
         next.Occurrence.State.Should().Be(RecurringOccurrenceState.Started, "j1 is not counted, so overlap Skip skips nothing");
-        (await n1.Store.ClaimJobByIdAsync(next.Job!.Id, n1.Name, Lease, Ct)).Claimed.Should().NotBeNull();
+        (await n1.Store.ClaimJobByIdAsync(next.Job!.Id, n1.Name, _lease, Ct)).Claimed.Should().NotBeNull();
         (await n2.Store.RenewLeaseAsync(j1, token, leaseDuration, Ct)).Should().BeNull("j1 never becomes a second occurrence beside the one claimed after the pause");
-        (await Server.AdminDatabase.SortedSetLengthAsync(client.Keys.ActiveOccurrences(Nightly))).Should().Be(1);
+        (await Server.AdminDatabase.SortedSetLengthAsync(client.Keys.ActiveOccurrences(_nightly))).Should().Be(1);
     }
 
     [Theory]
@@ -503,9 +503,9 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
             });
 
     private static async Task<JobId> CreateAsync(RedisJobStore store, string? concurrencyKey = null, string? uniqueKey = null) =>
-        (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: uniqueKey, concurrencyKey: concurrencyKey), "client", Ct)).JobId;
+        (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: uniqueKey, concurrencyKey: concurrencyKey), "client", Ct)).JobId;
 
-    private async Task<long> ConcurrencyAsync(RedisJobStore store) => (long)await Server.AdminDatabase.StringGetAsync(store.Keys.Concurrency(Tenant));
+    private async Task<long> ConcurrencyAsync(RedisJobStore store) => (long)await Server.AdminDatabase.StringGetAsync(store.Keys.Concurrency(_tenant));
 
     /// <summary>The jobs' states; null for a job without a record, as a flush leaves a run until it re-creates its record.</summary>
     private static async Task<(JobState? First, JobState? Second, JobState? Third)> StatesAsync(RedisJobStore store, JobId first, JobId second, JobId third) =>
@@ -525,7 +525,7 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
             DateTime.UtcNow.Should().BeBefore(deadline, "the reconciliation ends and the free job is claimed within 30 seconds");
             foreach (var node in nodes)
             {
-                if (await node.ClaimAsync(Lease, Queue) is { } claim)
+                if (await node.ClaimAsync(_lease, _queue) is { } claim)
                 {
                     claimed.Add(claim.Job.Id);
                     (await Scope.GenerationAsync()).IsFlagged.Should().BeFalse("a claim takes a job only once the flag is cleared");

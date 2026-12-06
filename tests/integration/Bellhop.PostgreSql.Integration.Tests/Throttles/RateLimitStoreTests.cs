@@ -12,28 +12,28 @@ namespace Bellhop.PostgreSql.Tests.Throttles;
 /// </summary>
 public sealed class RateLimitStoreTests(PostgresServer server)
 {
-    private const string Key = "api";
+    private const string _key = "api";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
-    private static readonly TimeSpan Month = TimeSpan.FromDays(30);
+    private static readonly TimeSpan _month = TimeSpan.FromDays(30);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     // The start of the 30-day fixed window holding the database's time now, as the claim works it out.
-    private static readonly string MonthWindowStart =
-        $"timestamptz 'epoch' + floor(extract(epoch FROM statement_timestamp()) / {Month.TotalSeconds}) * interval '{Month.TotalSeconds} seconds'";
+    private static readonly string _monthWindowStart =
+        $"timestamptz 'epoch' + floor(extract(epoch FROM statement_timestamp()) / {_month.TotalSeconds}) * interval '{_month.TotalSeconds} seconds'";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static JobClaim Claim(string node = "node-a") => new(node, ["default"], ["PlainJob"], Lease);
+    private static JobClaim Claim(string node = "node-a") => new(node, ["default"], ["PlainJob"], _lease);
 
-    private static NewJob Limited(int priority = 0, string? key = Key, int maxAttempts = 5) =>
+    private static NewJob Limited(int priority = 0, string? key = _key, int maxAttempts = 5) =>
         new("PlainJob", "{}", "default", priority, maxAttempts: maxAttempts, rateLimitKey: key);
 
     private static async Task<JobId> CreateAsync(PostgreSqlJobStore store, NewJob job) => (await store.CreateJobAsync(job, "client", Ct)).JobId;
 
-    private static Task<long> StartsAsync(TestDatabase db, string key = Key) =>
+    private static Task<long> StartsAsync(TestDatabase db, string key = _key) =>
         db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.throttle_starts WHERE key = '{key}'");
 
     private static Task MoveStartsBackAsync(TestDatabase db, string interval) =>
@@ -48,7 +48,7 @@ public sealed class RateLimitStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await store.SetRateLimitAsync(Key, new RateLimit(2, Month, RateLimitWindow.Fixed), Ct);
+        await store.SetRateLimitAsync(_key, new RateLimit(2, _month, RateLimitWindow.Fixed), Ct);
         await CreateAsync(store, Limited(priority: 10));
         await CreateAsync(store, Limited(priority: 10));
         var third = await CreateAsync(store, Limited(priority: 10));
@@ -75,15 +75,15 @@ public sealed class RateLimitStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await store.SetRateLimitAsync(Key, new RateLimit(1, Month, RateLimitWindow.Fixed), Ct);
+        await store.SetRateLimitAsync(_key, new RateLimit(1, _month, RateLimitWindow.Fixed), Ct);
         await CreateAsync(store, Limited());
         var second = await CreateAsync(store, Limited());
         (await store.ClaimJobAsync(Claim(), Ct)).Should().NotBeNull();
 
-        await db.ExecuteAsync($"UPDATE bellhop.throttle_starts SET started_at = {MonthWindowStart}");
+        await db.ExecuteAsync($"UPDATE bellhop.throttle_starts SET started_at = {_monthWindowStart}");
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("a start at the window's first instant lies in it");
 
-        await db.ExecuteAsync($"UPDATE bellhop.throttle_starts SET started_at = {MonthWindowStart} - interval '1 microsecond'");
+        await db.ExecuteAsync($"UPDATE bellhop.throttle_starts SET started_at = {_monthWindowStart} - interval '1 microsecond'");
         (await store.ClaimJobAsync(Claim(), Ct))!.Job.Id.Should().Be(second, "a start a microsecond before the window's first instant lies in the window before");
     }
 
@@ -94,12 +94,12 @@ public sealed class RateLimitStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await store.SetRateLimitAsync(Key, new RateLimit(1, TimeSpan.FromHours(1), RateLimitWindow.Sliding), Ct);
+        await store.SetRateLimitAsync(_key, new RateLimit(1, TimeSpan.FromHours(1), RateLimitWindow.Sliding), Ct);
         await CreateAsync(store, Limited());
         var second = await CreateAsync(store, Limited());
         (await store.ClaimJobAsync(Claim(), Ct)).Should().NotBeNull();
 
-        await db.ExecuteAsync($"UPDATE bellhop.throttle_starts SET started_at = {MonthWindowStart} - interval '1 hour'");
+        await db.ExecuteAsync($"UPDATE bellhop.throttle_starts SET started_at = {_monthWindowStart} - interval '1 hour'");
         (await store.ClaimJobAsync(Claim(), Ct)).Should().NotBeNull("a start more than the window's length ago lies outside it");
         await CreateAsync(store, Limited());
         await db.ExecuteAsync("DELETE FROM bellhop.throttle_starts");
@@ -118,12 +118,12 @@ public sealed class RateLimitStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await store.SetRateLimitAsync(Key, new RateLimit(10, Month, RateLimitWindow.Fixed), Ct);
+        await store.SetRateLimitAsync(_key, new RateLimit(10, _month, RateLimitWindow.Fixed), Ct);
         var job = await CreateAsync(store, Limited());
 
         var first = (await store.ClaimJobAsync(Claim(), Ct))!;
         (await StartsAsync(db)).Should().Be(1);
-        (await store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         await db.MoveBackAsync(job, "retry_at", 10);
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().Equal(job);
         (await store.ClaimJobAsync(Claim(), Ct))!.Job.Attempt.Should().Be(2);
@@ -134,7 +134,7 @@ public sealed class RateLimitStoreTests(PostgresServer server)
         (await store.ClaimJobAsync(Claim("node-b"), Ct))!.Job.Attempt.Should().Be(3);
         (await StartsAsync(db)).Should().Be(3, "the recovered job's claim is a start too");
 
-        await store.SetRateLimitAsync(Key, new RateLimit(3, Month, RateLimitWindow.Fixed), Ct);
+        await store.SetRateLimitAsync(_key, new RateLimit(3, _month, RateLimitWindow.Fixed), Ct);
         await CreateAsync(store, Limited());
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("one job's three starts use up a limit of three");
     }
@@ -146,8 +146,8 @@ public sealed class RateLimitStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await store.SetRateLimitAsync(Key, new RateLimit(2, Month, RateLimitWindow.Fixed), Ct);
-        await store.SetRateLimitAsync("other", new RateLimit(5, Month, RateLimitWindow.Fixed), Ct);
+        await store.SetRateLimitAsync(_key, new RateLimit(2, _month, RateLimitWindow.Fixed), Ct);
+        await store.SetRateLimitAsync("other", new RateLimit(5, _month, RateLimitWindow.Fixed), Ct);
         for (var i = 0; i < 5; i++)
         {
             await CreateAsync(store, Limited());
@@ -165,15 +165,15 @@ public sealed class RateLimitStoreTests(PostgresServer server)
         (await StartsAsync(db)).Should().Be(2);
         (await db.ScalarAsync<long>("SELECT min(id) FROM bellhop.throttle_starts WHERE key = 'api'")).Should().Be(kept, "the oldest start is pruned, the later one kept");
 
-        (await store.ClaimJobAsync(Claim(), Ct))!.Job.RateLimitKey.Should().Be(Key, "one of the two kept starts lies in this window");
+        (await store.ClaimJobAsync(Claim(), Ct))!.Job.RateLimitKey.Should().Be(_key, "one of the two kept starts lies in this window");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.throttle_starts WHERE key = 'api' AND started_at >= now() - interval '1 day'")).Should().Be(2,
             "the two starts of this window are the latest two");
         (await store.ClaimJobAsync(Claim(), Ct))!.Job.RateLimitKey.Should().Be("other", "api is used up, other is not");
         (await StartsAsync(db, "other")).Should().Be(1, "each key is pruned on its own");
 
-        await store.SetRateLimitAsync(Key, new RateLimit(1, Month, RateLimitWindow.Fixed), Ct);
+        await store.SetRateLimitAsync(_key, new RateLimit(1, _month, RateLimitWindow.Fixed), Ct);
         await MoveStartsBackAsync(db, "30 days");
-        (await store.ClaimJobAsync(Claim(), Ct))!.Job.RateLimitKey.Should().Be(Key);
+        (await store.ClaimJobAsync(Claim(), Ct))!.Job.RateLimitKey.Should().Be(_key);
         (await StartsAsync(db)).Should().Be(1, "the latest Limit at the start decides how many are kept");
     }
 
@@ -185,8 +185,8 @@ public sealed class RateLimitStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var limit = new RateLimit(1, Month, RateLimitWindow.Fixed);
-        await store.SetRateLimitAsync(Key, limit, Ct);
+        var limit = new RateLimit(1, _month, RateLimitWindow.Fixed);
+        await store.SetRateLimitAsync(_key, limit, Ct);
         for (var i = 0; i < 4; i++)
         {
             await CreateAsync(store, Limited());
@@ -195,12 +195,12 @@ public sealed class RateLimitStoreTests(PostgresServer server)
         (await store.ClaimJobAsync(Claim(), Ct)).Should().NotBeNull();
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull();
 
-        (await store.SetRateLimitAsync(Key, null, Ct)).Should().BeTrue();
+        (await store.SetRateLimitAsync(_key, null, Ct)).Should().BeTrue();
         (await StartsAsync(db)).Should().Be(0, "a removed rate limit's starts are forgotten");
         (await store.ClaimJobAsync(Claim(), Ct)).Should().NotBeNull("the key is no longer rate-limited");
         (await StartsAsync(db)).Should().Be(0, "no start is recorded for a key without a rate limit");
 
-        (await store.SetRateLimitAsync(Key, limit, Ct)).Should().BeTrue();
+        (await store.SetRateLimitAsync(_key, limit, Ct)).Should().BeTrue();
         (await store.ClaimJobAsync(Claim(), Ct)).Should().NotBeNull("the limit counts the starts from when it was set, and there were none");
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull();
         (await StartsAsync(db)).Should().Be(1);
@@ -214,7 +214,7 @@ public sealed class RateLimitStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await store.SetRateLimitAsync(Key, new RateLimit(3, Month, RateLimitWindow.Fixed), Ct);
+        await store.SetRateLimitAsync(_key, new RateLimit(3, _month, RateLimitWindow.Fixed), Ct);
         for (var i = 0; i < 6; i++)
         {
             await CreateAsync(store, Limited());
@@ -222,11 +222,11 @@ public sealed class RateLimitStoreTests(PostgresServer server)
 
         var running = new[] { (await store.ClaimJobAsync(Claim(), Ct))!, (await store.ClaimJobAsync(Claim("node-b"), Ct))! };
 
-        (await store.SetRateLimitAsync(Key, new RateLimit(2, Month, RateLimitWindow.Fixed), Ct)).Should().BeTrue();
+        (await store.SetRateLimitAsync(_key, new RateLimit(2, _month, RateLimitWindow.Fixed), Ct)).Should().BeTrue();
         (await StartsAsync(db)).Should().Be(2, "a replaced limit keeps the starts");
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("two starts use up the new limit of two, though the old one allowed a third");
 
-        (await store.SetRateLimitAsync(Key, new RateLimit(4, Month, RateLimitWindow.Sliding), Ct)).Should().BeTrue();
+        (await store.SetRateLimitAsync(_key, new RateLimit(4, _month, RateLimitWindow.Sliding), Ct)).Should().BeTrue();
         (await store.ClaimJobAsync(Claim(), Ct)).Should().NotBeNull();
         (await store.ClaimJobAsync(Claim("node-b"), Ct)).Should().NotBeNull();
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("four starts lie in the new window");
@@ -246,11 +246,11 @@ public sealed class RateLimitStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await store.SetRateLimitAsync(Key, new RateLimit(1, Month, RateLimitWindow.Fixed), Ct);
+        await store.SetRateLimitAsync(_key, new RateLimit(1, _month, RateLimitWindow.Fixed), Ct);
         await store.SetRateLimitAsync("unset", null, Ct);
         for (var i = 0; i < 3; i++)
         {
-            await CreateAsync(store, new NewJob("PlainJob", "{}", "default", concurrencyKey: Key));
+            await CreateAsync(store, new NewJob("PlainJob", "{}", "default", concurrencyKey: _key));
         }
 
         (await store.ClaimJobAsync(Claim(), Ct)).Should().NotBeNull();
@@ -277,7 +277,7 @@ public sealed class RateLimitStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await store.SetRateLimitAsync(Key, new RateLimit(1_000_000, Month, RateLimitWindow.Sliding), Ct);
+        await store.SetRateLimitAsync(_key, new RateLimit(1_000_000, _month, RateLimitWindow.Sliding), Ct);
         await CreateAsync(store, Limited(key: null));
         await store.ClaimJobAsync(Claim("warm"), Ct);
 

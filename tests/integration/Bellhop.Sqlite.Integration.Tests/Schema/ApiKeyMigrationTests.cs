@@ -11,7 +11,7 @@ namespace Bellhop.Sqlite.Tests.Schema;
 /// </summary>
 public sealed class ApiKeyMigrationTests
 {
-    private const string Hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    private const string _hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -94,14 +94,14 @@ public sealed class ApiKeyMigrationTests
     {
         await using var db = SqliteTestDatabase.Create();
         await db.CreateStore().MigrateAsync(Ct);
-        await InsertAsync(db, "default", "deploy", Hash);
+        await InsertAsync(db, "default", "deploy", _hash);
 
-        await FluentActions.Awaiting(() => InsertAsync(db, "default", "deploy", Hash.Replace('0', '1')))
+        await FluentActions.Awaiting(() => InsertAsync(db, "default", "deploy", _hash.Replace('0', '1')))
             .Should().ThrowAsync<SqliteException>().WithMessage("*UNIQUE constraint failed*name*");
-        await FluentActions.Awaiting(() => InsertAsync(db, "default", "other", Hash))
+        await FluentActions.Awaiting(() => InsertAsync(db, "default", "other", _hash))
             .Should().ThrowAsync<SqliteException>().WithMessage("*UNIQUE constraint failed*key_hash*");
-        await InsertAsync(db, "default", "Deploy", Hash.ToUpperInvariant());
-        await InsertAsync(db, "orders", "deploy", Hash);
+        await InsertAsync(db, "default", "Deploy", _hash.ToUpperInvariant());
+        await InsertAsync(db, "orders", "deploy", _hash);
 
         (await db.ReadAsync("SELECT namespace || ' ' || name FROM \"bellhop_api_keys\" ORDER BY namespace, name"))
             .Should().Equal("default Deploy", "default deploy", "orders deploy");

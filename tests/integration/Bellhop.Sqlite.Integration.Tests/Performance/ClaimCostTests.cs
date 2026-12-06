@@ -14,21 +14,21 @@ namespace Bellhop.Sqlite.Tests.Performance;
 /// </summary>
 public sealed class ClaimCostTests
 {
-    private const int SmallBacklog = 2_000;
-    private const int LargeBacklog = 60_000;
-    private const int Calls = 20;
-    private const string Queues = """["q1","q2","q3"]""";
-    private const string Names = """["PlainJob"]""";
+    private const int _smallBacklog = 2_000;
+    private const int _largeBacklog = 60_000;
+    private const int _calls = 20;
+    private const string _queues = """["q1","q2","q3"]""";
+    private const string _names = """["PlainJob"]""";
 
     // Each lookup of a row or an index entry descends its B-tree, and between the two backlogs the jobs table and its
     // larger indexes gain a level: one page more per descent. A claim descends about a dozen trees and a completion a
     // few, so 20 pages covers it, far below what a read of the backlog adds (over a thousand pages for a claim that
     // sorts its first queue).
-    private const double PageSlack = 20;
+    private const double _pageSlack = 20;
 
     // Steps of SQLite's virtual machine do not count B-tree levels, so a seek runs as many at both sizes; a read of the
     // backlog adds millions.
-    private const double StepSlack = 10;
+    private const double _stepSlack = 10;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -37,19 +37,19 @@ public sealed class ClaimCostTests
     [Trait("Req", "TECH-42")]
     public async Task ClaimingAndCompletingAJob_With60000JobsEnqueued_CostsAsMuchAsWith2000()
     {
-        var small = await MeasureAsync(SmallBacklog);
-        var large = await MeasureAsync(LargeBacklog);
+        var small = await MeasureAsync(_smallBacklog);
+        var large = await MeasureAsync(_largeBacklog);
 
         var report = new StringBuilder();
         var grown = new List<string>();
         foreach (var (measure, before) in small)
         {
             var after = large[measure];
-            var slack = measure.EndsWith("steps", StringComparison.Ordinal) ? StepSlack : PageSlack;
-            report.AppendLine(CultureInfo.InvariantCulture, $"{measure}: {before} at {SmallBacklog}, {after} at {LargeBacklog}");
+            var slack = measure.EndsWith("steps", StringComparison.Ordinal) ? _stepSlack : _pageSlack;
+            report.AppendLine(CultureInfo.InvariantCulture, $"{measure}: {before} at {_smallBacklog}, {after} at {_largeBacklog}");
             if (after > before + slack)
             {
-                grown.Add(string.Create(CultureInfo.InvariantCulture, $"{measure}: {before} at {SmallBacklog} enqueued jobs, {after} at {LargeBacklog}"));
+                grown.Add(string.Create(CultureInfo.InvariantCulture, $"{measure}: {before} at {_smallBacklog} enqueued jobs, {after} at {_largeBacklog}"));
             }
         }
 
@@ -59,7 +59,7 @@ public sealed class ClaimCostTests
 
     /// <summary>
     /// Seeds a database with <paramref name="backlog"/> enqueued jobs over three queues and three priorities; then claims
-    /// and completes <see cref="Calls"/> of them through the store, counting the pages each call fetches, and runs the
+    /// and completes <see cref="_calls"/> of them through the store, counting the pages each call fetches, and runs the
     /// claim's statements on a connection of the test's own, counting their steps. Each measure, by name.
     /// </summary>
     private static async Task<IReadOnlyDictionary<string, double>> MeasureAsync(int backlog)
@@ -80,7 +80,7 @@ public sealed class ClaimCostTests
         var pages = await SqlitePageReads.AttachAsync(db.ConnectionString, connections: 2);
         var claim = new JobClaim("node-a", ["q1", "q2", "q3"], ["PlainJob"], TimeSpan.FromMinutes(5));
         long claimPages = 0, completionPages = 0;
-        for (var i = 0; i < Calls; i++)
+        for (var i = 0; i < _calls; i++)
         {
             var before = pages.Fetched;
             var claimed = await store.ClaimJobAsync(claim, Ct);
@@ -92,8 +92,8 @@ public sealed class ClaimCostTests
 
         claimPages.Should().BePositive("the store claims on the counted connections");
         completionPages.Should().BePositive("the store completes on the counted connections");
-        measures["pages per claim"] = (double)claimPages / Calls;
-        measures["pages per completion"] = (double)completionPages / Calls;
+        measures["pages per claim"] = (double)claimPages / _calls;
+        measures["pages per completion"] = (double)completionPages / _calls;
 
         var sql = new SqliteStoreSql("bellhop");
         measures["ClaimCandidate steps"] = await StepsAsync(db, sql.ClaimCandidate, expectsJob: true);
@@ -111,8 +111,8 @@ public sealed class ClaimCostTests
         raw.sqlite3_prepare_v2(connection.Handle, statement, out var prepared).Should().Be(raw.SQLITE_OK, raw.sqlite3_errmsg(connection.Handle).utf8_to_string());
         using (prepared)
         {
-            Bind("@queues", Queues);
-            Bind("@names", Names);
+            Bind("@queues", _queues);
+            Bind("@names", _names);
             Bind("@namespace", StoreNamespace.Default);
             Bind("@node", "node-a");
             raw.sqlite3_step(prepared).Should().Be(raw.SQLITE_ROW);

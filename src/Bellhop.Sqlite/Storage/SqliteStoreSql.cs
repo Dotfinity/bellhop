@@ -63,7 +63,7 @@ internal sealed class SqliteStoreSql
     /// The term the dashboard's indexes of jobs are partial on, true of every job: SQLite uses a partial index only for a
     /// statement that names its terms, so only the dashboard's statements, which name this one, are planned with them.
     /// </summary>
-    private const string DashboardTerm = "namespace <> ''";
+    private const string _dashboardTerm = "namespace <> ''";
 
     public SqliteStoreSql(string prefix)
     {
@@ -567,7 +567,7 @@ internal sealed class SqliteStoreSql
 
         // The overview's latest heartbeat: one backward seek of nodes_by_heartbeat, whose term the statement repeats.
         GetLatestHeartbeat = $"""
-            SELECT max(n.last_heartbeat_at) FROM {Nodes} AS n WHERE n.namespace = @namespace AND n.{DashboardTerm}
+            SELECT max(n.last_heartbeat_at) FROM {Nodes} AS n WHERE n.namespace = @namespace AND n.{_dashboardTerm}
             """;
 
         // The dashboard's page of the nodes seen since a time. The samples' nodes are walked by a skip scan of the samples'
@@ -594,7 +594,7 @@ internal sealed class SqliteStoreSql
                     WHERE u.namespace = @namespace AND u.node = walk.node AND u.taken_at >= @sample_since)
                 UNION
                 SELECT n.node AS node FROM {Nodes} AS n
-                WHERE n.namespace = @namespace AND n.{DashboardTerm} AND n.last_heartbeat_at >= @heartbeat_since
+                WHERE n.namespace = @namespace AND n.{_dashboardTerm} AND n.last_heartbeat_at >= @heartbeat_since
                     AND +n.node > coalesce(@after, '')
                 ORDER BY node
                 LIMIT @max_count
@@ -673,7 +673,7 @@ internal sealed class SqliteStoreSql
                     WHERE t.reason IN ({failedAttemptReasons}) AND t.at > @from AND t.at <= @now)
             """;
 
-        GetStateCounts = $"SELECT j.state, count(*) FROM {jobs} AS j WHERE j.namespace = @namespace AND j.{DashboardTerm} GROUP BY j.state";
+        GetStateCounts = $"SELECT j.state, count(*) FROM {jobs} AS j WHERE j.namespace = @namespace AND j.{_dashboardTerm} GROUP BY j.state";
 
         var queryFilters = """
             AND (@state IS NULL OR j.state = @state)
@@ -1779,7 +1779,7 @@ internal sealed class SqliteStoreSql
         {
             // The cursor is a filter on the ids the range's entries end with, so that no walk of the primary key from
             // it is taken instead.
-            var range = new List<string> { $"c.namespace = @namespace AND c.{DashboardTerm}" };
+            var range = new List<string> { $"c.namespace = @namespace AND c.{_dashboardTerm}" };
             if (afterId)
             {
                 range.Add("+c.id < @after_id");
@@ -1804,7 +1804,7 @@ internal sealed class SqliteStoreSql
                 """;
         }
 
-        var filters = new List<string> { Term(!byParent, "j.namespace = @namespace"), $"j.{DashboardTerm}" };
+        var filters = new List<string> { Term(!byParent, "j.namespace = @namespace"), $"j.{_dashboardTerm}" };
 
         if (afterId)
         {
@@ -1866,7 +1866,7 @@ internal sealed class SqliteStoreSql
     public string QueryDeadLetteredJobs(DeadLetterQuery query, bool afterId)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var filters = new List<string> { $"j.namespace = @namespace AND j.state = {Number(JobState.DeadLettered)} AND j.{DashboardTerm}" };
+        var filters = new List<string> { $"j.namespace = @namespace AND j.state = {Number(JobState.DeadLettered)} AND j.{_dashboardTerm}" };
         if (afterId)
         {
             filters.Add("j.id > @after_id");

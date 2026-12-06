@@ -16,8 +16,8 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class OverviewTests
 {
-    private const int Cases = 15;
-    private const int StepsPerCase = 25;
+    private const int _cases = 15;
+    private const int _stepsPerCase = 25;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -59,12 +59,12 @@ public sealed class OverviewTests
     [Trait("Req", "REQ-307")]
     public async Task OverGeneratedStateChanges_EveryCountShown_EqualsTheStoresCount()
     {
-        await RandomCases.ForAllAsync(Cases, async random =>
+        await RandomCases.ForAllAsync(_cases, async random =>
         {
             await using var app = await OverviewApp.StartAsync();
             IJobStore store = app.Memory;
             var steps = new List<string>();
-            for (var step = 0; step < StepsPerCase; step++)
+            for (var step = 0; step < _stepsPerCase; step++)
             {
                 steps.Add(await ChangeAsync(app, store, random));
 

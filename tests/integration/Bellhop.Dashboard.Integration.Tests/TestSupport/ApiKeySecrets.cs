@@ -16,18 +16,18 @@ namespace Bellhop.Dashboard.Tests.TestSupport;
 /// <remarks>Suite-wide, like <see cref="SecretScan.Findings"/>: a key leaking into another test's host is a leak too.</remarks>
 internal static class ApiKeySecrets
 {
-    private static readonly ConcurrentDictionary<string, string> Keys = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, string> _keys = new(StringComparer.Ordinal);
 
     // Each secret with what it is, for the finding: a password, a hash, or a hash's salt or derived bytes.
-    private static readonly ConcurrentDictionary<string, string> Passwords = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, string> _passwords = new(StringComparer.Ordinal);
 
     /// <summary>The SHA-256 of the key's text as lowercase hexadecimal, computed here, apart from the dashboard's code.</summary>
     public static string Hash(string key) => Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(key)));
 
-    public static void Add(string key) => Keys.TryAdd(key, Hash(key));
+    public static void Add(string key) => _keys.TryAdd(key, Hash(key));
 
     /// <summary>Adds a password a test signs in with, or configures as a user's PasswordHash.</summary>
-    public static void AddPassword(string password, string whose) => Passwords.TryAdd(password, $"the password {whose}");
+    public static void AddPassword(string password, string whose) => _passwords.TryAdd(password, $"the password {whose}");
 
     /// <summary>
     /// Adds a configured PasswordHash, and where it has the form <c>$scheme$params$salt$hash</c> its salt and derived parts,
@@ -35,12 +35,12 @@ internal static class ApiKeySecrets
     /// </summary>
     public static void AddPasswordHash(string hash, string whose)
     {
-        Passwords.TryAdd(hash, $"the password hash {whose}");
+        _passwords.TryAdd(hash, $"the password hash {whose}");
         var parts = hash.Split('$');
         if (parts.Length >= 5)
         {
-            Passwords.TryAdd(parts[^2], $"the salt of the password hash {whose}");
-            Passwords.TryAdd(parts[^1], $"the derived part of the password hash {whose}");
+            _passwords.TryAdd(parts[^2], $"the salt of the password hash {whose}");
+            _passwords.TryAdd(parts[^1], $"the derived part of the password hash {whose}");
         }
     }
 
@@ -53,7 +53,7 @@ internal static class ApiKeySecrets
         }
 
         var found = new List<string>();
-        foreach (var (key, hash) in Keys)
+        foreach (var (key, hash) in _keys)
         {
             if (key != shown && text.Contains(key, StringComparison.OrdinalIgnoreCase))
             {
@@ -66,7 +66,7 @@ internal static class ApiKeySecrets
             }
         }
 
-        found.AddRange(Passwords.Where(p => text.Contains(p.Key, StringComparison.Ordinal)).Select(p => p.Value));
+        found.AddRange(_passwords.Where(p => text.Contains(p.Key, StringComparison.Ordinal)).Select(p => p.Value));
 
         return found;
     }

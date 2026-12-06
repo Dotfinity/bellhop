@@ -9,10 +9,10 @@ namespace Bellhop.Redis.Storage;
 // reconciles, and the worker's duties that end the pause and keep the marker moving forward.
 internal sealed partial class RedisJobStore
 {
-    private const string ReconcilingReply = "RECONCILING";
+    private const string _reconcilingReply = "RECONCILING";
 
     // The reply of a script that answered with its generation read alone.
-    private static readonly RedisResult NoReply = RedisResult.Create(RedisValue.Null);
+    private static readonly RedisResult _noReply = RedisResult.Create(RedisValue.Null);
 
     /// <inheritdoc/>
     /// <remarks>From now on the store's scripts replace a missing or older marker, and its calls run the duties.</remarks>
@@ -62,7 +62,7 @@ internal sealed partial class RedisJobStore
             var parts = (RedisResult[])(await script.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false))!;
             read = RedisGenerationRead.From(parts[0]);
             started = _generation.Observe(read, now, stamp);
-            reply = parts.Length > 1 ? parts[1] : NoReply;
+            reply = parts.Length > 1 ? parts[1] : _noReply;
         }
         finally
         {
@@ -153,5 +153,5 @@ internal sealed partial class RedisJobStore
     }
 
     private static bool IsReconciling(RedisResult reply) =>
-        !reply.IsNull && reply.Resp2Type is ResultType.BulkString or ResultType.SimpleString && (string?)reply == ReconcilingReply;
+        !reply.IsNull && reply.Resp2Type is ResultType.BulkString or ResultType.SimpleString && (string?)reply == _reconcilingReply;
 }

@@ -10,23 +10,23 @@ public sealed class DocSnippetsTests
 {
     // Built from escaped lines, not a raw literal: a line of this file starting with a region directive would count as a
     // region of the docs tests that no page shows.
-    private const string Source =
+    private const string _source =
         "namespace Sample;\n\npublic static class Greeter\n{\n    public static string Greet(string name)\n    {\n" +
         "        #region greet\n        var greeting = $\"Hello, {name}\";\n\n        return greeting;\n        #endregion\n    }\n}\n";
 
-    private static readonly Dictionary<string, string> Files = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, string> _files = new(StringComparer.Ordinal)
     {
-        ["docs/snippets/Greeter.cs"] = Source,
+        ["docs/snippets/Greeter.cs"] = _source,
         ["docs/snippets/Crlf.cs"] = "class A\r\n{\r\n    #region body\r\n    int b;\r\n    #endregion\r\n}\r\n",
         ["docs/snippets/Twice.cs"] = "#region a\nx\n#endregion\n#region a\ny\n#endregion\n",
         ["docs/snippets/Unended.cs"] = "#region a\nx\n",
         ["tests/Sample.Tests/SampleTests.cs"] = "#region test\n[Fact]\n#endregion\n",
-        ["src/Greeter.cs"] = Source,
-        ["docs/snippets/Greeter.txt"] = Source,
+        ["src/Greeter.cs"] = _source,
+        ["docs/snippets/Greeter.txt"] = _source,
     };
 
     private static IReadOnlyList<string> Check(string markdown) =>
-        DocSnippets.Check("page.md", markdown, path => Files.GetValueOrDefault(path));
+        DocSnippets.Check("page.md", markdown, path => _files.GetValueOrDefault(path));
 
     private static string Page(string marker, string block) => $"# Title\n\nText.\n\n{marker}\n```csharp\n{block}\n```\n\nMore text.\n";
 
@@ -43,7 +43,7 @@ public sealed class DocSnippetsTests
     [Trait("Req", "NFR-28")]
     public void ABlockEqualToItsWholeFile_WithoutTheTrailingNewline_HasNoProblem()
     {
-        Check(Page("<!-- snippet: docs/snippets/Greeter.cs -->", Source.TrimEnd('\n'))).Should().BeEmpty();
+        Check(Page("<!-- snippet: docs/snippets/Greeter.cs -->", _source.TrimEnd('\n'))).Should().BeEmpty();
     }
 
     [Fact]
@@ -149,7 +149,7 @@ public sealed class DocSnippetsTests
     [Trait("Req", "NFR-28")]
     public void AMarkerWhoseSourceIsNotACompiledFileOfTheDocsOrTests_IsReported(string path)
     {
-        Check(Page($"<!-- snippet: {path} -->", Source.TrimEnd('\n')))
+        Check(Page($"<!-- snippet: {path} -->", _source.TrimEnd('\n')))
             .Should().Equal($"page.md:6: the block's source {path} is not a .cs file under docs/snippets/ or tests/, which the build compiles.");
     }
 
@@ -221,6 +221,6 @@ public sealed class DocSnippetsTests
     [Trait("Req", "NFR-28")]
     public void Regions_ListsEveryRegionOfAFile()
     {
-        DocSnippets.Regions(Source + "\n#region second\n#endregion\n").Should().Equal("greet", "second");
+        DocSnippets.Regions(_source + "\n#region second\n#endregion\n").Should().Equal("greet", "second");
     }
 }

@@ -18,13 +18,13 @@ internal static class TablePrefix
         "not be sqlite or start with sqlite_, since SQLite keeps the names that start with sqlite_ for its own tables";
 
     // The prefix is followed by an underscore, so "sqlite" itself would name tables sqlite_..., which SQLite refuses.
-    private const string Reserved = "sqlite_";
+    private const string _reserved = "sqlite_";
 
     public static bool IsValid(string? prefix) =>
         !string.IsNullOrEmpty(prefix)
         && prefix.Length <= MaxLength
         && prefix[0] is (>= 'a' and <= 'z') or '_'
-        && !(prefix + "_").StartsWith(Reserved, StringComparison.Ordinal)
+        && !(prefix + "_").StartsWith(_reserved, StringComparison.Ordinal)
         && prefix.All(static c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_');
 
     /// <summary>The name of one of Bellhop's tables or indexes as a quoted identifier, so a reserved word works too.</summary>

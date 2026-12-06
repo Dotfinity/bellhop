@@ -16,10 +16,10 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 [Collection(Measurements.Name)]
 public sealed class JobIndexPlanTests(PostgresServer server)
 {
-    private const int Jobs = 200_000;
-    private const string JobIdIndex = "job_index_job";
+    private const int _jobs = 200_000;
+    private const string _jobIdIndex = "job_index_job";
 
-    private static readonly StoreSql Sql = new("bellhop");
+    private static readonly StoreSql _sql = new("bellhop");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -38,7 +38,7 @@ public sealed class JobIndexPlanTests(PostgresServer server)
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         var plan = await QueryPlan.ExplainAsync(
             connection,
-            Sql.DeleteJob,
+            _sql.DeleteJob,
             "ANALYZE, BUFFERS",
             p =>
             {
@@ -53,7 +53,7 @@ public sealed class JobIndexPlanTests(PostgresServer server)
         // The entries' delete, not the plan's top node: a data-modifying CTE's buffers are not counted in the node above it.
         var unindex = plan.ScansOf("job_index").Single(n => QueryPlan.Text(n, "Node Type") == "ModifyTable");
         (unindex.GetProperty("Shared Hit Blocks").GetInt64() + unindex.GetProperty("Shared Read Blocks").GetInt64())
-            .Should().BeLessThanOrEqualTo(40, "deleting one job's two entries reads a few pages, not the table's {0} entries: {1}", Jobs * 2, plan.Describe());
+            .Should().BeLessThanOrEqualTo(40, "deleting one job's two entries reads a few pages, not the table's {0} entries: {1}", _jobs * 2, plan.Describe());
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public sealed class JobIndexPlanTests(PostgresServer server)
         await using var connection = await db.OpenAsync();
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         var expired = new List<long>();
-        await using (var command = new NpgsqlCommand(Sql.LockExpiredJobs, connection, transaction))
+        await using (var command = new NpgsqlCommand(_sql.LockExpiredJobs, connection, transaction))
         {
             Retention(command.Parameters);
             command.Parameters.AddWithValue("max_count", NpgsqlDbType.Integer, 500);
@@ -84,7 +84,7 @@ public sealed class JobIndexPlanTests(PostgresServer server)
         expired.Should().HaveCount(500, "the seed has many jobs past their retention");
         var plan = await QueryPlan.ExplainAsync(
             connection,
-            Sql.RemoveExpiredJobs,
+            _sql.RemoveExpiredJobs,
             "ANALYZE, BUFFERS",
             p =>
             {
@@ -102,7 +102,7 @@ public sealed class JobIndexPlanTests(PostgresServer server)
     private static void ShouldDeleteEntriesByJobId(QueryPlan plan)
     {
         plan.Nodes.Select(n => QueryPlan.Text(n, "Node Type")).Should().NotContain("Seq Scan", plan.Describe());
-        plan.Nodes.Should().Contain(n => QueryPlan.Text(n, "Index Name") == JobIdIndex, "the entries are found by the job's id: {0}", plan.Describe());
+        plan.Nodes.Should().Contain(n => QueryPlan.Text(n, "Index Name") == _jobIdIndex, "the entries are found by the job's id: {0}", plan.Describe());
     }
 
     /// <summary>
@@ -119,7 +119,7 @@ public sealed class JobIndexPlanTests(PostgresServer server)
             SELECT 'PlainJob', 'default', 0, s.state, '{"{}"}', now() - (g % 20) * interval '1 day',
                 CASE WHEN s.state = {enqueued} THEN now() END, CASE WHEN s.state = {enqueued} THEN nextval('bellhop.enqueue_order') END,
                 5, ARRAY[]::bigint[], 0
-            FROM generate_series(1, {Jobs}) AS g
+            FROM generate_series(1, {_jobs}) AS g
             CROSS JOIN LATERAL (SELECT CASE g % 10 WHEN 0 THEN {enqueued} WHEN 1 THEN {deadLettered} WHEN 2 THEN {cancelled} ELSE {succeeded} END AS state) AS s;
 
             INSERT INTO bellhop.job_transitions (job_id, from_state, to_state, at, node, reason)

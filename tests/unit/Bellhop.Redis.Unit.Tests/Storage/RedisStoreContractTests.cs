@@ -15,7 +15,7 @@ namespace Bellhop.Redis.Tests.Storage;
 /// </summary>
 public sealed class RedisStoreContractTests
 {
-    private const string Unreachable = "127.0.0.1:1,connectTimeout=500,password=" + SecretScan.CanaryPassword;
+    private const string _unreachable = "127.0.0.1:1,connectTimeout=500,password=" + SecretScan.CanaryPassword;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -72,7 +72,7 @@ public sealed class RedisStoreContractTests
     public async Task Capabilities_ArePushNotificationsResultStorageAndNamespaces_WithoutTransactionalEnqueue_WhateverTheOptions(string prefix, string namespaceName)
     {
         await using var store = new RedisJobStore(
-            new RedisConnection(Unreachable), new RedisStoreOptions { KeyPrefix = prefix }, new FakeTimeProvider(), NullLoggerFactory.Instance, namespaceName);
+            new RedisConnection(_unreachable), new RedisStoreOptions { KeyPrefix = prefix }, new FakeTimeProvider(), NullLoggerFactory.Instance, namespaceName);
 
         var capabilities = await store.GetCapabilitiesAsync(Ct);
 
@@ -107,7 +107,7 @@ public sealed class RedisStoreContractTests
     }
 
     private static RedisJobStore UnreachableStore() =>
-        new(new RedisConnection(Unreachable), new RedisStoreOptions(), new FakeTimeProvider(), NullLoggerFactory.Instance);
+        new(new RedisConnection(_unreachable), new RedisStoreOptions(), new FakeTimeProvider(), NullLoggerFactory.Instance);
 
     /// <summary>Calls the member with default arguments; returns what it threw, synchronously or through its task.</summary>
     private static async Task<Exception?> CallAsync(IJobStore store, MethodInfo method, CancellationToken? ct = null)

@@ -9,7 +9,7 @@ namespace Bellhop.Samples.IntegrationTests;
 /// </summary>
 public sealed class SqlServerFixture : IAsyncLifetime
 {
-    private const string Database = "orders";
+    private const string _database = "orders";
 
     private readonly MsSqlContainer _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest").Build();
 
@@ -25,11 +25,11 @@ public sealed class SqlServerFixture : IAsyncLifetime
         await using (var connection = new SqlConnection(master))
         {
             await connection.OpenAsync(ct);
-            await using var command = new SqlCommand($"CREATE DATABASE [{Database}]", connection);
+            await using var command = new SqlCommand($"CREATE DATABASE [{_database}]", connection);
             await command.ExecuteNonQueryAsync(ct);
         }
 
-        ConnectionString = new SqlConnectionStringBuilder(master) { InitialCatalog = Database }.ConnectionString;
+        ConnectionString = new SqlConnectionStringBuilder(master) { InitialCatalog = _database }.ConnectionString;
     }
 
     public ValueTask DisposeAsync() => _container.DisposeAsync();

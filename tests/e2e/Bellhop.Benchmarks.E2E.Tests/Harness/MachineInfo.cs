@@ -12,7 +12,7 @@ public sealed record MachineInfo
     public const long ReferenceMemoryBytes = 8L * 1024 * 1024 * 1024;
 
     // cgroup v1 reports "no limit" as the largest page-aligned 64-bit count, near 2^63; no real limit comes near 2^62.
-    private const long UnlimitedCgroupBytes = 1L << 62;
+    private const long _unlimitedCgroupBytes = 1L << 62;
 
     public required string Os { get; init; }
 
@@ -78,7 +78,7 @@ public sealed record MachineInfo
     public static long? CgroupMemoryLimit(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return long.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var bytes) && bytes > 0 && bytes < UnlimitedCgroupBytes
+        return long.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var bytes) && bytes > 0 && bytes < _unlimitedCgroupBytes
             ? bytes
             : null;
     }

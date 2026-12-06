@@ -10,12 +10,12 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class LogCaptureNodeTests(PostgresServer server)
 {
-    private const long Limit = 2048;
+    private const long _limit = 2048;
 
-    private static readonly Dictionary<string, string?> SmallLimit = new() { ["Bellhop:CapturedLogLimit"] = "2048" };
+    private static readonly Dictionary<string, string?> _smallLimit = new() { ["Bellhop:CapturedLogLimit"] = "2048" };
 
     // Only bounds a wait on an event that is due at once, so a broken build fails instead of hanging.
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -70,7 +70,7 @@ public sealed class LogCaptureNodeTests(PostgresServer server)
             // The clock stands still until the handler has written, so this is the time of the second attempt's lines.
             var writtenAt = node.Clock.GetUtcNow();
             write.SetResult();
-            await written.Task.WaitAsync(Within, Ct);
+            await written.Task.WaitAsync(_within, Ct);
             await UntilAsync(node, async () => (await reader.GetJobAsync(id, Ct))!.State == JobState.Succeeded, "the job succeeded");
 
             var log = (await reader.GetJobLogAsync(id, Ct))!;
@@ -118,18 +118,18 @@ public sealed class LogCaptureNodeTests(PostgresServer server)
             return Task.CompletedTask;
         });
         await using var node = await JobNode.StartAsync(
-            store, worker: true, configure: b => b.AddLogJobs(script), configuration: SmallLimit, clock: await db.NowAsync());
+            store, worker: true, configure: b => b.AddLogJobs(script), configuration: _smallLimit, clock: await db.NowAsync());
 
         var id = (await node.Client.EnqueueAsync(new LogJob("cut"), new EnqueueOptions { Timeout = TimeSpan.FromDays(30) }, Ct)).JobId;
         await UntilAsync(node, async () => (await reader.GetJobAsync(id, Ct))!.State == JobState.Succeeded, "the job succeeded");
 
         var log = (await reader.GetJobLogAsync(id, Ct))!;
         log.Lines.Should().NotBeEmpty();
-        (Lines * log.Lines[0].Size).Should().BeGreaterThan(5 * Limit, "the handler writes several times the limit");
+        (Lines * log.Lines[0].Size).Should().BeGreaterThan(5 * _limit, "the handler writes several times the limit");
         log.Lines.Select(l => l.Message).Should().Equal(
             Enumerable.Range(0, log.Lines.Count).Select(n => $"cut line {1000 + n} via xx"), "the stored lines are the first ones written, unbroken");
-        log.Size.Should().Be(log.Lines.Sum(l => l.Size)).And.BeLessThanOrEqualTo(Limit);
-        (log.Size + log.Lines[0].Size).Should().BeGreaterThan(Limit, "the first line that did not fit ended the log, and every line has the same size");
+        log.Size.Should().Be(log.Lines.Sum(l => l.Size)).And.BeLessThanOrEqualTo(_limit);
+        (log.Size + log.Lines[0].Size).Should().BeGreaterThan(_limit, "the first line that did not fit ended the log, and every line has the same size");
         log.Truncated.Should().BeTrue();
         node.Logged("CapturedLogTruncated").Should().ContainSingle().Which.Value("JobId").Should().Be(id);
     }

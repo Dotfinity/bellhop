@@ -17,7 +17,7 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class DashboardTagsTests
 {
-    private static readonly Principal Operator = OperateApi.Operator;
+    private static readonly Principal _operator = OperateApi.Operator;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -387,7 +387,7 @@ public sealed class DashboardTagsTests
 
         foreach (var action in new[] { "requeue", "cancel", "delete" })
         {
-            var (status, problem) = await PostAsync(app, $"/api/tags/{action}", body, Operator);
+            var (status, problem) = await PostAsync(app, $"/api/tags/{action}", body, _operator);
 
             status.Should().Be(HttpStatusCode.BadRequest, "{0} {1} answered {2}", action, body, problem);
         }
@@ -466,7 +466,7 @@ public sealed class DashboardTagsTests
             body["after"] = after;
         }
 
-        return PostAsync(app, $"/api/tags/{action}", body.ToJsonString(), principal ?? Operator);
+        return PostAsync(app, $"/api/tags/{action}", body.ToJsonString(), principal ?? _operator);
     }
 
     private static async Task<(HttpStatusCode Status, JsonElement Body)> PostAsync(OverviewApp app, string relative, string body, Principal principal)

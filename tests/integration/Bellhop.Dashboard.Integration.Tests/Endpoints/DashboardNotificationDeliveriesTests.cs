@@ -15,7 +15,7 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class DashboardNotificationDeliveriesTests
 {
-    private const string Rule = "dead-letters";
+    private const string _rule = "dead-letters";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -28,18 +28,18 @@ public sealed class DashboardNotificationDeliveriesTests
         var minute = TimeSpan.FromMinutes(1);
         var seeded = await NotificationSeed.AsHolderAsync(app.Store, async token =>
         {
-            var pending = await NotificationSeed.CreateAsync(app.Store, token, Rule, "job-1");
+            var pending = await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-1");
             app.Clock.Advance(minute);
-            var failed = await NotificationSeed.CreateAsync(app.Store, token, Rule, "job-2");
+            var failed = await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-2");
             app.Clock.Advance(minute);
             failed = await NotificationSeed.WriteAsync(app.Store, token, failed.Id, NotificationDeliveryState.Failed, 5, "The channel answered 503.");
             var digest = await NotificationSeed.CreateAsync(app.Store, token, "queue-backlog", "mail", isDigest: true);
             app.Clock.Advance(minute);
             digest = await NotificationSeed.WriteAsync(app.Store, token, digest.Id, NotificationDeliveryState.Sent, 1);
-            var retrying = await NotificationSeed.CreateAsync(app.Store, token, Rule, "job-4");
+            var retrying = await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-4");
             retrying = await NotificationSeed.WriteAsync(
                 app.Store, token, retrying.Id, NotificationDeliveryState.Pending, 2, "The channel did not answer within 10 s.", TimeSpan.FromMinutes(2));
-            var suppressed = await NotificationSeed.CreateAsync(app.Store, token, Rule, "job-5", NotificationDeliveryState.Suppressed);
+            var suppressed = await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-5", NotificationDeliveryState.Suppressed);
             return new[] { pending, failed, digest, retrying, suppressed };
         });
 
@@ -67,12 +67,12 @@ public sealed class DashboardNotificationDeliveriesTests
         await using var app = await NotificationApp.StartAsync();
         var (failedId, newer) = await NotificationSeed.AsHolderAsync(app.Store, async token =>
         {
-            var failed = await NotificationSeed.CreateAsync(app.Store, token, Rule, "job-1");
+            var failed = await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-1");
             await NotificationSeed.WriteAsync(app.Store, token, failed.Id, NotificationDeliveryState.Failed, 5, "The channel answered 500.");
             var ids = new List<long>();
             for (var i = 0; i < DashboardNotifications.MaxListedDeliveries + 5; i++)
             {
-                ids.Add((await NotificationSeed.CreateAsync(app.Store, token, Rule, $"job-{i + 2}")).Id);
+                ids.Add((await NotificationSeed.CreateAsync(app.Store, token, _rule, $"job-{i + 2}")).Id);
             }
 
             return (failed.Id, ids);
@@ -100,7 +100,7 @@ public sealed class DashboardNotificationDeliveriesTests
             var created = new List<long>();
             for (var i = 0; i < count; i++)
             {
-                var delivery = await NotificationSeed.CreateAsync(app.Store, token, Rule, $"job-{i}");
+                var delivery = await NotificationSeed.CreateAsync(app.Store, token, _rule, $"job-{i}");
                 await NotificationSeed.WriteAsync(app.Store, token, delivery.Id, NotificationDeliveryState.Failed, 1, "The channel answered 400.");
                 created.Add(delivery.Id);
             }
@@ -126,9 +126,9 @@ public sealed class DashboardNotificationDeliveriesTests
         await using var app = await NotificationApp.StartAsync();
         var seeded = await NotificationSeed.AsHolderAsync(app.Store, async token => new[]
         {
-            await NotificationSeed.CreateAsync(app.Store, token, Rule, "job-1"),
-            await NotificationSeed.CreateAsync(app.Store, token, Rule, "job-2"),
-            await NotificationSeed.CreateAsync(app.Store, token, Rule, "job-3"),
+            await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-1"),
+            await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-2"),
+            await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-3"),
         });
         app.Store.ChangeDeliveries = d => d.Id == seeded[1].Id ? d with { State = (NotificationDeliveryState)9 } : d;
 
@@ -167,12 +167,12 @@ public sealed class DashboardNotificationDeliveriesTests
         const string host = "hooks.example.test";
         var url = new Uri($"https://{host}/services/{SecretScan.CanaryPassword}?sig={SecretScan.CanaryHeaderValue}");
         await using var app = await NotificationApp.StartAsync(b => b.AddAlerts(a => a
-            .AddRule(NotificationSeed.Rule(Rule, "ops-hook"))
+            .AddRule(NotificationSeed.Rule(_rule, "ops-hook"))
             .AddChannel(new NotificationChannel { Name = "ops-hook", Type = NotificationChannelType.Webhook, Url = url })));
         await app.RunUntilAsync(async () => await app.Store.GetNotificationRulesAsync(Ct) is not null, "the alerts node published its rules");
         var lease = (await app.Store.GetNotificationLeaseAsync(Ct))!;
 
-        using var requested = await app.PostTestAsync(NotificationApp.Body(Rule));
+        using var requested = await app.PostTestAsync(NotificationApp.Body(_rule));
         var answers = new List<string> { await requested.Content.ReadAsStringAsync(Ct) };
         requested.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var id = JsonDocument.Parse(answers[0]).RootElement.GetProperty("delivery").GetProperty("id").GetInt64();
@@ -200,7 +200,7 @@ public sealed class DashboardNotificationDeliveriesTests
 
         var error = app.App.Logged("NotificationDeliveryFailed").Should().ContainSingle().Subject;
         error.Level.Should().Be(LogLevel.Error);
-        error.Message.Should().Contain(Rule).And.Contain("ops-hook").And.Contain(host);
+        error.Message.Should().Contain(_rule).And.Contain("ops-hook").And.Contain(host);
         app.App.Logs.Entries.Should().AllSatisfy(e =>
         {
             var texts = (e.State ?? new Dictionary<string, object?>()).Values.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture)).Append(e.Message);

@@ -19,14 +19,14 @@ namespace Bellhop.Acceptance.Tests.Compatibility;
 /// </remarks>
 public sealed class MixedVersionTests(DemoApps apps)
 {
-    private const string Template = "schema_previous";
-    private const string TemplateVariable = "BELLHOP_CONFORMANCE_TEMPLATE";
+    private const string _template = "schema_previous";
+    private const string _templateVariable = "BELLHOP_CONFORMANCE_TEMPLATE";
 
     // Each build's node drains a queue of its own, which only the other build's node enqueues to, and both share the
     // default queue, where the recurring job the app declares runs.
-    private const string ForPrevious = "for-previous";
-    private const string ForCurrent = "for-current";
-    private const int EachWay = 3;
+    private const string _forPrevious = "for-previous";
+    private const string _forCurrent = "for-current";
+    private const int _eachWay = 3;
 
     private static CancellationToken Ct => AcceptanceRun.Ct;
 
@@ -46,12 +46,12 @@ public sealed class MixedVersionTests(DemoApps apps)
 
         var schema = await MakeTemplateAsync(cluster, previousWorker);
 
-        var previousNode = await cluster.StartNodeAsync(previousWorker, "previous", Queues(ForPrevious));
+        var previousNode = await cluster.StartNodeAsync(previousWorker, "previous", Queues(_forPrevious));
         var previousRunning = await previousNode.WaitForEventAsync(1004, "logs that its node runs");
         previousRunning.State["SchemaVersion"].Should().Be(schema, "the previous build migrates the shared database to its schema, as it did the template");
         previousNode.Logs.Should().Contain(l => l.IsBellhop && l.EventId == 1008, "the previous build's node creates the shared database's schema");
 
-        var currentNode = await cluster.StartNodeAsync(currentWorker, "current", ["--Bellhop:AutoMigrate=false", .. Queues(ForCurrent)], ready: false);
+        var currentNode = await cluster.StartNodeAsync(currentWorker, "current", ["--Bellhop:AutoMigrate=false", .. Queues(_forCurrent)], ready: false);
         var started = await currentNode.WaitForLogAsync(l => l.IsBellhop && l.EventId is 1004 or 1002, "logs that its node runs, or that it failed to start", TimeSpan.FromSeconds(90));
         if (started.EventId == 1002)
         {
@@ -74,7 +74,7 @@ public sealed class MixedVersionTests(DemoApps apps)
 
         var suite = Directory.CreateDirectory(Path.Combine(cluster.Records, "suite")).FullName;
         await ConformanceSuiteFromPackagesTests.RequireSuitePassesAsync(
-            apps, conformance, cluster.Postgres, suite, new Dictionary<string, string> { [TemplateVariable] = Template }, ["Postgres"]);
+            apps, conformance, cluster.Postgres, suite, new Dictionary<string, string> { [_templateVariable] = _template }, ["Postgres"]);
 
         await ExchangeAsync(cluster, previousNode, currentNode, "after the suite");
 
@@ -119,7 +119,7 @@ public sealed class MixedVersionTests(DemoApps apps)
     /// <returns>The schema version, as text.</returns>
     private static async Task<string> MakeTemplateAsync(AcceptanceCluster cluster, BuiltApp previousWorker)
     {
-        var connectionString = new NpgsqlConnectionStringBuilder(await cluster.Postgres.CreateDatabaseAsync(Template)) { Pooling = false }.ConnectionString;
+        var connectionString = new NpgsqlConnectionStringBuilder(await cluster.Postgres.CreateDatabaseAsync(_template)) { Pooling = false }.ConnectionString;
         var maker = await cluster.StartNodeAsync(previousWorker, "previous-template", connectionString: connectionString);
         var running = await maker.WaitForEventAsync(1004, "logs that its node runs");
         maker.Logs.Should().Contain(l => l.IsBellhop && l.EventId == 1008, "the previous build's node creates the template's schema");
@@ -158,7 +158,7 @@ public sealed class MixedVersionTests(DemoApps apps)
         await using (var server = new NpgsqlConnection(cluster.Postgres.ConnectionString()))
         {
             await server.OpenAsync(Ct);
-            await using var seal = new NpgsqlCommand($"ALTER DATABASE {Template} WITH IS_TEMPLATE true ALLOW_CONNECTIONS false", server);
+            await using var seal = new NpgsqlCommand($"ALTER DATABASE {_template} WITH IS_TEMPLATE true ALLOW_CONNECTIONS false", server);
             await seal.ExecuteNonQueryAsync(Ct);
         }
 
@@ -172,10 +172,10 @@ public sealed class MixedVersionTests(DemoApps apps)
     private static async Task ExchangeAsync(AcceptanceCluster cluster, NodeProcess previousNode, NodeProcess currentNode, string round)
     {
         var jobs = new List<(string Job, NodeProcess Creator, NodeProcess Runner)>();
-        for (var i = 0; i < EachWay; i++)
+        for (var i = 0; i < _eachWay; i++)
         {
-            jobs.Add((await previousNode.CreateAsync($"enqueue-to {ForCurrent} from-previous-{i}"), previousNode, currentNode));
-            jobs.Add((await currentNode.CreateAsync($"enqueue-to {ForPrevious} from-current-{i}"), currentNode, previousNode));
+            jobs.Add((await previousNode.CreateAsync($"enqueue-to {_forCurrent} from-previous-{i}"), previousNode, currentNode));
+            jobs.Add((await currentNode.CreateAsync($"enqueue-to {_forPrevious} from-current-{i}"), currentNode, previousNode));
         }
 
         var record = new List<string>();

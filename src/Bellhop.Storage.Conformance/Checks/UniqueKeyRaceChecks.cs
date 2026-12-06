@@ -19,11 +19,11 @@ internal static class UniqueKeyRaceChecks
 
     public const string Client = "client";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(10);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
-    private static readonly ImmutableArray<DuplicatePolicy> Policies = [DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
+    private static readonly ImmutableArray<DuplicatePolicy> _policies = [DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -43,7 +43,7 @@ internal static class UniqueKeyRaceChecks
         var holders = new HashSet<JobId>();
         for (var round = 0; round < rounds; round++)
         {
-            var answers = await RaceGate.RunAsync(callers, c => nodes[c % nodes.Count].CreateJobAsync(Keyed(Policies[c % Policies.Length]), $"node-{c}", Ct));
+            var answers = await RaceGate.RunAsync(callers, c => nodes[c % nodes.Count].CreateJobAsync(Keyed(_policies[c % _policies.Length]), $"node-{c}", Ct));
 
             var holder = answers.Where(a => a.Outcome == JobCreationOutcome.Created).Should()
                 .ContainSingle("round {0}: one create stores the job, though the key was free", round).Subject.JobId;
@@ -132,7 +132,7 @@ internal static class UniqueKeyRaceChecks
 
     private static async Task SucceedAsync(IJobStore store, JobId id)
     {
-        var claim = (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed;
+        var claim = (await store.ClaimJobByIdAsync(id, "runner", _lease, Ct)).Claimed;
         claim.Should().NotBeNull("job {0} is enqueued", id);
         (await store.MarkJobSucceededAsync(id, claim!.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
     }
@@ -148,8 +148,8 @@ internal static class UniqueKeyRaceChecks
                 await SucceedAsync(store, holder);
                 break;
             case 2:
-                var claim = (await store.ClaimJobByIdAsync(holder, "runner", Lease, Ct)).Claimed!;
-                (await store.MarkJobFailedAsync(holder, claim.LeaseToken, "runner", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+                var claim = (await store.ClaimJobByIdAsync(holder, "runner", _lease, Ct)).Claimed!;
+                (await store.MarkJobFailedAsync(holder, claim.LeaseToken, "runner", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
                     .Should().NotBeNull();
                 break;
             default:

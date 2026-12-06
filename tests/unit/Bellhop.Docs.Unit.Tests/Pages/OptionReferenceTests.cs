@@ -13,13 +13,13 @@ namespace Bellhop.Docs.Tests.Pages;
 /// </summary>
 public sealed class OptionReferenceTests
 {
-    private const string Page = "docs/options.md";
+    private const string _page = "docs/options.md";
 
-    private static readonly Type[] Types = [typeof(SampleOptions), typeof(OtherOptions)];
+    private static readonly Type[] _types = [typeof(SampleOptions), typeof(OtherOptions)];
 
     // The line numbers the tests name are this page's. Its line endings are the checkout's, so they are made \n, as
     // the tests' expected lines are.
-    private static readonly string CompletePage = """
+    private static readonly string _completePage = """
         # Option reference
 
         Prose before any section.
@@ -59,21 +59,21 @@ public sealed class OptionReferenceTests
 
         """.ReplaceLineEndings("\n");
 
-    private const string WaitRow = "| `Wait` | `00:00:05` (5 seconds) | When 5 s is too short \\| or too long. |\n";
-    private const string HostsRow = "| `Hosts` | `[]` | When the hosts are known. |\n";
+    private const string _waitRow = "| `Wait` | `00:00:05` (5 seconds) | When 5 s is too short \\| or too long. |\n";
+    private const string _hostsRow = "| `Hosts` | `[]` | When the hosts are known. |\n";
 
-    private static readonly Lazy<IReadOnlyList<Type>> RealTypes =
+    private static readonly Lazy<IReadOnlyList<Type>> _realTypes =
         new(() => OptionReference.Types(SourcePackages.Names.Select(package => SourcePackages.Load(package, "options types"))));
 
-    private static IReadOnlyList<string> Check(string markdown) => OptionReference.Check("page.md", markdown, Types);
+    private static IReadOnlyList<string> Check(string markdown) => OptionReference.Check("page.md", markdown, _types);
 
     // A page with lines after the last one of the complete page, whose first is line 37, in the section of OtherOptions.
-    private static string With(string lines) => CompletePage + lines;
+    private static string With(string lines) => _completePage + lines;
 
     private static string Replacing(string old, string replacement)
     {
-        CompletePage.Should().Contain(old);
-        return CompletePage.Replace(old, replacement, StringComparison.Ordinal);
+        _completePage.Should().Contain(old);
+        return _completePage.Replace(old, replacement, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -81,17 +81,17 @@ public sealed class OptionReferenceTests
     [Trait("Req", "NFR-2")]
     public void ThePublishedReference_ListsEveryOptionOfEveryOptionsType_WithTheCodesDefaultAndWhenToChangeIt()
     {
-        var markdown = Repository.ReadOrNull(Page);
+        var markdown = Repository.ReadOrNull(_page);
         IReadOnlyList<string> problems = markdown is null
-            ? [$"{Page} does not exist.", .. OptionReference.Check(Page, string.Empty, RealTypes.Value)]
-            : OptionReference.Check(Page, markdown, RealTypes.Value);
+            ? [$"{_page} does not exist.", .. OptionReference.Check(_page, string.Empty, _realTypes.Value)]
+            : OptionReference.Check(_page, markdown, _realTypes.Value);
         if (problems.Count == 0)
         {
             return;
         }
 
         var advice = string.Empty;
-        var skeleton = OptionReference.Skeleton(markdown ?? string.Empty, RealTypes.Value);
+        var skeleton = OptionReference.Skeleton(markdown ?? string.Empty, _realTypes.Value);
         if (skeleton.Length > 0)
         {
             var output = Path.Combine(Repository.Root, "artifacts", "docs", "options.generated.md");
@@ -100,33 +100,33 @@ public sealed class OptionReferenceTests
             advice = $"\nThe missing sections and rows, with the code's defaults, are in {output}: paste them, and write each one's When to change it.";
         }
 
-        Assert.Fail($"The option reference on {Page} is not the code's:\n{string.Join('\n', problems)}{advice}");
+        Assert.Fail($"The option reference on {_page} is not the code's:\n{string.Join('\n', problems)}{advice}");
     }
 
     [Fact]
     [Trait("Req", "NFR-26")]
     public void TheOptionsTypes_AreThoseOfThePackagesUnderSrc_EachWithAUniqueName()
     {
-        RealTypes.Value.Select(type => type.FullName).Should().Contain(
+        _realTypes.Value.Select(type => type.FullName).Should().Contain(
         [
             "Bellhop.BellhopOptions", "Bellhop.BellhopWorkerOptions", "Bellhop.EnqueueOptions", "Bellhop.Scheduling.RecurringJobOptions",
             "Bellhop.PostgreSql.PostgreSqlStoreOptions", "Bellhop.SqlServer.SqlServerStoreOptions", "Bellhop.Sqlite.SqliteStoreOptions",
             "Bellhop.Redis.RedisStoreOptions", "Bellhop.Redis.RedisNotificationOptions",
         ]);
-        RealTypes.Value.Select(type => type.Assembly.GetName().Name).Should().OnlyContain(name => SourcePackages.Names.Contains(name));
-        RealTypes.Value.Select(type => type.Name).Should().OnlyHaveUniqueItems("a section's heading names its type by its simple name");
+        _realTypes.Value.Select(type => type.Assembly.GetName().Name).Should().OnlyContain(name => SourcePackages.Names.Contains(name));
+        _realTypes.Value.Select(type => type.Name).Should().OnlyHaveUniqueItems("a section's heading names its type by its simple name");
     }
 
     [Fact]
     [Trait("Req", "NFR-26")]
     public void EveryOptionsType_CanBeCreated_AndEveryDefaultOfIt_CanBeShownOnThePage()
     {
-        var problems = OptionReference.Check(Page, string.Empty, RealTypes.Value);
+        var problems = OptionReference.Check(_page, string.Empty, _realTypes.Value);
 
-        problems.Should().HaveCount(RealTypes.Value.Count).And.OnlyContain(
+        problems.Should().HaveCount(_realTypes.Value.Count).And.OnlyContain(
             problem => problem.Contains(" has no section; ", StringComparison.Ordinal),
             "an empty page lacks only the sections: no type fails to be created and no default fails to be formatted");
-        RealTypes.Value.Sum(type => OptionReference.Options(type).Count).Should().BeGreaterThan(40, "the options of every type are read");
+        _realTypes.Value.Sum(type => OptionReference.Options(type).Count).Should().BeGreaterThan(40, "the options of every type are read");
     }
 
     [Fact]
@@ -152,14 +152,14 @@ public sealed class OptionReferenceTests
     [Trait("Req", "NFR-2")]
     public void ACompletePage_HasNoProblem_WithRowsUnderADeeperHeadingInTheirTypesSection()
     {
-        Check(CompletePage).Should().BeEmpty();
+        Check(_completePage).Should().BeEmpty();
     }
 
     [Fact]
     [Trait("Req", "NFR-26")]
     public void APageWithWindowsLineEndings_IsReadTheSame()
     {
-        Check(CompletePage.Replace("\n", "\r\n", StringComparison.Ordinal)).Should().BeEmpty();
+        Check(_completePage.Replace("\n", "\r\n", StringComparison.Ordinal)).Should().BeEmpty();
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public sealed class OptionReferenceTests
     [Trait("Req", "NFR-26")]
     public void ATypeWithNoSection_IsReported_NamingItsPackage()
     {
-        Check(CompletePage[..CompletePage.IndexOf("## Other", StringComparison.Ordinal)]).Should().Equal(
+        Check(_completePage[.._completePage.IndexOf("## Other", StringComparison.Ordinal)]).Should().Equal(
             "page.md: OtherOptions (package Bellhop.Docs.Unit.Tests) has no section; add a level-2 heading that ends with `OtherOptions`, " +
             "and a row for each of its options.");
     }
@@ -200,7 +200,7 @@ public sealed class OptionReferenceTests
     [Trait("Req", "NFR-26")]
     public void AnOptionWithNoRow_IsReported_AtItsSection_WithTheRowToAdd()
     {
-        Check(Replacing(HostsRow, string.Empty)).Should().Equal(
+        Check(Replacing(_hostsRow, string.Empty)).Should().Equal(
             "page.md:9: SampleOptions.Hosts has no row in the section of SampleOptions; add | `Hosts` | `[]` | <when to change it> |.");
     }
 
@@ -255,7 +255,7 @@ public sealed class OptionReferenceTests
     [Trait("Req", "NFR-26")]
     public void ADefaultCellWhoseFirstCodeSpanIsNotTheCodesDefault_IsReported_WithTheExpectedText(string cell, string shown)
     {
-        Check(Replacing(WaitRow, $"| `Wait` | {cell} | When it is too short. |\n")).Should().Equal(
+        Check(Replacing(_waitRow, $"| `Wait` | {cell} | When it is too short. |\n")).Should().Equal(
             $"page.md:15: the default of SampleOptions.Wait is `{shown}` on the page but `00:00:05` in the code; start its Default cell with `00:00:05`.");
     }
 
@@ -266,7 +266,7 @@ public sealed class OptionReferenceTests
     [Trait("Req", "NFR-26")]
     public void ADefaultCellWithNoCodeSpan_IsReported_WithTheExpectedText(string cell)
     {
-        Check(Replacing(WaitRow, $"| `Wait` | {cell} | When it is too short. |\n")).Should().Equal(
+        Check(Replacing(_waitRow, $"| `Wait` | {cell} | When it is too short. |\n")).Should().Equal(
             "page.md:15: the Default cell of SampleOptions.Wait has no code span; start it with `00:00:05`, the code's default.");
     }
 
@@ -317,7 +317,7 @@ public sealed class OptionReferenceTests
     [Trait("Req", "NFR-26")]
     public void TwoOptionsTypesWithOneName_AreReported()
     {
-        OptionReference.Check("page.md", CompletePage, [.. Types, typeof(Elsewhere.SampleOptions)]).Should().Equal(
+        OptionReference.Check("page.md", _completePage, [.. _types, typeof(Elsewhere.SampleOptions)]).Should().Equal(
             $"page.md: two options types are named SampleOptions ({typeof(SampleOptions).FullName}, {typeof(Elsewhere.SampleOptions).FullName}); " +
             "the page cannot tell their sections apart.");
     }
@@ -326,17 +326,17 @@ public sealed class OptionReferenceTests
     [Trait("Req", "NFR-26")]
     public void TheSkeleton_OfACompletePage_IsEmpty()
     {
-        OptionReference.Skeleton(CompletePage, Types).Should().BeEmpty();
+        OptionReference.Skeleton(_completePage, _types).Should().BeEmpty();
     }
 
     [Fact]
     [Trait("Req", "NFR-26")]
     public void TheSkeleton_HoldsTheMissingSectionsAndRows_WithTheCodesDefaultsAndEmptyStatements()
     {
-        var page = Replacing(HostsRow, string.Empty);
+        var page = Replacing(_hostsRow, string.Empty);
         page = page[..page.IndexOf("## Other", StringComparison.Ordinal)];
 
-        OptionReference.Skeleton(page, Types).Should().Be(
+        OptionReference.Skeleton(page, _types).Should().Be(
             "## `SampleOptions`\n\n<!-- the rows missing from the section of SampleOptions on line 9 -->\n\n" +
             "| Option | Default | When to change it |\n|---|---|---|\n| `Hosts` | `[]` |  |\n" +
             "\n## `OtherOptions`\n\nPackage Bellhop.Docs.Unit.Tests.\n\n" +
@@ -348,9 +348,9 @@ public sealed class OptionReferenceTests
     [Trait("Req", "NFR-2")]
     public void APastedSkeleton_LacksOnlyTheStatementsOfWhenToChangeIt()
     {
-        var page = CompletePage[..CompletePage.IndexOf("## Other", StringComparison.Ordinal)];
+        var page = _completePage[.._completePage.IndexOf("## Other", StringComparison.Ordinal)];
 
-        Check(page + OptionReference.Skeleton(page, Types)).Should().Equal(
+        Check(page + OptionReference.Skeleton(page, _types)).Should().Equal(
             "page.md:37: OtherOptions.Enabled has no statement of when to change it; write one in its When to change it cell.",
             "page.md:38: OtherOptions.Mode has no statement of when to change it; write one in its When to change it cell.");
     }

@@ -23,11 +23,11 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class DashboardAccessTests
 {
-    private const int PrincipalsPerSetup = 40;
-    private const string Support = "Support";
-    private const string Admins = "Admins";
+    private const int _principalsPerSetup = 40;
+    private const string _support = "Support";
+    private const string _admins = "Admins";
 
-    private static readonly (string Index, string Value) ProbeEntry = (Probes.Index, Probes.Value);
+    private static readonly (string Index, string Value) _probeEntry = (Probes.Index, Probes.Value);
 
     /// <summary>Each setup with ReadOnly() off and on, and RequireApiKey() on for one of the two, so each setup runs with and without it.</summary>
     public static TheoryData<string, bool, bool> Setups()
@@ -80,11 +80,11 @@ public sealed class DashboardAccessTests
             "the jobs list and a stored job's detail are in the run");
         endpoints.Select(e => e.Path).Should().Contain(bodies.Keys, "every action of the recurring, dead letters and queues pages is in the run");
         var store = app.App.Services.GetRequiredService<IJobStore>();
-        var snapshot = await StoreSnapshot.TakeAsync(store, ProbeEntry);
+        var snapshot = await StoreSnapshot.TakeAsync(store, _probeEntry);
 
         // Seeded, so a failure repeats.
         var random = new Random((Array.IndexOf(Setup.All, setup) * 2) + (readOnly ? 1 : 0));
-        foreach (var principal in Principals(random).Take(PrincipalsPerSetup))
+        foreach (var principal in Principals(random).Take(_principalsPerSetup))
         {
             var level = setup.Level(principal);
             foreach (var endpoint in endpoints)
@@ -95,7 +95,7 @@ public sealed class DashboardAccessTests
 
                 // Disposed, so a stream the endpoint opened ends rather than staying open for the rest of the run.
                 using var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal, body: body);
-                var after = await StoreSnapshot.TakeAsync(store, ProbeEntry);
+                var after = await StoreSnapshot.TakeAsync(store, _probeEntry);
                 var status = (int)response.StatusCode;
                 var served = status is >= 200 and < 300 || status == endpoint.Success;
                 var because = $"{setup.Name}{(readOnly ? " read-only" : "")}: {principal} -> {endpoint.Method} {endpoint.Path} answered {status}";
@@ -597,7 +597,7 @@ public sealed class DashboardAccessTests
         string[] claims = [TestAuth.Staff, "view", "operate"];
 
         // "admins" differs from a configured role only in case, which does not make it that role.
-        string[] roles = [Support, Admins, "admins", "Other"];
+        string[] roles = [_support, _admins, "admins", "Other"];
         var count = 0;
         while (true)
         {
@@ -630,10 +630,10 @@ public sealed class DashboardAccessTests
         bool AllowAnonymous,
         params Grant[] Grants)
     {
-        private static readonly Grant ViewClaim = new(DashboardPermission.View, p => p.Has("view"));
-        private static readonly Grant OperateClaim = new(DashboardPermission.Operate, p => p.Has("operate"));
-        private static readonly Grant SupportViews = new(DashboardPermission.View, p => p.IsInRole(Support));
-        private static readonly Grant AdminsOperate = new(DashboardPermission.Operate, p => p.IsInRole(Admins));
+        private static readonly Grant _viewClaim = new(DashboardPermission.View, p => p.Has("view"));
+        private static readonly Grant _operateClaim = new(DashboardPermission.Operate, p => p.Has("operate"));
+        private static readonly Grant _supportViews = new(DashboardPermission.View, p => p.IsInRole(_support));
+        private static readonly Grant _adminsOperate = new(DashboardPermission.Operate, p => p.IsInRole(_admins));
 
         public static Setup[] All { get; } =
         [
@@ -642,35 +642,35 @@ public sealed class DashboardAccessTests
             new("single policy", "Production", d => d.RequireAuthorization(TestAuth.StaffPolicy), Requirement.Staff, AllowAnonymous: false),
             new("single policy in Development", "Development", d => d.RequireAuthorization(TestAuth.StaffPolicy), Requirement.Staff, AllowAnonymous: false),
             new("separate policies", "Production", d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
-                Requirement.SignedIn, AllowAnonymous: false, ViewClaim, OperateClaim),
+                Requirement.SignedIn, AllowAnonymous: false, _viewClaim, _operateClaim),
             new("anonymous viewers and a policy", "Production", d => d.AllowAnonymous().RequireAuthorization(TestAuth.StaffPolicy), Requirement.Staff, AllowAnonymous: true),
             new("anonymous viewers and separate policies", "Staging",
                 d => d.AllowAnonymous().RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
-                Requirement.SignedIn, AllowAnonymous: true, ViewClaim, OperateClaim),
+                Requirement.SignedIn, AllowAnonymous: true, _viewClaim, _operateClaim),
             new("a policy anonymous requests pass", "Production", d => d.RequireAuthorization(TestAuth.AnyonePolicy), Requirement.Anyone, AllowAnonymous: false),
             new("anonymous viewers and a policy anonymous requests pass", "Production",
                 d => d.AllowAnonymous().RequireAuthorization(TestAuth.AnyonePolicy), Requirement.Anyone, AllowAnonymous: true),
-            new("roles", "Production", d => d.RequireRole(DashboardPermission.View, Support).RequireRole(DashboardPermission.Operate, Admins),
-                Requirement.SignedIn, AllowAnonymous: false, SupportViews, AdminsOperate),
-            new("roles in Development", "Development", d => d.RequireRole(DashboardPermission.View, Support).RequireRole(DashboardPermission.Operate, Admins),
-                Requirement.SignedIn, AllowAnonymous: false, SupportViews, AdminsOperate),
+            new("roles", "Production", d => d.RequireRole(DashboardPermission.View, _support).RequireRole(DashboardPermission.Operate, _admins),
+                Requirement.SignedIn, AllowAnonymous: false, _supportViews, _adminsOperate),
+            new("roles in Development", "Development", d => d.RequireRole(DashboardPermission.View, _support).RequireRole(DashboardPermission.Operate, _admins),
+                Requirement.SignedIn, AllowAnonymous: false, _supportViews, _adminsOperate),
             new("claims", "Production",
                 d => d.RequireClaim(DashboardPermission.View, TestAuth.ClaimType, "view").RequireClaim(DashboardPermission.Operate, TestAuth.ClaimType, "operate"),
-                Requirement.SignedIn, AllowAnonymous: false, ViewClaim, OperateClaim),
+                Requirement.SignedIn, AllowAnonymous: false, _viewClaim, _operateClaim),
             new("anonymous viewers, a role and a claim", "Staging",
-                d => d.AllowAnonymous().RequireRole(DashboardPermission.View, Support).RequireClaim(DashboardPermission.Operate, TestAuth.ClaimType, "operate"),
-                Requirement.SignedIn, AllowAnonymous: true, SupportViews, OperateClaim),
+                d => d.AllowAnonymous().RequireRole(DashboardPermission.View, _support).RequireClaim(DashboardPermission.Operate, TestAuth.ClaimType, "operate"),
+                Requirement.SignedIn, AllowAnonymous: true, _supportViews, _operateClaim),
             new("roles behind a policy", "Production",
-                d => d.RequireAuthorization(TestAuth.StaffPolicy).RequireRole(DashboardPermission.View, Support).RequireRole(DashboardPermission.Operate, Admins),
-                Requirement.Staff, AllowAnonymous: false, SupportViews, AdminsOperate),
+                d => d.RequireAuthorization(TestAuth.StaffPolicy).RequireRole(DashboardPermission.View, _support).RequireRole(DashboardPermission.Operate, _admins),
+                Requirement.Staff, AllowAnonymous: false, _supportViews, _adminsOperate),
             new("separate policies and a role", "Production",
-                d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy).RequireRole(DashboardPermission.Operate, Admins),
-                Requirement.SignedIn, AllowAnonymous: false, ViewClaim, OperateClaim, AdminsOperate),
+                d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy).RequireRole(DashboardPermission.Operate, _admins),
+                Requirement.SignedIn, AllowAnonymous: false, _viewClaim, _operateClaim, _adminsOperate),
 
             // The claim type in another case, as ASP.NET Core matches it, and no value: any claim of the type grants view.
             new("a claim of any value and a role", "Production",
-                d => d.RequireClaim(DashboardPermission.View, TestAuth.ClaimType.ToUpperInvariant()).RequireRole(DashboardPermission.Operate, Admins),
-                Requirement.SignedIn, AllowAnonymous: false, new Grant(DashboardPermission.View, p => p.Claims.Length > 0), AdminsOperate),
+                d => d.RequireClaim(DashboardPermission.View, TestAuth.ClaimType.ToUpperInvariant()).RequireRole(DashboardPermission.Operate, _admins),
+                Requirement.SignedIn, AllowAnonymous: false, new Grant(DashboardPermission.View, p => p.Claims.Length > 0), _adminsOperate),
         ];
 
         /// <summary>What <see cref="Expected"/> gives for a request the endpoint serves, whatever it then answers.</summary>

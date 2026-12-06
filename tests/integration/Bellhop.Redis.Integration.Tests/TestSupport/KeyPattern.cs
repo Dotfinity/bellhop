@@ -10,7 +10,7 @@ namespace Bellhop.Redis.Tests.TestSupport;
 internal sealed record KeyPattern(string Pattern, string Type, string Holds)
 {
     /// <summary>The namespace rule: a lowercase letter, then lowercase letters, digits and underscores.</summary>
-    private const string NamespaceExpression = "[a-z][a-z0-9_]*";
+    private const string _namespaceExpression = "[a-z][a-z0-9_]*";
 
     /// <summary>The type the server's TYPE command answers for a key of this row.</summary>
     public string RedisType => Type switch
@@ -39,7 +39,7 @@ internal sealed record KeyPattern(string Pattern, string Type, string Holds)
                 expression.Append(name switch
                 {
                     "prefix" => Regex.Escape(prefix),
-                    "namespace" => NamespaceExpression,
+                    "namespace" => _namespaceExpression,
                     _ => "[^{}:]+",
                 });
                 i = end + 1;

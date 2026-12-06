@@ -13,7 +13,7 @@ namespace Bellhop.PostgreSql.Tests.Schema;
 /// </summary>
 public sealed class NodeSampleMigrationTests(PostgresServer server)
 {
-    private static readonly DateTimeOffset TakenAt = new(2026, 12, 3, 9, 30, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _takenAt = new(2026, 12, 3, 9, 30, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,7 +33,7 @@ public sealed class NodeSampleMigrationTests(PostgresServer server)
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(old, Ct))!.State.Should().Be(JobState.Enqueued, "the old job reads as it was");
-        (await store.GetNodeSamplesAsync(TakenAt.AddDays(-1), Ct)).Should().BeEmpty("the samples' table is added empty");
+        (await store.GetNodeSamplesAsync(_takenAt.AddDays(-1), Ct)).Should().BeEmpty("the samples' table is added empty");
 
         var before = await db.SnapshotAsync();
         (await store.MigrateAsync(Ct)).Should().BeEmpty();
@@ -44,8 +44,8 @@ public sealed class NodeSampleMigrationTests(PostgresServer server)
 
         await store.WriteNodeSampleAsync(Sample("node-1"), Ct);
         await store.ForNamespace("billing").WriteNodeSampleAsync(Sample("node-1"), Ct);
-        (await store.GetNodeSamplesAsync(TakenAt, Ct)).Should().ContainSingle().Which.Node.Should().Be("node-1");
-        (await store.ForNamespace("billing").RemoveNodeSamplesAsync(TakenAt.AddSeconds(1), 10, Ct))
+        (await store.GetNodeSamplesAsync(_takenAt, Ct)).Should().ContainSingle().Which.Node.Should().Be("node-1");
+        (await store.ForNamespace("billing").RemoveNodeSamplesAsync(_takenAt.AddSeconds(1), 10, Ct))
             .Should().Be(1, "a namespace removes its own sample alone");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.node_samples")).Should().Be(1);
     }
@@ -53,7 +53,7 @@ public sealed class NodeSampleMigrationTests(PostgresServer server)
     private static NodeSample Sample(string node) => new()
     {
         Node = node,
-        TakenAt = TakenAt,
+        TakenAt = _takenAt,
         Cpu = 0.5,
         WorkingSet = 100_000_000,
         GcHeap = 20_000_000,

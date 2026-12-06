@@ -16,9 +16,9 @@ namespace Bellhop.Dashboard.Tests.Streaming;
 /// </remarks>
 public sealed class StreamLifetimeTests
 {
-    private static readonly TimeSpan MaxLifetime = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+    private static readonly TimeSpan _maxLifetime = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _keepAlive = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
 
     [Fact]
     [Trait("Req", "INV-301")]
@@ -32,7 +32,7 @@ public sealed class StreamLifetimeTests
             pipeline: a => a.Use(requests.CountAsync),
             clock: clock);
 
-        await EndsExactlyAfterAsync(app, clock, requests, MaxLifetime, principal: null);
+        await EndsExactlyAfterAsync(app, clock, requests, _maxLifetime, principal: null);
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public sealed class StreamLifetimeTests
         var requests = new InFlightRequests();
         await using var app = await StartProtectedAsync(clock, requests);
 
-        await EndsExactlyAfterAsync(app, clock, requests, MaxLifetime, Staff(clock.GetUtcNow() + TimeSpan.FromHours(8)));
+        await EndsExactlyAfterAsync(app, clock, requests, _maxLifetime, Staff(clock.GetUtcNow() + TimeSpan.FromHours(8)));
     }
 
     [Fact]
@@ -149,21 +149,21 @@ public sealed class StreamLifetimeTests
         (await stream.ReadAsync()).Comment.Should().Be("open");
         await stream.NextOverviewAsync();
 
-        var cycles = (int)(lifetime / KeepAlive);
+        var cycles = (int)(lifetime / _keepAlive);
         for (var cycle = 1; cycle < cycles; cycle++)
         {
             await WaitStartedNowAsync(clock);
-            clock.Advance(KeepAlive);
+            clock.Advance(_keepAlive);
             var message = await stream.ReadAsync();
             message.Comment.Should().Be("keep-alive", "the stream is open {0} after it opened", clock.GetUtcNow() - opened);
         }
 
         await WaitStartedNowAsync(clock);
-        clock.Advance(KeepAlive - Tick);
-        (clock.GetUtcNow() - opened).Should().Be(lifetime - Tick);
+        clock.Advance(_keepAlive - _tick);
+        (clock.GetUtcNow() - opened).Should().Be(lifetime - _tick);
         requests.Count.Should().Be(1, "a tick before its lifetime the stream is still open, and no timer was due to end it");
 
-        clock.Advance(Tick);
+        clock.Advance(_tick);
         (await stream.EndedAsync()).Should().BeTrue("the stream ends at its lifetime");
         await Eventually.Async(() => requests.Count == 0, "the server has finished the stream's request");
     }
@@ -171,7 +171,7 @@ public sealed class StreamLifetimeTests
     /// <summary>Waits until the stream has started its wait for the next keep-alive, at the clock's current time.</summary>
     internal static Task WaitStartedNowAsync(WaitRecordingClock clock) =>
         Eventually.Async(
-            () => clock.Started.Any(w => w.DueTime == KeepAlive && w.StartedAt == clock.GetUtcNow()),
+            () => clock.Started.Any(w => w.DueTime == _keepAlive && w.StartedAt == clock.GetUtcNow()),
             $"the stream has started a 15 s wait at {clock.GetUtcNow():O}");
 
     private static Task<OverviewApp> StartProtectedAsync(WaitRecordingClock clock, InFlightRequests requests) =>

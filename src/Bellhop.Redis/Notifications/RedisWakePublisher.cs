@@ -24,7 +24,7 @@ namespace Bellhop.Redis.Notifications;
 internal sealed class RedisWakePublisher : IAsyncDisposable, IDisposable
 {
     // Receivers ignore it; the Redis store's scripts publish the same.
-    private const string Message = "1";
+    private const string _message = "1";
 
     private readonly RedisConnection _connection;
     private readonly ILogger _logger;
@@ -156,7 +156,7 @@ internal sealed class RedisWakePublisher : IAsyncDisposable, IDisposable
         try
         {
             var multiplexer = await _connection.GetMultiplexerAsync(_stopping.Token).ConfigureAwait(false);
-            var publish = multiplexer.GetSubscriber().PublishAsync(channel, Message);
+            var publish = multiplexer.GetSubscriber().PublishAsync(channel, _message);
 
             // Abandoned when the publisher is disposed during it; its failure then reaches no one.
             _ = publish.ContinueWith(

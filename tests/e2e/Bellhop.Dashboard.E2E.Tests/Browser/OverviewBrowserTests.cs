@@ -11,9 +11,9 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// </summary>
 public sealed class OverviewBrowserTests(BrowserFixture browser)
 {
-    private const string NoWorkerTitle = "No worker is running, so enqueued and scheduled jobs will not run.";
+    private const string _noWorkerTitle = "No worker is running, so enqueued and scheduled jobs will not run.";
 
-    private static readonly TimeSpan NodeLostAfter = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _nodeLostAfter = TimeSpan.FromMinutes(5);
 
     [Fact]
     [Trait("Req", "SCN-308")]
@@ -39,7 +39,7 @@ public sealed class OverviewBrowserTests(BrowserFixture browser)
 
             await Expect(DashboardPages.Banner(page)).ToBeVisibleAsync(DashboardPages.Visible);
             (await DashboardPages.Banner(page).GetAttributeAsync("role")).Should().Be("alert", "assistive technology announces it");
-            (await Title(page).InnerTextAsync()).Should().Be(NoWorkerTitle);
+            (await Title(page).InnerTextAsync()).Should().Be(_noWorkerTitle);
             (await page.GetByTestId("no-worker-detail").InnerTextAsync()).Should().Be(
                 $"The last worker was seen at {lastSeen.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} UTC.");
             await DashboardPages.LoadedAsync(page, "stream");
@@ -70,7 +70,7 @@ public sealed class OverviewBrowserTests(BrowserFixture browser)
             await page.GotoAsync(url);
 
             await Expect(DashboardPages.Banner(page)).ToBeVisibleAsync(DashboardPages.Visible);
-            (await Title(page).InnerTextAsync()).Should().Be(NoWorkerTitle);
+            (await Title(page).InnerTextAsync()).Should().Be(_noWorkerTitle);
             (await page.GetByTestId("no-worker-detail").InnerTextAsync()).Should().Be("No worker has connected to this store.");
             (await DashboardPages.Banner(page).InnerTextAsync()).Should().NotMatchRegex(@"\d{4}-\d{2}-\d{2}|UTC");
             await page.CloseAsync();
@@ -100,7 +100,7 @@ public sealed class OverviewBrowserTests(BrowserFixture browser)
 
             await Expect(DashboardPages.Banner(page)).ToBeHiddenAsync();
 
-            host.Clock.Jump(NodeLostAfter);
+            host.Clock.Jump(_nodeLostAfter);
             await Expect(DashboardPages.Banner(page)).ToBeVisibleAsync(DashboardPages.Visible);
             if (overviewPage)
             {

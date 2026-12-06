@@ -14,8 +14,8 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class ResetRecordScriptTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const string Node = "node-1";
-    private const long Earlier = 60_000_000;
+    private const string _node = "node-1";
+    private const long _earlier = 60_000_000;
 
     private readonly CapturingLoggerProvider _logs = new();
     private ILoggerFactory? _factory;
@@ -48,7 +48,7 @@ public sealed class ResetRecordScriptTests(RedisServer server) : RedisTest(serve
         var first = (await Scope.ResetAsync()).Reset!.Value;
         (await store.AcknowledgeResetAsync(RedisText.Time(first), Ct)).Outcome.Should().Be(StoreResetAcknowledgementOutcome.Acknowledged);
         (await Scope.ResetAsync()).AcknowledgedAt.Should().NotBeNull();
-        await Scope.WriteGenerationAsync(first - Earlier, null, first - Earlier);
+        await Scope.WriteGenerationAsync(first - _earlier, null, first - _earlier);
 
         var lines = await CallRecording.RecordAsync(Scope, () => IdleClaimAsync(store));
 
@@ -104,7 +104,7 @@ public sealed class ResetRecordScriptTests(RedisServer server) : RedisTest(serve
         await Scope.WriteResetAsync(record);
         _logs.Entries.Clear();
 
-        var lines = await CallRecording.RecordAsync(Scope, () => store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct));
+        var lines = await CallRecording.RecordAsync(Scope, () => store.RecordHeartbeatAsync(new NodeHeartbeat(_node, ["PlainJob"]), Ct));
 
         CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().ContainSingle(s => s == "reset-record");
         var check = CallRecording.Scripts(lines).Last(l => CallRecording.ScriptName(l) == "reset-record");
@@ -133,7 +133,7 @@ public sealed class ResetRecordScriptTests(RedisServer server) : RedisTest(serve
         var store = Worker();
         await IdleClaimAsync(store);
 
-        var lines = await CallRecording.RecordAsync(Scope, () => store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct));
+        var lines = await CallRecording.RecordAsync(Scope, () => store.RecordHeartbeatAsync(new NodeHeartbeat(_node, ["PlainJob"]), Ct));
 
         CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().NotContain("reset-record");
         (await Scope.ResetAsync()).Should().Be(ResetHash.None);
@@ -150,7 +150,7 @@ public sealed class ResetRecordScriptTests(RedisServer server) : RedisTest(serve
     public async Task AnAcknowledgement_OnAnyNode_RecordsTheResetItNamesAsAcknowledged_AndOnlyThatOne(string found)
     {
         var client = Scope.CreateStore();
-        var reset = await Server.ServerMicrosecondsAsync() - Earlier;
+        var reset = await Server.ServerMicrosecondsAsync() - _earlier;
         var acknowledgedAt = reset + 1_000;
         var record = found switch
         {
@@ -204,7 +204,7 @@ public sealed class ResetRecordScriptTests(RedisServer server) : RedisTest(serve
     }
 
     private static Task IdleClaimAsync(RedisJobStore store) =>
-        store.ClaimJobAsync(new JobClaim(Node, ["idle"], ["PlainJob"], TimeSpan.FromMinutes(5)), TestContext.Current.CancellationToken);
+        store.ClaimJobAsync(new JobClaim(_node, ["idle"], ["PlainJob"], TimeSpan.FromMinutes(5)), TestContext.Current.CancellationToken);
 
     /// <summary>The writes the scripts of <paramref name="lines"/> made to <paramref name="key"/>.</summary>
     private static List<AttributedLine> Writes(IReadOnlyList<AttributedLine> lines, string key) =>

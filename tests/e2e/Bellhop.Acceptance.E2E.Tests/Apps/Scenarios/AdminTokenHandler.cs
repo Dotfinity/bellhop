@@ -18,9 +18,9 @@ public sealed class AdminTokenHandler(IOptionsMonitor<AuthenticationSchemeOption
 {
     public const string SchemeName = "AcceptanceAdminToken";
 
-    private const string Bearer = "Bearer ";
+    private const string _bearer = "Bearer ";
 
-    private static readonly (string Setting, string Role, string Name)[] Tokens =
+    private static readonly (string Setting, string Role, string Name)[] _tokens =
     [
         ("Scenario:AdminToken", "Admins", "acceptance-admin"),
         ("Scenario:OperatorToken", "Operators", "acceptance-operator"),
@@ -30,13 +30,13 @@ public sealed class AdminTokenHandler(IOptionsMonitor<AuthenticationSchemeOption
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         string? authorization = Request.Headers.Authorization;
-        if (authorization is null || !authorization.StartsWith(Bearer, StringComparison.Ordinal))
+        if (authorization is null || !authorization.StartsWith(_bearer, StringComparison.Ordinal))
         {
             return Task.FromResult(AuthenticateResult.NoResult());
         }
 
-        var presented = Encoding.UTF8.GetBytes(authorization[Bearer.Length..]);
-        foreach (var (setting, role, name) in Tokens)
+        var presented = Encoding.UTF8.GetBytes(authorization[_bearer.Length..]);
+        foreach (var (setting, role, name) in _tokens)
         {
             var token = configuration[setting];
             if (!string.IsNullOrEmpty(token) && CryptographicOperations.FixedTimeEquals(presented, Encoding.UTF8.GetBytes(token)))

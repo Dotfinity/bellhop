@@ -11,9 +11,9 @@ namespace Bellhop.PostgreSql.Tests.Tags;
 /// </summary>
 public sealed class TagParameterizationTests(PostgresServer server)
 {
-    private const string Client = "client";
+    private const string _client = "client";
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -47,16 +47,16 @@ public sealed class TagParameterizationTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
 
-        var single = (await store.CreateJobAsync(Job([tag, "plain"], correlationId, maxAttempts: 1), Client, Ct)).JobId;
-        var bulk = (await store.CreateJobsAsync([Job([tag], correlationId), Job(["other", tag + "x"], correlationId)], Client, Ct)).Select(c => c.JobId).ToList();
+        var single = (await store.CreateJobAsync(Job([tag, "plain"], correlationId, maxAttempts: 1), _client, Ct)).JobId;
+        var bulk = (await store.CreateJobsAsync([Job([tag], correlationId), Job(["other", tag + "x"], correlationId)], _client, Ct)).Select(c => c.JobId).ToList();
         var continuation = (await store.CreateContinuationAsync(
-            Job([tag], "another-request", parentId: single), ContinuationCondition.OnCompletion, Client, Ct))!.JobId;
-        var handled = (await store.CreateJobAsync(Job(["plain"], "handled-flow"), Client, Ct)).JobId;
+            Job([tag], "another-request", parentId: single), ContinuationCondition.OnCompletion, _client, Ct))!.JobId;
+        var handled = (await store.CreateJobAsync(Job(["plain"], "handled-flow"), _client, Ct)).JobId;
         var handledClaim = (await store.ClaimJobByIdAsync(handled, "runner", TimeSpan.FromHours(1), Ct)).Claimed!;
         (await store.AddJobTagAsync(handled, handledClaim.LeaseToken, tag, Ct)).Should().BeTrue();
         (await store.AddJobTagAsync(handled, handledClaim.LeaseToken, tag, Ct)).Should().BeTrue("the job carries the tag already");
         var singleClaim = (await store.ClaimJobByIdAsync(single, "runner", TimeSpan.FromHours(1), Ct)).Claimed!;
-        (await store.MarkJobFailedAsync(single, singleClaim.LeaseToken, "runner", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+        (await store.MarkJobFailedAsync(single, singleClaim.LeaseToken, "runner", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
             .Should().NotBeNull();
 
         await ShouldCarryAsync(store, single, [tag, "plain"], correlationId);

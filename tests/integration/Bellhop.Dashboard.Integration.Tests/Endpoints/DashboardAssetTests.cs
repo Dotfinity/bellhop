@@ -15,9 +15,9 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed partial class DashboardAssetTests
 {
-    private const string ResourcePrefix = "Bellhop.Dashboard.ui/";
+    private const string _resourcePrefix = "Bellhop.Dashboard.ui/";
 
-    private static readonly Dictionary<string, string> ContentTypes = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, string> _contentTypes = new(StringComparer.Ordinal)
     {
         [".html"] = "text/html; charset=utf-8",
         [".js"] = "text/javascript; charset=utf-8",
@@ -26,7 +26,7 @@ public sealed partial class DashboardAssetTests
     };
 
     // XML namespace names React writes into the DOM and the base of its error-decoder links: identifiers, never fetched.
-    private static readonly string[] NotAssetReferences = ["http://www.w3.org/", "https://react.dev/errors/"];
+    private static readonly string[] _notAssetReferences = ["http://www.w3.org/", "https://react.dev/errors/"];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -35,12 +35,12 @@ public sealed partial class DashboardAssetTests
     {
         var assembly = typeof(BellhopDashboardConventionBuilder).Assembly;
         var files = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
-        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(ResourcePrefix, StringComparison.Ordinal)))
+        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(_resourcePrefix, StringComparison.Ordinal)))
         {
             using var stream = assembly.GetManifestResourceStream(name)!;
             using var copy = new MemoryStream();
             stream.CopyTo(copy);
-            files[name[ResourcePrefix.Length..]] = copy.ToArray();
+            files[name[_resourcePrefix.Length..]] = copy.ToArray();
         }
 
         return files;
@@ -79,7 +79,7 @@ public sealed partial class DashboardAssetTests
             var response = await app.GetAsync(ServedPath(path));
 
             response.StatusCode.Should().Be(HttpStatusCode.OK, path);
-            response.Content.Headers.ContentType!.ToString().Should().Be(ContentTypes[Path.GetExtension(path)], path);
+            response.Content.Headers.ContentType!.ToString().Should().Be(_contentTypes[Path.GetExtension(path)], path);
             (await response.Content.ReadAsByteArrayAsync(Ct)).Should().Equal(content, path);
             response.Headers.GetValues("X-Content-Type-Options").Should().Equal(["nosniff"], path);
             (response.Headers.CacheControl!.Private, response.Headers.CacheControl.NoCache).Should().Be((true, true), path);
@@ -357,12 +357,12 @@ public sealed partial class DashboardAssetTests
 
     /// <summary>
     /// The string literals of a script that look like a URL: a scheme with "//", "//", a "/" followed by a path
-    /// character, or an api/ path, apart from the identifiers in <see cref="NotAssetReferences"/>. Minified code passes
+    /// character, or an api/ path, apart from the identifiers in <see cref="_notAssetReferences"/>. Minified code passes
     /// fetch and EventSource their URLs through variables, so the literals are what can be checked.
     /// </summary>
     private static IEnumerable<string> ScriptReferences(string script) =>
         ScriptUrlLiteral().Matches(script).Select(m => m.Groups["url"].Value)
-            .Where(url => !NotAssetReferences.Any(n => url.StartsWith(n, StringComparison.Ordinal)));
+            .Where(url => !_notAssetReferences.Any(n => url.StartsWith(n, StringComparison.Ordinal)));
 
     private static Task<HttpResponseMessage> SendAsync(TestApp app, string path, EntityTagHeaderValue ifNoneMatch)
     {

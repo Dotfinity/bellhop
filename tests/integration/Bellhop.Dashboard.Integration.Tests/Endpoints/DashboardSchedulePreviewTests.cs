@@ -16,9 +16,9 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class DashboardSchedulePreviewTests
 {
-    private const string Payload = """{"Email":"preview@example.com"}""";
+    private const string _payload = """{"Email":"preview@example.com"}""";
 
-    private const string UnknownPreviewJob =
+    private const string _unknownPreviewJob =
         "No recurring job with this name is stored, so its validity window cannot be applied to the preview.";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -226,7 +226,7 @@ public sealed class DashboardSchedulePreviewTests
         var (status, mediaType, refused) = await GetAsync(api, "recurring/preview" + Query("0 9 * * *", "utc", null, "never-stored-job"));
 
         (status, mediaType).Should().Be((HttpStatusCode.NotFound, "application/problem+json"), refused.ToString());
-        refused.GetProperty("detail").GetString().Should().Be(UnknownPreviewJob).And.NotContain("never-stored-job");
+        refused.GetProperty("detail").GetString().Should().Be(_unknownPreviewJob).And.NotContain("never-stored-job");
         refused.TryGetProperty("occurrences", out _).Should().BeFalse();
     }
 
@@ -325,7 +325,7 @@ public sealed class DashboardSchedulePreviewTests
         var body = new JsonObject
         {
             ["jobName"] = OperateApiChecks.WelcomeJob,
-            ["payload"] = JsonNode.Parse(Payload),
+            ["payload"] = JsonNode.Parse(_payload),
             ["mode"] = "recurring",
             ["name"] = name,
             ["schedule"] = schedule,

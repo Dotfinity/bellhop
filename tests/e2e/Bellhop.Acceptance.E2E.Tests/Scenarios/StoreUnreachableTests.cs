@@ -12,10 +12,10 @@ namespace Bellhop.Acceptance.Tests.Scenarios;
 /// </summary>
 public sealed class StoreUnreachableTests(DemoApps apps)
 {
-    private const int DueInSeconds = 20;
+    private const int _dueInSeconds = 20;
 
     // The node waits up to 30 s between attempts to reach the store.
-    private static readonly TimeSpan ReachTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan _reachTimeout = TimeSpan.FromSeconds(90);
 
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(ScenarioStores.Selected), MemberType = typeof(ScenarioStores))]
@@ -38,7 +38,7 @@ public sealed class StoreUnreachableTests(DemoApps apps)
 
         await record.StepAsync(Step, Expected, async observed =>
         {
-            var id = await cluster.Client.CreateJobAsync($"schedule-in {DueInSeconds} due-during-the-outage");
+            var id = await cluster.Client.CreateJobAsync($"schedule-in {_dueInSeconds} due-during-the-outage");
             var due = (await cluster.Client.GetJobAsync(id))!.ScheduledAt!.Value;
             // Every node stops first: the node started during the outage is the only one that could claim the job.
             foreach (var running in cluster.Nodes)
@@ -74,7 +74,7 @@ public sealed class StoreUnreachableTests(DemoApps apps)
             node.ScenarioRuns().Should().BeEmpty();
 
             await cluster.StartStoreAgainAsync();
-            var reached = await node.WaitForEventAsync(1017, "logs that it reached the store", ReachTimeout);
+            var reached = await node.WaitForEventAsync(1017, "logs that it reached the store", _reachTimeout);
             await node.WaitForEventAsync(1004, "logs that its node runs");
             var job = await node.UntilFinishedAsync(id);
             var history = (await node.ReadHistoryAsync(id))!;

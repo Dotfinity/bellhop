@@ -9,27 +9,27 @@ namespace Bellhop.Packaging.Tests.Deprecation;
 /// </summary>
 public sealed class DeprecationRulesTests
 {
-    private const string HelpPage = "https://bellhop.dotfinity.eu/diagnostics/";
+    private const string _helpPage = "https://bellhop.dotfinity.eu/diagnostics/";
 
-    private static readonly string Fixtures = typeof(DeprecationFixtures).FullName! + ".";
+    private static readonly string _fixtures = typeof(DeprecationFixtures).FullName! + ".";
 
-    private static readonly IReadOnlySet<string> AnalyzerIds = new HashSet<string>(StringComparer.Ordinal) { "BELLHOP001", "BELLHOP002" };
+    private static readonly IReadOnlySet<string> _analyzerIds = new HashSet<string>(StringComparer.Ordinal) { "BELLHOP001", "BELLHOP002" };
 
-    private static readonly IReadOnlySet<string> Documented = new HashSet<string>(StringComparer.Ordinal) { "BELLHOP901" };
+    private static readonly IReadOnlySet<string> _documented = new HashSet<string>(StringComparer.Ordinal) { "BELLHOP901" };
 
-    private static readonly Lazy<IReadOnlyList<Deprecation>> FixtureDeprecations = new(() =>
+    private static readonly Lazy<IReadOnlyList<Deprecation>> _fixtureDeprecations = new(() =>
     {
         using var assembly = File.OpenRead(typeof(DeprecationFixtures).Assembly.Location);
-        return [.. DeprecationReader.Read(assembly).Where(d => d.Api.StartsWith(Fixtures, StringComparison.Ordinal))];
+        return [.. DeprecationReader.Read(assembly).Where(d => d.Api.StartsWith(_fixtures, StringComparison.Ordinal))];
     });
 
-    private static Deprecation Fixture(string member) => FixtureDeprecations.Value.Single(d => d.Api == Fixtures + member);
+    private static Deprecation Fixture(string member) => _fixtureDeprecations.Value.Single(d => d.Api == _fixtures + member);
 
     [Fact]
     [Trait("Req", "NFR-21")]
     public void TheReader_FindsEveryObsoleteAnApplicationCanSee_OnEachKindOfMember()
     {
-        FixtureDeprecations.Value.Select(d => d.Api[Fixtures.Length..]).Should().BeEquivalentTo(
+        _fixtureDeprecations.Value.Select(d => d.Api[_fixtures.Length..]).Should().BeEquivalentTo(
             "Kept", "Plain", "ForeignId", "AnalyzersId", "NoLink", "ForeignLink", "Undocumented", "PlainType",
             "WithRequiredMemberAndPlainConstructor..ctor", "Members.ProtectedPlain");
     }
@@ -38,52 +38,52 @@ public sealed class DeprecationRulesTests
     [Trait("Req", "NFR-21")]
     public void TheReader_ReadsTheAttributesArguments()
     {
-        Fixture("Kept").Should().Be(new Deprecation(Fixtures + "Kept", "Use Kept.", "BELLHOP901", DeprecationFixtures.HelpLink));
-        Fixture("Plain").Should().Be(new Deprecation(Fixtures + "Plain", "Use Kept.", null, null));
+        Fixture("Kept").Should().Be(new Deprecation(_fixtures + "Kept", "Use Kept.", "BELLHOP901", DeprecationFixtures.HelpLink));
+        Fixture("Plain").Should().Be(new Deprecation(_fixtures + "Plain", "Use Kept.", null, null));
     }
 
     [Fact]
     [Trait("Req", "NFR-21")]
     public void TheRule_ReportsExactlyTheDeprecationsThatDoNotWarnWithADocumentedBellhopId()
     {
-        var violations = DeprecationRules.Violations(FixtureDeprecations.Value, HelpPage, AnalyzerIds, Documented);
+        var violations = DeprecationRules.Violations(_fixtureDeprecations.Value, _helpPage, _analyzerIds, _documented);
 
-        violations.Select(v => v[Fixtures.Length..v.IndexOf(':', StringComparison.Ordinal)]).Should().BeEquivalentTo(
+        violations.Select(v => v[_fixtures.Length..v.IndexOf(':', StringComparison.Ordinal)]).Should().BeEquivalentTo(
             "Plain", "ForeignId", "AnalyzersId", "NoLink", "ForeignLink", "Undocumented", "PlainType",
             "WithRequiredMemberAndPlainConstructor..ctor", "Members.ProtectedPlain");
     }
 
     [Theory]
     [Trait("Req", "NFR-21")]
-    [InlineData("Plain", "it has no DiagnosticId, so a use warns with the compiler's general CS0618; its UrlFormat (none) is not " + HelpPage + "#{0}")]
+    [InlineData("Plain", "it has no DiagnosticId, so a use warns with the compiler's general CS0618; its UrlFormat (none) is not " + _helpPage + "#{0}")]
     [InlineData("ForeignId", "its DiagnosticId CA9999 is not a Bellhop deprecation's, BELLHOP900 to BELLHOP999")]
     [InlineData("AnalyzersId", "its DiagnosticId BELLHOP001 is not a Bellhop deprecation's, BELLHOP900 to BELLHOP999; its DiagnosticId BELLHOP001 is an analyzer's")]
-    [InlineData("NoLink", "its UrlFormat (none) is not " + HelpPage + "#{0}")]
-    [InlineData("ForeignLink", "its UrlFormat https://example.com/diagnostics/{0} is not " + HelpPage + "#{0}")]
+    [InlineData("NoLink", "its UrlFormat (none) is not " + _helpPage + "#{0}")]
+    [InlineData("ForeignLink", "its UrlFormat https://example.com/diagnostics/{0} is not " + _helpPage + "#{0}")]
     [InlineData("Undocumented", "docs/diagnostics.md lists no BELLHOP902 under ## Deprecated APIs")]
     public void TheRule_NamesWhatEachDeprecationLacks(string member, string problems) =>
-        DeprecationRules.Violations([Fixture(member)], HelpPage, AnalyzerIds, Documented).Should().Equal(
-            $"{Fixtures}{member}: [Obsolete] does not warn with a documented Bellhop id: {problems}.");
+        DeprecationRules.Violations([Fixture(member)], _helpPage, _analyzerIds, _documented).Should().Equal(
+            $"{_fixtures}{member}: [Obsolete] does not warn with a documented Bellhop id: {problems}.");
 
     [Fact]
     [Trait("Req", "NFR-21")]
     public void ABellhopIdAnAnalyzerAlsoUses_IsRefused()
     {
-        var deprecation = new Deprecation("Bellhop.Old", "Use New.", "BELLHOP950", HelpPage + "#{0}");
+        var deprecation = new Deprecation("Bellhop.Old", "Use New.", "BELLHOP950", _helpPage + "#{0}");
 
-        DeprecationRules.Violations([deprecation], HelpPage, new HashSet<string> { "BELLHOP950" }, new HashSet<string> { "BELLHOP950" })
+        DeprecationRules.Violations([deprecation], _helpPage, new HashSet<string> { "BELLHOP950" }, new HashSet<string> { "BELLHOP950" })
             .Should().Equal("Bellhop.Old: [Obsolete] does not warn with a documented Bellhop id: its DiagnosticId BELLHOP950 is an analyzer's.");
     }
 
     [Theory]
     [Trait("Req", "NFR-21")]
-    [InlineData(HelpPage + "#{0}", true)]
-    [InlineData(HelpPage + "#deprecated-apis", true)]
-    [InlineData(HelpPage, true)]
-    [InlineData(HelpPage + "x#{0}", false)]
+    [InlineData(_helpPage + "#{0}", true)]
+    [InlineData(_helpPage + "#deprecated-apis", true)]
+    [InlineData(_helpPage, true)]
+    [InlineData(_helpPage + "x#{0}", false)]
     [InlineData("https://github.com/someone-else/bellhop/blob/main/docs/diagnostics.md#{0}", false)]
     public void AHelpLink_IsTheDiagnosticsPageOrAnAnchorOnIt(string urlFormat, bool accepted) =>
-        DeprecationRules.Violations([new Deprecation("Bellhop.Old", null, "BELLHOP901", urlFormat)], HelpPage, AnalyzerIds, Documented)
+        DeprecationRules.Violations([new Deprecation("Bellhop.Old", null, "BELLHOP901", urlFormat)], _helpPage, _analyzerIds, _documented)
             .Should().HaveCount(accepted ? 0 : 1);
 
     [Fact]
@@ -122,6 +122,6 @@ public sealed class DeprecationRulesTests
 
         analyzerIds.Should().Contain(["BELLHOP001", "BELLHOP002", "BELLHOP003", "BELLHOP004", "BELLHOP005"]);
         File.ReadAllText(Path.Combine(Repository.Root, DeprecationRules.DiagnosticsPage)).Should().Contain(DeprecationRules.DeprecatedApisHeading);
-        DeprecationRules.HelpPage(File.ReadAllText(Path.Combine(Repository.Root, ReleaseBaseline.PropsPath))).Should().Be(HelpPage);
+        DeprecationRules.HelpPage(File.ReadAllText(Path.Combine(Repository.Root, ReleaseBaseline.PropsPath))).Should().Be(_helpPage);
     }
 }

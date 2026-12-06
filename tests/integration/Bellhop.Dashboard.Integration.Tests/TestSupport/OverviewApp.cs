@@ -21,7 +21,7 @@ internal sealed class OverviewApp : IAsyncDisposable
     public static readonly DateTimeOffset Start = new(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
 
     /// <summary>How long a wait for the stream's next event runs the clock on, in real time, before the test fails.</summary>
-    private static readonly TimeSpan RunTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _runTimeout = TimeSpan.FromSeconds(30);
 
     private OverviewApp(TestApp app, FakeTimeProvider clock, InMemoryJobStore memory, ObservedStore store)
     {
@@ -120,12 +120,12 @@ internal sealed class OverviewApp : IAsyncDisposable
     public async Task<JsonElement> RunUntilNextOverviewAsync(EventStream stream, TimeSpan? step = null)
     {
         var next = stream.NextOverviewAsync();
-        var deadline = DateTime.UtcNow + RunTimeout;
+        var deadline = DateTime.UtcNow + _runTimeout;
         while (!next.IsCompleted)
         {
             if (DateTime.UtcNow > deadline)
             {
-                throw new TimeoutException($"No overview event arrived within {RunTimeout} while the clock ran on.");
+                throw new TimeoutException($"No overview event arrived within {_runTimeout} while the clock ran on.");
             }
 
             Clock.Advance(step ?? PollInterval);

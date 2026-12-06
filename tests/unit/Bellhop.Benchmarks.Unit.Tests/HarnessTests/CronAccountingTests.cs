@@ -6,8 +6,8 @@ namespace Bellhop.Benchmarks.Tests.HarnessTests;
 
 public sealed class CronAccountingTests
 {
-    private static readonly DateTimeOffset Start = new(2026, 12, 3, 12, 0, 0, TimeSpan.Zero);
-    private static readonly TimeSpan OnTimeBound = TimeSpan.FromSeconds(1);
+    private static readonly DateTimeOffset _start = new(2026, 12, 3, 12, 0, 0, TimeSpan.Zero);
+    private static readonly TimeSpan _onTimeBound = TimeSpan.FromSeconds(1);
 
     private readonly List<RecurringOccurrence> _occurrences = [];
     private readonly Dictionary<JobId, DateTimeOffset> _starts = [];
@@ -76,7 +76,7 @@ public sealed class CronAccountingTests
             Id = 99,
             RecurringJobName = "bench-cron",
             State = RecurringOccurrenceState.Skipped,
-            ScheduledFor = Start.AddSeconds(1),
+            ScheduledFor = _start.AddSeconds(1),
             SkipReason = RecurringOccurrenceSkipReason.Overlap,
         });
 
@@ -126,7 +126,7 @@ public sealed class CronAccountingTests
         }
 
         var accounting = CronAccounting.Account(
-            Start.AddMilliseconds(400), Start.AddSeconds(5).AddMilliseconds(400), _occurrences, _starts, OnTimeBound);
+            _start.AddMilliseconds(400), _start.AddSeconds(5).AddMilliseconds(400), _occurrences, _starts, _onTimeBound);
 
         accounting.Should().BeEquivalentTo(new { Due = 5, OnTime = 5, Enqueued = 5 }, "the instants are seconds 1 to 5");
     }
@@ -240,7 +240,7 @@ public sealed class CronAccountingTests
     public void Account_OccurrenceInstantWithAnOffset_MatchesItsUtcInstant()
     {
         var id = new JobId("offset-job");
-        var instant = Start.AddSeconds(1).ToOffset(TimeSpan.FromHours(2));
+        var instant = _start.AddSeconds(1).ToOffset(TimeSpan.FromHours(2));
         _occurrences.Add(StartedOccurrence(instant, id));
         _starts[id] = instant.AddMilliseconds(80);
 
@@ -266,8 +266,8 @@ public sealed class CronAccountingTests
     [Trait("Req", "TECH-123")]
     public void Account_NullArguments_AreRejected()
     {
-        var noOccurrences = () => CronAccounting.Account(Start, Start.AddSeconds(1), null!, _starts, OnTimeBound);
-        var noStarts = () => CronAccounting.Account(Start, Start.AddSeconds(1), _occurrences, null!, OnTimeBound);
+        var noOccurrences = () => CronAccounting.Account(_start, _start.AddSeconds(1), null!, _starts, _onTimeBound);
+        var noStarts = () => CronAccounting.Account(_start, _start.AddSeconds(1), _occurrences, null!, _onTimeBound);
 
         noOccurrences.Should().ThrowExactly<ArgumentNullException>().WithParameterName("occurrences");
         noStarts.Should().ThrowExactly<ArgumentNullException>().WithParameterName("handlerStarts");
@@ -276,7 +276,7 @@ public sealed class CronAccountingTests
     private void Occur(int second, TimeSpan? startedAfter)
     {
         var id = new JobId($"job-{_occurrences.Count}");
-        var instant = Start.AddSeconds(second);
+        var instant = _start.AddSeconds(second);
         _occurrences.Add(StartedOccurrence(instant, id));
         if (startedAfter is { } lag)
         {
@@ -294,5 +294,5 @@ public sealed class CronAccountingTests
     };
 
     private CronAccounting AccountSeconds(int fromSecond, int toSecond) =>
-        CronAccounting.Account(Start.AddSeconds(fromSecond), Start.AddSeconds(toSecond), _occurrences, _starts, OnTimeBound);
+        CronAccounting.Account(_start.AddSeconds(fromSecond), _start.AddSeconds(toSecond), _occurrences, _starts, _onTimeBound);
 }

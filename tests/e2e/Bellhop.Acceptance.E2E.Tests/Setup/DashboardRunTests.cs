@@ -19,7 +19,7 @@ namespace Bellhop.Acceptance.Tests.Setup;
 /// </summary>
 public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture browser)
 {
-    private static readonly List<string> WcagTags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+    private static readonly List<string> _wcagTags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
     public static TheoryData<int> Widths => [360, 768, 1024, 1440];
 
@@ -561,7 +561,7 @@ public sealed partial class DashboardRunTests(DemoApps apps, BrowserFixture brow
 
     private static async Task<string> ScanAsync(IPage page, string theme, List<string> scans)
     {
-        var result = await page.RunAxe(new AxeRunOptions { RunOnly = new RunOnlyOptions { Type = "tag", Values = WcagTags } });
+        var result = await page.RunAxe(new AxeRunOptions { RunOnly = new RunOnlyOptions { Type = "tag", Values = _wcagTags } });
         var line = $"{page.Url} in the {theme}: {result.Violations.Length} violations, {result.Passes.Length} rules passed";
         scans.Add(line);
         result.Violations.Should().BeEmpty(

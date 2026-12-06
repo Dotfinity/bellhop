@@ -20,14 +20,14 @@ internal sealed class RedisJobIds
     public const long MaxSequence = (1L << 53) - 1;
 
     // The characters of an id in ordinal order; a score of an id the store never gave counts them from 1, and 0 for none.
-    private const string Alphabet = "-0123456789_abcdefghijklmnopqrstuvwxyz";
+    private const string _alphabet = "-0123456789_abcdefghijklmnopqrstuvwxyz";
 
     // 39 ^ 10 is below 2 ^ 53, so ten characters give an exact score below every sequence number.
-    private const int ForeignPrefixLength = 10;
+    private const int _foreignPrefixLength = 10;
 
-    private const long ForeignBase = 1L << 53;
+    private const long _foreignBase = 1L << 53;
 
-    private const int SequenceDigits = 19;
+    private const int _sequenceDigits = 19;
 
     private readonly string _suffix;
 
@@ -41,9 +41,9 @@ internal sealed class RedisJobIds
     public bool TrySequence(string id, out long sequence)
     {
         sequence = 0;
-        return id.Length == SequenceDigits + _suffix.Length
-            && id.AsSpan(SequenceDigits).SequenceEqual(_suffix)
-            && long.TryParse(id.AsSpan(0, SequenceDigits), NumberStyles.None, CultureInfo.InvariantCulture, out sequence)
+        return id.Length == _sequenceDigits + _suffix.Length
+            && id.AsSpan(_sequenceDigits).SequenceEqual(_suffix)
+            && long.TryParse(id.AsSpan(0, _sequenceDigits), NumberStyles.None, CultureInfo.InvariantCulture, out sequence)
             && sequence is >= 1 and <= MaxSequence;
     }
 
@@ -54,12 +54,12 @@ internal sealed class RedisJobIds
     public static long ForeignScore(string id)
     {
         long prefix = 0;
-        for (var i = 0; i < ForeignPrefixLength; i++)
+        for (var i = 0; i < _foreignPrefixLength; i++)
         {
-            prefix = (prefix * (Alphabet.Length + 1)) + (i < id.Length ? Alphabet.IndexOf(id[i], StringComparison.Ordinal) + 1 : 0);
+            prefix = (prefix * (_alphabet.Length + 1)) + (i < id.Length ? _alphabet.IndexOf(id[i], StringComparison.Ordinal) + 1 : 0);
         }
 
-        return prefix - ForeignBase;
+        return prefix - _foreignBase;
     }
 
     /// <summary>

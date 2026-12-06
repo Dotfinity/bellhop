@@ -12,10 +12,10 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class CleanupBatchTests(PostgresServer server)
 {
-    private const int Expired = 1_234;
-    private const int Kept = 10;
-    private static readonly TimeSpan Week = TimeSpan.FromDays(7);
-    private static readonly TimeSpan Month = TimeSpan.FromDays(30);
+    private const int _expired = 1_234;
+    private const int _kept = 10;
+    private static readonly TimeSpan _week = TimeSpan.FromDays(7);
+    private static readonly TimeSpan _month = TimeSpan.FromDays(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -46,25 +46,25 @@ public sealed class CleanupBatchTests(PostgresServer server)
         var (expiredSql, keptSql, remaining) = Seed(cleanup);
         await db.ExecuteAsync(expiredSql);
         await db.ExecuteAsync(keptSql);
-        var before = await db.NowAsync() - Week;
+        var before = await db.NowAsync() - _week;
 
         var removed = new List<int>();
         for (var call = 0; call < 50 && (removed.Count == 0 || removed[^1] > 0); call++)
         {
             removed.Add(cleanup switch
             {
-                "jobs" => (await store.RemoveExpiredJobsAsync(Week, Week, Month, batch, "cleaner", Ct)).Jobs.Count,
-                "batches" => (await store.RemoveExpiredBatchesAsync(Week, Week, Month, batch, "cleaner", Ct)).Sum(r => r.Members.Count),
-                "missed instants" => await store.RemoveExpiredRecurringMissesAsync(Month, batch, Ct),
+                "jobs" => (await store.RemoveExpiredJobsAsync(_week, _week, _month, batch, "cleaner", Ct)).Jobs.Count,
+                "batches" => (await store.RemoveExpiredBatchesAsync(_week, _week, _month, batch, "cleaner", Ct)).Sum(r => r.Members.Count),
+                "missed instants" => await store.RemoveExpiredRecurringMissesAsync(_month, batch, Ct),
                 _ => await store.RemoveNodeSamplesAsync(before, batch, Ct),
             });
         }
 
-        var full = Enumerable.Repeat(batch, Expired / batch);
+        var full = Enumerable.Repeat(batch, _expired / batch);
         removed.Should().Equal(
-            [.. full, Expired % batch, 0],
+            [.. full, _expired % batch, 0],
             "each call removes a full batch of {0} while more than one is left, then the rest, then none", batch);
-        (await db.ScalarAsync<long>(remaining)).Should().Be(Kept, "only the records not yet expired are left");
+        (await db.ScalarAsync<long>(remaining)).Should().Be(_kept, "only the records not yet expired are left");
     }
 
     /// <summary>
@@ -88,7 +88,7 @@ public sealed class CleanupBatchTests(PostgresServer server)
         const int Batch = 120;
         await using var db = await server.CreateDatabaseAsync();
         await ReleaseBefore.MigrateToAsync(db, version);
-        await db.ExecuteAsync(Jobs(Expired, "8 days", batched: false));
+        await db.ExecuteAsync(Jobs(_expired, "8 days", batched: false));
         await db.ExecuteAsync("ANALYZE");
 
         await using var connection = await db.OpenAsync();
@@ -99,9 +99,9 @@ public sealed class CleanupBatchTests(PostgresServer server)
             "ANALYZE",
             p =>
             {
-                p.AddWithValue("succeeded_retention", NpgsqlDbType.Interval, Week);
-                p.AddWithValue("cancelled_retention", NpgsqlDbType.Interval, Week);
-                p.AddWithValue("dead_lettered_retention", NpgsqlDbType.Interval, Month);
+                p.AddWithValue("succeeded_retention", NpgsqlDbType.Interval, _week);
+                p.AddWithValue("cancelled_retention", NpgsqlDbType.Interval, _week);
+                p.AddWithValue("dead_lettered_retention", NpgsqlDbType.Interval, _month);
                 p.AddWithValue("max_count", NpgsqlDbType.Integer, Batch);
             },
             transaction);
@@ -114,16 +114,16 @@ public sealed class CleanupBatchTests(PostgresServer server)
     }
 
     /// <summary>
-    /// The statements that store <see cref="Expired"/> records past their retention and <see cref="Kept"/> within it, and
+    /// The statements that store <see cref="_expired"/> records past their retention and <see cref="_kept"/> within it, and
     /// the count of what is left: jobs that succeeded 8 days ago and 1; batches of one member each, succeeded 8 days ago
     /// and 1, so a batch's members count one per batch; instants missed 31 days ago and 1; samples taken 8 days ago and 1.
     /// </summary>
     private static (string Expired, string Kept, string Remaining) Seed(string cleanup) => cleanup switch
     {
-        "jobs" => (Jobs(Expired, "8 days", batched: false), Jobs(Kept, "1 day", batched: false), "SELECT count(*) FROM bellhop.jobs"),
-        "batches" => (Jobs(Expired, "8 days", batched: true), Jobs(Kept, "1 day", batched: true), "SELECT count(*) FROM bellhop.batches"),
-        "missed instants" => (Misses(Expired, "31 days"), Misses(Kept, "1 day"), "SELECT count(*) FROM bellhop.recurring_misses"),
-        _ => (Samples(Expired, "8 days"), Samples(Kept, "1 day"), "SELECT count(*) FROM bellhop.node_samples"),
+        "jobs" => (Jobs(_expired, "8 days", batched: false), Jobs(_kept, "1 day", batched: false), "SELECT count(*) FROM bellhop.jobs"),
+        "batches" => (Jobs(_expired, "8 days", batched: true), Jobs(_kept, "1 day", batched: true), "SELECT count(*) FROM bellhop.batches"),
+        "missed instants" => (Misses(_expired, "31 days"), Misses(_kept, "1 day"), "SELECT count(*) FROM bellhop.recurring_misses"),
+        _ => (Samples(_expired, "8 days"), Samples(_kept, "1 day"), "SELECT count(*) FROM bellhop.node_samples"),
     };
 
     private static string Jobs(int count, string ago, bool batched) => FormattableString.Invariant(

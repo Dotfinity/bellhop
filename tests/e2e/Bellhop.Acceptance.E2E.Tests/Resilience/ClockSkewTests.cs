@@ -12,8 +12,8 @@ namespace Bellhop.Acceptance.Tests.Resilience;
 /// </summary>
 public sealed class ClockSkewTests(DemoApps apps)
 {
-    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan Tolerance = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan _leaseDuration = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _tolerance = TimeSpan.FromSeconds(3);
 
     [Theory]
     [InlineData(120)]
@@ -32,14 +32,14 @@ public sealed class ClockSkewTests(DemoApps apps)
 
         var warning = await node.WaitForEventAsync(1018, "warns that its clock is skewed from the store's");
         warning.Level.Should().Be("Warning");
-        TimeSpan.Parse(warning.State["Skew"], CultureInfo.InvariantCulture).Should().BeCloseTo(offset.Duration(), Tolerance, "the warning names the measured skew");
+        TimeSpan.Parse(warning.State["Skew"], CultureInfo.InvariantCulture).Should().BeCloseTo(offset.Duration(), _tolerance, "the warning names the measured skew");
         warning.State["Direction"].Should().Be(databaseAheadSeconds > 0 ? "behind" : "ahead of");
 
         // Due by a delay: from the store's clock, and run when that clock reaches it.
         var delayedAt = DateTimeOffset.UtcNow;
         var delayed = await node.CreateAsync("schedule-in 10 delayed");
         var stored = await cluster.Rows.JobAsync(delayed);
-        stored.CreatedAt.Should().BeCloseTo(delayedAt + offset, Tolerance, "it is created at the store's time");
+        stored.CreatedAt.Should().BeCloseTo(delayedAt + offset, _tolerance, "it is created at the store's time");
         (stored.ScheduledAt!.Value - stored.CreatedAt).Should().BeCloseTo(TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(100));
 
         // Due at a time the node read from its own clock: compared with the store's clock, so it is long past when the
@@ -52,7 +52,7 @@ public sealed class ClockSkewTests(DemoApps apps)
 
         await cluster.Rows.UntilStateAsync(delayed, JobState.Succeeded, TimeSpan.FromSeconds(30));
         var claim = (await cluster.Rows.TransitionsAsync(delayed)).Single(t => t.Reason == JobTransitionReason.Claimed);
-        (claim.At - stored.ScheduledAt!.Value).Should().BeGreaterThanOrEqualTo(TimeSpan.Zero).And.BeLessThan(Tolerance, "it is claimed once the store's clock reaches its due time");
+        (claim.At - stored.ScheduledAt!.Value).Should().BeGreaterThanOrEqualTo(TimeSpan.Zero).And.BeLessThan(_tolerance, "it is claimed once the store's clock reaches its due time");
         (DateTimeOffset.UtcNow - delayedAt).Should().BeLessThan(TimeSpan.FromSeconds(30), "the skew does not delay it");
 
         if (databaseAheadSeconds < 0)
@@ -67,8 +67,8 @@ public sealed class ClockSkewTests(DemoApps apps)
         await node.WaitForLogAsync(l => l.Message == $"Holding job {held} until this process is killed.", "runs the held job");
         var running = await cluster.Rows.JobAsync(held);
         var claimed = (await cluster.Rows.TransitionsAsync(held)).Single(t => t.Reason == JobTransitionReason.Claimed);
-        claimed.At.Should().BeCloseTo(DateTimeOffset.UtcNow + offset, Tolerance + Tolerance, "the claim is stamped with the store's time");
-        (running.LeaseExpiresAt!.Value - claimed.At).Should().BeCloseTo(LeaseDuration, Tolerance, "the lease runs for LeaseDuration from the store's time");
+        claimed.At.Should().BeCloseTo(DateTimeOffset.UtcNow + offset, _tolerance + _tolerance, "the claim is stamped with the store's time");
+        (running.LeaseExpiresAt!.Value - claimed.At).Should().BeCloseTo(_leaseDuration, _tolerance, "the lease runs for LeaseDuration from the store's time");
 
         node.Logs.Where(l => l.IsBellhop && l.Level is "Error" or "Critical").Should().BeEmpty();
         cluster.ShouldNotHaveLeakedSecrets();

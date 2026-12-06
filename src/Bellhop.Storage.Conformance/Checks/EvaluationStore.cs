@@ -31,7 +31,7 @@ internal abstract class EvaluationStore : IAsyncDisposable
 
     public static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
-    private static readonly TimeSpan LongJobLease = TimeSpan.FromDays(2);
+    private static readonly TimeSpan _longJobLease = TimeSpan.FromDays(2);
 
     /// <summary>The store in the default namespace.</summary>
     public abstract IJobStore Store { get; }
@@ -110,7 +110,7 @@ internal abstract class EvaluationStore : IAsyncDisposable
     /// <summary>Claims the enqueued job by its id, under a job lease that outlives the check unless one is given.</summary>
     public static async Task<ClaimedJob> ClaimAsync(IJobStore store, JobId id, TimeSpan? lease = null)
     {
-        var claimed = (await store.ClaimJobByIdAsync(id, Runner, lease ?? LongJobLease, Ct)).Claimed;
+        var claimed = (await store.ClaimJobByIdAsync(id, Runner, lease ?? _longJobLease, Ct)).Claimed;
         claimed.Should().NotBeNull("job {0} is enqueued", id);
         return claimed!;
     }

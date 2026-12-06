@@ -14,12 +14,12 @@ namespace Bellhop.Redis.Tests.Scripts;
 /// </summary>
 public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server)
 {
-    private const string Node = "node-a";
-    private const string Recurring = "nightly";
+    private const string _node = "node-a";
+    private const string _recurring = "nightly";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
-    private static readonly JobClaim Claim = new(Node, ["default"], ["PlainJob"], Lease);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobClaim _claim = new(_node, ["default"], ["PlainJob"], _lease);
 
     /// <summary>Each case: what it sets up through the store, and the transition it records, which checks it happened.</summary>
     private static Dictionary<string, Func<RedisTestScope, RedisJobStore, Task<Func<Task>>>> Cases { get; } = new()
@@ -36,56 +36,56 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
         ["claim"] = async (_, store) =>
         {
             await store.CreateJobAsync(New(), "client", Ct);
-            return async () => (await store.ClaimJobAsync(Claim, Ct)).Should().NotBeNull();
+            return async () => (await store.ClaimJobAsync(_claim, Ct)).Should().NotBeNull();
         },
         ["claim by id"] = async (_, store) =>
         {
             var id = await CreateAsync(store);
-            return async () => (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed.Should().NotBeNull();
+            return async () => (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed.Should().NotBeNull();
         },
         ["concurrency admission, admitted"] = async (_, store) =>
         {
             await store.CreateJobAsync(New(concurrencyKey: "tenant-1"), "client", Ct);
-            return async () => (await store.ClaimJobAsync(Claim, Ct)).Should().NotBeNull();
+            return async () => (await store.ClaimJobAsync(_claim, Ct)).Should().NotBeNull();
         },
         ["concurrency admission, refused"] = async (_, store) =>
         {
             await store.CreateJobsAsync([New(concurrencyKey: "tenant-1"), New(concurrencyKey: "tenant-1")], "client", Ct);
-            (await store.ClaimJobAsync(Claim, Ct)).Should().NotBeNull();
-            return async () => (await store.ClaimJobAsync(Claim, Ct)).Should().BeNull("the key's one slot is taken");
+            (await store.ClaimJobAsync(_claim, Ct)).Should().NotBeNull();
+            return async () => (await store.ClaimJobAsync(_claim, Ct)).Should().BeNull("the key's one slot is taken");
         },
         ["lease renewal"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.RenewLeaseAsync(id, token, Lease, Ct)).Should().NotBeNull();
+            return async () => (await store.RenewLeaseAsync(id, token, _lease, Ct)).Should().NotBeNull();
         },
-        ["node heartbeat"] = (_, store) => Measure(() => store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct)),
+        ["node heartbeat"] = (_, store) => Measure(() => store.RecordHeartbeatAsync(new NodeHeartbeat(_node, ["PlainJob"]), Ct)),
         ["complete"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.MarkJobSucceededAsync(id, token, Node, null, Ct)).Should().NotBeNull();
+            return async () => (await store.MarkJobSucceededAsync(id, token, _node, null, Ct)).Should().NotBeNull();
         },
         ["complete with a result"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.MarkJobSucceededWithResultAsync(id, token, Node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
+            return async () => (await store.MarkJobSucceededWithResultAsync(id, token, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
         },
         ["fail for a retry"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.MarkJobFailedAsync(id, token, Node, Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+            return async () => (await store.MarkJobFailedAsync(id, token, _node, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         },
         ["retry"] = async (scope, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            await store.MarkJobFailedAsync(id, token, Node, Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
+            await store.MarkJobFailedAsync(id, token, _node, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
             scope.PassTime(TimeSpan.FromMinutes(2));
-            return async () => (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), Node, Ct)).Promoted.Should().Equal(id);
+            return async () => (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), _node, Ct)).Promoted.Should().Equal(id);
         },
         ["dead-letter"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.MarkJobFailedAsync(id, token, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+            return async () => (await store.MarkJobFailedAsync(id, token, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         },
         ["cancel an enqueued job"] = async (_, store) =>
         {
@@ -101,23 +101,23 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
         {
             var (id, token) = await ClaimedAsync(store);
             await store.CancelJobAsync(id, "operator", Ct);
-            return async () => (await store.MarkJobCancelledAsync(id, token, Node, null, null, Ct)).Should().NotBeNull();
+            return async () => (await store.MarkJobCancelledAsync(id, token, _node, null, null, Ct)).Should().NotBeNull();
         },
         ["release"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.ReleaseJobAsync(id, token, Node, Ct)).Should().BeTrue();
+            return async () => (await store.ReleaseJobAsync(id, token, _node, Ct)).Should().BeTrue();
         },
         ["recover"] = async (scope, store) =>
         {
             var (id, _) = await ClaimedAsync(store);
-            scope.PassTime(Lease * 2);
-            return async () => (await store.RecoverExpiredLeasesAsync(10, Node, Ct)).Select(j => j.Id).Should().Equal(id);
+            scope.PassTime(_lease * 2);
+            return async () => (await store.RecoverExpiredLeasesAsync(10, _node, Ct)).Select(j => j.Id).Should().Equal(id);
         },
         ["requeue"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            await store.MarkJobFailedAsync(id, token, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+            await store.MarkJobFailedAsync(id, token, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
             return async () => (await store.RequeueJobAsync(id, "operator", JobState.DeadLettered, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         },
         ["delete"] = async (_, store) =>
@@ -131,10 +131,10 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
             var due = new DateTimeOffset(now.UtcTicks - (now.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero).AddMinutes(-2);
             (await store.AddRecurringJobAsync(RecurringJob(due), Ct)).Should().BeTrue();
             var read = (await store.GetDueRecurringJobsAsync(10, Ct)).Should().ContainSingle().Subject;
-            var occurrence = new NewOccurrence(Recurring, New(), OverlapPolicy.Allow, 1, due);
+            var occurrence = new NewOccurrence(_recurring, New(), OverlapPolicy.Allow, 1, due);
             return async () =>
             {
-                var written = await store.WriteRecurringJobAsync(RecurringJobWrite.Trigger(read, due.AddHours(1), null, [occurrence], null), Node, Ct);
+                var written = await store.WriteRecurringJobAsync(RecurringJobWrite.Trigger(read, due.AddHours(1), null, [occurrence], null), _node, Ct);
                 written!.Occurrences.Should().ContainSingle().Which.Job.Should().NotBeNull();
             };
         },
@@ -184,12 +184,12 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
     private static async Task<(JobId Id, string Token)> ClaimedAsync(RedisJobStore store)
     {
         var id = await CreateAsync(store);
-        return (id, (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!.LeaseToken);
+        return (id, (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!.LeaseToken);
     }
 
     private static RecurringJobRecord RecurringJob(DateTimeOffset nextRunAt) => new()
     {
-        Name = Recurring,
+        Name = _recurring,
         Origin = RecurringJobOrigin.Runtime,
         JobName = "PlainJob",
         Schedule = "0 * * * *",

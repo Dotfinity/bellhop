@@ -37,7 +37,7 @@ namespace Bellhop.SqlServer.Storage;
 internal sealed class SqlServerAlertsStore
 {
     // Rules are inserted this many to a statement: ten parameters each, well under the 2,100 a command takes.
-    private const int RulesPerInsert = 100;
+    private const int _rulesPerInsert = 100;
 
     private readonly SqlServerJobStore _store;
     private readonly string _takeLease;
@@ -463,7 +463,7 @@ internal sealed class SqlServerAlertsStore
                     await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
                 }
 
-                foreach (var chunk in rules.Chunk(RulesPerInsert))
+                foreach (var chunk in rules.Chunk(_rulesPerInsert))
                 {
                     await using var command = new SqlCommand(InsertRules(chunk.Length), connection, transaction);
                     for (var i = 0; i < chunk.Length; i++)

@@ -13,7 +13,7 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class DashboardApiKeyRevokeTests
 {
-    private const string Revoke = "/api/keys/revoke";
+    private const string _revoke = "/api/keys/revoke";
 
     [Fact]
     [Trait("Req", "REQ-338")]
@@ -87,7 +87,7 @@ public sealed class DashboardApiKeyRevokeTests
             _ => ((Principal?)null, target),
         };
 
-        var (status, body) = await app.PostAsync(Revoke, OperateApiChecks.Body(("name", "target")), principal, key);
+        var (status, body) = await app.PostAsync(_revoke, OperateApiChecks.Body(("name", "target")), principal, key);
 
         var expected = refuser switch
         {
@@ -140,9 +140,9 @@ public sealed class DashboardApiKeyRevokeTests
         await app.CreateKeyAsync("known", "view");
         var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
 
-        var (unknown, unknownBody) = await app.PostAsync(Revoke, OperateApiChecks.Body(("name", "unknown")), ApiKeyApp.Operator);
-        var (invalid, invalidBody) = await app.PostAsync(Revoke, OperateApiChecks.Body(("name", "Known")), ApiKeyApp.Operator);
-        var (none, noneBody) = await app.PostAsync(Revoke, "{}", ApiKeyApp.Operator);
+        var (unknown, unknownBody) = await app.PostAsync(_revoke, OperateApiChecks.Body(("name", "unknown")), ApiKeyApp.Operator);
+        var (invalid, invalidBody) = await app.PostAsync(_revoke, OperateApiChecks.Body(("name", "Known")), ApiKeyApp.Operator);
+        var (none, noneBody) = await app.PostAsync(_revoke, "{}", ApiKeyApp.Operator);
 
         (unknown, ApiKeyApp.Detail(unknownBody)).Should().Be((HttpStatusCode.NotFound, DashboardApiKeys.UnknownKey));
         invalid.Should().Be(HttpStatusCode.BadRequest);
@@ -175,7 +175,7 @@ public sealed class DashboardApiKeyRevokeTests
         var failure = new InvalidOperationException("The store at db-host-7 refused the connection.");
         app.Store.ApiKeyFailure = failure;
 
-        var (status, body) = await app.PostAsync(Revoke, OperateApiChecks.Body(("name", "ci")), ApiKeyApp.Operator);
+        var (status, body) = await app.PostAsync(_revoke, OperateApiChecks.Body(("name", "ci")), ApiKeyApp.Operator);
 
         status.Should().Be(HttpStatusCode.ServiceUnavailable);
         body.Should().NotContain("db-host-7");
@@ -192,7 +192,7 @@ public sealed class DashboardApiKeyRevokeTests
         await app.CreateKeyAsync("ci", "operate");
         app.Store.ApiKeyFailure = new NotSupportedException("This store has no API keys.");
 
-        var (status, body) = await app.PostAsync(Revoke, OperateApiChecks.Body(("name", "ci")), ApiKeyApp.Operator);
+        var (status, body) = await app.PostAsync(_revoke, OperateApiChecks.Body(("name", "ci")), ApiKeyApp.Operator);
 
         (status, ApiKeyApp.Detail(body)).Should().Be((HttpStatusCode.ServiceUnavailable, DashboardActions.Failed),
             "a revoke is two writes, so a store that refuses one may have made the other");

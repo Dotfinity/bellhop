@@ -27,22 +27,22 @@ namespace Bellhop.Dashboard.Tests.Actions;
 /// </summary>
 public sealed class DashboardActionsTests
 {
-    private const string Failed = "The action failed; it may or may not have been made. See the server's log.";
+    private const string _failed = "The action failed; it may or may not have been made. See the server's log.";
 
     /// <summary>Recognisable in a payload, so a test can show it reaches no log entry.</summary>
-    private const string PayloadCanary = "payload-canary-7f3";
+    private const string _payloadCanary = "payload-canary-7f3";
 
     /// <summary>Recognisable in a value a request sends, so a test can show no answer quotes it.</summary>
-    private const string Sent = "Qx7sent";
+    private const string _sent = "Qx7sent";
 
     /// <summary>A header a theory case leaves out.</summary>
-    private const string Absent = "(absent)";
+    private const string _absent = "(absent)";
 
-    private static readonly string Path = TestApp.Path;
-    private static readonly Principal Operator = OperateApi.Operator;
+    private static readonly string _path = TestApp.Path;
+    private static readonly Principal _operator = OperateApi.Operator;
 
     // The audit log quotes the principal, as it does the target; after Operator, which it reads.
-    private static readonly string Audited = $"\"{Operator.Name}\"";
+    private static readonly string _audited = $"\"{_operator.Name}\"";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -61,19 +61,19 @@ public sealed class DashboardActionsTests
 
         foreach (var (path, body) in bodies)
         {
-            var (status, detail) = await PostAsync(app, path, JsonBody(body), Operator, ("Sec-Fetch-Site", site));
+            var (status, detail) = await PostAsync(app, path, JsonBody(body), _operator, ("Sec-Fetch-Site", site));
 
             (status, detail).Should().Be((HttpStatusCode.Forbidden, "The dashboard refuses operate actions sent from another site."), path);
         }
 
         await snapshot.ShouldBeUnchangedAsync(app.Memory, "an action from another site changes nothing");
-        using var read = new HttpRequestMessage(HttpMethod.Get, Path + "/api/recurring");
-        Operator.Apply(read);
+        using var read = new HttpRequestMessage(HttpMethod.Get, _path + "/api/recurring");
+        _operator.Apply(read);
         read.Headers.TryAddWithoutValidation("Sec-Fetch-Site", site);
         (await app.App.Client.SendAsync(read, Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "a read changes nothing, so any site may make it");
     }
 
-    public static TheoryData<string> AllowedSites => ["same-origin", "none", Absent];
+    public static TheoryData<string> AllowedSites => ["same-origin", "none", _absent];
 
     [Theory]
     [MemberData(nameof(AllowedSites))]
@@ -85,9 +85,9 @@ public sealed class DashboardActionsTests
 
         foreach (var (path, body) in bodies)
         {
-            var (status, text) = site == Absent
-                ? await PostAsync(app, path, JsonBody(body), Operator)
-                : await PostAsync(app, path, JsonBody(body), Operator, ("Sec-Fetch-Site", site));
+            var (status, text) = site == _absent
+                ? await PostAsync(app, path, JsonBody(body), _operator)
+                : await PostAsync(app, path, JsonBody(body), _operator, ("Sec-Fetch-Site", site));
 
             status.Should().Be(DashboardAccessTests.Performed(path), "{0} answered {1}", path, text);
         }
@@ -110,7 +110,7 @@ public sealed class DashboardActionsTests
         }
     }
 
-    public static TheoryData<string> RefusedMediaTypes => [Absent, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data", "application/jsonp", "text/json"];
+    public static TheoryData<string> RefusedMediaTypes => [_absent, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data", "application/jsonp", "text/json"];
 
     [Theory]
     [MemberData(nameof(RefusedMediaTypes))]
@@ -124,12 +124,12 @@ public sealed class DashboardActionsTests
         foreach (var (path, body) in bodies)
         {
             var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
-            if (mediaType != Absent)
+            if (mediaType != _absent)
             {
                 content.Headers.TryAddWithoutValidation("Content-Type", mediaType);
             }
 
-            var (status, detail) = await PostAsync(app, path, content, Operator);
+            var (status, detail) = await PostAsync(app, path, content, _operator);
 
             status.Should().Be(HttpStatusCode.UnsupportedMediaType, path);
             detail.Should().Contain("application/json", path);
@@ -152,7 +152,7 @@ public sealed class DashboardActionsTests
             var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
             content.Headers.TryAddWithoutValidation("Content-Type", mediaType);
 
-            (await PostAsync(app, path, content, Operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
+            (await PostAsync(app, path, content, _operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
         }
     }
 
@@ -187,55 +187,55 @@ public sealed class DashboardActionsTests
         foreach (var (path, body) in bodies)
         {
             var tooLarge = Padded(body, (16 * 1024) + 1);
-            (await PostAsync(app, path, JsonBody(tooLarge), Operator)).Should().Be(
+            (await PostAsync(app, path, JsonBody(tooLarge), _operator)).Should().Be(
                 (HttpStatusCode.RequestEntityTooLarge, "The body is larger than 16 KiB, the most an action takes."), path);
-            (await PostAsync(app, path, Chunked(tooLarge), Operator)).Status.Should().Be(HttpStatusCode.RequestEntityTooLarge, "{0}, sent without its length", path);
+            (await PostAsync(app, path, Chunked(tooLarge), _operator)).Status.Should().Be(HttpStatusCode.RequestEntityTooLarge, "{0}, sent without its length", path);
         }
 
         await snapshot.ShouldBeUnchangedAsync(app.Memory, "a body too large is not read, so nothing changes");
         foreach (var (path, body) in bodies)
         {
-            (await PostAsync(app, path, JsonBody(Padded(body, 16 * 1024)), Operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
-            (await PostAsync(app, path, Chunked(Padded(body, 16 * 1024)), Operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
+            (await PostAsync(app, path, JsonBody(Padded(body, 16 * 1024)), _operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
+            (await PostAsync(app, path, Chunked(Padded(body, 16 * 1024)), _operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
         }
     }
 
-    /// <summary>A body an action refuses, the action, and what the answer names; the sent value is <see cref="Sent"/>.</summary>
+    /// <summary>A body an action refuses, the action, and what the answer names; the sent value is <see cref="_sent"/>.</summary>
     public static TheoryData<string, string, string, string> RefusedBodies => new()
     {
-        { "an array", "recurring/pause", $"[\"{Sent}\"]", "name" },
-        { "a string", "queues/pause", $"\"{Sent}\"", "queue" },
+        { "an array", "recurring/pause", $"[\"{_sent}\"]", "name" },
+        { "a string", "queues/pause", $"\"{_sent}\"", "queue" },
         { "null", "recurring/trigger", "null", "name" },
-        { "no JSON", "recurring/pause", $"{{name: {Sent}}}", "name" },
-        { "two values", "queues/resume", $"{{\"queue\":\"q\"}} {{\"queue\":\"{Sent}\"}}", "queue" },
+        { "no JSON", "recurring/pause", $"{{name: {_sent}}}", "name" },
+        { "two values", "queues/resume", $"{{\"queue\":\"q\"}} {{\"queue\":\"{_sent}\"}}", "queue" },
         { "an empty body", "recurring/resume", "", "name" },
-        { "an unknown property", "recurring/pause", $"{{\"name\":\"n\",\"{Sent}\":\"x\"}}", "takes only name" },
-        { "a property twice", "queues/pause", $"{{\"queue\":\"q\",\"queue\":\"{Sent}\"}}", "queue more than once" },
+        { "an unknown property", "recurring/pause", $"{{\"name\":\"n\",\"{_sent}\":\"x\"}}", "takes only name" },
+        { "a property twice", "queues/pause", $"{{\"queue\":\"q\",\"queue\":\"{_sent}\"}}", "queue more than once" },
         { "a number", "recurring/trigger", "{\"name\":7317}", "name is not a string" },
         { "a boolean", "dead-letters/requeue", "{\"queue\":true}", "queue is not a string" },
-        { "an object", "recurring/edit", $"{{\"name\":\"n\",\"schedule\":{{\"x\":\"{Sent}\"}},\"timeMode\":\"utc\"}}", "schedule is not a string" },
-        { "an array value", "dead-letters/requeue", $"{{\"tag\":[\"{Sent}\"]}}", "tag is not a string" },
+        { "an object", "recurring/edit", $"{{\"name\":\"n\",\"schedule\":{{\"x\":\"{_sent}\"}},\"timeMode\":\"utc\"}}", "schedule is not a string" },
+        { "an array value", "dead-letters/requeue", $"{{\"tag\":[\"{_sent}\"]}}", "tag is not a string" },
         { "no name", "recurring/trigger", "{}", "no name" },
         { "no queue", "queues/resume", "{\"queue\":null}", "no queue" },
         { "no schedule", "recurring/edit", "{\"name\":\"n\",\"timeMode\":\"utc\"}", "no schedule" },
         { "no time mode", "recurring/edit", "{\"name\":\"n\",\"schedule\":\"0 4 * * *\"}", "no timeMode" },
-        { "another time mode", "recurring/edit", $"{{\"name\":\"n\",\"schedule\":\"0 4 * * *\",\"timeMode\":\"{Sent}\"}}", "timeMode is not utc or local" },
+        { "another time mode", "recurring/edit", $"{{\"name\":\"n\",\"schedule\":\"0 4 * * *\",\"timeMode\":\"{_sent}\"}}", "timeMode is not utc or local" },
         { "an empty name", "recurring/pause", "{\"name\":\"\"}", "name" },
         { "a blank name", "recurring/pause", "{\"name\":\"   \"}", "name" },
-        { "a name with a control character", "recurring/trigger", $"{{\"name\":\"{Sent}\\u0001\"}}", "name" },
-        { "a name too long", "recurring/resume", $"{{\"name\":\"{string.Concat(Enumerable.Repeat(Sent, 30))}\"}}", "name" },
-        { "a lone surrogate", "recurring/pause", $"{{\"name\":\"{Sent}\\ud800\"}}", "name" },
-        { "a queue too long", "queues/pause", $"{{\"queue\":\"{string.Concat(Enumerable.Repeat(Sent, 30))}\"}}", "queue" },
-        { "a job name with a control character", "dead-letters/requeue", $"{{\"name\":\"{Sent}\\n\"}}", "name" },
+        { "a name with a control character", "recurring/trigger", $"{{\"name\":\"{_sent}\\u0001\"}}", "name" },
+        { "a name too long", "recurring/resume", $"{{\"name\":\"{string.Concat(Enumerable.Repeat(_sent, 30))}\"}}", "name" },
+        { "a lone surrogate", "recurring/pause", $"{{\"name\":\"{_sent}\\ud800\"}}", "name" },
+        { "a queue too long", "queues/pause", $"{{\"queue\":\"{string.Concat(Enumerable.Repeat(_sent, 30))}\"}}", "queue" },
+        { "a job name with a control character", "dead-letters/requeue", $"{{\"name\":\"{_sent}\\n\"}}", "name" },
         { "an empty tag", "dead-letters/requeue", "{\"tag\":\"\"}", "tag" },
-        { "a tag too long", "dead-letters/requeue", $"{{\"tag\":\"{string.Concat(Enumerable.Repeat(Sent, 40))}\"}}", "tag" },
-        { "a time that is not a time", "dead-letters/requeue", $"{{\"deadLetteredFrom\":\"{Sent}\"}}", "deadLetteredFrom" },
+        { "a tag too long", "dead-letters/requeue", $"{{\"tag\":\"{string.Concat(Enumerable.Repeat(_sent, 40))}\"}}", "tag" },
+        { "a time that is not a time", "dead-letters/requeue", $"{{\"deadLetteredFrom\":\"{_sent}\"}}", "deadLetteredFrom" },
         { "a time without its offset", "dead-letters/requeue", "{\"deadLetteredBefore\":\"2031-07-04T09:50:00\"}", "deadLetteredBefore" },
         { "a date only", "dead-letters/requeue", "{\"deadLetteredFrom\":\"2031-07-04\"}", "deadLetteredFrom" },
         { "a reversed range", "dead-letters/requeue", "{\"deadLetteredFrom\":\"2031-07-04T10:00:00Z\",\"deadLetteredBefore\":\"2031-07-04T09:00:00Z\"}", "deadLetteredBefore" },
         { "an empty range", "dead-letters/requeue", "{\"deadLetteredFrom\":\"2031-07-04T10:00:00Z\",\"deadLetteredBefore\":\"2031-07-04T11:00:00+01:00\"}", "deadLetteredBefore" },
-        { "a schedule with a control character", "recurring/edit", $"{{\"name\":\"n\",\"schedule\":\"0 4 * * *\\u0007{Sent}\",\"timeMode\":\"utc\"}}", "schedule" },
-        { "a zone with a control character", "recurring/edit", $"{{\"name\":\"n\",\"schedule\":\"0 4 * * *\",\"timeMode\":\"local\",\"timeZone\":\"{Sent}\\u001b\"}}", "timeZone" },
+        { "a schedule with a control character", "recurring/edit", $"{{\"name\":\"n\",\"schedule\":\"0 4 * * *\\u0007{_sent}\",\"timeMode\":\"utc\"}}", "schedule" },
+        { "a zone with a control character", "recurring/edit", $"{{\"name\":\"n\",\"schedule\":\"0 4 * * *\",\"timeMode\":\"local\",\"timeZone\":\"{_sent}\\u001b\"}}", "timeZone" },
     };
 
     [Theory]
@@ -251,11 +251,11 @@ public sealed class DashboardActionsTests
         await DashboardAccessTests.SampleBodiesAsync(app.App);
         var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
 
-        var (status, detail) = await PostAsync(app, $"{Path}/api/{action}", JsonBody(body), Operator);
+        var (status, detail) = await PostAsync(app, $"{_path}/api/{action}", JsonBody(body), _operator);
 
         status.Should().Be(HttpStatusCode.BadRequest, refused);
         detail.Should().Contain(names, refused);
-        detail.Should().NotContain(Sent, "the answer never quotes what was sent ({0})", refused);
+        detail.Should().NotContain(_sent, "the answer never quotes what was sent ({0})", refused);
         detail.Should().NotContain("2031-07-04", "the answer never quotes what was sent ({0})", refused);
         detail.Should().NotMatchRegex(@"[\u0000-\u001f]", "no control character reaches the page ({0})", refused);
         await snapshot.ShouldBeUnchangedAsync(app.Memory, $"{refused} changes nothing");
@@ -277,7 +277,7 @@ public sealed class DashboardActionsTests
 
         foreach (var (path, body) in bodies)
         {
-            (await PostAsync(app, path, JsonBody(body), Operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
+            (await PostAsync(app, path, JsonBody(body), _operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
         }
 
         (await app.Memory.GetJobAsync(letter, Ct))!.State.Should().Be(JobState.Enqueued, "the dead letter was requeued");
@@ -307,7 +307,7 @@ public sealed class DashboardActionsTests
 
         foreach (var (path, body) in bodies)
         {
-            (await PostAsync(app, path, JsonBody(body), Operator)).Should().Be((HttpStatusCode.ServiceUnavailable, "The Bellhop node is not running."), path);
+            (await PostAsync(app, path, JsonBody(body), _operator)).Should().Be((HttpStatusCode.ServiceUnavailable, "The Bellhop node is not running."), path);
         }
 
         foreach (var read in new[] { "recurring", "queues" })
@@ -348,12 +348,12 @@ public sealed class DashboardActionsTests
                 break;
         }
 
-        var (status, detail) = await PostAsync(app, $"{Path}/api/{action}", JsonBody(bodies[$"{Path}/api/{action}"]), Operator);
+        var (status, detail) = await PostAsync(app, $"{_path}/api/{action}", JsonBody(bodies[$"{_path}/api/{action}"]), _operator);
 
-        (status, detail).Should().Be((HttpStatusCode.ServiceUnavailable, Failed));
+        (status, detail).Should().Be((HttpStatusCode.ServiceUnavailable, _failed));
         var failed = app.App.Logged("DashboardActionFailed").Should().ContainSingle().Subject;
         (failed.EventId.Id, failed.Level, failed.Exception).Should().Be((3014, LogLevel.Warning, (Exception?)failure));
-        failed.Value("Principal").Should().Be(Audited, "the principal is quoted in the audit log, as the target is");
+        failed.Value("Principal").Should().Be(_audited, "the principal is quoted in the audit log, as the target is");
         app.App.Logged("DashboardActionPerformed").Should().BeEmpty();
     }
 
@@ -374,9 +374,9 @@ public sealed class DashboardActionsTests
             }
         };
 
-        var (status, detail) = await PostAsync(app, $"{Path}/api/dead-letters/requeue", JsonBody(OperateApiChecks.Body(("name", "part-way"))), Operator);
+        var (status, detail) = await PostAsync(app, $"{_path}/api/dead-letters/requeue", JsonBody(OperateApiChecks.Body(("name", "part-way"))), _operator);
 
-        (status, detail).Should().Be((HttpStatusCode.ServiceUnavailable, Failed), "one job was requeued before the store refused the next");
+        (status, detail).Should().Be((HttpStatusCode.ServiceUnavailable, _failed), "one job was requeued before the store refused the next");
         var states = new[] { (await app.Memory.GetJobAsync(first, Ct))!.State, (await app.Memory.GetJobAsync(second, Ct))!.State };
         states.Should().BeEquivalentTo([JobState.Enqueued, JobState.DeadLettered]);
         app.App.Logged("DashboardActionFailed").Should().ContainSingle().Which.Exception.Should().BeSameAs(refusal);
@@ -395,7 +395,7 @@ public sealed class DashboardActionsTests
         {
             // A new schedule runs from now, so the edit reads the store's clock, where it waits.
             var held = app.Store.HeldClockReads;
-            var edit = PostAsync(app, $"{Path}/api/recurring/edit", JsonBody(bodies[$"{Path}/api/recurring/edit"]), Operator);
+            var edit = PostAsync(app, $"{_path}/api/recurring/edit", JsonBody(bodies[$"{_path}/api/recurring/edit"]), _operator);
             await Eventually.Async(() => app.Store.HeldClockReads > held, "the edit waits for the store's clock");
 
             app.App.App.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
@@ -422,7 +422,7 @@ public sealed class DashboardActionsTests
             OperateApiChecks.Runtime("other-type", "0 * * * *", OverviewApp.Start.AddHours(1)) with { JobName = "not-registered-here" }, Ct)).Should().BeTrue();
         var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
 
-        var (status, detail) = await PostAsync(app, $"{Path}/api/recurring/trigger", JsonBody(OperateApiChecks.Body(("name", "other-type"))), Operator);
+        var (status, detail) = await PostAsync(app, $"{_path}/api/recurring/trigger", JsonBody(OperateApiChecks.Body(("name", "other-type"))), _operator);
 
         (status, detail).Should().Be((HttpStatusCode.Conflict, DashboardRecurring.JobTypeNotRegistered));
         await snapshot.ShouldBeUnchangedAsync(app.Memory, "no occurrence is created");
@@ -438,7 +438,7 @@ public sealed class DashboardActionsTests
     public async Task EveryAction_IsAuditedWithItsPrincipalActionAndTarget_AndNoLogEntryCarriesAPayload()
     {
         await using var app = await StartAsync();
-        var payload = $"{{\"Email\":\"{PayloadCanary}@example.com\"}}";
+        var payload = $"{{\"Email\":\"{_payloadCanary}@example.com\"}}";
         (await app.Memory.AddRecurringJobAsync(
             OperateApiChecks.Runtime("audited", "0 * * * *", OverviewApp.Start.AddHours(1)) with { Payload = payload }, Ct)).Should().BeTrue();
         (await app.Memory.AddRecurringJobAsync(OperateApiChecks.Code("audited-code", "0 3 * * *", OverviewApp.Start.AddDays(1)) with { Payload = payload }, Ct))
@@ -461,36 +461,36 @@ public sealed class DashboardActionsTests
 
         foreach (var (action, body, _, _) in performed)
         {
-            (await PostAsync(app, $"{Path}/api/{action}", JsonBody(body), Operator)).Status.Should().Be(HttpStatusCode.OK, action);
+            (await PostAsync(app, $"{_path}/api/{action}", JsonBody(body), _operator)).Status.Should().Be(HttpStatusCode.OK, action);
         }
 
-        (await PostAsync(app, $"{Path}/api/recurring/edit", JsonBody(OperateApiChecks.Body(("name", "audited-code"), ("schedule", "0 4 * * *"), ("timeMode", "utc"))), Operator))
+        (await PostAsync(app, $"{_path}/api/recurring/edit", JsonBody(OperateApiChecks.Body(("name", "audited-code"), ("schedule", "0 4 * * *"), ("timeMode", "utc"))), _operator))
             .Status.Should().Be(HttpStatusCode.Conflict);
-        (await PostAsync(app, $"{Path}/api/recurring/pause", JsonBody(OperateApiChecks.Body(("name", "not-stored"))), Operator)).Status.Should().Be(HttpStatusCode.NotFound);
+        (await PostAsync(app, $"{_path}/api/recurring/pause", JsonBody(OperateApiChecks.Body(("name", "not-stored"))), _operator)).Status.Should().Be(HttpStatusCode.NotFound);
         app.Store.ControlFailure = new InvalidOperationException("The store failed.");
-        (await PostAsync(app, $"{Path}/api/queues/pause", JsonBody(OperateApiChecks.Body(("queue", "audited-queue"))), Operator)).Status
+        (await PostAsync(app, $"{_path}/api/queues/pause", JsonBody(OperateApiChecks.Body(("queue", "audited-queue"))), _operator)).Status
             .Should().Be(HttpStatusCode.ServiceUnavailable);
 
         var done = app.App.Logged("DashboardActionPerformed");
         done.Select(e => (e.EventId.Id, e.Level)).Should().AllBeEquivalentTo((3012, LogLevel.Information));
         done.Select(e => (e.Value("Principal"), e.Value("Action"), e.Value("Target")))
-            .Should().Equal(performed.Select(p => ((object?)Audited, (object?)p.Audited, (object?)p.Target)));
+            .Should().Equal(performed.Select(p => ((object?)_audited, (object?)p.Audited, (object?)p.Target)));
         done.Select(e => e.Value("Result")).Should().Equal(
             "occurrence 1 Started", "paused", "resumed", "schedule edited",
             "requeued 1, skipped 0 whose state changed and 0 whose unique key is held", "paused", "resumed", "acknowledged");
         app.App.Logged("DashboardActionRejected").Select(e => (e.EventId.Id, e.Level, e.Value("Principal"), e.Value("Action"), e.Value("Target"), e.Value("Rejection")))
             .Should().Equal(
-                (3013, LogLevel.Information, (object?)Audited, (object?)"edit recurring job schedule", (object?)"recurring job \"audited-code\"", (object?)"DefinedInCode"),
-                (3013, LogLevel.Information, Audited, "pause recurring job", "recurring job \"not-stored\"", "NotFound"));
+                (3013, LogLevel.Information, (object?)_audited, (object?)"edit recurring job schedule", (object?)"recurring job \"audited-code\"", (object?)"DefinedInCode"),
+                (3013, LogLevel.Information, _audited, "pause recurring job", "recurring job \"not-stored\"", "NotFound"));
         var failed = app.App.Logged("DashboardActionFailed").Should().ContainSingle().Subject;
         (failed.EventId.Id, failed.Value("Principal"), failed.Value("Action"), failed.Value("Target"))
-            .Should().Be((3014, (object?)Audited, (object?)"pause queue", (object?)"queue \"audited-queue\""));
+            .Should().Be((3014, (object?)_audited, (object?)"pause queue", (object?)"queue \"audited-queue\""));
 
         app.App.Logs.Entries.Should().NotBeEmpty().And.AllSatisfy(e =>
         {
-            e.Message.Should().NotContain(PayloadCanary, "no log entry carries a payload ({0})", e.EventId.Name);
+            e.Message.Should().NotContain(_payloadCanary, "no log entry carries a payload ({0})", e.EventId.Name);
             (e.State ?? new Dictionary<string, object?>()).Values.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture))
-                .Should().NotContain(v => v != null && v.Contains(PayloadCanary, StringComparison.Ordinal), e.EventId.Name);
+                .Should().NotContain(v => v != null && v.Contains(_payloadCanary, StringComparison.Ordinal), e.EventId.Name);
         });
     }
 
@@ -505,7 +505,7 @@ public sealed class DashboardActionsTests
         (await app.Memory.AddRecurringJobAsync(OperateApiChecks.Code("defined-in-code", "0 3 * * *", OverviewApp.Start.AddDays(1)), Ct)).Should().BeTrue();
         (await app.Memory.AddRecurringJobAsync(
             OperateApiChecks.Runtime("other-type", "0 * * * *", OverviewApp.Start.AddHours(1)) with { JobName = "not-registered-here" }, Ct)).Should().BeTrue();
-        var document = await Json.ReadAsync(await app.App.GetAsync(Path + "/api/openapi.json", OperateApi.Viewer));
+        var document = await Json.ReadAsync(await app.App.GetAsync(_path + "/api/openapi.json", OperateApi.Viewer));
         var problem = document.GetProperty("components").GetProperty("schemas").GetProperty("Problem");
         var required = problem.GetProperty("required").EnumerateArray().Select(p => p.GetString()).ToList();
         var properties = problem.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToList();
@@ -513,26 +513,26 @@ public sealed class DashboardActionsTests
 
         foreach (var (path, body) in bodies)
         {
-            await ShouldBeDocumentedAsync(path, JsonBody(body), Operator, DashboardAccessTests.Performed(path));
-            await ShouldBeDocumentedAsync(path, JsonBody("[]"), Operator, HttpStatusCode.BadRequest);
+            await ShouldBeDocumentedAsync(path, JsonBody(body), _operator, DashboardAccessTests.Performed(path));
+            await ShouldBeDocumentedAsync(path, JsonBody("[]"), _operator, HttpStatusCode.BadRequest);
             await ShouldBeDocumentedAsync(path, JsonBody(body), Principal.Anonymous, HttpStatusCode.Unauthorized);
             await ShouldBeDocumentedAsync(path, JsonBody(body), OperateApi.Viewer, HttpStatusCode.Forbidden);
-            await ShouldBeDocumentedAsync(path, JsonBody(Padded(body, TooLarge(path))), Operator, HttpStatusCode.RequestEntityTooLarge);
-            await ShouldBeDocumentedAsync(path, new StringContent(body, Encoding.UTF8, "text/plain"), Operator, HttpStatusCode.UnsupportedMediaType);
+            await ShouldBeDocumentedAsync(path, JsonBody(Padded(body, TooLarge(path))), _operator, HttpStatusCode.RequestEntityTooLarge);
+            await ShouldBeDocumentedAsync(path, new StringContent(body, Encoding.UTF8, "text/plain"), _operator, HttpStatusCode.UnsupportedMediaType);
             if (path.Contains("/recurring/", StringComparison.Ordinal))
             {
                 var unknown = JsonSerializer.Deserialize<Dictionary<string, string?>>(body)!;
                 unknown["name"] = "not-stored";
-                await ShouldBeDocumentedAsync(path, JsonBody(JsonSerializer.Serialize(unknown)), Operator, HttpStatusCode.NotFound);
+                await ShouldBeDocumentedAsync(path, JsonBody(JsonSerializer.Serialize(unknown)), _operator, HttpStatusCode.NotFound);
             }
         }
 
         await ShouldBeDocumentedAsync(
-            $"{Path}/api/recurring/edit",
+            $"{_path}/api/recurring/edit",
             JsonBody(OperateApiChecks.Body(("name", "defined-in-code"), ("schedule", "0 4 * * *"), ("timeMode", "utc"))),
-            Operator,
+            _operator,
             HttpStatusCode.Conflict);
-        await ShouldBeDocumentedAsync($"{Path}/api/recurring/trigger", JsonBody(OperateApiChecks.Body(("name", "other-type"))), Operator, HttpStatusCode.Conflict);
+        await ShouldBeDocumentedAsync($"{_path}/api/recurring/trigger", JsonBody(OperateApiChecks.Body(("name", "other-type"))), _operator, HttpStatusCode.Conflict);
         app.Store.RecurringReadFailure = new InvalidOperationException("The store is down.");
         app.Store.DeadLetterQueryFailure = new InvalidOperationException("The store is down.");
         app.Store.ControlFailure = new InvalidOperationException("The store is down.");
@@ -543,7 +543,7 @@ public sealed class DashboardActionsTests
         foreach (var (path, body) in bodies.Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)
             && !b.Key.EndsWith(DashboardAccessTests.KeyRevoke, StringComparison.Ordinal)))
         {
-            await ShouldBeDocumentedAsync(path, JsonBody(body), Operator, HttpStatusCode.ServiceUnavailable);
+            await ShouldBeDocumentedAsync(path, JsonBody(body), _operator, HttpStatusCode.ServiceUnavailable);
         }
 
         answered.Select(a => a.Status).Distinct().Should().HaveCount(10, "every status the actions answer is in the run");
@@ -556,7 +556,7 @@ public sealed class DashboardActionsTests
             var text = await response.Content.ReadAsStringAsync(Ct);
             response.StatusCode.Should().Be(status, "{0} answered {1}", path, text);
             answered.Add((path, status));
-            var responses = document.GetProperty("paths").GetProperty(path[(Path + "/api").Length..]).GetProperty("post").GetProperty("responses");
+            var responses = document.GetProperty("paths").GetProperty(path[(_path + "/api").Length..]).GetProperty("post").GetProperty("responses");
             responses.TryGetProperty(((int)status).ToString(CultureInfo.InvariantCulture), out _)
                 .Should().BeTrue("{0} documents the {1} it answers", path, (int)status);
             if (status is HttpStatusCode.OK or HttpStatusCode.Accepted or HttpStatusCode.Unauthorized)
@@ -578,14 +578,14 @@ public sealed class DashboardActionsTests
         // Registered before AddBellhop, so the dashboard acts through it, as through any replaced manager.
         await using var app = TestApp.Create(
             "Production",
-            a => a.MapBellhopDashboard(Path).RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
+            a => a.MapBellhopDashboard(_path).RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
             b => b.AddClient(),
             (s, _) => s.AddSingleton<IRecurringJobManager>(new NewerOccurrenceManager()),
             recordingStore: false);
         await app.StartAsync();
-        var document = await Json.ReadAsync(await app.GetAsync(Path + "/api/openapi.json", OperateApi.Viewer));
+        var document = await Json.ReadAsync(await app.GetAsync(_path + "/api/openapi.json", OperateApi.Viewer));
 
-        var (status, detail) = await PostAsync(app, $"{Path}/api/recurring/trigger", JsonBody(OperateApiChecks.Body(("name", "any"))), Operator);
+        var (status, detail) = await PostAsync(app, $"{_path}/api/recurring/trigger", JsonBody(OperateApiChecks.Body(("name", "any"))), _operator);
 
         (status, detail).Should().Be((HttpStatusCode.InternalServerError, "The dashboard could not show what the store returned; see the server's log."));
         document.GetProperty("paths").GetProperty("/recurring/trigger").GetProperty("post").GetProperty("responses").TryGetProperty("500", out _)
@@ -669,7 +669,7 @@ public sealed class DashboardActionsTests
 
     private static async Task<(HttpStatusCode Status, string Detail)> GetAsync(OverviewApp app, string relative)
     {
-        using var response = await app.App.GetAsync($"{Path}/api/{relative}", OperateApi.Viewer);
+        using var response = await app.App.GetAsync($"{_path}/api/{relative}", OperateApi.Viewer);
         return (response.StatusCode, await DetailAsync(response));
     }
 

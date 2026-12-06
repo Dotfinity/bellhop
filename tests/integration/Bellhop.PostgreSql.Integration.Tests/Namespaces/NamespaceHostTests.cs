@@ -17,7 +17,7 @@ namespace Bellhop.PostgreSql.Tests.Namespaces;
 /// </summary>
 public sealed class NamespaceHostTests(PostgresServer server)
 {
-    private const int JobsPerApp = 25;
+    private const int _jobsPerApp = 25;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -42,7 +42,7 @@ public sealed class NamespaceHostTests(PostgresServer server)
             }
 
             var enqueued = new Dictionary<string, List<JobId>>(StringComparer.Ordinal) { ["a"] = [], ["b"] = [] };
-            for (var i = 1; i <= JobsPerApp; i++)
+            for (var i = 1; i <= _jobsPerApp; i++)
             {
                 foreach (var ns in new[] { "a", "b" })
                 {
@@ -53,30 +53,30 @@ public sealed class NamespaceHostTests(PostgresServer server)
             }
 
             await Eventually.Async(
-                () => ranA.Ran.Count >= JobsPerApp && ranB.Ran.Count >= JobsPerApp,
+                () => ranA.Ran.Count >= _jobsPerApp && ranB.Ran.Count >= _jobsPerApp,
                 "both applications ran their jobs",
                 () => hosts.ForEach(h => h.Clock.Advance(Poll)),
                 TimeSpan.FromSeconds(60));
             // A node records a job's success after its handler returns, so the last one may still be Processing here.
             await Polling.UntilAsync(
-                async () => await db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.jobs WHERE state = {(int)JobState.Succeeded}") >= 2 * JobsPerApp,
+                async () => await db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.jobs WHERE state = {(int)JobState.Succeeded}") >= 2 * _jobsPerApp,
                 "every job's success is recorded");
 
             foreach (var (ns, recorder) in new[] { ("a", ranA), ("b", ranB) })
             {
                 recorder.Ran.Should().OnlyContain(r => r.App == ns, "{0}'s nodes run only the jobs {0} enqueued", ns);
-                recorder.Ran.Select(r => r.Number).Should().BeEquivalentTo(Enumerable.Range(1, JobsPerApp), "each of {0}'s jobs ran once", ns);
+                recorder.Ran.Select(r => r.Number).Should().BeEquivalentTo(Enumerable.Range(1, _jobsPerApp), "each of {0}'s jobs ran once", ns);
                 recorder.Ran.Select(r => r.Id).Should().BeEquivalentTo(enqueued[ns], "{0}'s nodes ran the jobs by the ids {0}'s clients got", ns);
                 (await db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.jobs WHERE namespace = '{ns}' AND state = {(int)JobState.Succeeded}"))
-                    .Should().Be(JobsPerApp, "the jobs table records {0} on each of {0}'s jobs", ns);
+                    .Should().Be(_jobsPerApp, "the jobs table records {0} on each of {0}'s jobs", ns);
                 (await db.ScalarAsync<long>(
                         $"SELECT count(*) FROM bellhop.job_transitions AS t JOIN bellhop.jobs AS j ON j.id = t.job_id " +
                         $"WHERE j.namespace = '{ns}' AND t.reason = {(int)JobTransitionReason.Claimed}"))
-                    .Should().Be(JobsPerApp, "{0}'s jobs were claimed once each", ns);
+                    .Should().Be(_jobsPerApp, "{0}'s jobs were claimed once each", ns);
             }
 
             enqueued["a"].Should().NotIntersectWith(enqueued["b"], "job ids are unique across the namespaces of a store");
-            (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(2 * JobsPerApp, "no job was written in the default namespace");
+            (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(2 * _jobsPerApp, "no job was written in the default namespace");
             (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.nodes WHERE namespace IS DISTINCT FROM 'a' AND namespace IS DISTINCT FROM 'b'"))
                 .Should().Be(0, "each node records its namespace with its heartbeat");
             logs.Entries.Where(e => e.EventId.Name == "NodeRunning").Should().ContainSingle()

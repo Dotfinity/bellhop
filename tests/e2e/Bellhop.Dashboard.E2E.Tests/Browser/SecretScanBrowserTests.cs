@@ -12,7 +12,7 @@ namespace Bellhop.Dashboard.Tests.Browser;
 public sealed class SecretScanBrowserTests(BrowserFixture browser)
 {
     // Records each stream event's data as the page receives it, and its name: the overview stream's, a job's and the nodes'.
-    private const string RecordStreamEvents =
+    private const string _recordStreamEvents =
         """
         window.__streamData = [];
         window.__streamNames = [];
@@ -37,7 +37,7 @@ public sealed class SecretScanBrowserTests(BrowserFixture browser)
         await using var host = await BrowserHost.StartAsync();
         await host.HeartbeatAsync();
         await using var context = await browser.NewContextAsync();
-        await context.AddInitScriptAsync(RecordStreamEvents);
+        await context.AddInitScriptAsync(_recordStreamEvents);
         var findings = new ConcurrentQueue<string>();
         var bodies = new ConcurrentQueue<Task>();
         context.Response += (_, response) =>

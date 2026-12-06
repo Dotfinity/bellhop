@@ -14,7 +14,7 @@ namespace Bellhop.Packaging.Tests.Packages;
 public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IClassFixture<PackedPackages>
 {
     // The application prints one line per part, in this order, and exits 0 only when every part passed.
-    private static readonly string[] Parts =
+    private static readonly string[] _parts =
     [
         "abstractions",
         "engine-and-hosting",
@@ -47,7 +47,7 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
                 root,
                 packed.Directory,
                 [("Bellhop", core.Version), ("Microsoft.Extensions.Hosting", CentralVersion("Microsoft.Extensions.Hosting"))],
-                new Dictionary<string, string> { ["Program.cs"] = Program, ["Unnamed.cs"] = Unnamed },
+                new Dictionary<string, string> { ["Program.cs"] = _program, ["Unnamed.cs"] = _unnamed },
                 executable: true,
                 framework: framework);
 
@@ -70,7 +70,7 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
             var (exitCode, output) = await ConsumerApplication.RunAsync(root, TimeSpan.FromMinutes(3), framework);
 
             ResultLines(output).Should().Equal(
-                Parts.Select(p => "PASS " + p),
+                _parts.Select(p => "PASS " + p),
                 "each part works from the core package alone; the output was:{0}{1}",
                 Environment.NewLine,
                 output);
@@ -83,7 +83,7 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
     }
 
     // Registered and handled, so the missing [JobName] is the one thing the analyzers report on it.
-    private const string Unnamed = """
+    private const string _unnamed = """
         public sealed record Unnamed : Bellhop.Jobs.IJob;
         public sealed class UnnamedHandler : Bellhop.Jobs.IJobHandler<Unnamed>
         {
@@ -91,7 +91,7 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
         }
         """;
 
-    private const string Program = """
+    private const string _program = """
         using System.Collections.Concurrent;
         using System.Diagnostics;
         using System.Diagnostics.Metrics;

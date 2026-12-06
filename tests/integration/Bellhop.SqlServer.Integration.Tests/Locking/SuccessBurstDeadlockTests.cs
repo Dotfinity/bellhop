@@ -17,12 +17,12 @@ namespace Bellhop.SqlServer.Tests.Locking;
 /// </summary>
 public sealed class SuccessBurstDeadlockTests(SqlServerServer server)
 {
-    private const string Node = "worker-1";
-    private const string Recurring = "tick";
-    private const int Successes = 6;
-    private const int Rounds = 40;
+    private const string _node = "worker-1";
+    private const string _recurring = "tick";
+    private const int _successes = 6;
+    private const int _rounds = 40;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(10);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -37,12 +37,12 @@ public sealed class SuccessBurstDeadlockTests(SqlServerServer server)
         await using var store = db.CreateStore(loggerFactory: loggers);
         await store.MigrateAsync(Ct);
         var now = await db.NowAsync();
-        (await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(Recurring, now.AddHours(-1)), Ct)).Should().BeTrue();
-        var claim = new JobClaim(Node, ["default", "recurring"], ["PlainJob"], Lease);
+        (await store.AddRecurringJobAsync(RecurringTriggerChecks.Hourly(_recurring, now.AddHours(-1)), Ct)).Should().BeTrue();
+        var claim = new JobClaim(_node, ["default", "recurring"], ["PlainJob"], _lease);
 
-        for (var round = 0; round < Rounds; round++)
+        for (var round = 0; round < _rounds; round++)
         {
-            for (var i = 0; i < Successes; i++)
+            for (var i = 0; i < _successes; i++)
             {
                 await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
             }
@@ -55,7 +55,7 @@ public sealed class SuccessBurstDeadlockTests(SqlServerServer server)
             }
 
             // Each trigger moves the next run a second on, so the job stays due by the store's clock for every round.
-            var due = (await store.GetRecurringJobsAsync(Ct)).Single(j => j.Name == Recurring);
+            var due = (await store.GetRecurringJobsAsync(Ct)).Single(j => j.Name == _recurring);
             var trigger = RecurringJobWrite.Trigger(
                 due, due.NextRunAt!.Value.AddSeconds(1), landsBefore: null, [RecurringTriggerChecks.Occurrence(due, due.NextRunAt)], missed: null);
 
@@ -65,15 +65,15 @@ public sealed class SuccessBurstDeadlockTests(SqlServerServer server)
                 {
                     if (c < claimed.Count)
                     {
-                        return await store.MarkJobSucceededAsync(claimed[c].Job.Id, claimed[c].LeaseToken, Node, parameters: null, Ct);
+                        return await store.MarkJobSucceededAsync(claimed[c].Job.Id, claimed[c].LeaseToken, _node, parameters: null, Ct);
                     }
 
                     return c == claimed.Count
-                        ? await store.RecoverExpiredLeasesAsync(100, Node, Ct)
-                        : await store.WriteRecurringJobAsync(trigger, Node, Ct);
+                        ? await store.RecoverExpiredLeasesAsync(100, _node, Ct)
+                        : await store.WriteRecurringJobAsync(trigger, _node, Ct);
                 });
 
-            claimed.Should().HaveCount(round == 0 ? Successes : Successes + 1, "round {0}: the previous trigger's occurrence job is among them", round);
+            claimed.Should().HaveCount(round == 0 ? _successes : _successes + 1, "round {0}: the previous trigger's occurrence job is among them", round);
             results.Take(claimed.Count).Should().OnlyContain(r => r != null, "round {0}: every success was marked", round);
             results[^1].Should().NotBeNull("round {0}: the trigger landed and started an occurrence", round);
             DeadlockVictim.Retried(logs).Should().BeEmpty("round {0}: no write of the burst was chosen as a deadlock's victim", round);
@@ -95,9 +95,9 @@ public sealed class SuccessBurstDeadlockTests(SqlServerServer server)
         // The session is the trigger: it has written the recurring job, and then locks the jobs of its open occurrences.
         var marked = await DeadlockVictim.OnceAsync(
             db,
-            $"UPDATE bellhop.recurring_jobs SET payload = payload WHERE name = N'{Recurring}';",
+            $"UPDATE bellhop.recurring_jobs SET payload = payload WHERE name = N'{_recurring}';",
             $"SELECT COUNT(*) FROM bellhop.jobs WITH (UPDLOCK, ROWLOCK) WHERE id = {running.Job.Id.Value};",
-            () => store.MarkJobSucceededAsync(running.Job.Id, running.LeaseToken, Node, parameters: null, Ct));
+            () => store.MarkJobSucceededAsync(running.Job.Id, running.LeaseToken, _node, parameters: null, Ct));
 
         marked.Should().NotBeNull();
         DeadlockVictim.Retried(logs).Should().BeEmpty("the success waited for the recurring job before it locked its own");
@@ -128,29 +128,29 @@ public sealed class SuccessBurstDeadlockTests(SqlServerServer server)
             db,
             $"UPDATE bellhop.jobs SET progress_message = N'finishing' WHERE id = {running.Job.Id.Value};",
             $"UPDATE bellhop.jobs SET state = {(int)JobState.Succeeded} WHERE id = {running.Job.Id.Value};",
-            () => store.CreateOccurrenceAsync(Occurrence(), Node, Ct));
+            () => store.CreateOccurrenceAsync(Occurrence(), _node, Ct));
 
         decision.Should().NotBeNull();
         DeadlockVictim.Retried(logs).Should().BeEmpty("the trigger read the index alone, and waited for the job holding nothing the success needs");
     }
 
-    private static NewOccurrence Occurrence() => new(Recurring, new NewJob("PlainJob", "{}", "recurring"), OverlapPolicy.Skip, 1);
+    private static NewOccurrence Occurrence() => new(_recurring, new NewJob("PlainJob", "{}", "recurring"), OverlapPolicy.Skip, 1);
 
     // An occurrence of the recurring job started, and its job claimed by the node, so it is processing. An earlier
     // occurrence's job succeeded first: only an outcome replacing the name's last one reads the recurring job.
     private static async Task<ClaimedJob> RunningOccurrenceJobAsync(SqlServerJobStore store)
     {
-        var job = RecurringTriggerChecks.Hourly(Recurring, new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero), OverlapPolicy.Skip);
+        var job = RecurringTriggerChecks.Hourly(_recurring, new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero), OverlapPolicy.Skip);
         (await store.AddRecurringJobAsync(job, Ct)).Should().BeTrue();
         var earlier = await StartAsync(store);
-        (await store.MarkJobSucceededAsync(earlier.Job.Id, earlier.LeaseToken, Node, parameters: null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(earlier.Job.Id, earlier.LeaseToken, _node, parameters: null, Ct)).Should().NotBeNull();
         return await StartAsync(store);
     }
 
     private static async Task<ClaimedJob> StartAsync(SqlServerJobStore store)
     {
         (await store.CreateOccurrenceAsync(Occurrence(), "trigger", Ct)).Job.Should().NotBeNull();
-        var claimed = await store.ClaimJobAsync(new JobClaim(Node, ["recurring"], ["PlainJob"], Lease), Ct);
+        var claimed = await store.ClaimJobAsync(new JobClaim(_node, ["recurring"], ["PlainJob"], _lease), Ct);
         claimed.Should().NotBeNull();
         return claimed!;
     }

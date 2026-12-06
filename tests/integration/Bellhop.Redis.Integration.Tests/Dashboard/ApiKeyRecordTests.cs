@@ -13,7 +13,7 @@ namespace Bellhop.Redis.Tests.Dashboard;
 public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
 {
     // A creation time finer than a microsecond: the store keeps it to the microsecond.
-    private static readonly DateTimeOffset CreatedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.FromHours(2)).AddTicks(1_234_567);
+    private static readonly DateTimeOffset _createdAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.FromHours(2)).AddTicks(1_234_567);
 
     [Fact]
     [Trait("Req", "REQ-337")]
@@ -21,19 +21,19 @@ public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
     public async Task CreatedKey_IsTheDocumentedRecordUnderItsHash_WithTheCallersTimesInWholeMicroseconds_TheDashboardEncoded_AndTheCreatorLast()
     {
         var store = Scope.CreateStore();
-        var expiresAt = CreatedAt.AddDays(90);
+        var expiresAt = _createdAt.AddDays(90);
 
         (await store.CreateApiKeyAsync(Key("ci", 1, expiresAt, createdBy: "basic:ops", dashboard: "/ops:eu/50%"), Ct)).Should().BeTrue();
 
         var admin = Server.AdminDatabase;
-        var created = Microseconds(CreatedAt);
+        var created = Microseconds(_createdAt);
         var expires = Microseconds(expiresAt);
         ((string?)await admin.HashGetAsync(store.Keys.ApiKeys, Hash(1))).Should().Be($"0:1:{created}:{expires}:ci:%2Fops%3Aeu%2F50%25:basic:ops");
         ((string?)await admin.HashGetAsync(store.Keys.ApiKeyNames, "ci")).Should().Be(Hash(1));
         (await admin.SortedSetScoreAsync(store.Keys.ExpiringApiKeys, Hash(1))).Should().Be(expires);
 
         var found = (await store.FindApiKeyAsync(Hash(1), Ct))!;
-        found.CreatedAt.Should().Be(CreatedAt.AddTicks(-7), "a part finer than a microsecond is dropped");
+        found.CreatedAt.Should().Be(_createdAt.AddTicks(-7), "a part finer than a microsecond is dropped");
         found.CreatedAt.Offset.Should().Be(TimeSpan.Zero);
         found.ExpiresAt.Should().Be(expiresAt.AddTicks(-7));
         found.CreatedBy.Should().Be("basic:ops", "the creator is the rest of the record, colons included");
@@ -48,13 +48,13 @@ public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
     public async Task ExpiryPass_ReadsOnlyTheActiveKeysThatExpire_UpToTheGivenTime_AndTakesTheMarkedOnesOut()
     {
         var store = Scope.CreateStore();
-        var now = CreatedAt.AddDays(2);
+        var now = _createdAt.AddDays(2);
         for (var i = 1; i <= 3; i++)
         {
             (await store.CreateApiKeyAsync(Key($"forever-{i}", i, expiresAt: null), Ct)).Should().BeTrue();
         }
 
-        (await store.CreateApiKeyAsync(Key("revoked", 4, CreatedAt.AddDays(1)), Ct)).Should().BeTrue();
+        (await store.CreateApiKeyAsync(Key("revoked", 4, _createdAt.AddDays(1)), Ct)).Should().BeTrue();
         (await store.CreateApiKeyAsync(Key("due", 5, now), Ct)).Should().BeTrue();
         (await store.CreateApiKeyAsync(Key("later", 6, now.AddTicks(10)), Ct)).Should().BeTrue();
         (await store.RevokeApiKeyAsync("revoked", Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
@@ -100,7 +100,7 @@ public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
         KeyHash = Hash(hash),
         CreatedBy = createdBy,
         Dashboard = dashboard,
-        CreatedAt = CreatedAt,
+        CreatedAt = _createdAt,
         ExpiresAt = expiresAt,
     };
 

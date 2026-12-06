@@ -14,14 +14,14 @@ namespace Bellhop.Redis.Tests.Storage;
 /// </summary>
 public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(server)
 {
-    private const string Node = "node-a";
-    private const int Steps = 150;
+    private const string _node = "node-a";
+    private const int _steps = 150;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     // Distinct per state, so a key given another state's expiry would show; the expiry step passes all of them.
-    private static readonly BellhopOptions Retention = new()
+    private static readonly BellhopOptions _retention = new()
     {
         RetentionSucceeded = TimeSpan.FromHours(1),
         RetentionCancelled = TimeSpan.FromHours(2),
@@ -29,7 +29,7 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
     };
 
     // Enqueues, claims and log writes come twice as often, so every run has jobs with logs to finish.
-    private static readonly Step[] Weighted = [.. Enum.GetValues<Step>(), Step.Enqueue, Step.Claim, Step.Log];
+    private static readonly Step[] _weighted = [.. Enum.GetValues<Step>(), Step.Enqueue, Step.Claim, Step.Log];
 
     private enum Step
     {
@@ -55,16 +55,16 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
     [InlineData(514)]
     public async Task AfterEveryStepOfARandomLifecycle_AJobsLogAndResultHaveItsHashsTtl_AndNoneOutlivesIt(int seed)
     {
-        var store = Scope.CreateStore(bellhop: Retention);
+        var store = Scope.CreateStore(bellhop: _retention);
         var probe = Probe(store);
         var random = new Random(seed);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var tokens = new Dictionary<string, string>(StringComparer.Ordinal);
         var covered = new HashSet<string>(StringComparer.Ordinal);
 
-        for (var i = 0; i < Steps; i++)
+        for (var i = 0; i < _steps; i++)
         {
-            var step = Weighted[random.Next(Weighted.Length)];
+            var step = _weighted[random.Next(_weighted.Length)];
             var jobs = new List<JobInfo>();
             foreach (var id in await probe.JobIdsAsync())
             {
@@ -100,7 +100,7 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
         var (id, token) = await ClaimNewAsync(store);
         (await store.AppendJobLogAsync(id, token, Append(1, "line"), Ct)).Should().Be(JobLogAppendOutcome.Appended);
 
-        (await store.MarkJobFailedAsync(id, token, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(id, token, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
 
         var ttls = await probe.TtlsAsync(id.Value);
         var expiry = TimeSpan.FromDays(30) + RedisJobStore.ExpiryGrace;
@@ -114,26 +114,26 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
     [Trait("Req", "TECH-57")]
     public async Task EachStateChange_SetsTheExpiryOfTheHashHistoryLogAndResult_InTheScriptThatMakesIt()
     {
-        var store = Scope.CreateStore(bellhop: Retention);
+        var store = Scope.CreateStore(bellhop: _retention);
         var probe = Probe(store);
         var (id, token) = await ClaimNewAsync(store);
         (await store.AppendJobLogAsync(id, token, Append(1, "first"), Ct)).Should().Be(JobLogAppendOutcome.Appended);
         (await probe.TtlsAsync(id.Value)).Should().Be(new JobTtls(-1, -1, -1, -2), "a processing job's keys have no expiry");
 
-        var succeeded = await CallRecording.RecordAsync(Scope, () => store.MarkJobSucceededWithResultAsync(id, token, Node, null, StoredResult.Of("{\"n\":1}"), Ct));
-        ShouldExpire(succeeded, store, id.Value, Retention.RetentionSucceeded, "job", "history", "log", "result");
+        var succeeded = await CallRecording.RecordAsync(Scope, () => store.MarkJobSucceededWithResultAsync(id, token, _node, null, StoredResult.Of("{\"n\":1}"), Ct));
+        ShouldExpire(succeeded, store, id.Value, _retention.RetentionSucceeded, "job", "history", "log", "result");
         var afterSuccess = await probe.TtlsAsync(id.Value);
         (afterSuccess.Log, afterSuccess.Result).Should().Be((afterSuccess.Hash, afterSuccess.Hash));
 
         (await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         (await probe.TtlsAsync(id.Value)).Should().Be(new JobTtls(-1, -1, -1, -2), "a requeue writes the keys anew without an expiry and removes the result");
 
-        var again = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
+        var again = (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
         (await store.AppendJobLogAsync(id, again.LeaseToken, Append(2, "second"), Ct)).Should().Be(JobLogAppendOutcome.Appended);
         var deadLettered = await CallRecording.RecordAsync(
-            Scope, () => store.MarkJobFailedAsync(id, again.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct));
+            Scope, () => store.MarkJobFailedAsync(id, again.LeaseToken, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct));
 
-        ShouldExpire(deadLettered, store, id.Value, Retention.RetentionDeadLettered, "job", "history", "log", "result");
+        ShouldExpire(deadLettered, store, id.Value, _retention.RetentionDeadLettered, "job", "history", "log", "result");
         var afterDeadLetter = await probe.TtlsAsync(id.Value);
         afterDeadLetter.Hash.Should().BeGreaterThan(afterSuccess.Hash, "the dead letter's retention replaced the success's");
         afterDeadLetter.Log.Should().Be(afterDeadLetter.Hash);
@@ -144,14 +144,14 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
     [Trait("Req", "TECH-67")]
     public async Task ALogCutAtItsLimit_EndsWithTheMark_AndAResultDroppedForSize_IsTheMarkAlone_BothWithTheHashsTtl()
     {
-        var store = Scope.CreateStore(bellhop: Retention);
+        var store = Scope.CreateStore(bellhop: _retention);
         var probe = Probe(store);
         var (id, token) = await ClaimNewAsync(store);
         var lines = Enumerable.Range(0, 5).Select(i => Line(1, new string((char)('a' + i), 100))).ToList();
 
         (await store.AppendJobLogAsync(id, token, new JobLogAppend { Lines = lines, Limit = 250 }, Ct)).Should().Be(JobLogAppendOutcome.Truncated);
         (await store.AppendJobLogAsync(id, token, Append(1, "after the cut"), Ct)).Should().Be(JobLogAppendOutcome.Truncated);
-        (await store.MarkJobSucceededWithResultAsync(id, token, Node, null, StoredResult.Dropped(2 * 1024 * 1024), Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededWithResultAsync(id, token, _node, null, StoredResult.Dropped(2 * 1024 * 1024), Ct)).Should().NotBeNull();
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
         log.Truncated.Should().BeTrue();
@@ -166,12 +166,12 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
         ttls.Hash.Should().BePositive();
     }
 
-    private JobProbe Probe(RedisJobStore store) => new(Server, store.Keys, ["default"], [0], [Node], ["PlainJob"]);
+    private JobProbe Probe(RedisJobStore store) => new(Server, store.Keys, ["default"], [0], [_node], ["PlainJob"]);
 
     private static async Task<(JobId Id, string Token)> ClaimNewAsync(RedisJobStore store)
     {
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        return (id, (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!.LeaseToken);
+        return (id, (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!.LeaseToken);
     }
 
     /// <summary>
@@ -210,14 +210,14 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
                 await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", retryDelays: [TimeSpan.FromMinutes(1)]), "client", Ct);
                 break;
             case Step.Claim:
-                if (await store.ClaimJobAsync(new JobClaim(Node, ["default"], ["PlainJob"], Lease), Ct) is { } claimed)
+                if (await store.ClaimJobAsync(new JobClaim(_node, ["default"], ["PlainJob"], _lease), Ct) is { } claimed)
                 {
                     tokens[claimed.Job.Id.Value] = claimed.LeaseToken;
                 }
 
                 break;
             case Step.Heartbeat when Pick(JobState.Processing) is { } job:
-                (await store.RenewLeaseAsync(job.Id, TokenOf(job), Lease, Ct)).Should().NotBeNull();
+                (await store.RenewLeaseAsync(job.Id, TokenOf(job), _lease, Ct)).Should().NotBeNull();
                 break;
             case Step.Log when Pick(JobState.Processing) is { } job:
                 var append = new JobLogAppend { Lines = [Line(job.Attempt, new string('x', random.Next(20, 120)))], Limit = 300 };
@@ -225,23 +225,23 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
                 break;
             case Step.CompleteWithResult when Pick(JobState.Processing) is { } job:
                 var result = random.Next(2) == 0 ? StoredResult.Of("{\"n\":1}") : StoredResult.Dropped(5_000_000);
-                await store.MarkJobSucceededWithResultAsync(job.Id, TokenOf(job), Node, null, result, Ct);
+                await store.MarkJobSucceededWithResultAsync(job.Id, TokenOf(job), _node, null, result, Ct);
                 break;
             case Step.FailForRetry when Pick(JobState.Processing) is { } job:
-                await store.MarkJobFailedAsync(job.Id, TokenOf(job), Node, Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
+                await store.MarkJobFailedAsync(job.Id, TokenOf(job), _node, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
                 break;
             case Step.Retry:
                 Scope.PassTime(TimeSpan.FromMinutes(2));
-                await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), Node, Ct);
+                await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), _node, Ct);
                 break;
             case Step.DeadLetter when Pick(JobState.Processing) is { } job:
-                await store.MarkJobFailedAsync(job.Id, TokenOf(job), Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                await store.MarkJobFailedAsync(job.Id, TokenOf(job), _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
                 break;
             case Step.Cancel when Pick(JobState.Enqueued, JobState.Failed, JobState.Processing) is { } job:
                 await store.CancelJobAsync(job.Id, "operator", Ct);
                 if (job.State == JobState.Processing)
                 {
-                    (await store.MarkJobCancelledAsync(job.Id, TokenOf(job), Node, null, null, Ct)).Should().NotBeNull();
+                    (await store.MarkJobCancelledAsync(job.Id, TokenOf(job), _node, null, null, Ct)).Should().NotBeNull();
                 }
 
                 break;
@@ -254,7 +254,7 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
             case Step.Expire:
                 Scope.PassTime(TimeSpan.FromHours(4));
                 await store.RemoveExpiredJobsAsync(
-                    Retention.RetentionSucceeded, Retention.RetentionCancelled, Retention.RetentionDeadLettered, 500, Node, Ct);
+                    _retention.RetentionSucceeded, _retention.RetentionCancelled, _retention.RetentionDeadLettered, 500, _node, Ct);
                 break;
         }
     }

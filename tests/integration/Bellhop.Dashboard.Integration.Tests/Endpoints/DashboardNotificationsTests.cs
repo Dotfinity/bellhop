@@ -15,12 +15,12 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class DashboardNotificationsTests
 {
-    private const string Notifications = TestApp.Path + "/api/notifications";
-    private const string Rules = "Bellhop:Notifications:Rules:";
+    private const string _notifications = TestApp.Path + "/api/notifications";
+    private const string _rules = "Bellhop:Notifications:Rules:";
 
-    private static readonly Principal Viewer = new("vic", "view");
+    private static readonly Principal _viewer = new("vic", "view");
 
-    private static readonly NotificationRule DeadLetters = new()
+    private static readonly NotificationRule _deadLetters = new()
     {
         Name = "dead-letters",
         Trigger = NotificationTrigger.DeadLettered,
@@ -44,11 +44,11 @@ public sealed class DashboardNotificationsTests
             })),
             new Dictionary<string, string?>
             {
-                [Rules + "failing-imports:Trigger"] = "FailureRate",
-                [Rules + "failing-imports:Channel"] = "ops-mail",
-                [Rules + "failing-imports:Threshold"] = "0.25",
-                [Rules + "failing-imports:Window"] = "00:05:00",
-                [Rules + "failing-imports:Cooldown"] = "1.06:00:00",
+                [_rules + "failing-imports:Trigger"] = "FailureRate",
+                [_rules + "failing-imports:Channel"] = "ops-mail",
+                [_rules + "failing-imports:Threshold"] = "0.25",
+                [_rules + "failing-imports:Window"] = "00:05:00",
+                [_rules + "failing-imports:Cooldown"] = "1.06:00:00",
             });
 
         var notifications = await PublishedAsync(app);
@@ -99,10 +99,10 @@ public sealed class DashboardNotificationsTests
             new Dictionary<string, string?>
             {
                 // Another case of the same name: rule names ignore case, as configuration keys do.
-                [Rules + "Dead-Letters:Trigger"] = "DeadLettered",
-                [Rules + "Dead-Letters:Channel"] = "ops-mail",
-                [Rules + "Dead-Letters:Template"] = "from configuration",
-                [Rules + "Dead-Letters:Cooldown"] = "01:00:00",
+                [_rules + "Dead-Letters:Trigger"] = "DeadLettered",
+                [_rules + "Dead-Letters:Channel"] = "ops-mail",
+                [_rules + "Dead-Letters:Template"] = "from configuration",
+                [_rules + "Dead-Letters:Cooldown"] = "01:00:00",
             });
 
         var notifications = await PublishedAsync(app);
@@ -131,11 +131,11 @@ public sealed class DashboardNotificationsTests
             b => b.AddClient(),
             new Dictionary<string, string?>
             {
-                [Rules + "dead-letters:Trigger"] = "DeadLettered",
-                [Rules + "dead-letters:Channel"] = "ops-mail",
+                [_rules + "dead-letters:Trigger"] = "DeadLettered",
+                [_rules + "dead-letters:Channel"] = "ops-mail",
             });
 
-        var notifications = await Json.ReadAsync(await app.GetAsync(Notifications));
+        var notifications = await Json.ReadAsync(await app.GetAsync(_notifications));
 
         notifications.GetProperty("lease").ValueKind.Should().Be(JsonValueKind.Null);
         notifications.GetProperty("published").ValueKind.Should().Be(JsonValueKind.Null);
@@ -146,13 +146,13 @@ public sealed class DashboardNotificationsTests
     [Trait("Req", "REQ-410")]
     public async Task TheLeasesHolder_IsListedWithItsExpiry_AndTheLeasesTokenIsNeverSent()
     {
-        await using var app = await StartAsync(b => b.AddAlerts(a => a.AddRule(DeadLetters)));
+        await using var app = await StartAsync(b => b.AddAlerts(a => a.AddRule(_deadLetters)));
         var notifications = await PublishedAsync(app);
         var store = app.App.Services.GetRequiredService<IJobStore>();
         var lease = await store.GetNotificationLeaseAsync(Ct);
         lease.Should().NotBeNull("the alerts node holds the lease it published under");
 
-        using var response = await app.GetAsync(Notifications);
+        using var response = await app.GetAsync(_notifications);
         var body = await response.Content.ReadAsStringAsync(Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -171,11 +171,11 @@ public sealed class DashboardNotificationsTests
     [Trait("Req", "REQ-410")]
     public async Task WhileTheNodeIsNotRunning_TheReadIs503()
     {
-        await using var app = await StartAsync(b => b.AddAlerts(a => a.AddRule(DeadLetters)));
+        await using var app = await StartAsync(b => b.AddAlerts(a => a.AddRule(_deadLetters)));
         await PublishedAsync(app);
         app.App.Services.GetRequiredService<NodeStore>().StartFailed();
 
-        using var response = await app.GetAsync(Notifications);
+        using var response = await app.GetAsync(_notifications);
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("The Bellhop node is not running.").And.NotContain("dead-letters");
@@ -194,11 +194,11 @@ public sealed class DashboardNotificationsTests
             "alerts-9",
             at,
             [
-                new PublishedNotificationRule(DeadLetters, NotificationRuleOrigin.Code, OverridesConfiguration: false),
+                new PublishedNotificationRule(_deadLetters, NotificationRuleOrigin.Code, OverridesConfiguration: false),
                 new PublishedNotificationRule(future, (NotificationRuleOrigin)7, OverridesConfiguration: false),
             ]);
 
-        var notifications = await Json.ReadAsync(await app.GetAsync(Notifications));
+        var notifications = await Json.ReadAsync(await app.GetAsync(_notifications));
 
         var rules = Listed(notifications);
         rules.Select(r => r.GetProperty("name").GetString()).Should().Equal(["dead-letters", "from-a-newer-node"]);
@@ -228,14 +228,14 @@ public sealed class DashboardNotificationsTests
         {
             "anonymous" => Principal.Anonymous,
             "signed in without a permission" => new Principal("nobody"),
-            "with view" => Viewer,
+            "with view" => _viewer,
             _ => new Principal("olga", "operate"),
         };
         await using var app = await StartAsync(
-            b => b.AddAlerts(a => a.AddRule(DeadLetters)),
+            b => b.AddAlerts(a => a.AddRule(_deadLetters)),
             environment: "Production",
             protect: d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy));
-        await PublishedAsync(app, Viewer);
+        await PublishedAsync(app, _viewer);
 
         await ShouldBeServedAsync(app, principal, expected);
     }
@@ -258,7 +258,7 @@ public sealed class DashboardNotificationsTests
     {
         var principal = role == "anonymous" ? Principal.Anonymous : new Principal("ana") { Roles = [role] };
         await using var app = await StartAsync(
-            b => b.AddAlerts(a => a.AddRule(DeadLetters)),
+            b => b.AddAlerts(a => a.AddRule(_deadLetters)),
             environment: "Production",
             protect: d => d.RequireRole(DashboardPermission.View, "Support").RequireRole(DashboardPermission.Operate, "Admins"));
         await PublishedAsync(app, new Principal("sam") { Roles = ["Support"] });
@@ -307,7 +307,7 @@ public sealed class DashboardNotificationsTests
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         while (true)
         {
-            var notifications = await Json.ReadAsync(await app.GetAsync(Notifications, principal));
+            var notifications = await Json.ReadAsync(await app.GetAsync(_notifications, principal));
             if (notifications.GetProperty("published").ValueKind != JsonValueKind.Null
                 && notifications.GetProperty("lease").ValueKind != JsonValueKind.Null)
             {
@@ -354,7 +354,7 @@ public sealed class DashboardNotificationsTests
 
     private static async Task ShouldBeServedAsync(TestApp app, Principal principal, HttpStatusCode expected)
     {
-        using var response = await app.GetAsync(Notifications, principal);
+        using var response = await app.GetAsync(_notifications, principal);
         var body = await response.Content.ReadAsStringAsync(Ct);
 
         response.StatusCode.Should().Be(expected, principal.ToString());

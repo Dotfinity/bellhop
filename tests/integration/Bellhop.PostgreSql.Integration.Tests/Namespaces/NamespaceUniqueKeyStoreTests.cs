@@ -12,11 +12,11 @@ namespace Bellhop.PostgreSql.Tests.Namespaces;
 /// </summary>
 public sealed class NamespaceUniqueKeyStoreTests(PostgresServer server)
 {
-    private const string Key = "order-42";
+    private const string _key = "order-42";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static NewJob Keyed(string ns, string key = Key, TimeSpan? delay = null) =>
+    private static NewJob Keyed(string ns, string key = _key, TimeSpan? delay = null) =>
         new("PlainJob", $"{{\"ns\":\"{ns}\"}}", "default", delay: delay, uniqueKey: key);
 
     [Fact]
@@ -43,7 +43,7 @@ public sealed class NamespaceUniqueKeyStoreTests(PostgresServer server)
             .Should().Equal([JobCreationOutcome.Duplicate, JobCreationOutcome.Created], "a bulk create judges keys within its namespace too");
         foreach (var ns in new[] { "default", "a", "b" })
         {
-            (await ActiveHoldersAsync(db, ns, Key)).Should().Be(1, "{0} holds the key once", ns);
+            (await ActiveHoldersAsync(db, ns, _key)).Should().Be(1, "{0} holds the key once", ns);
         }
 
         (await a.CancelJobAsync(inA.JobId, "operator", Ct)).Should().NotBeNull();
@@ -155,14 +155,14 @@ public sealed class NamespaceUniqueKeyStoreTests(PostgresServer server)
         var otherNamespace = (await billing.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
 
         var refused = await FluentActions.Awaiting(() => db.ExecuteAsync(
-                $"UPDATE bellhop.jobs SET unique_key = '{Key}' WHERE id = {PostgresJobs.Number(sameNamespace)}"))
+                $"UPDATE bellhop.jobs SET unique_key = '{_key}' WHERE id = {PostgresJobs.Number(sameNamespace)}"))
             .Should().ThrowAsync<PostgresException>();
-        await db.ExecuteAsync($"UPDATE bellhop.jobs SET unique_key = '{Key}' WHERE id = {PostgresJobs.Number(otherNamespace)}");
+        await db.ExecuteAsync($"UPDATE bellhop.jobs SET unique_key = '{_key}' WHERE id = {PostgresJobs.Number(otherNamespace)}");
 
         (refused.Which.SqlState, refused.Which.SchemaName, refused.Which.ConstraintName)
             .Should().Be((PostgresErrorCodes.UniqueViolation, "bellhop", "jobs_unique_key"), "the store tells a lost race on a key by this name");
-        (await ActiveHoldersAsync(db, "orders", Key)).Should().Be(1);
-        (await ActiveHoldersAsync(db, "billing", Key)).Should().Be(1, "billing's holder is accepted beside orders'");
+        (await ActiveHoldersAsync(db, "orders", _key)).Should().Be(1);
+        (await ActiveHoldersAsync(db, "billing", _key)).Should().Be(1, "billing's holder is accepted beside orders'");
         (await orders.GetJobAsync(holder, Ct))!.State.Should().Be(JobState.Enqueued);
         (await billing.CreateJobAsync(Keyed("billing"), "client", Ct)).Should().BeEquivalentTo(
             new JobCreation(otherNamespace, JobCreationOutcome.Duplicate), "billing's create finds billing's holder");

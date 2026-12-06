@@ -11,7 +11,7 @@ namespace Bellhop.Acceptance.Tests.Resilience;
 /// </summary>
 public sealed class SimultaneousStartTests(DemoApps apps)
 {
-    private const int EachApp = 3;
+    private const int _eachApp = 3;
 
     [Fact]
     [Trait("Req", "NFR-4")]
@@ -28,7 +28,7 @@ public sealed class SimultaneousStartTests(DemoApps apps)
 
         // Started back to back, before any is waited for.
         var starting = new List<Task<NodeProcess>>();
-        for (var i = 0; i < EachApp; i++)
+        for (var i = 0; i < _eachApp; i++)
         {
             starting.Add(cluster.StartNodeAsync(DemoApps.Worker, $"worker-{i}", ready: false));
             starting.Add(cluster.StartNodeAsync(DemoApps.Console, $"console-{i}", ready: false));

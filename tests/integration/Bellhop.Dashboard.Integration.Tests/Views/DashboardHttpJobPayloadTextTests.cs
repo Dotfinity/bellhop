@@ -15,7 +15,7 @@ namespace Bellhop.Dashboard.Tests.Views;
 /// </summary>
 public sealed class DashboardHttpJobPayloadTextTests
 {
-    private const string Body = """{"name": "Zoë", "note": "<script>alert(1)</script>"}""";
+    private const string _body = """{"name": "Zoë", "note": "<script>alert(1)</script>"}""";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -30,7 +30,7 @@ public sealed class DashboardHttpJobPayloadTextTests
             b => b.UseStore(store).AddClient().AddHttpJobs().Configure(o => o.DestinationAllowlist = ["api.example.com"]),
             recordingStore: false);
         await app.StartAsync();
-        var job = new HttpRequestJob { Url = new Uri("https://api.example.com/orders"), Method = "POST", Body = Body, ContentType = "application/json" };
+        var job = new HttpRequestJob { Url = new Uri("https://api.example.com/orders"), Method = "POST", Body = _body, ContentType = "application/json" };
         var id = (await app.App.Services.GetRequiredService<IJobClient>().EnqueueAsync(job, ct: Ct)).JobId;
 
         using var response = await app.GetAsync($"{TestApp.Path}/api/jobs/{Uri.EscapeDataString(id.Value)}");
@@ -41,7 +41,7 @@ public sealed class DashboardHttpJobPayloadTextTests
         var payload = detail.RootElement.GetProperty("payload").GetString()!;
         payload.Should().Contain(@"\""name\"": \""Zoë\""").And.Contain("<script>alert(1)</script>");
         using var shown = JsonDocument.Parse(payload);
-        shown.RootElement.GetProperty("body").GetString().Should().Be(Body);
+        shown.RootElement.GetProperty("body").GetString().Should().Be(_body);
         text.Should().NotContain("<script>", "the API response escapes markup itself");
     }
 }

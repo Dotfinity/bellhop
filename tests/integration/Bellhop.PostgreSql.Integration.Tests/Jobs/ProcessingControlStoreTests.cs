@@ -10,11 +10,11 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class ProcessingControlStoreTests(PostgresServer server)
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static JobClaim Claim(params string[] queues) => new("runner", queues, ["PlainJob"], Lease);
+    private static JobClaim Claim(params string[] queues) => new("runner", queues, ["PlainJob"], _lease);
 
     private static NewJob Plain(string queue) => new("PlainJob", "{}", queue);
 

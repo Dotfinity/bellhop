@@ -12,9 +12,9 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     // The start of an entry that records a run's outcome rather than an index set.
-    private const string RunEntryPrefix = "run:";
+    private const string _runEntryPrefix = "run:";
 
-    private static readonly ImmutableArray<RedisValue> KeyFields =
+    private static readonly ImmutableArray<RedisValue> _keyFields =
     [
         RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Name, RedisJobFields.UniqueKey, RedisJobFields.ParentId,
         RedisJobFields.Condition, RedisJobFields.BatchId, RedisJobFields.State, RedisJobFields.Recurring, RedisJobFields.ConcurrencyKey,
@@ -23,7 +23,7 @@ internal sealed partial class RedisJobStore
 
     // The fields KeyFieldsOf reads, then the time of the latest transition: retention's read of a finished job. Declared
     // after KeyFields in this file, as static initialisers run in text order only within one file of a partial class.
-    private static readonly ImmutableArray<RedisValue> ExpiryFields = [.. KeyFields, RedisJobFields.ChangedAt];
+    private static readonly ImmutableArray<RedisValue> _expiryFields = [.. _keyFields, RedisJobFields.ChangedAt];
 
     /// <inheritdoc/>
     public async Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct)
@@ -40,7 +40,7 @@ internal sealed partial class RedisJobStore
             ct.ThrowIfCancellationRequested();
             var plan = new ResolutionPlan(database, _keys);
             var parent = plan.AddParent(id);
-            var fields = await database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(KeyFields)).ConfigureAwait(false);
+            var fields = await database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(_keyFields)).ConfigureAwait(false);
             if (fields[0].IsNull)
             {
                 return null;
@@ -141,7 +141,7 @@ internal sealed partial class RedisJobStore
         for (var i = 0; i < requested.Length; i++)
         {
             var fields = await reads[i].ConfigureAwait(false);
-            if (fields[0] == Processing && fields[1] == node && fields[2] == "1")
+            if (fields[0] == _processing && fields[1] == node && fields[2] == "1")
             {
                 ids.Add(new JobId((string)requested[i]!));
             }
@@ -168,7 +168,7 @@ internal sealed partial class RedisJobStore
         for (var read = 1; ; read++)
         {
             ct.ThrowIfCancellationRequested();
-            var fields = await database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(KeyFields)).ConfigureAwait(false);
+            var fields = await database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(_keyFields)).ConfigureAwait(false);
             if (fields[0].IsNull)
             {
                 return null;
@@ -276,10 +276,10 @@ internal sealed partial class RedisJobStore
     /// </summary>
     private (RedisKey Set, string Member) EntryPlace(string id, string entry)
     {
-        if (entry.StartsWith(RunEntryPrefix, StringComparison.Ordinal))
+        if (entry.StartsWith(_runEntryPrefix, StringComparison.Ordinal))
         {
-            var colon = entry.IndexOf(':', RunEntryPrefix.Length);
-            return (_keys.Namespace("runs:" + entry[(colon + 1)..]), id + "-" + entry[RunEntryPrefix.Length..colon]);
+            var colon = entry.IndexOf(':', _runEntryPrefix.Length);
+            return (_keys.Namespace("runs:" + entry[(colon + 1)..]), id + "-" + entry[_runEntryPrefix.Length..colon]);
         }
 
         return (_keys.Namespace(entry), id);

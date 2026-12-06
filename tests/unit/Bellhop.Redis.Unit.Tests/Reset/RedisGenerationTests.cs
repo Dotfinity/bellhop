@@ -14,15 +14,15 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class RedisGenerationTests : IDisposable
 {
-    private const long Older = 500;
-    private const long Seen = 1_000;
-    private const long Newer = 2_000;
-    private const long Now = 1_000_000;
+    private const long _older = 500;
+    private const long _seen = 1_000;
+    private const long _newer = 2_000;
+    private const long _now = 1_000_000;
 
-    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
-    private static readonly long LeaseMicroseconds = RedisText.Microseconds(LeaseDuration);
-    private static readonly long IntervalMicroseconds = RedisText.Microseconds(Interval);
+    private static readonly TimeSpan _leaseDuration = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _interval = TimeSpan.FromMinutes(5);
+    private static readonly long _leaseMicroseconds = RedisText.Microseconds(_leaseDuration);
+    private static readonly long _intervalMicroseconds = RedisText.Microseconds(_interval);
 
     private readonly CapturingLoggerProvider _logs = new();
     private readonly FakeReconcilingState _store = new();
@@ -42,27 +42,27 @@ public sealed class RedisGenerationTests : IDisposable
     /// </summary>
     public static TheoryData<string, bool, long?, long?, bool, long?, long?, string, Outcome, long?> Reads => new()
     {
-        { "a worker that saw none reads an unflagged marker", true, null, null, false, Seen, null, "", Outcome.Nothing, Seen },
+        { "a worker that saw none reads an unflagged marker", true, null, null, false, _seen, null, "", Outcome.Nothing, _seen },
         { "a worker that saw none finds no marker its script left as it is", true, null, null, false, null, null, "", Outcome.Nothing, null },
         { "a worker that saw none wrote the first marker", true, null, null, false, 0, 0, "initialised", Outcome.Initialised, 0 },
-        { "a worker that saw none reads a flagged marker", true, null, null, false, Newer, Newer, "", Outcome.Joined, Newer },
-        { "a worker that saw a value replaced the marker", true, Seen, null, false, Newer, Newer, "reset", Outcome.Reset, Newer },
-        { "a worker that saw a value reads a newer flagged one", true, Seen, null, false, Newer, Newer, "", Outcome.Joined, Newer },
-        { "a worker that saw a value reads it flagged", true, Seen, null, false, Seen, Seen, "", Outcome.Joined, Seen },
-        { "a worker that saw a value reads an older flagged one from a crossed reply", true, Seen, null, false, Older, Older, "", Outcome.Nothing, Seen },
-        { "a worker that saw a value reads a newer unflagged one", true, Seen, null, false, Newer, null, "", Outcome.Nothing, Newer },
-        { "a worker that saw a value reads it again", true, Seen, null, false, Seen, null, "", Outcome.Nothing, Seen },
-        { "a worker that saw a value reads an older unflagged one from a crossed reply", true, Seen, null, false, Older, null, "", Outcome.Nothing, Seen },
-        { "a reconciling worker reads the value it reconciles", true, null, Seen, true, Seen, Seen, "", Outcome.Nothing, Seen },
-        { "a reconciling worker reads another value flagged", true, null, Seen, true, Newer, Newer, "", Outcome.Joined, Newer },
-        { "a reconciling worker replaced the marker after a second flush", true, null, Seen, true, Newer, Newer, "reset", Outcome.Reset, Newer },
-        { "a reconciling worker reads the value it reconciles unflagged", true, null, Seen, true, Seen, null, "", Outcome.Nothing, Seen },
-        { "a worker that reconnected while reconciling reads the value again", true, null, Seen, false, Seen, Seen, "", Outcome.Joined, Seen },
-        { "a worker that finished a value reads it flagged again after a rollback", true, null, Seen, false, Seen, Seen, "", Outcome.Joined, Seen },
-        { "a client that saw a value reads a newer flagged one", false, Seen, null, false, Newer, Newer, "", Outcome.Nothing, Newer },
-        { "a client that saw a value finds no marker", false, Seen, null, false, null, null, "", Outcome.Nothing, Seen },
-        { "a client that saw none reads a flagged marker", false, null, null, false, Seen, Seen, "", Outcome.Nothing, Seen },
-        { "a client that saw a value reads an older one", false, Seen, null, false, Older, null, "", Outcome.Nothing, Seen },
+        { "a worker that saw none reads a flagged marker", true, null, null, false, _newer, _newer, "", Outcome.Joined, _newer },
+        { "a worker that saw a value replaced the marker", true, _seen, null, false, _newer, _newer, "reset", Outcome.Reset, _newer },
+        { "a worker that saw a value reads a newer flagged one", true, _seen, null, false, _newer, _newer, "", Outcome.Joined, _newer },
+        { "a worker that saw a value reads it flagged", true, _seen, null, false, _seen, _seen, "", Outcome.Joined, _seen },
+        { "a worker that saw a value reads an older flagged one from a crossed reply", true, _seen, null, false, _older, _older, "", Outcome.Nothing, _seen },
+        { "a worker that saw a value reads a newer unflagged one", true, _seen, null, false, _newer, null, "", Outcome.Nothing, _newer },
+        { "a worker that saw a value reads it again", true, _seen, null, false, _seen, null, "", Outcome.Nothing, _seen },
+        { "a worker that saw a value reads an older unflagged one from a crossed reply", true, _seen, null, false, _older, null, "", Outcome.Nothing, _seen },
+        { "a reconciling worker reads the value it reconciles", true, null, _seen, true, _seen, _seen, "", Outcome.Nothing, _seen },
+        { "a reconciling worker reads another value flagged", true, null, _seen, true, _newer, _newer, "", Outcome.Joined, _newer },
+        { "a reconciling worker replaced the marker after a second flush", true, null, _seen, true, _newer, _newer, "reset", Outcome.Reset, _newer },
+        { "a reconciling worker reads the value it reconciles unflagged", true, null, _seen, true, _seen, null, "", Outcome.Nothing, _seen },
+        { "a worker that reconnected while reconciling reads the value again", true, null, _seen, false, _seen, _seen, "", Outcome.Joined, _seen },
+        { "a worker that finished a value reads it flagged again after a rollback", true, null, _seen, false, _seen, _seen, "", Outcome.Joined, _seen },
+        { "a client that saw a value reads a newer flagged one", false, _seen, null, false, _newer, _newer, "", Outcome.Nothing, _newer },
+        { "a client that saw a value finds no marker", false, _seen, null, false, null, null, "", Outcome.Nothing, _seen },
+        { "a client that saw none reads a flagged marker", false, null, null, false, _seen, _seen, "", Outcome.Nothing, _seen },
+        { "a client that saw a value reads an older one", false, _seen, null, false, _older, null, "", Outcome.Nothing, _seen },
     };
 
     [Theory]
@@ -80,7 +80,7 @@ public sealed class RedisGenerationTests : IDisposable
 
         _store.State = storeReconciling ? RedisStoreState.Reconciling : RedisStoreState.Ready;
 
-        var started = generation.Observe(read, Now, generation.Arguments());
+        var started = generation.Observe(read, _now, generation.Arguments());
 
         started.Should().Be(expected != Outcome.Nothing, memory);
         generation.LastSeen.Should().Be(lastSeen, memory);
@@ -100,12 +100,12 @@ public sealed class RedisGenerationTests : IDisposable
                 reset.Value("Namespace").Should().Be("orders");
                 reset.Value("LastSeen").Should().Be(seen ?? reconciling ?? 0);
                 reset.Value("Marker").Should().Be(read.Marker);
-                reset.Value("Wait").Should().Be(LeaseDuration);
+                reset.Value("Wait").Should().Be(_leaseDuration);
                 break;
             case Outcome.Initialised:
                 var initialised = logged.Should().ContainSingle(memory).Which;
                 (initialised.EventId.Id, initialised.EventId.Name, initialised.Level).Should().Be((4316, "StoreInitialised", LogLevel.Information));
-                initialised.Value("Wait").Should().Be(LeaseDuration);
+                initialised.Value("Wait").Should().Be(_leaseDuration);
                 break;
             case Outcome.Joined:
                 var joined = logged.Should().ContainSingle(memory).Which;
@@ -122,24 +122,24 @@ public sealed class RedisGenerationTests : IDisposable
     [Trait("Req", "REQ-523")]
     public void AReset_IsRemembered_AndLoggedAsStateLostRightAfterStoreWasReset_ANewerResetReplacingIt_AndAnOlderOneNot()
     {
-        var generation = Remembering(worker: true, Seen, reconciling: null);
+        var generation = Remembering(worker: true, _seen, reconciling: null);
         generation.RememberedReset.Should().BeNull("nothing was reset yet");
 
-        generation.Observe(Read(Newer, Newer, reset: true), Now, generation.Arguments()).Should().BeTrue();
+        generation.Observe(Read(_newer, _newer, reset: true), _now, generation.Arguments()).Should().BeTrue();
 
-        generation.RememberedReset.Should().Be(Newer);
+        generation.RememberedReset.Should().Be(_newer);
         var logged = _logs.Entries.ToList();
         logged.Select(e => e.EventId.Id).Should().Equal(4315, 4320);
         var lost = logged[1];
         (lost.EventId.Name, lost.Level).Should().Be(("StoreResetStateLost", LogLevel.Error));
         lost.Value("Namespace").Should().Be("orders");
-        lost.Value("ResetAt").Should().Be(RedisText.Time(Newer));
+        lost.Value("ResetAt").Should().Be(RedisText.Time(_newer));
 
-        generation.Observe(Read(Newer + 5, Newer + 5, reset: true), Now + 1, generation.Arguments()).Should().BeTrue();
-        generation.RememberedReset.Should().Be(Newer + 5, "a newer reset replaces the one remembered");
+        generation.Observe(Read(_newer + 5, _newer + 5, reset: true), _now + 1, generation.Arguments()).Should().BeTrue();
+        generation.RememberedReset.Should().Be(_newer + 5, "a newer reset replaces the one remembered");
 
-        generation.Observe(Read(Newer + 2, Newer + 2, reset: true), Now + 2, generation.Arguments());
-        generation.RememberedReset.Should().Be(Newer + 5, "a reply that crossed the newer one does not take its place");
+        generation.Observe(Read(_newer + 2, _newer + 2, reset: true), _now + 2, generation.Arguments());
+        generation.RememberedReset.Should().Be(_newer + 5, "a reply that crossed the newer one does not take its place");
     }
 
     [Theory]
@@ -150,9 +150,9 @@ public sealed class RedisGenerationTests : IDisposable
     [InlineData("joined")]
     public void AFirstMarkerOrAJoin_RemembersNoReset_AndLogsNoStateLost(string start)
     {
-        var generation = Remembering(worker: true, start == "joined" ? Seen : null, reconciling: null);
+        var generation = Remembering(worker: true, start == "joined" ? _seen : null, reconciling: null);
 
-        generation.Observe(start == "joined" ? Read(Newer, Newer) : Read(0, 0, initialised: true), Now, generation.Arguments()).Should().BeTrue();
+        generation.Observe(start == "joined" ? Read(_newer, _newer) : Read(0, 0, initialised: true), _now, generation.Arguments()).Should().BeTrue();
 
         generation.RememberedReset.Should().BeNull();
         _logs.Entries.Should().NotContain(e => e.EventId.Id == 4320);
@@ -163,15 +163,15 @@ public sealed class RedisGenerationTests : IDisposable
     [Trait("Req", "REQ-532")]
     public void ForgetReset_ForgetsOnlyTheResetStillRemembered()
     {
-        var generation = Remembering(worker: true, Seen, reconciling: null);
-        generation.Observe(Read(Newer, Newer, reset: true), Now, generation.Arguments());
+        var generation = Remembering(worker: true, _seen, reconciling: null);
+        generation.Observe(Read(_newer, _newer, reset: true), _now, generation.Arguments());
 
-        generation.ForgetReset(Newer - 1).Should().BeFalse("a reset detected since the record was read is kept");
-        generation.RememberedReset.Should().Be(Newer);
+        generation.ForgetReset(_newer - 1).Should().BeFalse("a reset detected since the record was read is kept");
+        generation.RememberedReset.Should().Be(_newer);
 
-        generation.ForgetReset(Newer).Should().BeTrue();
+        generation.ForgetReset(_newer).Should().BeTrue();
         generation.RememberedReset.Should().BeNull();
-        generation.ForgetReset(Newer).Should().BeFalse("it is forgotten once");
+        generation.ForgetReset(_newer).Should().BeFalse("it is forgotten once");
     }
 
     [Fact]
@@ -179,30 +179,30 @@ public sealed class RedisGenerationTests : IDisposable
     [Trait("Req", "REQ-509")]
     public void EachRuleThatApplies_StartsANewEpoch_AndAPassStampedBeforeIt_DoesNotCountAsReseeded()
     {
-        var generation = Remembering(worker: true, Seen, reconciling: null);
+        var generation = Remembering(worker: true, _seen, reconciling: null);
         var first = generation.ReseedPassStarting();
 
-        generation.Observe(Read(Newer, Newer, reset: true), Now, generation.Arguments()).Should().BeTrue();
+        generation.Observe(Read(_newer, _newer, reset: true), _now, generation.Arguments()).Should().BeTrue();
         var second = generation.ReseedPassStarting();
         generation.Reseeded(first);
 
         second.Should().BeGreaterThan(first, "the reset started a new epoch");
-        generation.ClearDue(Now + (10 * LeaseMicroseconds)).Should().BeNull("the pass began before the reset, so it re-seeded nothing of it");
+        generation.ClearDue(_now + (10 * _leaseMicroseconds)).Should().BeNull("the pass began before the reset, so it re-seeded nothing of it");
 
         generation.Reseeded(second);
 
-        generation.ClearDue(Now + LeaseMicroseconds).Should().Be((Newer, second));
+        generation.ClearDue(_now + _leaseMicroseconds).Should().Be((_newer, second));
     }
 
     [Fact]
     [Trait("Req", "REQ-509")]
     public void ClearDue_IsNull_UntilTheNodeReseeded_WhateverTimeHasPassed()
     {
-        var generation = Remembering(worker: true, seen: null, Seen);
-        var start = Now - 1;
+        var generation = Remembering(worker: true, seen: null, _seen);
+        var start = _now - 1;
 
-        generation.ClearDue(start + LeaseMicroseconds).Should().BeNull();
-        generation.ClearDue(start + (1_000 * LeaseMicroseconds)).Should().BeNull("re-seeding has not finished");
+        generation.ClearDue(start + _leaseMicroseconds).Should().BeNull();
+        generation.ClearDue(start + (1_000 * _leaseMicroseconds)).Should().BeNull("re-seeding has not finished");
     }
 
     [Theory]
@@ -214,14 +214,14 @@ public sealed class RedisGenerationTests : IDisposable
     {
         var generation = New();
         generation.WorkerStarting();
-        generation.Observe(Read(Seen, Seen), Now, generation.Arguments()).Should().BeTrue();
+        generation.Observe(Read(_seen, _seen), _now, generation.Arguments()).Should().BeTrue();
         generation.Reseeded(generation.ReseedPassStarting());
 
-        var clear = generation.ClearDue(Now + LeaseMicroseconds + offset);
+        var clear = generation.ClearDue(_now + _leaseMicroseconds + offset);
 
         if (due)
         {
-            clear.Should().Be((Seen, generation.ReseedPassStarting()));
+            clear.Should().Be((_seen, generation.ReseedPassStarting()));
         }
         else
         {
@@ -236,33 +236,33 @@ public sealed class RedisGenerationTests : IDisposable
     {
         var generation = New();
         generation.WorkerStarting();
-        generation.Observe(Read(Seen, Seen), Now, generation.Arguments());
+        generation.Observe(Read(_seen, _seen), _now, generation.Arguments());
         generation.Reseeded(generation.ReseedPassStarting());
-        var later = Now + (LeaseMicroseconds / 2);
+        var later = _now + (_leaseMicroseconds / 2);
 
-        generation.Observe(Read(Newer, Newer, reset: true), later, generation.Arguments()).Should().BeTrue();
+        generation.Observe(Read(_newer, _newer, reset: true), later, generation.Arguments()).Should().BeTrue();
 
-        generation.ClearDue(Now + LeaseMicroseconds).Should().BeNull("the second start's re-seeding has not finished");
+        generation.ClearDue(_now + _leaseMicroseconds).Should().BeNull("the second start's re-seeding has not finished");
         generation.Reseeded(generation.ReseedPassStarting());
-        generation.ClearDue(Now + LeaseMicroseconds).Should().BeNull("the wait counts from the last start");
-        generation.ClearDue(later + LeaseMicroseconds - 1).Should().BeNull();
-        generation.ClearDue(later + LeaseMicroseconds)!.Value.Value.Should().Be(Newer);
+        generation.ClearDue(_now + _leaseMicroseconds).Should().BeNull("the wait counts from the last start");
+        generation.ClearDue(later + _leaseMicroseconds - 1).Should().BeNull();
+        generation.ClearDue(later + _leaseMicroseconds)!.Value.Value.Should().Be(_newer);
     }
 
     [Fact]
     [Trait("Req", "REQ-509")]
     public void Finish_OfTheLatestEpoch_MakesTheStoreReady_AndLogsTheValue()
     {
-        var generation = Remembering(worker: true, seen: null, Seen);
+        var generation = Remembering(worker: true, seen: null, _seen);
         generation.Reseeded(generation.ReseedPassStarting());
-        var due = generation.ClearDue(Now + LeaseMicroseconds)!.Value;
+        var due = generation.ClearDue(_now + _leaseMicroseconds)!.Value;
 
         generation.Finish(due.Epoch).Should().BeTrue();
 
         _store.State.Should().Be(RedisStoreState.Ready);
         var reconciled = Logged().Should().ContainSingle().Which;
         (reconciled.EventId.Id, reconciled.EventId.Name, reconciled.Level).Should().Be((4318, "StoreReconciled", LogLevel.Information));
-        reconciled.Value("Marker").Should().Be(Seen);
+        reconciled.Value("Marker").Should().Be(_seen);
         generation.Finish(due.Epoch).Should().BeFalse("the store is no longer Reconciling");
         Logged().Should().ContainSingle("a store that is not Reconciling logs no second end");
     }
@@ -272,11 +272,11 @@ public sealed class RedisGenerationTests : IDisposable
     [Trait("Req", "REQ-530")]
     public void Finish_AfterAnotherStart_KeepsTheStoreReconciling_AndLogsNoEnd()
     {
-        var generation = Remembering(worker: true, seen: null, Seen);
+        var generation = Remembering(worker: true, seen: null, _seen);
         generation.Reseeded(generation.ReseedPassStarting());
-        var due = generation.ClearDue(Now + LeaseMicroseconds)!.Value;
+        var due = generation.ClearDue(_now + _leaseMicroseconds)!.Value;
 
-        generation.Observe(Read(Newer, Newer), Now + LeaseMicroseconds, generation.Arguments()).Should().BeTrue("the clear's read found another value flagged");
+        generation.Observe(Read(_newer, _newer), _now + _leaseMicroseconds, generation.Arguments()).Should().BeTrue("the clear's read found another value flagged");
 
         generation.Finish(due.Epoch).Should().BeFalse("the join started another reconciliation");
         _store.State.Should().Be(RedisStoreState.Reconciling);
@@ -288,17 +288,17 @@ public sealed class RedisGenerationTests : IDisposable
     [Trait("Req", "REQ-530")]
     public async Task AReplyTakenInWhileAResetStartsReseeding_WaitsForTheStoreToBeReconciling_AndDoesNotJoinTheResetsValue()
     {
-        var generation = Remembering(worker: true, Seen, reconciling: null);
+        var generation = Remembering(worker: true, _seen, reconciling: null);
         var behind = generation.Arguments();
-        var other = InterleaveOnNextSwitch(() => generation.Observe(Read(Newer, Newer), Now, behind));
+        var other = InterleaveOnNextSwitch(() => generation.Observe(Read(_newer, _newer), _now, behind));
 
-        generation.Observe(Read(Newer, Newer, reset: true), Now, generation.Arguments()).Should().BeTrue();
+        generation.Observe(Read(_newer, _newer, reset: true), _now, generation.Arguments()).Should().BeTrue();
 
         (await other).Should().BeFalse("the reply that ran just after the reset reads the value this node now reconciles");
         WaitedForTheLock.Should().BeTrue("the second reply was taken in only once the first had made the store Reconciling");
         _store.State.Should().Be(RedisStoreState.Reconciling);
         Logged().Select(e => e.EventId.Name).Should().Equal("StoreWasReset");
-        generation.Reconciling.Should().Be(Newer);
+        generation.Reconciling.Should().Be(_newer);
     }
 
     [Fact]
@@ -306,11 +306,11 @@ public sealed class RedisGenerationTests : IDisposable
     [Trait("Req", "REQ-507")]
     public async Task AResetTakenInWhileTheStoreLeavesReconciling_WaitsForTheEnd_ThenMakesTheStoreReconcilingAgain()
     {
-        var generation = Remembering(worker: true, seen: null, Seen);
+        var generation = Remembering(worker: true, seen: null, _seen);
         generation.Reseeded(generation.ReseedPassStarting());
-        var due = generation.ClearDue(Now + LeaseMicroseconds)!.Value;
+        var due = generation.ClearDue(_now + _leaseMicroseconds)!.Value;
         var stamp = generation.Arguments();
-        var reset = InterleaveOnNextSwitch(() => generation.Observe(Read(Newer, Newer, reset: true), Now + LeaseMicroseconds, stamp));
+        var reset = InterleaveOnNextSwitch(() => generation.Observe(Read(_newer, _newer, reset: true), _now + _leaseMicroseconds, stamp));
 
         generation.Finish(due.Epoch).Should().BeTrue("no other start came before the end");
 
@@ -318,8 +318,8 @@ public sealed class RedisGenerationTests : IDisposable
         WaitedForTheLock.Should().BeTrue("the reset was taken in only once the store had become Ready");
         _store.State.Should().Be(RedisStoreState.Reconciling, "the reset that came after the end starts a reconciliation of its own");
         Logged().Select(e => e.EventId.Name).Should().BeEquivalentTo(["StoreReconciled", "StoreWasReset"], "each is logged after the lock, so in either order");
-        generation.Reconciling.Should().Be(Newer);
-        generation.ClearDue(Now + (2 * LeaseMicroseconds)).Should().BeNull("the new start needs its own re-seeding");
+        generation.Reconciling.Should().Be(_newer);
+        generation.ClearDue(_now + (2 * _leaseMicroseconds)).Should().BeNull("the new start needs its own re-seeding");
     }
 
     [Fact]
@@ -327,19 +327,19 @@ public sealed class RedisGenerationTests : IDisposable
     [Trait("Req", "REQ-509")]
     public void AFlaggedReplyStampedBeforeTheEnd_OfTheValueFinished_DoesNotJoinIt_ButACallStampedAfterTheEndDoes()
     {
-        var generation = Remembering(worker: true, seen: null, Seen);
+        var generation = Remembering(worker: true, seen: null, _seen);
         generation.Reseeded(generation.ReseedPassStarting());
-        var due = generation.ClearDue(Now + LeaseMicroseconds)!.Value;
+        var due = generation.ClearDue(_now + _leaseMicroseconds)!.Value;
         var crossing = generation.Arguments();
         generation.Finish(due.Epoch).Should().BeTrue();
         var after = generation.Arguments();
 
-        generation.Observe(Read(Seen, Seen), Now + LeaseMicroseconds, crossing).Should().BeFalse("its script ran before the clear, which removed that flag");
+        generation.Observe(Read(_seen, _seen), _now + _leaseMicroseconds, crossing).Should().BeFalse("its script ran before the clear, which removed that flag");
 
         _store.State.Should().Be(RedisStoreState.Ready);
         generation.ReseedPassStarting().Should().Be(due.Epoch, "no reconciliation started");
         Logged().Select(e => e.EventId.Name).Should().Equal("StoreReconciled");
-        generation.Observe(Read(Seen, Seen), Now + LeaseMicroseconds, after).Should().BeTrue("the value flagged again after the end is a rollback, which the next call joins");
+        generation.Observe(Read(_seen, _seen), _now + _leaseMicroseconds, after).Should().BeTrue("the value flagged again after the end is a rollback, which the next call joins");
         _store.State.Should().Be(RedisStoreState.Reconciling);
         Logged().Select(e => e.EventId.Name).Should().Equal("StoreReconciled", "StoreReconciliationJoined");
     }
@@ -348,15 +348,15 @@ public sealed class RedisGenerationTests : IDisposable
     [Trait("Req", "REQ-530")]
     public void AFlaggedReplyStampedBeforeTheEnd_StillJoinsAnotherValue()
     {
-        var generation = Remembering(worker: true, seen: null, Seen);
+        var generation = Remembering(worker: true, seen: null, _seen);
         generation.Reseeded(generation.ReseedPassStarting());
-        var due = generation.ClearDue(Now + LeaseMicroseconds)!.Value;
+        var due = generation.ClearDue(_now + _leaseMicroseconds)!.Value;
         var crossing = generation.Arguments();
         generation.Finish(due.Epoch).Should().BeTrue();
 
-        generation.Observe(Read(Newer, Newer), Now + LeaseMicroseconds, crossing).Should().BeTrue("a newer value flagged is another reset, whenever the call was stamped");
+        generation.Observe(Read(_newer, _newer), _now + _leaseMicroseconds, crossing).Should().BeTrue("a newer value flagged is another reset, whenever the call was stamped");
 
-        generation.Reconciling.Should().Be(Newer);
+        generation.Reconciling.Should().Be(_newer);
     }
 
     [Theory]
@@ -367,18 +367,18 @@ public sealed class RedisGenerationTests : IDisposable
     [InlineData("initialised")]
     public void AFlaggedReplyTakenInBeforeTheReplyOfTheCallThatWroteTheValue_LeavesItToThatReply_WhichReportsTheWrite(string wrote)
     {
-        var generation = Remembering(worker: true, wrote == "reset" ? Seen : null, reconciling: null);
-        var value = wrote == "reset" ? Newer : 0;
+        var generation = Remembering(worker: true, wrote == "reset" ? _seen : null, reconciling: null);
+        var value = wrote == "reset" ? _newer : 0;
         var writer = generation.Arguments();
         var behind = generation.Arguments();
         generation.Sending(writer);
         generation.Sending(behind);
 
-        generation.Observe(Read(value, value), Now, behind).Should().BeFalse("the other call out may have written the value");
+        generation.Observe(Read(value, value), _now, behind).Should().BeFalse("the other call out may have written the value");
         generation.Settled(behind);
 
         _store.State.Should().Be(RedisStoreState.Ready);
-        generation.Observe(Read(value, value, wrote == "reset", wrote == "initialised"), Now, writer).Should().BeTrue();
+        generation.Observe(Read(value, value, wrote == "reset", wrote == "initialised"), _now, writer).Should().BeTrue();
         generation.Settled(writer);
         _store.State.Should().Be(RedisStoreState.Reconciling);
         Logged().Select(e => e.EventId.Name).Should().Equal(wrote == "reset" ? "StoreWasReset" : "StoreInitialised");
@@ -388,27 +388,27 @@ public sealed class RedisGenerationTests : IDisposable
     [Trait("Req", "REQ-507")]
     public void StoreWasReset_NamesTheValueTheCallSent_NotOneTakenInSince()
     {
-        var generation = Remembering(worker: true, Seen, reconciling: null);
+        var generation = Remembering(worker: true, _seen, reconciling: null);
         var older = generation.Arguments();
         var behind = generation.Arguments();
         generation.Sending(older);
         generation.Sending(behind);
-        generation.Observe(Read(Newer, Newer), Now, behind).Should().BeFalse();
-        generation.LastSeen.Should().Be(Newer, "the reply behind the reset showed the new value");
+        generation.Observe(Read(_newer, _newer), _now, behind).Should().BeFalse();
+        generation.LastSeen.Should().Be(_newer, "the reply behind the reset showed the new value");
 
-        generation.Observe(Read(Newer, Newer, reset: true), Now, older).Should().BeTrue();
+        generation.Observe(Read(_newer, _newer, reset: true), _now, older).Should().BeTrue();
 
         var reset = Logged().Should().ContainSingle().Which;
         reset.EventId.Name.Should().Be("StoreWasReset");
-        reset.Value("LastSeen").Should().Be(Seen, "the script found the marker gone against the value the call sent");
-        reset.Value("Marker").Should().Be(Newer);
+        reset.Value("LastSeen").Should().Be(_seen, "the script found the marker gone against the value the call sent");
+        reset.Value("Marker").Should().Be(_newer);
     }
 
     [Fact]
     [Trait("Req", "REQ-530")]
     public void FlaggedRepliesOfCallsOutTogether_AreJoinedByTheLastOneTakenIn_WhenNoneOfThemWroteTheValue()
     {
-        var generation = Remembering(worker: true, Seen, reconciling: null);
+        var generation = Remembering(worker: true, _seen, reconciling: null);
         var first = generation.Arguments();
         var second = generation.Arguments();
         var third = generation.Arguments();
@@ -416,32 +416,32 @@ public sealed class RedisGenerationTests : IDisposable
         generation.Sending(second);
         generation.Sending(third);
 
-        generation.Observe(Read(Newer, Newer), Now, second).Should().BeFalse();
-        generation.Observe(Read(Newer, Newer), Now, third).Should().BeFalse();
-        generation.Observe(Read(Newer, Newer), Now, first).Should().BeTrue("no other call that may have written the value is out");
+        generation.Observe(Read(_newer, _newer), _now, second).Should().BeFalse();
+        generation.Observe(Read(_newer, _newer), _now, third).Should().BeFalse();
+        generation.Observe(Read(_newer, _newer), _now, first).Should().BeTrue("no other call that may have written the value is out");
 
         Logged().Select(e => e.EventId.Name).Should().Equal("StoreReconciliationJoined");
-        generation.LastSeen.Should().Be(Newer);
+        generation.LastSeen.Should().Be(_newer);
     }
 
     [Fact]
     [Trait("Req", "REQ-530")]
     public void AFlaggedReplyLeftToACallThatFailed_IsJoinedByTheNextCall()
     {
-        var generation = Remembering(worker: true, Seen, reconciling: null);
+        var generation = Remembering(worker: true, _seen, reconciling: null);
         var failing = generation.Arguments();
         var behind = generation.Arguments();
         generation.Sending(failing);
         generation.Sending(behind);
-        generation.Observe(Read(Newer, Newer), Now, behind).Should().BeFalse();
+        generation.Observe(Read(_newer, _newer), _now, behind).Should().BeFalse();
         generation.Settled(behind);
 
         generation.Settled(failing);
         var next = generation.Arguments();
         generation.Sending(next);
 
-        next.Seen.Should().Be(Newer, "the reply left to the other call still showed the node the new value");
-        generation.Observe(Read(Newer, Newer), Now, next).Should().BeTrue();
+        next.Seen.Should().Be(_newer, "the reply left to the other call still showed the node the new value");
+        generation.Observe(Read(_newer, _newer), _now, next).Should().BeTrue();
         Logged().Select(e => e.EventId.Name).Should().Equal("StoreReconciliationJoined");
     }
 
@@ -450,17 +450,17 @@ public sealed class RedisGenerationTests : IDisposable
     public void AFlaggedReply_DoesNotWaitForACallThatCannotHaveWrittenTheValue()
     {
         var generation = New();
-        generation.Observe(Read(Seen), Now - 2, generation.Arguments());
+        generation.Observe(Read(_seen), _now - 2, generation.Arguments());
         var client = generation.Arguments();
         generation.Sending(client);
         generation.WorkerStarting();
         var reader = generation.Arguments();
         generation.Sending(reader);
-        generation.Observe(Read(Newer), Now - 1, generation.Arguments());
+        generation.Observe(Read(_newer), _now - 1, generation.Arguments());
         var after = generation.Arguments();
         generation.Sending(after);
 
-        generation.Observe(Read(Newer, Newer), Now, reader).Should().BeTrue(
+        generation.Observe(Read(_newer, _newer), _now, reader).Should().BeTrue(
             "a client's call writes no marker, and a call sent once the node saw the value replaces no marker as new as it");
     }
 
@@ -471,11 +471,11 @@ public sealed class RedisGenerationTests : IDisposable
     [InlineData(1, true)]
     public void AdvanceDue_FallsDue_ExactlyOneIntervalAfterTheLastValueSeen(long offset, bool due)
     {
-        var generation = Remembering(worker: true, Seen, reconciling: null);
+        var generation = Remembering(worker: true, _seen, reconciling: null);
 
-        var advance = generation.AdvanceDue(Seen + IntervalMicroseconds + offset);
+        var advance = generation.AdvanceDue(_seen + _intervalMicroseconds + offset);
 
-        advance.Should().Be(due ? Seen : null);
+        advance.Should().Be(due ? _seen : null);
     }
 
     [Fact]
@@ -484,10 +484,10 @@ public sealed class RedisGenerationTests : IDisposable
     public void AdvanceDue_IsNull_BeforeAnyValueWasSeen_AndAlwaysOnANodeWithoutTheWorker()
     {
         var worker = Remembering(worker: true, seen: null, reconciling: null);
-        var client = Remembering(worker: false, Seen, reconciling: null);
+        var client = Remembering(worker: false, _seen, reconciling: null);
 
         worker.AdvanceDue(long.MaxValue / 2).Should().BeNull("a node that saw no value has none to advance from");
-        client.AdvanceDue(Seen + (1_000 * IntervalMicroseconds)).Should().BeNull("only a worker advances the marker");
+        client.AdvanceDue(_seen + (1_000 * _intervalMicroseconds)).Should().BeNull("only a worker advances the marker");
     }
 
     [Fact]
@@ -495,11 +495,11 @@ public sealed class RedisGenerationTests : IDisposable
     [Trait("Req", "REQ-40")]
     public void ClearDue_IsAlwaysNull_OnANodeWithoutTheWorker()
     {
-        var client = Remembering(worker: false, Seen, reconciling: null);
+        var client = Remembering(worker: false, _seen, reconciling: null);
         client.Reseeded(client.ReseedPassStarting());
 
-        client.Observe(Read(Newer, Newer), Now, client.Arguments()).Should().BeFalse("a client never joins");
-        client.ClearDue(Now + (1_000 * LeaseMicroseconds)).Should().BeNull();
+        client.Observe(Read(_newer, _newer), _now, client.Arguments()).Should().BeFalse("a client never joins");
+        client.ClearDue(_now + (1_000 * _leaseMicroseconds)).Should().BeNull();
         client.Reconciling.Should().BeNull();
     }
 
@@ -511,13 +511,13 @@ public sealed class RedisGenerationTests : IDisposable
         var generation = New();
 
         generation.Arguments().Should().Be(new RedisGenerationStamp(1, null, false, 0));
-        generation.Observe(Read(Seen), Now, generation.Arguments());
-        generation.Arguments().Should().Be(new RedisGenerationStamp(3, Seen, false, 0), "a client remembers what it reads but never writes");
+        generation.Observe(Read(_seen), _now, generation.Arguments());
+        generation.Arguments().Should().Be(new RedisGenerationStamp(3, _seen, false, 0), "a client remembers what it reads but never writes");
         generation.WorkerStarting();
         generation.IsWorker.Should().BeTrue();
-        generation.Arguments().Should().Be(new RedisGenerationStamp(4, Seen, true, 0));
-        generation.Observe(Read(Newer, Newer), Now, generation.Arguments()).Should().BeTrue();
-        generation.Arguments().Should().Be(new RedisGenerationStamp(6, Newer, true, 1), "a start is a turn");
+        generation.Arguments().Should().Be(new RedisGenerationStamp(4, _seen, true, 0));
+        generation.Observe(Read(_newer, _newer), _now, generation.Arguments()).Should().BeTrue();
+        generation.Arguments().Should().Be(new RedisGenerationStamp(6, _newer, true, 1), "a start is a turn");
     }
 
     [Theory]
@@ -565,12 +565,12 @@ public sealed class RedisGenerationTests : IDisposable
 
         if (seen is { } value)
         {
-            generation.Observe(Read(value), Now - 2, generation.Arguments()).Should().BeFalse();
+            generation.Observe(Read(value), _now - 2, generation.Arguments()).Should().BeFalse();
         }
 
         if (reconciling is { } flagged)
         {
-            generation.Observe(Read(flagged, flagged), Now - 1, generation.Arguments()).Should().BeTrue();
+            generation.Observe(Read(flagged, flagged), _now - 1, generation.Arguments()).Should().BeTrue();
         }
 
         _logs.Entries.Clear();
@@ -582,7 +582,7 @@ public sealed class RedisGenerationTests : IDisposable
     /// <summary>Whether the reply <see cref="InterleaveOnNextSwitch"/> ran was still waiting when the switch went on.</summary>
     private bool WaitedForTheLock => _waited;
 
-    private RedisGeneration New() => new(_logs.CreateLogger("generation"), "orders", LeaseDuration, Interval, _store);
+    private RedisGeneration New() => new(_logs.CreateLogger("generation"), "orders", _leaseDuration, _interval, _store);
 
     /// <summary>
     /// Takes in another reply on another thread from inside the next switch of the store's state, which runs under the

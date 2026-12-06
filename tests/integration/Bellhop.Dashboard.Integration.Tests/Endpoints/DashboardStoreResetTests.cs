@@ -15,24 +15,24 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class DashboardStoreResetTests
 {
-    private const string ResetPath = TestApp.Path + "/api/store/reset";
-    private const string AcknowledgePath = ResetPath + "/acknowledge";
+    private const string _resetPath = TestApp.Path + "/api/store/reset";
+    private const string _acknowledgePath = _resetPath + "/acknowledge";
 
-    private const string FirstText = "2026-11-10T08:30:00.123456Z";
-    private const string LaterText = "2026-11-10T08:45:00.654321Z";
+    private const string _firstText = "2026-11-10T08:30:00.123456Z";
+    private const string _laterText = "2026-11-10T08:45:00.654321Z";
 
     /// <summary>Recognisable in a value a request sends, so a test can show no answer quotes it.</summary>
-    private const string Sent = "Qx7sent";
+    private const string _sent = "Qx7sent";
 
-    private const string ViewOnly = "This request has view permission; this needs operate.";
+    private const string _viewOnly = "This request has view permission; this needs operate.";
 
-    private static readonly DateTimeOffset First = Parse(FirstText);
-    private static readonly DateTimeOffset Later = Parse(LaterText);
-    private static readonly Principal Operator = OperateApi.Operator;
-    private static readonly Principal Viewer = OperateApi.Viewer;
+    private static readonly DateTimeOffset _first = Parse(_firstText);
+    private static readonly DateTimeOffset _later = Parse(_laterText);
+    private static readonly Principal _operator = OperateApi.Operator;
+    private static readonly Principal _viewer = OperateApi.Viewer;
 
     // The audit log quotes the principal, as it does the target.
-    private static readonly string Audited = $"\"{Operator.Name}\"";
+    private static readonly string _audited = $"\"{_operator.Name}\"";
 
     // ---- GET store/reset ----
 
@@ -57,12 +57,12 @@ public sealed class DashboardStoreResetTests
         await using var app = await StartAsync();
 
         // A store's clock may give its times in another offset; the answer is in UTC all the same.
-        Resets(app).Record(First.ToOffset(TimeSpan.FromHours(2)));
+        Resets(app).Record(_first.ToOffset(TimeSpan.FromHours(2)));
 
-        var (status, body) = await GetAsync(app, Viewer);
+        var (status, body) = await GetAsync(app, _viewer);
 
         status.Should().Be(HttpStatusCode.OK, body);
-        Shown(body).Should().Be(new StoreReset(First, Acknowledged: false, AcknowledgedAt: null));
+        Shown(body).Should().Be(new StoreReset(_first, Acknowledged: false, AcknowledgedAt: null));
         body.Should().Contain("\"2026-11-10T08:30:00.123456+00:00\"", "the time is written to the microsecond, in UTC");
     }
 
@@ -71,15 +71,15 @@ public sealed class DashboardStoreResetTests
     public async Task Get_ReadsTheStoreForEachRequest_SoAnAcknowledgementShowsAtOnce_WithItsTime()
     {
         await using var app = await StartAsync();
-        Resets(app).Record(First);
+        Resets(app).Record(_first);
         app.Clock.Advance(TimeSpan.FromMinutes(3));
         var acknowledgedAt = app.Clock.GetUtcNow();
-        (await ShownAsync(app)).Should().Be(new StoreReset(First, false, null));
+        (await ShownAsync(app)).Should().Be(new StoreReset(_first, false, null));
 
-        (await Resets(app).AcknowledgeResetAsync(First, TestContext.Current.CancellationToken)).Outcome
+        (await Resets(app).AcknowledgeResetAsync(_first, TestContext.Current.CancellationToken)).Outcome
             .Should().Be(StoreResetAcknowledgementOutcome.Acknowledged);
 
-        (await ShownAsync(app)).Should().Be(new StoreReset(First, true, acknowledgedAt), "the clock did not move, so no cache could explain it");
+        (await ShownAsync(app)).Should().Be(new StoreReset(_first, true, acknowledgedAt), "the clock did not move, so no cache could explain it");
     }
 
     [Fact]
@@ -87,14 +87,14 @@ public sealed class DashboardStoreResetTests
     public async Task Get_WhenTheStoreFails_Is503WithTheFixedText_AndTheErrorGoesOnlyToTheLog()
     {
         await using var app = await StartAsync();
-        Resets(app).Record(First);
-        Resets(app).Failure = new InvalidOperationException($"The store at db-host-7 refused the connection ({Sent}).");
+        Resets(app).Record(_first);
+        Resets(app).Failure = new InvalidOperationException($"The store at db-host-7 refused the connection ({_sent}).");
 
         var (status, body) = await GetAsync(app);
 
         status.Should().Be(HttpStatusCode.ServiceUnavailable);
         Detail(body).Should().Be("The store could not be read.");
-        body.Should().NotContain(Sent).And.NotContain("db-host-7");
+        body.Should().NotContain(_sent).And.NotContain("db-host-7");
     }
 
     // ---- POST store/reset/acknowledge: what it does ----
@@ -105,11 +105,11 @@ public sealed class DashboardStoreResetTests
     public async Task Acknowledge_TheRecordedReset_RecordsItAcknowledgedAtTheStoresTime_AndAnswersIt()
     {
         await using var app = await StartAsync();
-        Resets(app).Record(First);
+        Resets(app).Record(_first);
         app.Clock.Advance(TimeSpan.FromMinutes(5));
-        var expected = new StoreReset(First, Acknowledged: true, AcknowledgedAt: app.Clock.GetUtcNow());
+        var expected = new StoreReset(_first, Acknowledged: true, AcknowledgedAt: app.Clock.GetUtcNow());
 
-        var (status, body) = await AcknowledgeAsync(app, Body(FirstText));
+        var (status, body) = await AcknowledgeAsync(app, Body(_firstText));
 
         status.Should().Be(HttpStatusCode.OK, body);
         Shown(body).Should().Be(expected, "the answer is the reset as the acknowledgement left it");
@@ -122,12 +122,12 @@ public sealed class DashboardStoreResetTests
     public async Task Acknowledge_AnAcknowledgedReset_Answers200WithItUnchanged_SoARetryIsSafe()
     {
         await using var app = await StartAsync();
-        Resets(app).Record(First);
-        (await AcknowledgeAsync(app, Body(FirstText))).Status.Should().Be(HttpStatusCode.OK);
+        Resets(app).Record(_first);
+        (await AcknowledgeAsync(app, Body(_firstText))).Status.Should().Be(HttpStatusCode.OK);
         var acknowledged = Resets(app).Reset;
         app.Clock.Advance(TimeSpan.FromMinutes(1));
 
-        var (status, body) = await AcknowledgeAsync(app, Body(FirstText));
+        var (status, body) = await AcknowledgeAsync(app, Body(_firstText));
 
         status.Should().Be(HttpStatusCode.OK, body);
         Shown(body).Should().Be(acknowledged, "acknowledging it again keeps its first acknowledgement time");
@@ -140,7 +140,7 @@ public sealed class DashboardStoreResetTests
     {
         await using var app = await StartAsync();
 
-        var (status, body) = await AcknowledgeAsync(app, Body(FirstText));
+        var (status, body) = await AcknowledgeAsync(app, Body(_firstText));
 
         (status, Detail(body)).Should().Be((HttpStatusCode.NotFound, DashboardStoreReset.NoneRecorded));
         Resets(app).Reset.Should().BeNull("nothing is recorded by an acknowledgement");
@@ -148,7 +148,7 @@ public sealed class DashboardStoreResetTests
 
     public static TheoryData<string, string> OtherResets => new()
     {
-        { "an earlier reset", FirstText },
+        { "an earlier reset", _firstText },
         { "one microsecond after the recorded one", "2026-11-10T08:45:00.654322Z" },
         { "one microsecond before the recorded one", "2026-11-10T08:45:00.654320Z" },
         { "a later time than the recorded one", "2026-11-10T09:00:00Z" },
@@ -160,13 +160,13 @@ public sealed class DashboardStoreResetTests
     public async Task Acknowledge_NamingAnotherResetThanTheRecordedOne_Is409_AndLeavesTheRecordUnacknowledged(string named, string resetAt)
     {
         await using var app = await StartAsync();
-        Resets(app).Record(Later);
+        Resets(app).Record(_later);
 
         var (status, body) = await AcknowledgeAsync(app, Body(resetAt));
 
         (status, Detail(body)).Should().Be((HttpStatusCode.Conflict, DashboardStoreReset.AnotherRecorded), named);
-        Resets(app).Reset.Should().Be(new StoreReset(Later, false, null), named);
-        (await ShownAsync(app)).Should().Be(new StoreReset(Later, false, null), named);
+        Resets(app).Reset.Should().Be(new StoreReset(_later, false, null), named);
+        (await ShownAsync(app)).Should().Be(new StoreReset(_later, false, null), named);
     }
 
     [Fact]
@@ -175,7 +175,7 @@ public sealed class DashboardStoreResetTests
     {
         await using var app = await StartAsync(recordsResets: false);
 
-        var (status, body) = await AcknowledgeAsync(app, Body(FirstText));
+        var (status, body) = await AcknowledgeAsync(app, Body(_firstText));
 
         (status, Detail(body)).Should().Be((HttpStatusCode.Conflict, DashboardActions.NotSupported));
         app.App.Logged("DashboardActionRejected").Select(e => (e.Value("Action"), e.Value("Target"), e.Value("Rejection")))
@@ -188,22 +188,22 @@ public sealed class DashboardStoreResetTests
     public async Task AResetRecordedAfterTheAcknowledgement_ShowsUnacknowledgedAgain_AndOnlyItsOwnTimeAcknowledgesIt()
     {
         await using var app = await StartAsync();
-        Resets(app).Record(First);
-        (await AcknowledgeAsync(app, Body(FirstText))).Status.Should().Be(HttpStatusCode.OK);
+        Resets(app).Record(_first);
+        (await AcknowledgeAsync(app, Body(_firstText))).Status.Should().Be(HttpStatusCode.OK);
 
-        Resets(app).Record(Later);
+        Resets(app).Record(_later);
 
-        (await ShownAsync(app)).Should().Be(new StoreReset(Later, false, null), "one record, which the later reset replaced");
-        var (stale, staleBody) = await AcknowledgeAsync(app, Body(FirstText));
+        (await ShownAsync(app)).Should().Be(new StoreReset(_later, false, null), "one record, which the later reset replaced");
+        var (stale, staleBody) = await AcknowledgeAsync(app, Body(_firstText));
         (stale, Detail(staleBody)).Should().Be((HttpStatusCode.Conflict, DashboardStoreReset.AnotherRecorded),
             "the page that saw the first reset cannot acknowledge the later one unseen");
-        (await ShownAsync(app)).Should().Be(new StoreReset(Later, false, null));
+        (await ShownAsync(app)).Should().Be(new StoreReset(_later, false, null));
 
         app.Clock.Advance(TimeSpan.FromMinutes(2));
-        var (status, body) = await AcknowledgeAsync(app, Body(LaterText));
+        var (status, body) = await AcknowledgeAsync(app, Body(_laterText));
 
         status.Should().Be(HttpStatusCode.OK, body);
-        (await ShownAsync(app)).Should().Be(new StoreReset(Later, true, app.Clock.GetUtcNow()));
+        (await ShownAsync(app)).Should().Be(new StoreReset(_later, true, app.Clock.GetUtcNow()));
     }
 
     // ---- POST store/reset/acknowledge: what it refuses ----
@@ -212,12 +212,12 @@ public sealed class DashboardStoreResetTests
     {
         { "no resetAt", "{}", "The body has no resetAt" },
         { "a null resetAt", "{\"resetAt\":null}", "The body has no resetAt" },
-        { "a resetAt that is not a time", $"{{\"resetAt\":\"{Sent}\"}}", "The body's resetAt is not an ISO 8601 date and time" },
+        { "a resetAt that is not a time", $"{{\"resetAt\":\"{_sent}\"}}", "The body's resetAt is not an ISO 8601 date and time" },
         { "a time without its offset", "{\"resetAt\":\"2026-11-10T08:30:00.123456\"}", "The body's resetAt is not an ISO 8601 date and time" },
         { "a date only", "{\"resetAt\":\"2026-11-10\"}", "The body's resetAt is not an ISO 8601 date and time" },
         { "a number", "{\"resetAt\":1762763400}", "resetAt is not a string" },
-        { "another property", $"{{\"resetAt\":\"{FirstText}\",\"{Sent}\":\"x\"}}", "it takes only resetAt" },
-        { "resetAt twice", $"{{\"resetAt\":\"{LaterText}\",\"resetAt\":\"{FirstText}\"}}", "resetAt more than once" },
+        { "another property", $"{{\"resetAt\":\"{_firstText}\",\"{_sent}\":\"x\"}}", "it takes only resetAt" },
+        { "resetAt twice", $"{{\"resetAt\":\"{_laterText}\",\"resetAt\":\"{_firstText}\"}}", "resetAt more than once" },
     };
 
     [Theory]
@@ -227,14 +227,14 @@ public sealed class DashboardStoreResetTests
     public async Task Acknowledge_WithABodyItCannotUse_Is400NamingWhatIsWrong_WithoutQuotingIt_AndReachesNoStore(string refused, string sent, string names)
     {
         await using var app = await StartAsync();
-        Resets(app).Record(First);
+        Resets(app).Record(_first);
 
         var (status, body) = await AcknowledgeAsync(app, sent);
 
         status.Should().Be(HttpStatusCode.BadRequest, refused);
-        Detail(body).Should().Contain(names, refused).And.NotContain(Sent, refused);
+        Detail(body).Should().Contain(names, refused).And.NotContain(_sent, refused);
         Resets(app).AcknowledgeCalls.Should().Be(0, refused);
-        Resets(app).Reset.Should().Be(new StoreReset(First, false, null), refused);
+        Resets(app).Reset.Should().Be(new StoreReset(_first, false, null), refused);
     }
 
     public static TheoryData<string> WithoutOperate => ["view permission", "no permission", "anonymous"];
@@ -246,25 +246,25 @@ public sealed class DashboardStoreResetTests
     public async Task Acknowledge_WithoutOperatePermission_IsRefused_AndTheResetStaysUnacknowledged(string permission)
     {
         await using var app = await StartAsync();
-        Resets(app).Record(First);
+        Resets(app).Record(_first);
         var (principal, expected) = permission switch
         {
-            "view permission" => (Viewer, HttpStatusCode.Forbidden),
+            "view permission" => (_viewer, HttpStatusCode.Forbidden),
             "no permission" => (new Principal("nobody"), HttpStatusCode.Forbidden),
             _ => (Principal.Anonymous, HttpStatusCode.Unauthorized),
         };
 
-        var (status, body) = await AcknowledgeAsync(app, Body(FirstText), principal);
+        var (status, body) = await AcknowledgeAsync(app, Body(_firstText), principal);
 
         status.Should().Be(expected, body);
         if (permission == "view permission")
         {
-            Detail(body).Should().Be(ViewOnly);
+            Detail(body).Should().Be(_viewOnly);
         }
 
         Resets(app).AcknowledgeCalls.Should().Be(0, "the request never reaches the store");
-        Resets(app).Reset.Should().Be(new StoreReset(First, false, null));
-        (await ShownAsync(app)).Should().Be(new StoreReset(First, false, null));
+        Resets(app).Reset.Should().Be(new StoreReset(_first, false, null));
+        (await ShownAsync(app)).Should().Be(new StoreReset(_first, false, null));
         app.App.Logged("DashboardActionPerformed").Should().BeEmpty();
         app.App.Logged("DashboardActionRejected").Should().BeEmpty("it is refused before the action, not by it");
     }
@@ -280,23 +280,23 @@ public sealed class DashboardStoreResetTests
         const string firstTarget = "2026-11-10T08:30:00.1234560+00:00";
         const string laterTarget = "2026-11-10T08:45:00.6543210+00:00";
 
-        (await AcknowledgeAsync(app, Body(LaterText))).Status.Should().Be(HttpStatusCode.NotFound);
-        Resets(app).Record(First);
+        (await AcknowledgeAsync(app, Body(_laterText))).Status.Should().Be(HttpStatusCode.NotFound);
+        Resets(app).Record(_first);
 
         // The same instant in another offset names the same reset, and is audited in UTC.
         (await AcknowledgeAsync(app, Body("2026-11-10T10:30:00.123456+02:00"))).Status.Should().Be(HttpStatusCode.OK);
-        (await AcknowledgeAsync(app, Body(FirstText))).Status.Should().Be(HttpStatusCode.OK);
-        Resets(app).Record(Later);
-        (await AcknowledgeAsync(app, Body(FirstText))).Status.Should().Be(HttpStatusCode.Conflict);
+        (await AcknowledgeAsync(app, Body(_firstText))).Status.Should().Be(HttpStatusCode.OK);
+        Resets(app).Record(_later);
+        (await AcknowledgeAsync(app, Body(_firstText))).Status.Should().Be(HttpStatusCode.Conflict);
 
         var performed = app.App.Logged("DashboardActionPerformed");
         performed.Select(e => (e.EventId.Id, e.Level, e.Value("Principal"), e.Value("Action"), e.Value("Target"), e.Value("Result"))).Should().Equal(
-            (3012, LogLevel.Information, (object?)Audited, (object?)"acknowledge store reset", (object?)firstTarget, (object?)"acknowledged"),
-            (3012, LogLevel.Information, Audited, "acknowledge store reset", firstTarget, "already acknowledged"));
+            (3012, LogLevel.Information, (object?)_audited, (object?)"acknowledge store reset", (object?)firstTarget, (object?)"acknowledged"),
+            (3012, LogLevel.Information, _audited, "acknowledge store reset", firstTarget, "already acknowledged"));
         app.App.Logged("DashboardActionRejected").Select(e => (e.EventId.Id, e.Level, e.Value("Principal"), e.Value("Action"), e.Value("Target"), e.Value("Rejection")))
             .Should().Equal(
-                (3013, LogLevel.Information, (object?)Audited, (object?)"acknowledge store reset", (object?)laterTarget, (object?)"NoneRecorded"),
-                (3013, LogLevel.Information, Audited, "acknowledge store reset", firstTarget, "AnotherRecorded"));
+                (3013, LogLevel.Information, (object?)_audited, (object?)"acknowledge store reset", (object?)laterTarget, (object?)"NoneRecorded"),
+                (3013, LogLevel.Information, _audited, "acknowledge store reset", firstTarget, "AnotherRecorded"));
         app.App.Logged("DashboardActionFailed").Should().BeEmpty();
     }
 
@@ -305,10 +305,10 @@ public sealed class DashboardStoreResetTests
     public async Task Acknowledge_WhenTheStoreAnswersAnOutcomeTheDashboardHasNoNameFor_Is503MayOrMayNotHaveBeenMade_AndIsLoggedAsFailed()
     {
         await using var app = await StartAsync();
-        Resets(app).Record(First);
+        Resets(app).Record(_first);
         Resets(app).ChangeAcknowledgement = a => a with { Outcome = (StoreResetAcknowledgementOutcome)99 };
 
-        var (status, body) = await AcknowledgeAsync(app, Body(FirstText));
+        var (status, body) = await AcknowledgeAsync(app, Body(_firstText));
 
         (status, Detail(body)).Should().Be((HttpStatusCode.ServiceUnavailable, DashboardActions.Failed));
         var failed = app.App.Logged("DashboardActionFailed").Should().ContainSingle().Subject;
@@ -336,13 +336,13 @@ public sealed class DashboardStoreResetTests
 
     private static async Task<(HttpStatusCode Status, string Body)> GetAsync(OverviewApp app, Principal? principal = null)
     {
-        using var response = await app.App.GetAsync(ResetPath, principal ?? Viewer);
+        using var response = await app.App.GetAsync(_resetPath, principal ?? _viewer);
         return (response.StatusCode, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 
     private static async Task<(HttpStatusCode Status, string Body)> AcknowledgeAsync(OverviewApp app, string body, Principal? principal = null)
     {
-        using var response = await app.App.SendAsync(HttpMethod.Post, AcknowledgePath, principal ?? Operator, body: body);
+        using var response = await app.App.SendAsync(HttpMethod.Post, _acknowledgePath, principal ?? _operator, body: body);
         return (response.StatusCode, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 

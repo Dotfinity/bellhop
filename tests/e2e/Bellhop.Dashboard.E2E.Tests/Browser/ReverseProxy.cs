@@ -17,7 +17,7 @@ namespace Bellhop.Dashboard.Tests.Browser;
 internal sealed class ReverseProxy : IAsyncDisposable
 {
     // Hop-by-hop headers, which a proxy does not forward (RFC 9110 section 7.6.1), and the ones it sets itself.
-    private static readonly HashSet<string> NotForwarded = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> _notForwarded = new(StringComparer.OrdinalIgnoreCase)
     {
         "Connection", "Keep-Alive", "Proxy-Connection", "TE", "Trailer", "Transfer-Encoding", "Upgrade", "Host",
     };
@@ -74,7 +74,7 @@ internal sealed class ReverseProxy : IAsyncDisposable
             request.Content = new StreamContent(context.Request.Body);
         }
 
-        foreach (var header in context.Request.Headers.Where(h => !NotForwarded.Contains(h.Key)))
+        foreach (var header in context.Request.Headers.Where(h => !_notForwarded.Contains(h.Key)))
         {
             // Content-Type and Content-Length belong to the body, which HttpClient keeps apart from the request's headers.
             if (!request.Headers.TryAddWithoutValidation(header.Key, (IEnumerable<string?>)header.Value))
@@ -88,7 +88,7 @@ internal sealed class ReverseProxy : IAsyncDisposable
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
             context.Response.StatusCode = (int)response.StatusCode;
-            foreach (var header in response.Headers.Concat(response.Content.Headers).Where(h => !NotForwarded.Contains(h.Key)))
+            foreach (var header in response.Headers.Concat(response.Content.Headers).Where(h => !_notForwarded.Contains(h.Key)))
             {
                 context.Response.Headers[header.Key] = header.Value.ToArray();
             }

@@ -16,21 +16,21 @@ namespace Bellhop.PostgreSql.Tests.Batches;
 /// </summary>
 public sealed class BatchRaceTests(PostgresServer server)
 {
-    private const int Rounds = 30;
-    private const string Members = "members";
-    private const string Children = "continuations";
+    private const int _rounds = 30;
+    private const string _members = "members";
+    private const string _children = "continuations";
 
     // The most a side spins after the start gate. A delete does one more round trip before it reaches the batch, so the
     // finish racing it spins longer.
-    private const int Spin = 4_000;
-    private const int DeleteRaceFinishSpin = 40_000;
-    private const int CancelRaceSpin = 40_000;
+    private const int _spin = 4_000;
+    private const int _deleteRaceFinishSpin = 40_000;
+    private const int _cancelRaceSpin = 40_000;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
-    private static readonly TimeSpan NoDeadlock = Race.NoDeadlock;
+    private static readonly TimeSpan _noDeadlock = Race.NoDeadlock;
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -56,16 +56,16 @@ public sealed class BatchRaceTests(PostgresServer server)
         var succeeds = Succeeds(firstEnd) && Succeeds(secondEnd);
 
         // An operator's cancel takes one more round trip than a run's end, so a run's end racing it spins longer.
-        var firstSpin = secondEnd == "Cancelled" && firstEnd != "Cancelled" ? CancelRaceSpin : Spin;
+        var firstSpin = secondEnd == "Cancelled" && firstEnd != "Cancelled" ? _cancelRaceSpin : _spin;
         var moved = new Dictionary<string, int>(StringComparer.Ordinal) { ["node-a"] = 0, ["node-b"] = 0 };
-        for (var round = 0; round < Rounds; round++)
+        for (var round = 0; round < _rounds; round++)
         {
             var batch = await CreateAsync(nodeA, [Member(1), Member(1)], ContinuationCondition.OnBatchSucceeded, ContinuationCondition.OnBatchCompleted);
             var (onSucceeded, onCompleted) = (batch.Continuations[0].JobId, batch.Continuations[1].JobId);
             var first = await PrepareEndAsync(nodeA, "node-a", batch.Members[0].JobId, firstEnd);
             var second = await PrepareEndAsync(nodeB, "node-b", batch.Members[1].JobId, secondEnd);
 
-            var (a, b) = await Race.RunAsync(round, firstSpin, Spin, first, second);
+            var (a, b) = await Race.RunAsync(round, firstSpin, _spin, first, second);
 
             var expected = succeeds ? BatchState.Succeeded : BatchState.Completed;
             (await nodeA.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(expected, $"round {round}");
@@ -108,7 +108,7 @@ public sealed class BatchRaceTests(PostgresServer server)
         await using var nodeA = await db.CreateMigratedStoreAsync();
         await using var nodeB = db.CreateStore();
         var (byFinish, byDelete) = (0, 0);
-        for (var round = 0; round < Rounds; round++)
+        for (var round = 0; round < _rounds; round++)
         {
             var batch = await CreateAsync(nodeA, [Member(), Member(1)], ContinuationCondition.OnBatchSucceeded, ContinuationCondition.OnBatchCompleted);
             var (deleted, finished) = (batch.Members[0].JobId, batch.Members[1].JobId);
@@ -118,8 +118,8 @@ public sealed class BatchRaceTests(PostgresServer server)
 
             var (finishing, deletion) = await Race.RunAsync(
                 round,
-                DeleteRaceFinishSpin,
-                Spin,
+                _deleteRaceFinishSpin,
+                _spin,
                 finish,
                 async () => (await nodeB.DeleteJobAsync(deleted, "node-b", Ct))!);
 
@@ -153,7 +153,7 @@ public sealed class BatchRaceTests(PostgresServer server)
         await using var nodeA = await db.CreateMigratedStoreAsync();
         await using var nodeB = db.CreateStore();
         var (byRecovery, bySuccess) = (0, 0);
-        for (var round = 0; round < Rounds / 3; round++)
+        for (var round = 0; round < _rounds / 3; round++)
         {
             var created = new List<BatchCreation>();
             var successes = new List<Func<Task<ResolvedContinuations>>>();
@@ -161,15 +161,15 @@ public sealed class BatchRaceTests(PostgresServer server)
             {
                 var batch = await CreateAsync(nodeA, [Member(1), Member()], ContinuationCondition.OnBatchCompleted);
                 created.Add(batch);
-                await nodeA.ClaimJobByIdAsync(batch.Members[0].JobId, "lost-node", Lease, Ct);
+                await nodeA.ClaimJobByIdAsync(batch.Members[0].JobId, "lost-node", _lease, Ct);
                 await db.MoveBackAsync(batch.Members[0].JobId, "lease_expires_at", 120);
                 successes.Add(await PrepareEndAsync(nodeB, "node-b", batch.Members[1].JobId, "Succeeded"));
             }
 
             var (recovery, succeeded) = await Race.RunAsync(
                 round,
-                Spin,
-                Spin,
+                _spin,
+                _spin,
                 () => nodeA.RecoverExpiredLeasesAsync(100, "node-a", Ct),
                 async () =>
                 {
@@ -220,7 +220,7 @@ public sealed class BatchRaceTests(PostgresServer server)
 
         async Task ClaimAsync(PostgreSqlJobStore store, string node)
         {
-            var claim = new JobClaim(node, [Members], ["PlainJob"], Lease);
+            var claim = new JobClaim(node, [_members], ["PlainJob"], _lease);
             while (true)
             {
                 var stopping = stop.IsCancellationRequested;
@@ -281,7 +281,7 @@ public sealed class BatchRaceTests(PostgresServer server)
         }
 
         var workers = new[] { Task.Run(() => ClaimAsync(nodeA, "node-a"), Ct), Task.Run(() => ClaimAsync(nodeB, "node-b"), Ct), Task.Run(ReadAsync, Ct) };
-        await firstRead.Task.WaitAsync(NoDeadlock, Ct);
+        await firstRead.Task.WaitAsync(_noDeadlock, Ct);
         for (var i = 0; i < count; i++)
         {
             created.Add(await CreateAsync(
@@ -295,7 +295,7 @@ public sealed class BatchRaceTests(PostgresServer server)
             async () => await db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.batches WHERE state = {(int)BatchState.Succeeded}") == count,
             "the workers succeeded every member");
         await stop.CancelAsync();
-        await Task.WhenAll(workers).WaitAsync(NoDeadlock, Ct);
+        await Task.WhenAll(workers).WaitAsync(_noDeadlock, Ct);
 
         violations.Should().BeEmpty();
         claimed.Should().BeEquivalentTo(created.SelectMany(c => c.Members.Select(m => m.JobId)), "each member is claimed once, by one node");
@@ -381,10 +381,10 @@ public sealed class BatchRaceTests(PostgresServer server)
                 new NewBatchContinuation(Child(key: keys[4]), ContinuationCondition.OnBatchCompleted)]);
 
     private static NewJob Member(int maxAttempts = 5, string? key = null) =>
-        new("PlainJob", "{}", Members, maxAttempts: maxAttempts, uniqueKey: key, duplicatePolicy: DuplicatePolicy.Error);
+        new("PlainJob", "{}", _members, maxAttempts: maxAttempts, uniqueKey: key, duplicatePolicy: DuplicatePolicy.Error);
 
     private static NewJob Child(JobId? parentId = null, string? key = null) =>
-        new("PlainJob", "{}", Children, parentId: parentId, uniqueKey: key, duplicatePolicy: DuplicatePolicy.Error);
+        new("PlainJob", "{}", _children, parentId: parentId, uniqueKey: key, duplicatePolicy: DuplicatePolicy.Error);
 
     private static bool Succeeds(string end) => end.StartsWith("Succeeded", StringComparison.Ordinal);
 
@@ -404,7 +404,7 @@ public sealed class BatchRaceTests(PostgresServer server)
             return async () => (await store.CancelJobAsync(id, node, Ct))!.Continuations;
         }
 
-        var claim = (await store.ClaimJobByIdAsync(id, node, Lease, Ct)).Claimed!;
+        var claim = (await store.ClaimJobByIdAsync(id, node, _lease, Ct)).Claimed!;
         switch (end)
         {
             case "Succeeded":
@@ -412,7 +412,7 @@ public sealed class BatchRaceTests(PostgresServer server)
             case "SucceededWithResult":
                 return async () => (await store.MarkJobSucceededWithResultAsync(id, claim.LeaseToken, node, null, StoredResult.Of("42"), Ct))!;
             case "DeadLettered":
-                return async () => (await store.MarkJobFailedAsync(id, claim.LeaseToken, node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))!;
+                return async () => (await store.MarkJobFailedAsync(id, claim.LeaseToken, node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))!;
             default:
                 (await store.CancelJobAsync(id, "operator", Ct))!.Job.CancellationRequested.Should().BeTrue();
                 return async () => (await store.MarkJobCancelledAsync(id, claim.LeaseToken, node, null, null, Ct))!;

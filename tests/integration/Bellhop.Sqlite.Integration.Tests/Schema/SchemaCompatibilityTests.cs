@@ -11,7 +11,7 @@ namespace Bellhop.Sqlite.Tests.Schema;
 /// </summary>
 public sealed class SchemaCompatibilityTests
 {
-    private const string Prefix = "bellhop";
+    private const string _prefix = "bellhop";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -77,7 +77,7 @@ public sealed class SchemaCompatibilityTests
         var before = await SnapshotAsync(db);
         await db.CreateStore().MigrateAsync(Ct);
 
-        await RebuildAsync(db, $"{Prefix}_launches", sql => sql.Replace(column, narrowed, StringComparison.Ordinal));
+        await RebuildAsync(db, $"{_prefix}_launches", sql => sql.Replace(column, narrowed, StringComparison.Ordinal));
 
         SchemaCompatibility.Violations(before, await SnapshotAsync(db)).Should().ContainSingle().Which.Should().Contain(expected);
     }
@@ -91,7 +91,7 @@ public sealed class SchemaCompatibilityTests
         await db.CreateStore().MigrateAsync(Ct);
         var before = await SnapshotAsync(db);
 
-        await RebuildAsync(db, $"{Prefix}_launches", sql => sql);
+        await RebuildAsync(db, $"{_prefix}_launches", sql => sql);
 
         (await SnapshotAsync(db)).Should().Equal(before, "the rebuild the fixtures above use changes nothing by itself");
     }
@@ -132,14 +132,14 @@ public sealed class SchemaCompatibilityTests
         await db.ExecuteAsync("PRAGMA journal_mode = WAL");
         foreach (var (version, template) in SchemaCompatibility.BaselineMigrations(baseline, "src/Bellhop.Sqlite/Migrations"))
         {
-            await db.ExecuteAsync($"BEGIN IMMEDIATE;\n{new Migration(version, "the baseline's migration", template).Render(Prefix)}\nCOMMIT;");
+            await db.ExecuteAsync($"BEGIN IMMEDIATE;\n{new Migration(version, "the baseline's migration", template).Render(_prefix)}\nCOMMIT;");
         }
     }
 
     private static async Task<IReadOnlyList<string>> SnapshotAsync(SqliteTestDatabase db)
     {
         await using var connection = await db.OpenAsync();
-        return await CompatibilitySnapshot.ReadAsync(connection, Prefix, Ct);
+        return await CompatibilitySnapshot.ReadAsync(connection, _prefix, Ct);
     }
 
     private static async Task RebuildAsync(SqliteTestDatabase db, string table, Func<string, string> change)

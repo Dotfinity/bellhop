@@ -16,22 +16,22 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(server)
 {
-    private const string Node = "node-1";
-    private const string Recurring = "nightly-sync";
-    private const long Earlier = 60_000_000;
+    private const string _node = "node-1";
+    private const string _recurring = "nightly-sync";
+    private const long _earlier = 60_000_000;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
-    private static readonly string[] Operations =
+    private static readonly string[] _operations =
         ["claim next", "claim by id", "renew lease", "end runs", "trigger", "create occurrence", "start occurrences", "idle claim"];
 
-    private static readonly string[] Losses = ["missing", "older", "older flagged"];
+    private static readonly string[] _losses = ["missing", "older", "older flagged"];
 
-    public static TheoryData<string, string> OperationsAndLosses => new(Operations.SelectMany(o => Losses.Select(l => (o, l))));
+    public static TheoryData<string, string> OperationsAndLosses => new(_operations.SelectMany(o => _losses.Select(l => (o, l))));
 
-    public static TheoryData<string, string> OperationsAndPauses => new(Operations.SelectMany(o => new[] { (o, "missing"), (o, "older flagged") }));
+    public static TheoryData<string, string> OperationsAndPauses => new(_operations.SelectMany(o => new[] { (o, "missing"), (o, "older flagged") }));
 
-    public static TheoryData<string> AllOperations => new(Operations);
+    public static TheoryData<string> AllOperations => new(_operations);
 
     [Theory]
     [Trait("Req", "REQ-507")]
@@ -118,7 +118,7 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
         var prepared = await PrepareAsync(operation, helper);
         var client = Scope.CreateStore(loggerFactory: factory);
         var seenJob = (await helper.CreateJobAsync(new NewJob("PlainJob", "{}", "seen"), "client", Ct)).JobId;
-        (await client.ClaimJobByIdAsync(seenJob, Node, Lease, Ct)).Claimed.Should().NotBeNull();
+        (await client.ClaimJobByIdAsync(seenJob, _node, _lease, Ct)).Claimed.Should().NotBeNull();
         var seen = (await Scope.GenerationAsync()).Marker!.Value;
         client.Generation.LastSeen.Should().Be(seen, "the client's claim script read the marker");
         await LoseAsync(loss, seen);
@@ -141,14 +141,14 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
     {
         var client = Scope.CreateStore();
         var jobs = (await client.CreateJobsAsync([new NewJob("PlainJob", "{}", "default"), new NewJob("PlainJob", "{}", "default")], "client", Ct)).Select(c => c.JobId).ToList();
-        (await client.ClaimJobByIdAsync(jobs[0], Node, Lease, Ct)).Claimed.Should().NotBeNull();
+        (await client.ClaimJobByIdAsync(jobs[0], _node, _lease, Ct)).Claimed.Should().NotBeNull();
         var seen = client.Generation.LastSeen!.Value;
-        await Scope.WriteGenerationAsync(seen - Earlier, null, seen - Earlier);
+        await Scope.WriteGenerationAsync(seen - _earlier, null, seen - _earlier);
 
-        var claimed = await client.ClaimJobAsync(new JobClaim(Node, ["default"], ["PlainJob"], Lease), Ct);
+        var claimed = await client.ClaimJobAsync(new JobClaim(_node, ["default"], ["PlainJob"], _lease), Ct);
 
         claimed!.Job.Id.Should().Be(jobs[1], "only a worker's read detects a rollback; until then claims go on against the restored data");
-        (await Scope.GenerationAsync()).Should().Be(new GenerationHash(seen - Earlier, null, seen - Earlier));
+        (await Scope.GenerationAsync()).Should().Be(new GenerationHash(seen - _earlier, null, seen - _earlier));
         client.Generation.LastSeen.Should().Be(seen);
     }
 
@@ -260,7 +260,7 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
     }
 
     private static Task IdleClaimAsync(RedisJobStore store) =>
-        store.ClaimJobAsync(new JobClaim(Node, ["idle"], ["PlainJob"], Lease), TestContext.Current.CancellationToken);
+        store.ClaimJobAsync(new JobClaim(_node, ["idle"], ["PlainJob"], _lease), TestContext.Current.CancellationToken);
 
     private async Task LoseAsync(string loss, long seen)
     {
@@ -270,10 +270,10 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
                 await Scope.RemoveGenerationAsync();
                 break;
             case "older":
-                await Scope.WriteGenerationAsync(seen - Earlier, null, seen - Earlier);
+                await Scope.WriteGenerationAsync(seen - _earlier, null, seen - _earlier);
                 break;
             default:
-                await Scope.WriteGenerationAsync(seen - Earlier, seen - Earlier, seen - Earlier);
+                await Scope.WriteGenerationAsync(seen - _earlier, seen - _earlier, seen - _earlier);
                 break;
         }
     }
@@ -317,7 +317,7 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
                 return new Prepared((await helper.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId);
             case "renew lease" or "end runs":
                 var job = (await helper.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-                return new Prepared(job, (await helper.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken);
+                return new Prepared(job, (await helper.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken);
             case "trigger":
                 var now = await helper.GetUtcNowAsync(Ct);
                 var due = new DateTimeOffset(now.UtcTicks - (now.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero).AddMinutes(-1);
@@ -327,11 +327,11 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
                 var later = (await helper.GetUtcNowAsync(Ct)).AddDays(1);
                 (await helper.AddRecurringJobAsync(RecurringJob(new DateTimeOffset(later.UtcTicks - (later.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero)), Ct))
                     .Should().BeTrue();
-                var first = (await helper.CreateOccurrenceAsync(Occurrence(), Node, Ct)).Job!;
-                (await helper.CreateOccurrenceAsync(Occurrence(), Node, Ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting);
-                var claimed = (await helper.ClaimJobByIdAsync(first.Id, Node, Lease, Ct)).Claimed!;
-                (await helper.MarkJobSucceededAsync(first.Id, claimed.LeaseToken, Node, null, Ct)).Should().NotBeNull();
-                (await helper.GetOccurrencesAsync(Recurring, Ct)).Select(o => o.State).Should().Equal(
+                var first = (await helper.CreateOccurrenceAsync(Occurrence(), _node, Ct)).Job!;
+                (await helper.CreateOccurrenceAsync(Occurrence(), _node, Ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting);
+                var claimed = (await helper.ClaimJobByIdAsync(first.Id, _node, _lease, Ct)).Claimed!;
+                (await helper.MarkJobSucceededAsync(first.Id, claimed.LeaseToken, _node, null, Ct)).Should().NotBeNull();
+                (await helper.GetOccurrencesAsync(_recurring, Ct)).Select(o => o.State).Should().Equal(
                     [RecurringOccurrenceState.Started, RecurringOccurrenceState.Waiting], "the waiting occurrence could start now");
                 return new Prepared();
             default:
@@ -345,32 +345,32 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
         switch (operation)
         {
             case "claim next":
-                (await store.ClaimJobAsync(new JobClaim(Node, ["default"], ["PlainJob"], Lease), ct)).Should().BeNull("claims wait");
+                (await store.ClaimJobAsync(new JobClaim(_node, ["default"], ["PlainJob"], _lease), ct)).Should().BeNull("claims wait");
                 break;
             case "claim by id":
-                (await store.ClaimJobByIdAsync(prepared.Job!, Node, Lease, ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls);
+                (await store.ClaimJobByIdAsync(prepared.Job!, _node, _lease, ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls);
                 break;
             case "renew lease":
-                (await store.RenewLeaseAsync(prepared.Job!, prepared.Token!, Lease, ct)).Should().NotBeNull("a running job keeps its lease");
+                (await store.RenewLeaseAsync(prepared.Job!, prepared.Token!, _lease, ct)).Should().NotBeNull("a running job keeps its lease");
                 break;
             case "end runs":
-                (await store.MarkJobSucceededAsync(prepared.Job!, prepared.Token!, Node, null, ct)).Should().NotBeNull("a running job still finishes");
+                (await store.MarkJobSucceededAsync(prepared.Job!, prepared.Token!, _node, null, ct)).Should().NotBeNull("a running job still finishes");
                 break;
             case "trigger":
                 var due = prepared.Due!;
                 (await store.WriteRecurringJobAsync(
-                    RecurringJobWrite.Trigger(due, due.NextRunAt!.Value.AddHours(1), null, [Occurrence(due.NextRunAt)], null), Node, ct))
+                    RecurringJobWrite.Trigger(due, due.NextRunAt!.Value.AddHours(1), null, [Occurrence(due.NextRunAt)], null), _node, ct))
                     .Should().BeNull("a trigger loses while the marker is missing or flagged");
                 break;
             case "create occurrence":
-                await FluentActions.Awaiting(() => store.CreateOccurrenceAsync(Occurrence(), Node, ct))
+                await FluentActions.Awaiting(() => store.CreateOccurrenceAsync(Occurrence(), _node, ct))
                     .Should().ThrowAsync<InvalidOperationException>().WithMessage("*reconciling*");
                 break;
             case "start occurrences":
-                (await store.StartWaitingOccurrencesAsync(10, Node, ct)).Should().BeEmpty();
+                (await store.StartWaitingOccurrencesAsync(10, _node, ct)).Should().BeEmpty();
                 break;
             default:
-                (await store.ClaimJobAsync(new JobClaim(Node, ["idle"], ["PlainJob"], Lease), ct)).Should().BeNull();
+                (await store.ClaimJobAsync(new JobClaim(_node, ["idle"], ["PlainJob"], _lease), ct)).Should().BeNull();
                 break;
         }
     }
@@ -392,24 +392,24 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
                 break;
             case "trigger":
                 (await helper.GetRecurringJobsAsync(ct)).Should().ContainSingle().Which.NextRunAt.Should().Be(prepared.Due!.NextRunAt, "the trigger did not land");
-                (await helper.GetOccurrencesAsync(Recurring, ct)).Should().BeEmpty();
+                (await helper.GetOccurrencesAsync(_recurring, ct)).Should().BeEmpty();
                 break;
             case "create occurrence":
-                (await helper.GetOccurrencesAsync(Recurring, ct)).Should().BeEmpty();
+                (await helper.GetOccurrencesAsync(_recurring, ct)).Should().BeEmpty();
                 break;
             case "start occurrences":
-                (await helper.GetOccurrencesAsync(Recurring, ct)).Select(o => o.State).Should().Equal(
+                (await helper.GetOccurrencesAsync(_recurring, ct)).Select(o => o.State).Should().Equal(
                     [RecurringOccurrenceState.Started, RecurringOccurrenceState.Waiting], "the waiting occurrence did not start");
                 break;
         }
     }
 
     private static NewOccurrence Occurrence(DateTimeOffset? at = null) =>
-        new(Recurring, new NewJob("PlainJob", "{}", "recurring"), OverlapPolicy.Queue, maxQueuedOccurrences: 2, at);
+        new(_recurring, new NewJob("PlainJob", "{}", "recurring"), OverlapPolicy.Queue, maxQueuedOccurrences: 2, at);
 
     private static RecurringJobRecord RecurringJob(DateTimeOffset nextRunAt) => new()
     {
-        Name = Recurring,
+        Name = _recurring,
         Origin = RecurringJobOrigin.Runtime,
         JobName = "PlainJob",
         Schedule = "0 * * * *",

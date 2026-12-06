@@ -15,13 +15,13 @@ internal sealed partial class RedisJobStore
     /// registry let it go, so the rules that watch lost nodes can still read when it was last seen and whether it stopped
     /// cleanly: the longest NodeLostAfter an evaluation may give, and a day for the evaluation to come.
     /// </summary>
-    private static readonly TimeSpan NodeRecordKept = NotificationRule.MaxDuration + TimeSpan.FromDays(1);
+    private static readonly TimeSpan _nodeRecordKept = NotificationRule.MaxDuration + TimeSpan.FromDays(1);
 
     /// <summary>The most nodes one step of the read of the nodes seen since a time reads from a set.</summary>
-    private const int SeenNodeStep = 1000;
+    private const int _seenNodeStep = 1000;
 
     /// <summary>The most stale registrations one heartbeat lets go; the next heartbeat lets go of the rest.</summary>
-    private const int StaleNodesPerHeartbeat = 500;
+    private const int _staleNodesPerHeartbeat = 500;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -53,10 +53,10 @@ internal sealed partial class RedisJobStore
             RedisText.Pack(heartbeat.Names.Order(StringComparer.Ordinal)),
             RedisText.Pack(heartbeat.RecurringJobs.OrderBy(j => j.Key, StringComparer.Ordinal).SelectMany(j => new[] { j.Key, j.Value })),
             now - _staleNodeAge,
-            WholeSeconds(NodeRecordKept),
-            now - RedisText.Microseconds(NodeRecordKept),
+            WholeSeconds(_nodeRecordKept),
+            now - RedisText.Microseconds(_nodeRecordKept),
             records ? _namespace : "",
-            StaleNodesPerHeartbeat).ConfigureAwait(false);
+            _staleNodesPerHeartbeat).ConfigureAwait(false);
         NamespaceRecorded();
         try
         {
@@ -144,7 +144,7 @@ internal sealed partial class RedisJobStore
 
     /// <summary>
     /// The members of a set of nodes scored by time from <paramref name="since"/>, kept as whole microseconds, read in
-    /// <c>ZRANGEBYSCORE ... LIMIT</c> steps of <see cref="SeenNodeStep"/>, each from above the last score the step before
+    /// <c>ZRANGEBYSCORE ... LIMIT</c> steps of <see cref="_seenNodeStep"/>, each from above the last score the step before
     /// read, after every member of that score, so a member a write moves on or removes between two steps cannot push an
     /// unread one out of the next step. A moved member may be read twice; the caller reads each node once.
     /// </summary>
@@ -157,20 +157,20 @@ internal sealed partial class RedisJobStore
         {
             ct.ThrowIfCancellationRequested();
             var step = await database.SortedSetRangeByScoreWithScoresAsync(
-                set, from, double.PositiveInfinity, exclude, take: SeenNodeStep).ConfigureAwait(false);
+                set, from, double.PositiveInfinity, exclude, take: _seenNodeStep).ConfigureAwait(false);
             nodes.AddRange(step.Select(static entry => (string)entry.Element!));
-            if (step.Length < SeenNodeStep)
+            if (step.Length < _seenNodeStep)
             {
                 return nodes;
             }
 
             // The step may end among members of one score, which the next, from above it, would not read.
             from = step[^1].Score;
-            for (var tiedRead = 0; ; tiedRead += SeenNodeStep)
+            for (var tiedRead = 0; ; tiedRead += _seenNodeStep)
             {
-                var tied = await database.SortedSetRangeByScoreAsync(set, from, from, skip: tiedRead, take: SeenNodeStep).ConfigureAwait(false);
+                var tied = await database.SortedSetRangeByScoreAsync(set, from, from, skip: tiedRead, take: _seenNodeStep).ConfigureAwait(false);
                 nodes.AddRange(tied.Select(static node => (string)node!));
-                if (tied.Length < SeenNodeStep)
+                if (tied.Length < _seenNodeStep)
                 {
                     break;
                 }

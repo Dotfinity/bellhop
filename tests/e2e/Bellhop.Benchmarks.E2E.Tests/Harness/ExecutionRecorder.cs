@@ -6,7 +6,7 @@ namespace Bellhop.Benchmarks.Tests.Harness;
 /// </summary>
 public sealed class ExecutionRecorder(TimeProvider time)
 {
-    private static readonly TimeSpan PollStep = TimeSpan.FromMilliseconds(20);
+    private static readonly TimeSpan _pollStep = TimeSpan.FromMilliseconds(20);
 
     private readonly Lock _gate = new();
     private readonly Dictionary<long, Execution> _executions = [];
@@ -89,7 +89,7 @@ public sealed class ExecutionRecorder(TimeProvider time)
                 return false;
             }
 
-            await Task.Delay(PollStep, time, ct);
+            await Task.Delay(_pollStep, time, ct);
         }
 
         return true;

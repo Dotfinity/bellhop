@@ -8,7 +8,7 @@ namespace Bellhop.Dashboard.Tests.Streaming;
 /// </summary>
 public sealed class StreamKeepAliveTests
 {
-    private static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _keepAlive = TimeSpan.FromSeconds(15);
 
     [Fact]
     [Trait("Req", "TECH-89")]
@@ -26,8 +26,8 @@ public sealed class StreamKeepAliveTests
             await Eventually.Async(() => app.Store.JobCountReads == 1, "the stream's first read reaches the store and hangs there");
 
             // The stream waits for the read at most until its next keep-alive is due.
-            await Eventually.Async(() => clock.Waits.Contains(KeepAlive), "the stream bounds its wait for the read");
-            clock.Advance(KeepAlive);
+            await Eventually.Async(() => clock.Waits.Contains(_keepAlive), "the stream bounds its wait for the read");
+            clock.Advance(_keepAlive);
             var message = await stream.ReadAsync();
 
             message.Comment.Should().Be("keep-alive");
@@ -63,11 +63,11 @@ public sealed class StreamKeepAliveTests
         for (var n = 1; n <= 6; n++)
         {
             await StreamLifetimeTests.WaitStartedNowAsync(clock);
-            clock.Advance(KeepAlive);
+            clock.Advance(_keepAlive);
             var message = await stream.ReadAsync();
 
             message.Comment.Should().Be("keep-alive", "the overview did not change, so the stream says only that it is open");
-            (clock.GetUtcNow() - opened).Should().Be(KeepAlive * n);
+            (clock.GetUtcNow() - opened).Should().Be(_keepAlive * n);
         }
     }
 }

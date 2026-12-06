@@ -14,9 +14,9 @@ namespace Bellhop.PostgreSql.Tests.Throttles;
 /// </summary>
 public sealed class ThrottleNodeTests(PostgresServer server)
 {
-    private const string Key = "tenant:7";
+    private const string _key = "tenant:7";
 
-    private static readonly EnqueueOptions Keyed = new() { ConcurrencyKey = Key, Timeout = TimeSpan.FromDays(30) };
+    private static readonly EnqueueOptions _keyed = new() { ConcurrencyKey = _key, Timeout = TimeSpan.FromDays(30) };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -32,9 +32,9 @@ public sealed class ThrottleNodeTests(PostgresServer server)
     {
         await using var nodes = await Nodes.StartAsync(server, concurrency: 2);
         var throttles = nodes.All[0].Host.Services.GetRequiredService<IThrottleManager>();
-        (await throttles.SetConcurrencyKeyMaxAsync(Key, 1, Ct)).Should().BeTrue();
-        var j1 = (await nodes.All[0].Client.EnqueueAsync(new HeldKeyJob(1), Keyed, Ct)).JobId;
-        var j2 = (await nodes.All[1].Client.EnqueueAsync(new HeldKeyJob(2), Keyed, Ct)).JobId;
+        (await throttles.SetConcurrencyKeyMaxAsync(_key, 1, Ct)).Should().BeTrue();
+        var j1 = (await nodes.All[0].Client.EnqueueAsync(new HeldKeyJob(1), _keyed, Ct)).JobId;
+        var j2 = (await nodes.All[1].Client.EnqueueAsync(new HeldKeyJob(2), _keyed, Ct)).JobId;
 
         await nodes.RunUntilAsync(() => Task.FromResult(nodes.Runs.Running == 1), "one node claimed a job of tenant:7");
         var first = nodes.Runs.Started.Single();
@@ -66,8 +66,8 @@ public sealed class ThrottleNodeTests(PostgresServer server)
     {
         await using var nodes = await Nodes.StartAsync(server, concurrency: 4);
         await ThrottleAudit.InstallAsync(nodes.Db);
-        await nodes.All[0].Host.Services.GetRequiredService<IThrottleManager>().SetConcurrencyKeyMaxAsync(Key, max, Ct);
-        var options = new EnqueueOptions { ConcurrencyKey = Key, Timeout = TimeSpan.FromSeconds(5), MaxAttempts = 4, RetryDelays = [TimeSpan.Zero] };
+        await nodes.All[0].Host.Services.GetRequiredService<IThrottleManager>().SetConcurrencyKeyMaxAsync(_key, max, Ct);
+        var options = new EnqueueOptions { ConcurrencyKey = _key, Timeout = TimeSpan.FromSeconds(5), MaxAttempts = 4, RetryDelays = [TimeSpan.Zero] };
         for (var i = 0; i < 40; i++)
         {
             await nodes.All[i % 2].Client.EnqueueAsync(new ChaoticKeyJob(i), options, Ct);
@@ -124,9 +124,9 @@ public sealed class ThrottleNodeTests(PostgresServer server)
     {
         await using var nodes = await Nodes.StartAsync(server, concurrency: 1, workers: 1);
         var crashed = nodes.All[0];
-        var j1 = (await crashed.Client.EnqueueAsync(new HeldKeyJob(1), Keyed, Ct)).JobId;
+        var j1 = (await crashed.Client.EnqueueAsync(new HeldKeyJob(1), _keyed, Ct)).JobId;
         await nodes.RunUntilAsync(() => Task.FromResult(nodes.Runs.Running == 1), "the first node claimed j1");
-        var j2 = (await crashed.Client.EnqueueAsync(new HeldKeyJob(2), Keyed, Ct)).JobId;
+        var j2 = (await crashed.Client.EnqueueAsync(new HeldKeyJob(2), _keyed, Ct)).JobId;
 
         // From here the first node's clock never moves again, so it renews no lease and runs no duty, as if its process
         // had died with j1's claim; its one worker slot stays busy.

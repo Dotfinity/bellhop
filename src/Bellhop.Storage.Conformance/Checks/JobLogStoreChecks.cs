@@ -15,8 +15,8 @@ internal static class JobLogStoreChecks
     /// <summary>Text a refused value holds, so a message can be searched for it.</summary>
     public const string Marker = "zq";
 
-    private static readonly TimeSpan Week = TimeSpan.FromDays(7);
-    private static readonly TimeSpan Month = TimeSpan.FromDays(30);
+    private static readonly TimeSpan _week = TimeSpan.FromDays(7);
+    private static readonly TimeSpan _month = TimeSpan.FromDays(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -456,10 +456,10 @@ internal static class JobLogStoreChecks
 
         foreach (var member in members)
         {
-            await s.AgeAsync(member, Week + TimeSpan.FromMinutes(1));
+            await s.AgeAsync(member, _week + TimeSpan.FromMinutes(1));
         }
 
-        (await store.RemoveExpiredBatchesAsync(Week, Week, Month, 100, "cleaner", Ct)).Should().ContainSingle()
+        (await store.RemoveExpiredBatchesAsync(_week, _week, _month, 100, "cleaner", Ct)).Should().ContainSingle()
             .Which.Members.Select(j => j.Id).Should().BeEquivalentTo(members);
         foreach (var member in members)
         {
@@ -468,8 +468,8 @@ internal static class JobLogStoreChecks
 
         var (expired, expiredRun) = await LoggedRunAsync(s, "expired");
         (await store.MarkJobSucceededAsync(expired, expiredRun.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
-        await s.AgeAsync(expired, Week + TimeSpan.FromMinutes(1));
-        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 100, "cleaner", Ct)).Jobs.Select(j => j.Id).Should().Equal(expired);
+        await s.AgeAsync(expired, _week + TimeSpan.FromMinutes(1));
+        (await store.RemoveExpiredJobsAsync(_week, _week, _month, 100, "cleaner", Ct)).Jobs.Select(j => j.Id).Should().Equal(expired);
         (await store.GetJobLogAsync(expired, Ct)).Should().BeNull("an expired job's log goes with it");
 
         (await s.JobAsync(bystander)).Progress.Should().BeEquivalentTo(bystanderJob.Progress, "the bystander keeps its progress");

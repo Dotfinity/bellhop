@@ -13,7 +13,7 @@ namespace Bellhop.Testing.Tests.Inline;
 /// </summary>
 public sealed class InlineExecutionTests
 {
-    private static readonly DateTimeOffset Start = new(2026, 11, 20, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _start = new(2026, 11, 20, 9, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,7 +25,7 @@ public sealed class InlineExecutionTests
                 configure?.Invoke(bellhop);
             },
             services => services.AddSingleton(script),
-            new FakeTimeProvider(Start),
+            new FakeTimeProvider(_start),
             Ct);
 
     [Fact]
@@ -192,14 +192,14 @@ public sealed class InlineExecutionTests
         var script = new Script();
         await using var harness = await StartInlineAsync(script);
 
-        var at = (await harness.Client.ScheduleAsync(new ScriptedJob(1), Start + TimeSpan.FromHours(2), ct: Ct)).JobId;
+        var at = (await harness.Client.ScheduleAsync(new ScriptedJob(1), _start + TimeSpan.FromHours(2), ct: Ct)).JobId;
         var after = (await harness.Client.ScheduleAsync(new ScriptedJob(2), TimeSpan.FromMinutes(30), ct: Ct)).JobId;
 
         script.Runs.Should().BeEmpty();
         var first = (await harness.Client.GetAsync(at, Ct))!;
         var second = (await harness.Client.GetAsync(after, Ct))!;
-        (first.State, first.ScheduledAt).Should().Be((JobState.Scheduled, Start + TimeSpan.FromHours(2)));
-        (second.State, second.ScheduledAt).Should().Be((JobState.Scheduled, Start + TimeSpan.FromMinutes(30)));
+        (first.State, first.ScheduledAt).Should().Be((JobState.Scheduled, _start + TimeSpan.FromHours(2)));
+        (second.State, second.ScheduledAt).Should().Be((JobState.Scheduled, _start + TimeSpan.FromMinutes(30)));
     }
 
     [Fact]
@@ -218,7 +218,7 @@ public sealed class InlineExecutionTests
         await harness.AdvanceTimeAsync(TimeSpan.FromTicks(1), Ct);
         await harness.AdvanceTimeAsync(TimeSpan.FromDays(1), Ct);
 
-        script.Runs.Should().ContainSingle().Which.RanAt.Should().Be(Start + TimeSpan.FromMinutes(30));
+        script.Runs.Should().ContainSingle().Which.RanAt.Should().Be(_start + TimeSpan.FromMinutes(30));
         harness.Jobs<ScriptedJob>().Should().ContainSingle().Which.State.Should().Be(JobState.Succeeded);
     }
 
@@ -230,7 +230,7 @@ public sealed class InlineExecutionTests
         var script = new Script();
         await using var harness = await StartInlineAsync(script);
 
-        var past = (await harness.Client.ScheduleAsync(new ScriptedJob(1), Start - TimeSpan.FromMinutes(1), ct: Ct)).JobId;
+        var past = (await harness.Client.ScheduleAsync(new ScriptedJob(1), _start - TimeSpan.FromMinutes(1), ct: Ct)).JobId;
         var now = (await harness.Client.ScheduleAsync(new ScriptedJob(2), TimeSpan.Zero, ct: Ct)).JobId;
 
         script.Runs.Should().BeEmpty("a schedule call never runs its job, whatever its time");

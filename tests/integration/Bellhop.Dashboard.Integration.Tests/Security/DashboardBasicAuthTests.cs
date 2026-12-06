@@ -17,10 +17,10 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class DashboardBasicAuthTests
 {
-    private const string Users = "Bellhop:Dashboard:BasicAuth:Users";
+    private const string _users = "Bellhop:Dashboard:BasicAuth:Users";
 
     // A hash in the supported form, which the check reads but never derives, so these tests cost no PBKDF2.
-    private static readonly string FormHash =
+    private static readonly string _formHash =
         "$pbkdf2-sha256$i=600000$" + Convert.ToBase64String(new byte[16]).TrimEnd('=') + "$" + Convert.ToBase64String(new byte[32]).TrimEnd('=');
 
     public static TheoryData<string> ValidNames =>
@@ -54,7 +54,7 @@ public sealed class DashboardBasicAuthTests
         var create = () => Create(User("alice"), User(name));
 
         create.Should().Throw<InvalidOperationException>()
-            .WithMessage($"*the user at {Users}:1 has a name that is not 1 to 64 ASCII letters, digits, '.', '_', '-' or '@', starting with a letter or digit*");
+            .WithMessage($"*the user at {_users}:1 has a name that is not 1 to 64 ASCII letters, digits, '.', '_', '-' or '@', starting with a letter or digit*");
     }
 
     [Theory]
@@ -63,9 +63,9 @@ public sealed class DashboardBasicAuthTests
     [Trait("Req", "REQ-303")]
     public void Create_AUserWithNoName_IsRefused(string? name)
     {
-        var create = () => Create(new DashboardBasicAuthUser { Name = name, PasswordHash = FormHash });
+        var create = () => Create(new DashboardBasicAuthUser { Name = name, PasswordHash = _formHash });
 
-        create.Should().Throw<InvalidOperationException>().WithMessage($"*the user at {Users}:0 has no name*");
+        create.Should().Throw<InvalidOperationException>().WithMessage($"*the user at {_users}:0 has no name*");
     }
 
     [Theory]
@@ -75,7 +75,7 @@ public sealed class DashboardBasicAuthTests
     {
         var create = () => Create(User(name));
 
-        create.Should().Throw<InvalidOperationException>().WithMessage($"*the user at {Users}:0 is named \"{name}\"*give it another name*");
+        create.Should().Throw<InvalidOperationException>().WithMessage($"*the user at {_users}:0 is named \"{name}\"*give it another name*");
     }
 
     [Theory]
@@ -88,7 +88,7 @@ public sealed class DashboardBasicAuthTests
         var create = () => Create(User(first), User("bob"), User(second));
 
         create.Should().Throw<InvalidOperationException>()
-            .WithMessage($"*the user \"{second}\" ({Users}:2) has the name of the user \"{first}\" ({Users}:0), ignoring case*");
+            .WithMessage($"*the user \"{second}\" ({_users}:2) has the name of the user \"{first}\" ({_users}:0), ignoring case*");
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public sealed class DashboardBasicAuthTests
     {
         var create = () => Create(User("alice"), null!);
 
-        create.Should().Throw<InvalidOperationException>().WithMessage($"*the user at {Users}:1 is null*");
+        create.Should().Throw<InvalidOperationException>().WithMessage($"*the user at {_users}:1 is null*");
     }
 
     [Theory]
@@ -108,7 +108,7 @@ public sealed class DashboardBasicAuthTests
     {
         var create = () => Create(User("alice", permission));
 
-        create.Should().Throw<InvalidOperationException>().WithMessage($"*the user \"alice\" ({Users}:0) has the permission*give View or Operate*");
+        create.Should().Throw<InvalidOperationException>().WithMessage($"*the user \"alice\" ({_users}:0) has the permission*give View or Operate*");
     }
 
     [Theory]
@@ -121,7 +121,7 @@ public sealed class DashboardBasicAuthTests
         var create = () => Create(new DashboardBasicAuthUser { Name = "alice", PasswordHash = hash });
 
         create.Should().Throw<InvalidOperationException>()
-            .WithMessage($"*the user \"alice\" ({Users}:0) has no password hash*DashboardPasswordHash.Create(password)*");
+            .WithMessage($"*the user \"alice\" ({_users}:0) has no password hash*DashboardPasswordHash.Create(password)*");
     }
 
     [Theory]
@@ -137,7 +137,7 @@ public sealed class DashboardBasicAuthTests
 
         var message = create.Should().Throw<InvalidOperationException>().Which.Message;
 
-        message.Should().Contain($"the password of the user \"bob\" ({Users}:1) is not a supported salted hash")
+        message.Should().Contain($"the password of the user \"bob\" ({_users}:1) is not a supported salted hash")
             .And.Contain(problem)
             .And.Contain("DashboardPasswordHash.Create(password)")
             .And.Contain("$pbkdf2-sha256$");
@@ -153,7 +153,7 @@ public sealed class DashboardBasicAuthTests
     {
         var create = () => DashboardBasicAuth.Create(new DashboardBasicAuthOptions(), "/jobs", TimeProvider.System, NullLogger.Instance);
 
-        create.Should().Throw<InvalidOperationException>().WithMessage($"*/jobs*it has no user. Add users under {Users}*");
+        create.Should().Throw<InvalidOperationException>().WithMessage($"*/jobs*it has no user. Add users under {_users}*");
     }
 
     [Theory]
@@ -257,7 +257,7 @@ public sealed class DashboardBasicAuthTests
     }
 
     private static DashboardBasicAuthUser User(string name, DashboardPermission permission = DashboardPermission.View) =>
-        new() { Name = name, PasswordHash = FormHash, Permission = permission };
+        new() { Name = name, PasswordHash = _formHash, Permission = permission };
 
     private static DashboardBasicAuthOptions Options(params DashboardBasicAuthUser[] users)
     {

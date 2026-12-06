@@ -14,19 +14,19 @@ namespace Bellhop.Acceptance.Tests.Scenarios;
 public sealed partial class AlertsTests(DemoApps apps)
 {
     // Every rule's message names the rule, the subject and the delivery, so each request is matched to its delivery.
-    private const string Template = "alert {rule} {subject} {deliveryId}";
+    private const string _template = "alert {rule} {subject} {deliveryId}";
 
-    private static readonly (string Rule, string Channel)[] DeadLetterRules =
+    private static readonly (string Rule, string Channel)[] _deadLetterRules =
         [("dead-webhook", "webhook"), ("dead-slack", "slack"), ("dead-teams", "teams"), ("dead-logger", "logger")];
 
-    private const string LostRule = "lost-worker";
+    private const string _lostRule = "lost-worker";
 
     // Short, so the lost worker is alerted within seconds; a heartbeat goes every NodeLostAfter / 3 at most.
-    private static readonly TimeSpan NodeLostAfter = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _nodeLostAfter = TimeSpan.FromSeconds(15);
 
     // A check every LeaseDuration / 3 and a send poll every 5 s: a wait past both, on a machine that may be loaded.
-    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan AlertTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan _settle = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _alertTimeout = TimeSpan.FromSeconds(90);
 
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(ScenarioStores.Selected), MemberType = typeof(ScenarioStores))]
@@ -54,7 +54,7 @@ public sealed partial class AlertsTests(DemoApps apps)
         await record.StepAsync("Alerts through each channel", "TECH-129, REQ-400, REQ-407, TECH-115 to TECH-118: a dead-lettered job is alerted once by each rule, through the webhook, Slack, Teams and Logger channels, by the alerts node", async observed =>
         {
             var taken = await holder.WaitForEventAsync(1035, "takes the notification lease");
-            foreach (var rule in DeadLetterRules.Select(r => r.Rule).Append(LostRule))
+            foreach (var rule in _deadLetterRules.Select(r => r.Rule).Append(_lostRule))
             {
                 await cluster.WaitForEventAsync(1078, $"starts rule {rule}", l => l.State.GetValueOrDefault("Rule") == rule);
             }
@@ -62,7 +62,7 @@ public sealed partial class AlertsTests(DemoApps apps)
             var id = await DeadLetterAsync(client, "e0");
             await AlertedAsync(cluster, server, id);
             // Read again once a resend would have come.
-            await Task.Delay(Settle, AcceptanceRun.Ct);
+            await Task.Delay(_settle, AcceptanceRun.Ct);
             var alerts = Alerts(cluster, server).Where(a => a.Subject == id).ToList();
             observed.Add($"{holder.Name} logged {taken.EventId}: {taken.Message}; job {id} dead-lettered; {Describe(alerts)}");
             ShouldBeOncePerRule(alerts, id);
@@ -99,7 +99,7 @@ public sealed partial class AlertsTests(DemoApps apps)
                     {
                         e2 = await DeadLetterAsync(client, "e2");
                         observed.Add($"e1 {e1} alerted, then {holder.Name} was paused and e2 {e2} dead-lettered");
-                        await taker.WaitForEventAsync(1035, "takes the notification lease", AlertTimeout);
+                        await taker.WaitForEventAsync(1035, "takes the notification lease", _alertTimeout);
                         await AlertedAsync(cluster, server, e2);
                     }
                     finally
@@ -122,13 +122,13 @@ public sealed partial class AlertsTests(DemoApps apps)
                     (await worker.StopAsync()).Should().Be(0);
                     observed.Add($"e1 {e1} alerted, then {holder.Name} was killed; worker-only dead-lettered e2 {e2} and stopped");
                     taker = await cluster.StartNodeAsync("alerts-only", ScenarioRoles.Alerts);
-                    await taker.WaitForEventAsync(1035, "takes the notification lease", AlertTimeout);
+                    await taker.WaitForEventAsync(1035, "takes the notification lease", _alertTimeout);
                     await AlertedAsync(cluster, server, e2);
                     lostWorker = holder;
                     cleanWorker = worker;
                 }
 
-                await Task.Delay(Settle, AcceptanceRun.Ct);
+                await Task.Delay(_settle, AcceptanceRun.Ct);
                 var alerts = Alerts(cluster, server);
                 observed.Add(Describe(alerts));
                 ShouldBeOncePerRule(alerts, e1);
@@ -147,13 +147,13 @@ public sealed partial class AlertsTests(DemoApps apps)
 
                 observed.Add($"{cleanWorker?.Name} (pid {cleanWorker?.Id}) stopped cleanly; {lostWorker.Name} (pid {lostWorker.Id}) crashed");
                 var lost = await Poll.UntilAsync(
-                    () => Task.FromResult(Alerts(cluster, server).Where(a => a.Rule == LostRule).ToList()),
+                    () => Task.FromResult(Alerts(cluster, server).Where(a => a.Rule == _lostRule).ToList()),
                     a => a.Any(x => x.Subject.Contains($":{lostWorker.Id}:", StringComparison.Ordinal)),
-                    $"{LostRule} alerts {lostWorker.Name}",
-                    AlertTimeout);
+                    $"{_lostRule} alerts {lostWorker.Name}",
+                    _alertTimeout);
                 var running = cluster.Nodes.Where(n => !n.HasExited).Select(n => n.Name).ToList();
-                await Task.Delay(Settle, AcceptanceRun.Ct);
-                lost = [.. Alerts(cluster, server).Where(a => a.Rule == LostRule)];
+                await Task.Delay(_settle, AcceptanceRun.Ct);
+                lost = [.. Alerts(cluster, server).Where(a => a.Rule == _lostRule)];
                 observed.Add($"running when alerted: {string.Join(", ", running)}; {Describe(lost)}");
                 lost.Should().ContainSingle("one worker crashed, and a clean stop is not a lost node")
                     .Which.Subject.Should().Contain($":{lostWorker.Id}:");
@@ -169,13 +169,13 @@ public sealed partial class AlertsTests(DemoApps apps)
 
     private static string Settings(Uri server)
     {
-        var rules = DeadLetterRules.ToDictionary(r => r.Rule, r => (object)new { Trigger = "DeadLettered", r.Channel, Template });
-        rules[LostRule] = new { Trigger = "NodeLost", Channel = "webhook", Template };
+        var rules = _deadLetterRules.ToDictionary(r => r.Rule, r => (object)new { Trigger = "DeadLettered", r.Channel, _template });
+        rules[_lostRule] = new { Trigger = "NodeLost", Channel = "webhook", _template };
         return JsonSerializer.Serialize(new
         {
             Bellhop = new
             {
-                NodeLostAfter = NodeLostAfter.ToString("c", CultureInfo.InvariantCulture),
+                NodeLostAfter = _nodeLostAfter.ToString("c", CultureInfo.InvariantCulture),
                 Notifications = new
                 {
                     Rules = rules,
@@ -203,9 +203,9 @@ public sealed partial class AlertsTests(DemoApps apps)
         ScenarioCluster cluster, LoopbackHttpServer server, string job) =>
         await Poll.UntilAsync(
             () => Task.FromResult(Alerts(cluster, server).Where(a => a.Subject == job).ToList()),
-            alerts => DeadLetterRules.All(r => alerts.Any(a => a.Rule == r.Rule)),
+            alerts => _deadLetterRules.All(r => alerts.Any(a => a.Rule == r.Rule)),
             $"every dead-letter rule alerts job {job}",
-            AlertTimeout);
+            _alertTimeout);
 
     // Every alert received so far: the loopback server's requests, by path, and the Logger channel's 1065 entries.
     private static List<(string Channel, string Rule, string Subject, string DeliveryId, string Node)> Alerts(ScenarioCluster cluster, LoopbackHttpServer server)
@@ -230,7 +230,7 @@ public sealed partial class AlertsTests(DemoApps apps)
 
     private static void ShouldBeOncePerRule(List<(string Channel, string Rule, string Subject, string DeliveryId, string Node)> alerts, string job)
     {
-        foreach (var (rule, channel) in DeadLetterRules)
+        foreach (var (rule, channel) in _deadLetterRules)
         {
             // Every request counts, so a delivery sent twice fails as two deliveries would.
             alerts.Where(a => a.Subject == job && a.Rule == rule)

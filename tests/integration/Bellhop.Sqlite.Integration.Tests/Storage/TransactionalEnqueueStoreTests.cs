@@ -16,15 +16,15 @@ namespace Bellhop.Sqlite.Tests.Storage;
 public sealed class TransactionalEnqueueStoreTests
 {
     // Each job's rows: in the jobs table, its history and its index entries.
-    private const string JobRowCounts = """
+    private const string _jobRowCounts = """
         SELECT (SELECT count(*) FROM "bellhop_jobs") || ',' || (SELECT count(*) FROM "bellhop_job_transitions") || ','
             || (SELECT count(*) FROM "bellhop_job_index")
         """;
 
     // Well under the 30 seconds a connection waits for SQLite's write lock before it fails.
-    private static readonly TimeSpan Prompt = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _prompt = TimeSpan.FromSeconds(5);
 
-    private static readonly JobClaim Claim = new("worker", ["default"], ["PlainJob"], TimeSpan.FromMinutes(5));
+    private static readonly JobClaim _claim = new("worker", ["default"], ["PlainJob"], TimeSpan.FromMinutes(5));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -42,16 +42,16 @@ public sealed class TransactionalEnqueueStoreTests
         var id = (await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct)).JobId;
 
         var watch = Stopwatch.StartNew();
-        var claimed = await Task.Run(() => store.ClaimJobAsync(Claim, Ct), Ct).WaitAsync(Prompt, Ct);
-        var read = await Task.Run(() => store.GetJobAsync(id, Ct), Ct).WaitAsync(Prompt, Ct);
+        var claimed = await Task.Run(() => store.ClaimJobAsync(_claim, Ct), Ct).WaitAsync(_prompt, Ct);
+        var read = await Task.Run(() => store.GetJobAsync(id, Ct), Ct).WaitAsync(_prompt, Ct);
         var elapsed = watch.Elapsed;
 
         (claimed, read).Should().Be(((ClaimedJob?)null, (JobInfo?)null), "the job is not there until the application commits");
-        elapsed.Should().BeLessThan(Prompt, "neither waited for the application's write lock");
+        elapsed.Should().BeLessThan(_prompt, "neither waited for the application's write lock");
 
         await transaction.CommitAsync(Ct);
 
-        (await store.ClaimJobAsync(Claim, Ct))!.Job.Id.Should().Be(id);
+        (await store.ClaimJobAsync(_claim, Ct))!.Job.Id.Should().Be(id);
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public sealed class TransactionalEnqueueStoreTests
 
         (await store.GetJobAsync(id, Ct)).Should().BeNull();
         (await store.GetJobHistoryAsync(id, Ct)).Should().BeNull();
-        (await store.ClaimJobAsync(Claim, Ct)).Should().BeNull();
+        (await store.ClaimJobAsync(_claim, Ct)).Should().BeNull();
         (await db.ReadAsync("SELECT (SELECT count(*) FROM \"bellhop_jobs\") || ',' || (SELECT count(*) FROM \"bellhop_job_transitions\")"))
             .Should().Equal(["0,0"]);
     }
@@ -98,16 +98,16 @@ public sealed class TransactionalEnqueueStoreTests
         await Eventually.Async(
             () => trace.HasRun("BEGIN"),
             "the store's write, holding the store's write gate, begins its transaction and waits for SQLite's write lock",
-            timeout: Prompt);
-        var inside = await Task.Run(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct), Ct).WaitAsync(Prompt, Ct);
+            timeout: _prompt);
+        var inside = await Task.Run(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct), Ct).WaitAsync(_prompt, Ct);
         outside.IsCompleted.Should().BeFalse("the store's own write still waits for the application's transaction");
         await transaction.CommitAsync(Ct);
-        var after = await outside.WaitAsync(Prompt, Ct);
+        var after = await outside.WaitAsync(_prompt, Ct);
 
         inside.Outcome.Should().Be(JobCreationOutcome.Created);
         after.Outcome.Should().Be(JobCreationOutcome.Created);
         (await store.GetJobAsync(inside.JobId, Ct))!.State.Should().Be(JobState.Enqueued);
-        (await store.ClaimJobAsync(Claim, Ct))!.Job.Id.Should().Be(inside.JobId, "the job of the transaction committed first, so it was enqueued first");
+        (await store.ClaimJobAsync(_claim, Ct))!.Job.Id.Should().Be(inside.JobId, "the job of the transaction committed first, so it was enqueued first");
     }
 
     [Fact]
@@ -229,7 +229,7 @@ public sealed class TransactionalEnqueueStoreTests
 
         failure.Which.Message.Should().Contain("refused by the test", "the failure of the job's write is the one thrown");
         (await db.ReadAsync("SELECT count(*) FROM orders")).Should().Equal(["2"], "the application's rows, before and after the call, are kept");
-        (await db.ReadAsync(JobRowCounts)).Should().Equal(["0,0,0"], "no row of the failed job's write was committed with the application's");
+        (await db.ReadAsync(_jobRowCounts)).Should().Equal(["0,0,0"], "no row of the failed job's write was committed with the application's");
     }
 
     [Fact]
@@ -250,7 +250,7 @@ public sealed class TransactionalEnqueueStoreTests
         await transaction.CommitAsync(Ct);
 
         (await db.ReadAsync("SELECT count(*) FROM orders")).Should().Equal(["2"]);
-        (await db.ReadAsync(JobRowCounts)).Should().Equal(["2,2,2"], "each job's row, Created transition and tag entry");
+        (await db.ReadAsync(_jobRowCounts)).Should().Equal(["2,2,2"], "each job's row, Created transition and tag entry");
         foreach (var id in new[] { first.JobId, second.JobId })
         {
             (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued);

@@ -58,19 +58,19 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </remarks>
 internal sealed class OpenApiCompatibility
 {
-    private static readonly string[] Methods = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+    private static readonly string[] _methods = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
 
-    private static readonly string[] LowerBounds = ["minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum"];
+    private static readonly string[] _lowerBounds = ["minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum"];
 
-    private static readonly string[] UpperBounds = ["maxLength", "maxItems", "maxProperties", "maximum", "exclusiveMaximum"];
+    private static readonly string[] _upperBounds = ["maxLength", "maxItems", "maxProperties", "maximum", "exclusiveMaximum"];
 
-    private static readonly HashSet<string> Descriptive = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> _descriptive = new(StringComparer.Ordinal)
     {
         "description", "summary", "title", "example", "examples", "deprecated", "default", "operationId", "$comment",
     };
 
     // The keywords the comparison reads itself; any other must stay as it is.
-    private static readonly HashSet<string> Compared = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> _comparedKeywords = new(StringComparer.Ordinal)
     {
         "$ref", "type", "enum", "const", "format", "pattern", "properties", "required", "additionalProperties", "items", "anyOf", "oneOf", "allOf",
         "minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum", "maxLength", "maxItems", "maxProperties", "maximum", "exclusiveMaximum",
@@ -128,7 +128,7 @@ internal sealed class OpenApiCompatibility
 
             var oldItem = Resolve(_baseline, oldNode);
             var newItem = Resolve(_build, newNode);
-            foreach (var method in Methods)
+            foreach (var method in _methods)
             {
                 if (oldItem[method] is not JsonObject oldOperation)
                 {
@@ -292,7 +292,7 @@ internal sealed class OpenApiCompatibility
 
         foreach (var keyword in old.Select(p => p.Key).Union(now.Select(p => p.Key), StringComparer.Ordinal))
         {
-            if (Compared.Contains(keyword) || Descriptive.Contains(keyword))
+            if (_comparedKeywords.Contains(keyword) || _descriptive.Contains(keyword))
             {
                 continue;
             }
@@ -413,11 +413,11 @@ internal sealed class OpenApiCompatibility
 
     private void CompareBounds(JsonObject old, JsonObject now, string location)
     {
-        foreach (var keyword in LowerBounds.Concat(UpperBounds))
+        foreach (var keyword in _lowerBounds.Concat(_upperBounds))
         {
             var before = Bound(old[keyword]);
             var after = Bound(now[keyword]);
-            var lower = LowerBounds.Contains(keyword);
+            var lower = _lowerBounds.Contains(keyword);
             if (after is null)
             {
                 continue;
@@ -677,7 +677,7 @@ internal sealed class OpenApiCompatibility
                     text.Append('{');
                     foreach (var (name, member) in members.OrderBy(m => m.Key, StringComparer.Ordinal))
                     {
-                        if (keywords && Descriptive.Contains(name))
+                        if (keywords && _descriptive.Contains(name))
                         {
                             continue;
                         }

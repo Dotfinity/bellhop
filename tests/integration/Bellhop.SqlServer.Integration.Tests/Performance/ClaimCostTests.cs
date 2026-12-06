@@ -15,15 +15,15 @@ namespace Bellhop.SqlServer.Tests.Performance;
 /// </summary>
 public sealed class ClaimCostTests(SqlServerServer server)
 {
-    private const int SmallBacklog = 2_000;
-    private const int LargeBacklog = 60_000;
-    private const int Calls = 20;
+    private const int _smallBacklog = 2_000;
+    private const int _largeBacklog = 60_000;
+    private const int _calls = 20;
 
     // Each seek or row lookup descends its B-tree, and between the two backlogs the jobs table and its larger indexes
     // can gain a level: one read more per descent. No statement of a claim or a completion descends more than a few
     // trees, so 5 reads a call per statement covers it, far below what a read of the backlog adds (hundreds of pages of
     // the first queue's jobs).
-    private const double Slack = 5;
+    private const double _slack = 5;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -32,12 +32,12 @@ public sealed class ClaimCostTests(SqlServerServer server)
     [Trait("Req", "TECH-40")]
     public async Task ClaimingAndCompletingAJob_With60000JobsEnqueued_DoesAsManyLogicalReadsAsWith2000()
     {
-        var small = await MeasureAsync(SmallBacklog);
-        var large = await MeasureAsync(LargeBacklog);
+        var small = await MeasureAsync(_smallBacklog);
+        var large = await MeasureAsync(_largeBacklog);
 
         var report = new StringBuilder()
-            .AppendLine(CultureInfo.InvariantCulture, $"At {SmallBacklog}:").Append(Describe(small))
-            .AppendLine(CultureInfo.InvariantCulture, $"At {LargeBacklog}:").Append(Describe(large))
+            .AppendLine(CultureInfo.InvariantCulture, $"At {_smallBacklog}:").Append(Describe(small))
+            .AppendLine(CultureInfo.InvariantCulture, $"At {_largeBacklog}:").Append(Describe(large))
             .ToString();
         TestContext.Current.TestOutputHelper?.WriteLine(report);
 
@@ -47,7 +47,7 @@ public sealed class ClaimCostTests(SqlServerServer server)
         small.Keys.Should().Contain(s => s.Contains("UPDLOCK, READPAST", StringComparison.Ordinal), "the claim's pick is measured:{0}{1}", Environment.NewLine, report)
             .And.Contain(s => s.Contains("SET state = 2", StringComparison.Ordinal), "the claim's update is measured:{0}{1}", Environment.NewLine, report);
         var grown = small.Keys
-            .Where(s => large[s].Reads / (double)large[s].Executions > (small[s].Reads / (double)small[s].Executions) + Slack)
+            .Where(s => large[s].Reads / (double)large[s].Executions > (small[s].Reads / (double)small[s].Executions) + _slack)
             .ToList();
         grown.Should().BeEmpty("a claim and a completion seek the same few entries whatever the backlog:{0}{1}", Environment.NewLine, report);
     }
@@ -55,7 +55,7 @@ public sealed class ClaimCostTests(SqlServerServer server)
     /// <summary>
     /// Seeds a database with <paramref name="backlog"/> enqueued jobs over three queues and three priorities, claims and
     /// completes a few through the store, clears the database's plan cache, then claims and completes
-    /// <see cref="Calls"/> more. Each statement the store ran at least once a call since the clear, with its executions
+    /// <see cref="_calls"/> more. Each statement the store ran at least once a call since the clear, with its executions
     /// and logical reads.
     /// </summary>
     private async Task<IReadOnlyDictionary<string, (long Executions, long Reads)>> MeasureAsync(int backlog)
@@ -78,7 +78,7 @@ public sealed class ClaimCostTests(SqlServerServer server)
         var claim = new JobClaim("node-a", ["q1", "q2", "q3"], ["PlainJob"], TimeSpan.FromMinutes(5));
         await ClaimAndCompleteAsync(store, claim, 5);
         await db.ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE");
-        await ClaimAndCompleteAsync(store, claim, Calls);
+        await ClaimAndCompleteAsync(store, claim, _calls);
 
         // Only statements run once a call or more: a one-off, such as an automatic update of statistics, is no cost per job.
         await using var connection = await db.OpenAsync();
@@ -95,7 +95,7 @@ public sealed class ClaimCostTests(SqlServerServer server)
             ORDER BY qs.total_logical_reads DESC
             """,
             connection);
-        command.Parameters.AddWithValue("@calls", Calls);
+        command.Parameters.AddWithValue("@calls", _calls);
         var statements = new Dictionary<string, (long Executions, long Reads)>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(Ct);
         while (await reader.ReadAsync(Ct))

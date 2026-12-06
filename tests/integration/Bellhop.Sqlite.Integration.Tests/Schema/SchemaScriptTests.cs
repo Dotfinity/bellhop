@@ -8,7 +8,7 @@ namespace Bellhop.Sqlite.Tests.Schema;
 /// </summary>
 public sealed class SchemaScriptTests
 {
-    private const int Expected = 5;
+    private const int _expected = 5;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -53,12 +53,12 @@ public sealed class SchemaScriptTests
 
     [Theory]
     [Trait("Req", "TECH-47")]
-    [InlineData(Expected + 1)]
+    [InlineData(_expected + 1)]
     [InlineData(int.MaxValue)]
     public void FromVersionNewerThanExpected_Throws_NamingBothVersions(int newer) =>
         FluentActions.Invoking(() => BellhopSchema.GetScript("sqlite", newer))
             .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("fromVersion")
-            .Which.Message.Should().Contain($"Version {newer} is newer than version {Expected}");
+            .Which.Message.Should().Contain($"Version {newer} is newer than version {_expected}");
 
     [Theory]
     [Trait("Req", "TECH-47")]
@@ -80,10 +80,10 @@ public sealed class SchemaScriptTests
     [Trait("Req", "TECH-47")]
     public void AtTheExpectedVersion_TheScriptIsOnlyComments()
     {
-        var script = BellhopSchema.GetScript("sqlite", Expected);
+        var script = BellhopSchema.GetScript("sqlite", _expected);
 
         script.Split('\n').Where(l => l.Length > 0).Should().OnlyContain(l => l.StartsWith("--", StringComparison.Ordinal))
-            .And.Contain($"-- The schema is at version {Expected} already: there is nothing to apply.");
+            .And.Contain($"-- The schema is at version {_expected} already: there is nothing to apply.");
     }
 
     [Fact]
@@ -98,8 +98,8 @@ public sealed class SchemaScriptTests
         statements[0].Should().Be("PRAGMA journal_mode = WAL;", "it cannot run inside a transaction");
         statements[1].Should().Be("BEGIN IMMEDIATE;");
         statements[^1].Should().Be("COMMIT;");
-        CountOf(script, "BEGIN IMMEDIATE;\n").Should().Be(Expected);
-        CountOf(script, "COMMIT;\n").Should().Be(Expected);
+        CountOf(script, "BEGIN IMMEDIATE;\n").Should().Be(_expected);
+        CountOf(script, "COMMIT;\n").Should().Be(_expected);
         foreach (var migration in EmbeddedMigrations.All)
         {
             script.Should().Contain($"BEGIN IMMEDIATE;\n\n{migration.Render("orders_jobs")}\nCOMMIT;\n", "the script is the SQL the node runs");
@@ -122,7 +122,7 @@ public sealed class SchemaScriptTests
         await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", 0, prefix));
 
         (await db.SnapshotAsync(prefix)).Should().Equal(await reference.SnapshotAsync(prefix), "the script is the exact SQL a node runs")
-            .And.Contain($"state version={Expected} maintenance=0");
+            .And.Contain($"state version={_expected} maintenance=0");
         (await db.ReadAsync("PRAGMA journal_mode")).Should().Equal("wal");
     }
 
@@ -137,7 +137,7 @@ public sealed class SchemaScriptTests
         var schema = await store.GetSchemaAsync(Ct);
         var applied = await store.MigrateAsync(Ct);
 
-        schema.StoredVersion.Should().Be(Expected);
+        schema.StoredVersion.Should().Be(_expected);
         applied.Should().BeEmpty();
     }
 
@@ -164,7 +164,7 @@ public sealed class SchemaScriptTests
         await db.CreateStore().MigrateAsync(Ct);
         var migrated = await db.SnapshotAsync();
 
-        await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", Expected));
+        await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", _expected));
 
         (await db.SnapshotAsync()).Should().Equal(migrated);
     }

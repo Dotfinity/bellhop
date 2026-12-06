@@ -9,9 +9,9 @@ namespace Bellhop.Analyzers.Tests.TestSupport;
 /// </summary>
 public static class ScheduleLiterals
 {
-    private const string Alphabet = "0123456789*/-, \t@everyMONsunJANdec.:LW?#\"\\é";
+    private const string _alphabet = "0123456789*/-, \t@everyMONsunJANdec.:LW?#\"\\é";
 
-    private static readonly string[] Valid =
+    private static readonly string[] _valid =
     [
         "* * * * *",
         "0 3 * * *",
@@ -30,12 +30,12 @@ public static class ScheduleLiterals
         "@every 00:00:01",
     ];
 
-    private static readonly string[] Fields =
+    private static readonly string[] _fields =
     ["*", "0", "7", "12", "23", "29", "30", "31", "59", "60", "99", "*/5", "*/0", "1-5", "5-1", "1,2,3", "MON", "jan", "SUN-SAT", "2/3", "", "-", "/", "1-", "*/", "1--2"];
 
     public static string Next(Random random) => random.Next(10) switch
     {
-        < 6 => Mutate(Valid[random.Next(Valid.Length)], random),
+        < 6 => Mutate(_valid[random.Next(_valid.Length)], random),
         < 8 => FieldSoup(random),
         _ => RandomText(random),
     };
@@ -48,10 +48,10 @@ public static class ScheduleLiterals
             text = random.Next(6) switch
             {
                 0 when text.Length > 0 => text.Remove(random.Next(text.Length), 1),
-                1 => text.Insert(random.Next(text.Length + 1), Alphabet[random.Next(Alphabet.Length)].ToString()),
-                2 when text.Length > 0 => Replace(text, random.Next(text.Length), Alphabet[random.Next(Alphabet.Length)]),
+                1 => text.Insert(random.Next(text.Length + 1), _alphabet[random.Next(_alphabet.Length)].ToString()),
+                2 when text.Length > 0 => Replace(text, random.Next(text.Length), _alphabet[random.Next(_alphabet.Length)]),
                 3 => ReplaceField(text, random),
-                4 => text + " " + Fields[random.Next(Fields.Length)],
+                4 => text + " " + _fields[random.Next(_fields.Length)],
                 _ => DropField(text, random),
             };
         }
@@ -62,7 +62,7 @@ public static class ScheduleLiterals
     private static string FieldSoup(Random random)
     {
         var count = random.Next(4, 8);
-        return string.Join(random.Next(5) == 0 ? "\t" : " ", Enumerable.Range(0, count).Select(_ => Fields[random.Next(Fields.Length)]));
+        return string.Join(random.Next(5) == 0 ? "\t" : " ", Enumerable.Range(0, count).Select(_ => _fields[random.Next(_fields.Length)]));
     }
 
     private static string RandomText(Random random)
@@ -71,7 +71,7 @@ public static class ScheduleLiterals
         var length = random.Next(21);
         for (var i = 0; i < length; i++)
         {
-            text.Append(random.Next(8) == 0 ? (char)random.Next(0x20, 0x3000) : Alphabet[random.Next(Alphabet.Length)]);
+            text.Append(random.Next(8) == 0 ? (char)random.Next(0x20, 0x3000) : _alphabet[random.Next(_alphabet.Length)]);
         }
 
         return text.ToString();
@@ -84,7 +84,7 @@ public static class ScheduleLiterals
         var fields = text.Split(' ');
         fields[random.Next(fields.Length)] = random.Next(3) == 0
             ? random.Next(100).ToString(CultureInfo.InvariantCulture)
-            : Fields[random.Next(Fields.Length)];
+            : _fields[random.Next(_fields.Length)];
         return string.Join(' ', fields);
     }
 

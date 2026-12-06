@@ -15,16 +15,16 @@ namespace Bellhop.Redis.Tests.Storage;
 /// </summary>
 public sealed class ThrottleIndexPropertyTests(RedisServer server) : RedisTest(server)
 {
-    private const string Queue = "throttled";
-    private const string Name = "PlainJob";
-    private const string Orphan = "OrphanJob";
-    private const string Runner = "runner";
-    private const int Steps = 70;
+    private const string _queue = "throttled";
+    private const string _name = "PlainJob";
+    private const string _orphan = "OrphanJob";
+    private const string _runner = "runner";
+    private const int _steps = 70;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
-    private static readonly string?[] ConcurrencyKeys = [null, "a", "b"];
-    private static readonly string?[] RateKeys = [null, "r1", "r2"];
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(10);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly string?[] _concurrencyKeys = [null, "a", "b"];
+    private static readonly string?[] _rateKeys = [null, "r1", "r2"];
 
     [Theory]
     [Trait("Req", "NFR-16")]
@@ -41,11 +41,11 @@ public sealed class ThrottleIndexPropertyTests(RedisServer server) : RedisTest(s
         var store = Scope.CreateStore();
         await store.SetConcurrencyKeyMaxAsync("a", 2, Ct);
         await store.SetConcurrencyKeyMaxAsync("b", 3, Ct);
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Runner, [Name]), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(_runner, [_name]), Ct);
         var jobs = new List<JobId>();
         var held = new Dictionary<JobId, string>();
 
-        for (var step = 0; step < Steps; step++)
+        for (var step = 0; step < _steps; step++)
         {
             var operation = random.Next(15);
             var what = await StepAsync(store, random, operation, jobs, held);
@@ -58,14 +58,14 @@ public sealed class ThrottleIndexPropertyTests(RedisServer server) : RedisTest(s
         switch (operation)
         {
             case 0 or 1:
-                jobs.Add((await store.CreateJobAsync(Keyed(random, random.Next(4) == 0 ? Orphan : Name), "client", Ct)).JobId);
+                jobs.Add((await store.CreateJobAsync(Keyed(random, random.Next(4) == 0 ? _orphan : _name), "client", Ct)).JobId);
                 return "create an enqueued job";
             case 2:
-                jobs.Add((await store.CreateJobAsync(Keyed(random, Name, delay: TimeSpan.FromSeconds(30)), "client", Ct)).JobId);
+                jobs.Add((await store.CreateJobAsync(Keyed(random, _name, delay: TimeSpan.FromSeconds(30)), "client", Ct)).JobId);
                 return "create a scheduled job";
             case 3 when jobs.Count > 0:
                 var parent = Pick(random, jobs);
-                if (await store.CreateContinuationAsync(Keyed(random, Name, parent), Pick(random, [ContinuationCondition.OnSuccess, ContinuationCondition.OnCompletion]), "client", Ct) is { } continuation)
+                if (await store.CreateContinuationAsync(Keyed(random, _name, parent), Pick(random, [ContinuationCondition.OnSuccess, ContinuationCondition.OnCompletion]), "client", Ct) is { } continuation)
                 {
                     jobs.Add(continuation.JobId);
                 }
@@ -73,14 +73,14 @@ public sealed class ThrottleIndexPropertyTests(RedisServer server) : RedisTest(s
                 return $"create a continuation of {parent}";
             case 4:
                 var batch = await store.CreateBatchAsync(
-                    new NewBatch("batch", [Keyed(random, Name), Keyed(random, Name)], [new NewBatchContinuation(Keyed(random, Name), ContinuationCondition.OnBatchCompleted)]),
+                    new NewBatch("batch", [Keyed(random, _name), Keyed(random, _name)], [new NewBatchContinuation(Keyed(random, _name), ContinuationCondition.OnBatchCompleted)]),
                     "client",
                     Ct);
                 jobs.AddRange(batch.Members.Select(m => m.JobId));
                 jobs.AddRange(batch.Continuations.Select(c => c.JobId));
                 return "create a batch";
             case 5 or 6:
-                if (await store.ClaimJobAsync(new JobClaim(Runner, [Queue], [Name], Lease), Ct) is { } claimed)
+                if (await store.ClaimJobAsync(new JobClaim(_runner, [_queue], [_name], _lease), Ct) is { } claimed)
                 {
                     held[claimed.Job.Id] = claimed.LeaseToken;
                 }
@@ -88,7 +88,7 @@ public sealed class ThrottleIndexPropertyTests(RedisServer server) : RedisTest(s
                 return "claim the next job";
             case 7 when jobs.Count > 0:
                 var wanted = Pick(random, jobs);
-                if ((await store.ClaimJobByIdAsync(wanted, Runner, Lease, Ct)).Claimed is { } byId)
+                if ((await store.ClaimJobByIdAsync(wanted, _runner, _lease, Ct)).Claimed is { } byId)
                 {
                     held[byId.Job.Id] = byId.LeaseToken;
                 }
@@ -100,20 +100,20 @@ public sealed class ThrottleIndexPropertyTests(RedisServer server) : RedisTest(s
                 switch (random.Next(5))
                 {
                     case 0:
-                        await store.MarkJobSucceededAsync(ended, token, Runner, null, Ct);
+                        await store.MarkJobSucceededAsync(ended, token, _runner, null, Ct);
                         return $"succeed {ended}";
                     case 1:
-                        await store.MarkJobFailedAsync(ended, token, Runner, Failure, TimeSpan.FromSeconds(20), JobTransitionReason.Failed, null, Ct);
+                        await store.MarkJobFailedAsync(ended, token, _runner, _failure, TimeSpan.FromSeconds(20), JobTransitionReason.Failed, null, Ct);
                         return $"fail {ended} with a retry";
                     case 2:
-                        await store.MarkJobFailedAsync(ended, token, Runner, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                        await store.MarkJobFailedAsync(ended, token, _runner, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
                         return $"dead-letter {ended}";
                     case 3:
-                        await store.ReleaseJobAsync(ended, token, Runner, Ct);
+                        await store.ReleaseJobAsync(ended, token, _runner, Ct);
                         return $"release {ended}";
                     default:
                         await store.CancelJobAsync(ended, "operator", Ct);
-                        await store.MarkJobCancelledAsync(ended, token, Runner, null, null, Ct);
+                        await store.MarkJobCancelledAsync(ended, token, _runner, null, null, Ct);
                         return $"cancel the run of {ended}";
                 }
 
@@ -131,23 +131,23 @@ public sealed class ThrottleIndexPropertyTests(RedisServer server) : RedisTest(s
                 return $"requeue {requeued}";
             case 12:
                 Scope.PassTime(TimeSpan.FromMinutes(1));
-                await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), Runner, Ct);
+                await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), _runner, Ct);
                 return "promote the due jobs a minute later";
             case 13:
-                Scope.PassTime(Lease + TimeSpan.FromSeconds(1));
-                await store.RecoverExpiredLeasesAsync(100, Runner, Ct);
+                Scope.PassTime(_lease + TimeSpan.FromSeconds(1));
+                await store.RecoverExpiredLeasesAsync(100, _runner, Ct);
                 held.Clear();
                 return "recover every lease after it expired";
             default:
                 Scope.PassTime(TimeSpan.FromSeconds(2));
                 if (random.Next(2) == 0)
                 {
-                    await store.RecordHeartbeatAsync(new NodeHeartbeat(Runner, [Name]), Ct);
-                    await store.MarkUnroutableJobsAsync(TimeSpan.FromSeconds(1), TimeSpan.FromHours(1), 100, Runner, Ct);
+                    await store.RecordHeartbeatAsync(new NodeHeartbeat(_runner, [_name]), Ct);
+                    await store.MarkUnroutableJobsAsync(TimeSpan.FromSeconds(1), TimeSpan.FromHours(1), 100, _runner, Ct);
                     return "mark the jobs no node runs Unroutable";
                 }
 
-                await store.ReturnUnroutableJobsAsync(new NodeHeartbeat(Runner, [Name, Orphan]), 100, Ct);
+                await store.ReturnUnroutableJobsAsync(new NodeHeartbeat(_runner, [_name, _orphan]), 100, Ct);
                 return "return the Unroutable jobs";
         }
     }
@@ -184,7 +184,7 @@ public sealed class ThrottleIndexPropertyTests(RedisServer server) : RedisTest(s
     }
 
     private static NewJob Keyed(Random random, string name, JobId? parent = null, TimeSpan? delay = null) =>
-        new(name, "{}", Queue, delay: delay, parentId: parent, concurrencyKey: Pick(random, ConcurrencyKeys), rateLimitKey: Pick(random, RateKeys));
+        new(name, "{}", _queue, delay: delay, parentId: parent, concurrencyKey: Pick(random, _concurrencyKeys), rateLimitKey: Pick(random, _rateKeys));
 
     private static T Pick<T>(Random random, IReadOnlyList<T> items) => items[random.Next(items.Count)];
 }

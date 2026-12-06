@@ -9,12 +9,12 @@ namespace Bellhop.Benchmarks.Tests.Measures;
 [Collection(Measurements.Name)]
 public sealed class RedisEnqueueToStartTests
 {
-    private const string Store = "Redis, UseRedis with pub/sub wake-ups";
-    private static readonly TimeSpan StartWait = TimeSpan.FromSeconds(5);
-    private static readonly MeasureName Name = new("NFR-9-redis-enqueue-to-start", "NFR-9", "Enqueue-to-start latency, Redis with pub/sub wake-ups");
+    private const string _store = "Redis, UseRedis with pub/sub wake-ups";
+    private static readonly TimeSpan _startWait = TimeSpan.FromSeconds(5);
+    private static readonly MeasureName _name = new("NFR-9-redis-enqueue-to-start", "NFR-9", "Enqueue-to-start latency, Redis with pub/sub wake-ups");
 
     // A random pause between jobs, so enqueues do not fall at one phase of anything periodic in the node.
-    private const int MaxPauseMs = 20;
+    private const int _maxPauseMs = 20;
 
     [Fact]
     [Trait("Req", "NFR-9")]
@@ -22,7 +22,7 @@ public sealed class RedisEnqueueToStartTests
     public async Task EnqueueOnRedis_StartsWithin20MsAtTheMedian()
     {
         var run = BenchmarkRun.Begin();
-        await run.RunAsync(Name, () => MeasureAsync(run, BenchmarkRun.Ct));
+        await run.RunAsync(_name, () => MeasureAsync(run, BenchmarkRun.Ct));
     }
 
     private static async Task<MeasureResult> MeasureAsync(BenchmarkRun run, CancellationToken ct)
@@ -49,16 +49,16 @@ public sealed class RedisEnqueueToStartTests
         {
             enqueueStarts[i] = time.GetTimestamp();
             await node.Client.EnqueueAsync(new BenchJob(i), ct: ct);
-            if (!await recorder.WaitForStartAsync(i, StartWait, ct))
+            if (!await recorder.WaitForStartAsync(i, _startWait, ct))
             {
                 startWaitsExceeded++;
             }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(0, MaxPauseMs + 1)), time, ct);
+            await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(0, _maxPauseMs + 1)), time, ct);
         }
 
         await recorder.WaitForExecutedAsync(0, total, sizes.OutstandingWait, ct);
-        var options = node.OptionsInForce(Store);
+        var options = node.OptionsInForce(_store);
         await node.StopAsync(ct);
 
         var executions = recorder.Executions(0, total);
@@ -70,9 +70,9 @@ public sealed class RedisEnqueueToStartTests
 
         return new MeasureResult
         {
-            MeasureId = Name.MeasureId,
-            Requirement = Name.Requirement,
-            Title = Name.Title,
+            MeasureId = _name.MeasureId,
+            Requirement = _name.Requirement,
+            Title = _name.Title,
             Mode = run.ModeName,
             StartedAt = run.StartedAt,
             EndedAt = time.GetUtcNow(),
@@ -88,8 +88,8 @@ public sealed class RedisEnqueueToStartTests
             Options = options,
             Details = new Dictionary<string, object>(StringComparer.Ordinal)
             {
-                ["pauseBetweenJobsMs"] = $"0 to {MaxPauseMs}, random",
-                ["startWaitMs"] = StartWait.TotalMilliseconds,
+                ["pauseBetweenJobsMs"] = $"0 to {_maxPauseMs}, random",
+                ["startWaitMs"] = _startWait.TotalMilliseconds,
                 ["startWaitsExceeded"] = startWaitsExceeded,
             },
             Machine = run.Machine,

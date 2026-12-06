@@ -14,7 +14,7 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class IdleLoadTests
 {
-    private const int PollIntervalsInTheWindow = 50;
+    private const int _pollIntervalsInTheWindow = 50;
 
     public static TheoryData<string> Registrations => ["client", "worker"];
 
@@ -189,7 +189,7 @@ public sealed class IdleLoadTests
     /// <summary>Moves the apps' clocks through many PollIntervals, letting their background work run after each.</summary>
     private static async Task RunWindowAsync(params OverviewApp[] apps)
     {
-        for (var i = 0; i < PollIntervalsInTheWindow; i++)
+        for (var i = 0; i < _pollIntervalsInTheWindow; i++)
         {
             foreach (var app in apps)
             {

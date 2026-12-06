@@ -9,9 +9,9 @@ namespace Bellhop.Docs.Tests.ReleaseChecks;
 /// </summary>
 public sealed class UpgradeGuidesTests
 {
-    private const string Readme = "# Upgrading\n\nOne page per major version.\n";
+    private const string _readme = "# Upgrading\n\nOne page per major version.\n";
 
-    private const string V2 = """
+    private const string _v2 = """
         # Bellhop 2
 
         ## Upgrading from 1.x
@@ -28,7 +28,7 @@ public sealed class UpgradeGuidesTests
         """;
 
     private static Dictionary<string, string> Pages(params (string Name, string Text)[] pages) =>
-        new[] { ("README.md", Readme) }.Concat(pages).ToDictionary(page => page.Item1, page => page.Item2, StringComparer.Ordinal);
+        new[] { ("README.md", _readme) }.Concat(pages).ToDictionary(page => page.Item1, page => page.Item2, StringComparer.Ordinal);
 
     [Fact]
     [Trait("Req", "NFR-22")]
@@ -58,7 +58,7 @@ public sealed class UpgradeGuidesTests
     [Fact]
     [Trait("Req", "NFR-22")]
     public void AMajorRelease_WithItsGuideAndBreakingChangeList_IsAccepted() =>
-        UpgradeGuides.Violations(Pages(("v2.md", V2)), "2.0.0", null, "1.4.0").Should().BeEmpty();
+        UpgradeGuides.Violations(Pages(("v2.md", _v2)), "2.0.0", null, "1.4.0").Should().BeEmpty();
 
     [Fact]
     [Trait("Req", "NFR-22")]
@@ -66,7 +66,7 @@ public sealed class UpgradeGuidesTests
     {
         UpgradeGuides.Violations(Pages(), "2.0.0", null, "1.4.0").Should().ContainSingle()
             .Which.Should().StartWith("docs/upgrading/v2.md is missing: this build releases major version 2 after 1.4.0");
-        UpgradeGuides.Violations(Pages(("v2.md", V2)), "3.0.0", null, "2.5.0").Should().ContainSingle()
+        UpgradeGuides.Violations(Pages(("v2.md", _v2)), "3.0.0", null, "2.5.0").Should().ContainSingle()
             .Which.Should().StartWith("docs/upgrading/v3.md is missing", "the previous major's page is not this one's");
     }
 
@@ -79,7 +79,7 @@ public sealed class UpgradeGuidesTests
     [InlineData("a second guide", "Steps.\n", "Steps.\n\n## Upgrading from 1.x\n", "docs/upgrading/v2.md has 2 \"## Upgrading from 1.x\" sections (lines 3, 7); keep one.")]
     public void AMajorVersionsPage_WithoutExactlyOneOfEachSection_IsRefused(string what, string old, string replacement, string expected)
     {
-        var page = V2.ReplaceLineEndings("\n");
+        var page = _v2.ReplaceLineEndings("\n");
         page.Should().Contain(old);
         var pages = Pages(("v2.md", page.Replace(old, replacement, StringComparison.Ordinal)));
 
@@ -93,7 +93,7 @@ public sealed class UpgradeGuidesTests
     [InlineData("v02.md")]
     [InlineData("guide.md")]
     public void APageThatIsNoMajorVersionsFrom2On_IsRefused(string name) =>
-        UpgradeGuides.Violations(Pages((name, V2)), "1.0.0", null, "0.1.0").Should().ContainSingle()
+        UpgradeGuides.Violations(Pages((name, _v2)), "1.0.0", null, "0.1.0").Should().ContainSingle()
             .Which.Should().StartWith($"docs/upgrading/{name} is not a major version's page");
 
     [Fact]

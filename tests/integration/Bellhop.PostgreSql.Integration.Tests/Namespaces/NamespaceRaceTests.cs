@@ -15,19 +15,19 @@ namespace Bellhop.PostgreSql.Tests.Namespaces;
 /// </summary>
 public sealed class NamespaceRaceTests(PostgresServer server)
 {
-    private const string Queue = "q";
-    private const string Name = "n";
-    private const int JobsPerNamespace = 250;
-    private const int NodesPerNamespace = 2;
-    private const int SlotsPerNode = 3;
+    private const string _queue = "q";
+    private const string _name = "n";
+    private const int _jobsPerNamespace = 250;
+    private const int _nodesPerNamespace = 2;
+    private const int _slotsPerNode = 3;
 
-    private static readonly string[] Namespaces = [StoreNamespace.Default, "a", "b"];
+    private static readonly string[] _namespaces = [StoreNamespace.Default, "a", "b"];
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(90);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -43,18 +43,18 @@ public sealed class NamespaceRaceTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var run = await Run.StartAsync(db, seed);
 
-        var finished = await run.RunAsync(Timeout);
+        var finished = await run.RunAsync(_timeout);
 
         var because = $"seed {seed}";
         run.Violations.Should().BeEmpty("{0}: no slot claims another namespace's job or a job that holds an unexpired claim", because);
         finished.Should().BeTrue("{0}: every job of every namespace ends within the time", because);
         var stored = await StoredNamespacesAsync(db);
-        stored.Should().HaveCount(JobsPerNamespace * Namespaces.Length, "{0}: every job created is stored once", because);
-        foreach (var ns in Namespaces)
+        stored.Should().HaveCount(_jobsPerNamespace * _namespaces.Length, "{0}: every job created is stored once", because);
+        foreach (var ns in _namespaces)
         {
             var claims = run.Claims.Where(c => c.Namespace == ns).ToList();
             var created = run.Created[ns];
-            created.Should().HaveCount(JobsPerNamespace, "{0}: {1} created all its jobs", because, ns);
+            created.Should().HaveCount(_jobsPerNamespace, "{0}: {1} created all its jobs", because, ns);
             created.Keys.Should().OnlyContain(id => stored[PostgresJobs.Number(id)] == ns, "{0}: the jobs table records {1} on every job {1} created", because, ns);
             claims.Should().OnlyContain(
                 c => created.ContainsKey(c.Id) && created[c.Id] == c.Payload,
@@ -67,8 +67,8 @@ public sealed class NamespaceRaceTests(PostgresServer server)
             (await db.ScalarAsync<long>(
                     $"SELECT count(DISTINCT t.node) FROM bellhop.job_transitions AS t JOIN bellhop.jobs AS j ON j.id = t.job_id " +
                     $"WHERE j.namespace = '{ns}' AND t.reason = {(int)JobTransitionReason.Claimed}"))
-                .Should().Be(NodesPerNamespace, "{0}: both of {1}'s nodes claimed", because, ns);
-            claims.Count.Should().BeGreaterThan(JobsPerNamespace, "{0}: {1}'s retries, releases and recovered leases were claimed again", because, ns);
+                .Should().Be(_nodesPerNamespace, "{0}: both of {1}'s nodes claimed", because, ns);
+            claims.Count.Should().BeGreaterThan(_jobsPerNamespace, "{0}: {1}'s retries, releases and recovered leases were claimed again", because, ns);
         }
 
         run.Created.Values.SelectMany(c => c.Keys).Should().OnlyHaveUniqueItems("{0}: job ids are unique across the namespaces", because);
@@ -80,7 +80,7 @@ public sealed class NamespaceRaceTests(PostgresServer server)
             .Should().Be(0, "{0}: the store gave every claim a lease token of its own", because);
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"seed {seed}: {run.Claims.Count} claims, {run.EmptyClaims} empty; " +
-            string.Join(", ", Namespaces.Select(ns => $"{ns} {run.Claims.Count(c => c.Namespace == ns)}")));
+            string.Join(", ", _namespaces.Select(ns => $"{ns} {run.Claims.Count(c => c.Namespace == ns)}")));
     }
 
     /// <summary>The namespace the jobs table records for each job, by the id's number.</summary>
@@ -125,7 +125,7 @@ public sealed class NamespaceRaceTests(PostgresServer server)
             _stores = stores;
             _slots = slots;
             _maintainers = maintainers;
-            Created = Namespaces.ToDictionary(ns => ns, _ => new ConcurrentDictionary<JobId, string>(), StringComparer.Ordinal);
+            Created = _namespaces.ToDictionary(ns => ns, _ => new ConcurrentDictionary<JobId, string>(), StringComparer.Ordinal);
         }
 
         /// <summary>Each namespace's jobs by id, with the payload each was created with.</summary>
@@ -144,7 +144,7 @@ public sealed class NamespaceRaceTests(PostgresServer server)
             var maintainers = new Dictionary<string, PostgreSqlJobStore>(StringComparer.Ordinal);
             try
             {
-                foreach (var ns in Namespaces)
+                foreach (var ns in _namespaces)
                 {
                     var maintainer = db.CreateStore(namespaceName: ns);
                     stores.Add(maintainer);
@@ -152,11 +152,11 @@ public sealed class NamespaceRaceTests(PostgresServer server)
                     maintainers.Add(ns, maintainer);
                 }
 
-                for (var node = 0; node < NodesPerNamespace; node++)
+                for (var node = 0; node < _nodesPerNamespace; node++)
                 {
-                    for (var slot = 0; slot < SlotsPerNode; slot++)
+                    for (var slot = 0; slot < _slotsPerNode; slot++)
                     {
-                        foreach (var ns in Namespaces)
+                        foreach (var ns in _namespaces)
                         {
                             var store = db.CreateStore(namespaceName: ns);
                             stores.Add(store);
@@ -212,13 +212,13 @@ public sealed class NamespaceRaceTests(PostgresServer server)
         }
 
         private async Task<bool> AllEndedAsync() =>
-            Created.Values.All(c => c.Count >= JobsPerNamespace) &&
+            Created.Values.All(c => c.Count >= _jobsPerNamespace) &&
             await _db.ScalarAsync<long>(
                 $"SELECT count(*) FROM bellhop.jobs WHERE state NOT IN ({(int)JobState.Succeeded}, {(int)JobState.DeadLettered})") == 0;
 
         private async Task SlotLoopAsync(Slot slot, CancellationToken ct)
         {
-            var claim = new JobClaim(slot.Node, [Queue], [Name], Lease);
+            var claim = new JobClaim(slot.Node, [_queue], [_name], _lease);
             while (!ct.IsCancellationRequested)
             {
                 try
@@ -249,13 +249,13 @@ public sealed class NamespaceRaceTests(PostgresServer server)
         private async Task<bool> TryCreateAsync(Slot slot, CancellationToken ct)
         {
             var number = _numbers.AddOrUpdate(slot.Namespace, 1, (_, n) => n + 1);
-            if (number > JobsPerNamespace)
+            if (number > _jobsPerNamespace)
             {
                 return false;
             }
 
             var payload = string.Create(CultureInfo.InvariantCulture, $"{{\"ns\":\"{slot.Namespace}\",\"n\":{number}}}");
-            var creation = await slot.Store.CreateJobAsync(new NewJob(Name, payload, Queue, priority: slot.Random.Next(3), maxAttempts: 100), slot.Node, ct);
+            var creation = await slot.Store.CreateJobAsync(new NewJob(_name, payload, _queue, priority: slot.Random.Next(3), maxAttempts: 100), slot.Node, ct);
             if (!Created[slot.Namespace].TryAdd(creation.JobId, payload))
             {
                 Violations.Enqueue($"{slot.Node} created job {creation.JobId} of {slot.Namespace}, an id {slot.Namespace} already had");
@@ -290,7 +290,7 @@ public sealed class NamespaceRaceTests(PostgresServer server)
                     await store.MarkJobSucceededAsync(id, token, node, null, ct);
                     break;
                 case < 70:
-                    await store.MarkJobFailedAsync(id, token, node, Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, ct);
+                    await store.MarkJobFailedAsync(id, token, node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, ct);
                     break;
                 case < 82:
                     await store.ReleaseJobAsync(id, token, node, ct);
@@ -305,7 +305,7 @@ public sealed class NamespaceRaceTests(PostgresServer server)
                     await store.MarkJobSucceededAsync(id, token, node, null, ct);
                     break;
                 default:
-                    await store.MarkJobFailedAsync(id, token, node, Failure, null, JobTransitionReason.AttemptsExhausted, null, ct);
+                    await store.MarkJobFailedAsync(id, token, node, _failure, null, JobTransitionReason.AttemptsExhausted, null, ct);
                     break;
             }
         }

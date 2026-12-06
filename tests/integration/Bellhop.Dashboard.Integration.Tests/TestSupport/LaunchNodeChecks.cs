@@ -24,8 +24,8 @@ namespace Bellhop.Dashboard.Tests.TestSupport;
 /// </summary>
 internal static class LaunchNodeChecks
 {
-    private const string Path = "/jobs";
-    private const string KeyHeader = "Bellhop-Api-Key";
+    private const string _path = "/jobs";
+    private const string _keyHeader = "Bellhop-Api-Key";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -100,7 +100,7 @@ internal static class LaunchNodeChecks
         builder.Services.AddBellhop(b => b.UseStore(store).AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>());
         var app = builder.Build();
         app.UseRouting();
-        app.MapBellhopDashboard(Path).RequireApiKey();
+        app.MapBellhopDashboard(_path).RequireApiKey();
         await app.StartAsync(Ct);
         return app;
     }
@@ -142,7 +142,7 @@ internal static class LaunchNodeChecks
     private static async Task<(HttpStatusCode Status, string Body)> SendAsync(WebApplication node, HttpMethod method, string relative, string? key, string? body)
     {
         using var client = node.GetTestClient();
-        using var request = new HttpRequestMessage(method, Path + relative);
+        using var request = new HttpRequestMessage(method, _path + relative);
         if (body is not null)
         {
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
@@ -150,7 +150,7 @@ internal static class LaunchNodeChecks
 
         if (key is not null)
         {
-            request.Headers.TryAddWithoutValidation(KeyHeader, key);
+            request.Headers.TryAddWithoutValidation(_keyHeader, key);
         }
 
         using var response = await client.SendAsync(request, Ct);

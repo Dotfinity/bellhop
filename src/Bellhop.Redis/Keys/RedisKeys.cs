@@ -412,14 +412,14 @@ internal sealed class RedisKeys
     public static string NameJobsEntry(string name) => $"name:{RedisText.Part(name)}:jobs";
 
     // What every entry of the tag index starts with, as the job's entries set records it.
-    private static readonly string TagEntryPrefix = IndexEntry(IJobIndex.TagIndex, "");
+    private static readonly string _tagEntryPrefix = IndexEntry(IJobIndex.TagIndex, "");
 
     /// <summary>The rest of the name of a secondary index entry's set, as the job's entries set records it.</summary>
     public static string IndexEntry(string index, string value) => $"index:{RedisText.Part(index)}:{RedisText.Part(value)}";
 
     /// <summary>The tag an entry of a job's entries set files it under, or null for an entry of no tag.</summary>
     public static string? TagOfEntry(string entry) =>
-        entry.StartsWith(TagEntryPrefix, StringComparison.Ordinal) ? RedisText.Unpart(entry[TagEntryPrefix.Length..]) : null;
+        entry.StartsWith(_tagEntryPrefix, StringComparison.Ordinal) ? RedisText.Unpart(entry[_tagEntryPrefix.Length..]) : null;
 
     /// <summary>The name a state goes by in key names.</summary>
     public static string StateName(JobState state) => state switch

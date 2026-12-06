@@ -13,7 +13,7 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 /// </summary>
 public sealed class IdleLoadTests(PostgresServer server)
 {
-    private const int PollIntervalsInTheWindow = 8;
+    private const int _pollIntervalsInTheWindow = 8;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -60,7 +60,7 @@ public sealed class IdleLoadTests(PostgresServer server)
             }
 
             var window = Stopwatch.StartNew();
-            await Task.Delay(pollInterval * PollIntervalsInTheWindow, Ct);
+            await Task.Delay(pollInterval * _pollIntervalsInTheWindow, Ct);
             var counts = new List<IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)>>();
             for (var n = 0; n < roles.Count; n++)
             {

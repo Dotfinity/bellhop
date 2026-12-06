@@ -12,9 +12,9 @@ namespace Bellhop.Redis.Tests.Scripts;
 /// </summary>
 public sealed class ScriptRulesTests
 {
-    private const string ResourcePrefix = "Bellhop.Redis.Scripts.";
+    private const string _resourcePrefix = "Bellhop.Redis.Scripts.";
 
-    private const string PartPrefix = "Bellhop.Redis.ScriptParts.";
+    private const string _partPrefix = "Bellhop.Redis.ScriptParts.";
 
     private static string PartsDirectory => Path.Combine(RepositoryFiles.ScriptsDirectory, "Parts");
 
@@ -51,8 +51,8 @@ public sealed class ScriptRulesTests
     public void EmbeddedScripts_AreTheScriptsTheStoreRuns_AndTheFilesUnderScripts()
     {
         var resources = typeof(RedisScripts).Assembly.GetManifestResourceNames()
-            .Where(r => r.StartsWith(ResourcePrefix, StringComparison.Ordinal) && r.EndsWith(".lua", StringComparison.Ordinal))
-            .Select(r => r[ResourcePrefix.Length..^".lua".Length]);
+            .Where(r => r.StartsWith(_resourcePrefix, StringComparison.Ordinal) && r.EndsWith(".lua", StringComparison.Ordinal))
+            .Select(r => r[_resourcePrefix.Length..^".lua".Length]);
         var files = Directory.GetFiles(RepositoryFiles.ScriptsDirectory, "*.lua").Select(Path.GetFileNameWithoutExtension);
 
         resources.Should().BeEquivalentTo(RedisScripts.All.Select(s => s.Name), "every embedded script is one the store runs, and the other way round");
@@ -61,8 +61,8 @@ public sealed class ScriptRulesTests
             f => f.EndsWith(".lua", StringComparison.Ordinal) || f.EndsWith(".cs", StringComparison.Ordinal),
             "the folder holds the scripts and the C# types that run them, nothing else");
         var parts = typeof(RedisScripts).Assembly.GetManifestResourceNames()
-            .Where(r => r.StartsWith(PartPrefix, StringComparison.Ordinal))
-            .Select(r => r[PartPrefix.Length..^".lua".Length]);
+            .Where(r => r.StartsWith(_partPrefix, StringComparison.Ordinal))
+            .Select(r => r[_partPrefix.Length..^".lua".Length]);
         parts.Should().BeEquivalentTo(Directory.GetFiles(PartsDirectory).Select(Path.GetFileNameWithoutExtension), "every part file is embedded");
         parts.Should().BeEquivalentTo(RedisScripts.All.SelectMany(s => s.Parts).Distinct(), "every embedded part is one a script begins with");
         foreach (var script in RedisScripts.All)
@@ -80,7 +80,7 @@ public sealed class ScriptRulesTests
     {
         var script = RedisScripts.All.Single(s => s.Name == name);
         using var memory = new MemoryStream();
-        foreach (var resource in script.Parts.Select(p => PartPrefix + p + ".lua").Append(ResourcePrefix + name + ".lua"))
+        foreach (var resource in script.Parts.Select(p => _partPrefix + p + ".lua").Append(_resourcePrefix + name + ".lua"))
         {
             using var stream = typeof(RedisScripts).Assembly.GetManifestResourceStream(resource)!;
             stream.CopyTo(memory);

@@ -20,12 +20,12 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class DashboardNotificationTestTests
 {
-    private const string Rule = "dead-letters";
+    private const string _rule = "dead-letters";
 
     /// <summary>Recognisable in a name a request sends, so a test can show no answer quotes it.</summary>
-    private const string Sent = "Qx7sent";
+    private const string _sent = "Qx7sent";
 
-    private static readonly Principal Operator = OperateApi.Operator;
+    private static readonly Principal _operator = OperateApi.Operator;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -36,14 +36,14 @@ public sealed class DashboardNotificationTestTests
     public async Task SendTest_ForAPublishedRule_Is202_WithAPendingTestDelivery_RecordingTheNodeThatServedIt()
     {
         await using var app = await NotificationApp.StartAsync();
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule), NotificationSeed.Rule("other-rule"));
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule), NotificationSeed.Rule("other-rule"));
 
-        var delivery = await app.RequestTestAsync(Rule);
+        var delivery = await app.RequestTestAsync(_rule);
 
         ShouldBePendingTest(delivery, app.NodeId);
         var stored = (await app.Store.GetLatestNotificationDeliveriesAsync(null, 10, Ct)).Should().ContainSingle().Subject;
         stored.Id.Should().Be(delivery.GetProperty("id").GetInt64());
-        (stored.Rule, stored.Subject, stored.IsTest, stored.State).Should().Be((Rule, NotificationDelivery.TestSubject, true, NotificationDeliveryState.Pending));
+        (stored.Rule, stored.Subject, stored.IsTest, stored.State).Should().Be((_rule, NotificationDelivery.TestSubject, true, NotificationDeliveryState.Pending));
         (await app.ListedAsync(stored.Id)).Should().NotBeNull("the new delivery is listed");
         ShouldBePendingTest((await app.ListedAsync(stored.Id))!.Value, app.NodeId);
     }
@@ -53,16 +53,16 @@ public sealed class DashboardNotificationTestTests
     public async Task SendTestAgain_WhileTheTestIsPending_AnswersTheSameDelivery_AndCreatesNoOther()
     {
         await using var app = await NotificationApp.StartAsync();
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule), NotificationSeed.Rule("other-rule"));
-        var first = await app.RequestTestAsync(Rule);
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule), NotificationSeed.Rule("other-rule"));
+        var first = await app.RequestTestAsync(_rule);
         app.Clock.Advance(TimeSpan.FromMinutes(1));
 
-        var second = await app.RequestTestAsync(Rule);
+        var second = await app.RequestTestAsync(_rule);
         var other = await app.RequestTestAsync("other-rule");
 
         second.GetRawText().Should().Be(first.GetRawText(), "the pending test is answered as it is stored, its times included");
         other.GetProperty("id").GetInt64().Should().NotBe(first.GetProperty("id").GetInt64(), "another rule has a test of its own");
-        (await app.Store.GetLatestNotificationDeliveriesAsync(null, 10, Ct)).Select(d => d.Rule).Should().Equal(["other-rule", Rule]);
+        (await app.Store.GetLatestNotificationDeliveriesAsync(null, 10, Ct)).Select(d => d.Rule).Should().Equal(["other-rule", _rule]);
     }
 
     public static TheoryData<NotificationDeliveryState> FinalStates => [NotificationDeliveryState.Sent, NotificationDeliveryState.Failed];
@@ -73,13 +73,13 @@ public sealed class DashboardNotificationTestTests
     public async Task SendTest_AfterTheLastTestWasSentOrFailed_CreatesANewPendingTest(NotificationDeliveryState final)
     {
         await using var app = await NotificationApp.StartAsync();
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
-        var first = (await app.RequestTestAsync(Rule)).GetProperty("id").GetInt64();
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
+        var first = (await app.RequestTestAsync(_rule)).GetProperty("id").GetInt64();
         await NotificationSeed.AsHolderAsync(app.Store, token => NotificationSeed.WriteAsync(
             app.Store, token, first, final, attempts: 1, error: final == NotificationDeliveryState.Failed ? "The channel answered 410." : null));
         app.Clock.Advance(TimeSpan.FromMinutes(1));
 
-        var next = await app.RequestTestAsync(Rule);
+        var next = await app.RequestTestAsync(_rule);
 
         next.GetProperty("id").GetInt64().Should().BeGreaterThan(first, "a test that is no longer pending is not answered again");
         ShouldBePendingTest(next, app.NodeId, NotificationApp.Start.AddMinutes(1));
@@ -92,14 +92,14 @@ public sealed class DashboardNotificationTestTests
     public async Task SendTest_WhileARealDeliveryForTheRuleIsPendingOrSuppressed_CreatesTheTestPending_AndLeavesTheRealOnesAsTheyWere()
     {
         await using var app = await NotificationApp.StartAsync();
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
         var real = await NotificationSeed.AsHolderAsync(app.Store, async token => new[]
         {
-            await NotificationSeed.CreateAsync(app.Store, token, Rule, "job-41"),
-            await NotificationSeed.CreateAsync(app.Store, token, Rule, "job-42", NotificationDeliveryState.Suppressed),
+            await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-41"),
+            await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-42", NotificationDeliveryState.Suppressed),
         });
 
-        var test = await app.RequestTestAsync(Rule);
+        var test = await app.RequestTestAsync(_rule);
 
         ShouldBePendingTest(test, app.NodeId);
         test.GetProperty("id").GetInt64().Should().BeGreaterThan(real[1].Id);
@@ -141,13 +141,13 @@ public sealed class DashboardNotificationTestTests
             {
                 alerts = await StartAlertsNodeAsync(dashboard);
                 await dashboard.RunUntilAsync(async () => await dashboard.Store.GetNotificationRulesAsync(Ct) is not null, "the alerts node published its rules");
-                id = (await dashboard.RequestTestAsync(Rule)).GetProperty("id").GetInt64();
+                id = (await dashboard.RequestTestAsync(_rule)).GetProperty("id").GetInt64();
             }
             else
             {
                 // Requested while no alerts node runs, from the rules the last holder published.
-                await NotificationSeed.PublishAsync(dashboard.Store, NotificationSeed.Rule(Rule, "ops-log"));
-                id = (await dashboard.RequestTestAsync(Rule)).GetProperty("id").GetInt64();
+                await NotificationSeed.PublishAsync(dashboard.Store, NotificationSeed.Rule(_rule, "ops-log"));
+                id = (await dashboard.RequestTestAsync(_rule)).GetProperty("id").GetInt64();
                 alerts = await StartAlertsNodeAsync(dashboard);
             }
 
@@ -162,7 +162,7 @@ public sealed class DashboardNotificationTestTests
             sent.GetProperty("node").GetString().Should().Be(alerts.NodeId, "the holder wrote the outcome");
             var alert = alerts.App.Logged("NotificationAlert").Should().ContainSingle("the Logger channel wrote the test once").Subject;
             (alert.Level, alert.Value("DeliveryId"), alert.Value("Rule"), alert.Value("Subject"))
-                .Should().Be((LogLevel.Critical, (object?)id, (object?)Rule, (object?)NotificationDelivery.TestSubject));
+                .Should().Be((LogLevel.Critical, (object?)id, (object?)_rule, (object?)NotificationDelivery.TestSubject));
             dashboard.App.Logs.Entries.Where(e => e.EventId.Id is >= 1035 and <= 1074)
                 .Should().BeEmpty("the dashboard node evaluates and sends nothing");
             dashboard.App.Logged("DashboardActionPerformed").Should().ContainSingle();
@@ -182,8 +182,8 @@ public sealed class DashboardNotificationTestTests
     public async Task ATestRequestedWhileNoAlertsNodeRuns_StaysPendingWithNoAttempt_AndIsListedAsPending()
     {
         await using var app = await NotificationApp.StartAsync();
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
-        var id = (await app.RequestTestAsync(Rule)).GetProperty("id").GetInt64();
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
+        var id = (await app.RequestTestAsync(_rule)).GetProperty("id").GetInt64();
 
         for (var i = 0; i < 60; i++)
         {
@@ -208,7 +208,7 @@ public sealed class DashboardNotificationTestTests
     public async Task SendTest_ForARuleNoHolderPublished_Is404WithoutQuotingTheName_AndCreatesNothing(string unknown)
     {
         await using var app = await NotificationApp.StartAsync();
-        var name = $"{Sent}-rule";
+        var name = $"{_sent}-rule";
         switch (unknown)
         {
             case "nothing published":
@@ -217,14 +217,14 @@ public sealed class DashboardNotificationTestTests
                 await NotificationSeed.PublishAsync(app.Store);
                 break;
             case "another name":
-                await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
+                await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
                 break;
             case "another case":
                 await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(name.ToUpperInvariant()));
                 break;
             default:
                 await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(name));
-                await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
+                await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
                 break;
         }
 
@@ -234,7 +234,7 @@ public sealed class DashboardNotificationTestTests
         response.StatusCode.Should().Be(HttpStatusCode.NotFound, unknown);
         response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
         Detail(text).Should().Be(DashboardNotifications.UnknownRule);
-        text.Should().NotContainEquivalentOf(Sent, "the answer never quotes the name sent ({0})", unknown);
+        text.Should().NotContainEquivalentOf(_sent, "the answer never quotes the name sent ({0})", unknown);
         (await app.Store.GetLatestNotificationDeliveriesAsync(null, 10, Ct)).Should().BeEmpty(unknown);
         app.App.Logged("DashboardActionRejected").Should().ContainSingle().Which.Value("Rejection").Should().Be("UnknownRule");
     }
@@ -245,13 +245,13 @@ public sealed class DashboardNotificationTestTests
         { "a null rule", "{\"rule\":null}" },
         { "an empty rule", "{\"rule\":\"\"}" },
         { "a blank rule", "{\"rule\":\"   \"}" },
-        { "a rule with white space around it", $"{{\"rule\":\" {Sent} \"}}" },
-        { "a rule with a control character", $"{{\"rule\":\"{Sent}\\u0007\"}}" },
-        { "a rule with a line break", $"{{\"rule\":\"{Sent}\\nmore\"}}" },
-        { "a rule one character too long", $"{{\"rule\":\"{Sent}{new string('r', NotificationRule.MaxNameLength + 1 - Sent.Length)}\"}}" },
+        { "a rule with white space around it", $"{{\"rule\":\" {_sent} \"}}" },
+        { "a rule with a control character", $"{{\"rule\":\"{_sent}\\u0007\"}}" },
+        { "a rule with a line break", $"{{\"rule\":\"{_sent}\\nmore\"}}" },
+        { "a rule one character too long", $"{{\"rule\":\"{_sent}{new string('r', NotificationRule.MaxNameLength + 1 - _sent.Length)}\"}}" },
         { "a rule that is a number", "{\"rule\":42}" },
-        { "a rule that is an array", $"{{\"rule\":[\"{Sent}\"]}}" },
-        { "another property", $"{{\"rule\":\"{Rule}\",\"name\":\"{Sent}\"}}" },
+        { "a rule that is an array", $"{{\"rule\":[\"{_sent}\"]}}" },
+        { "another property", $"{{\"rule\":\"{_rule}\",\"name\":\"{_sent}\"}}" },
     };
 
     [Theory]
@@ -261,7 +261,7 @@ public sealed class DashboardNotificationTestTests
     public async Task SendTest_WithABodyItCannotUse_Is400NamingWhatIsWrong_WithoutQuotingIt_AndNeverReachesTheStore(string refused, string body)
     {
         await using var app = await NotificationApp.StartAsync();
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule), NotificationSeed.Rule(Sent));
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule), NotificationSeed.Rule(_sent));
 
         using var response = await app.PostTestAsync(body);
         var text = await response.Content.ReadAsStringAsync(Ct);
@@ -269,7 +269,7 @@ public sealed class DashboardNotificationTestTests
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, refused);
         var detail = Detail(text);
         detail.Should().ContainAny(["rule", "name"], refused);
-        detail.Should().NotContain(Sent, "the answer never quotes what was sent ({0})", refused);
+        detail.Should().NotContain(_sent, "the answer never quotes what was sent ({0})", refused);
         detail.Should().NotMatchRegex(@"[\u0000-\u001f]", refused);
         app.Store.TestRequests.Should().Be(0, "a body that cannot be used never reaches the store ({0})", refused);
         (await app.Store.GetLatestNotificationDeliveriesAsync(null, 10, Ct)).Should().BeEmpty(refused);
@@ -284,10 +284,10 @@ public sealed class DashboardNotificationTestTests
     public async Task SendTest_RefusedByTheOperateGuard_NeverReachesTheStore_AndCreatesNoDelivery(string guarded)
     {
         await using var app = await NotificationApp.StartAsync(environment: "Production", protect: Policies);
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
-        var body = NotificationApp.Body(Rule);
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
+        var body = NotificationApp.Body(_rule);
         using var request = new HttpRequestMessage(HttpMethod.Post, NotificationApp.Test);
-        Operator.Apply(request);
+        _operator.Apply(request);
         HttpStatusCode expected;
         switch (guarded)
         {
@@ -315,7 +315,7 @@ public sealed class DashboardNotificationTestTests
         response.StatusCode.Should().Be(expected, guarded);
         app.Store.TestRequests.Should().Be(0, guarded);
         (await app.Store.GetLatestNotificationDeliveriesAsync(null, 10, Ct)).Should().BeEmpty(guarded);
-        (await app.RequestTestAsync(Rule, Operator)).GetProperty("state").GetString()
+        (await app.RequestTestAsync(_rule, _operator)).GetProperty("state").GetString()
             .Should().Be("pending", "the same body is served without the guard's reason ({0})", guarded);
     }
 
@@ -331,9 +331,9 @@ public sealed class DashboardNotificationTestTests
         await using var app = await NotificationApp.StartAsync(
             environment: development ? "Development" : "Production",
             protect: development ? d => d.ReadOnly() : d => Policies(d).ReadOnly());
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
 
-        using var response = await app.PostTestAsync(NotificationApp.Body(Rule), development ? null : Operator);
+        using var response = await app.PostTestAsync(NotificationApp.Body(_rule), development ? null : _operator);
         var text = await response.Content.ReadAsStringAsync(Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -373,15 +373,15 @@ public sealed class DashboardNotificationTestTests
         var principal = caller switch
         {
             "anonymous" => Principal.Anonymous,
-            "operator" => Operator,
+            "operator" => _operator,
             "viewer" => OperateApi.Viewer,
             "signed in without a permission" => new Principal("nobody"),
             _ => new Principal("ana") { Roles = [caller] },
         };
         await using var app = await NotificationApp.StartAsync(environment: setup == "open in Development" ? "Development" : "Production", protect: protect);
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
 
-        using var response = await app.PostTestAsync(NotificationApp.Body(Rule), principal);
+        using var response = await app.PostTestAsync(NotificationApp.Body(_rule), principal);
 
         response.StatusCode.Should().Be(expected, $"{setup}: {caller}");
         var stored = await app.Store.GetLatestNotificationDeliveriesAsync(null, 10, Ct);
@@ -404,17 +404,17 @@ public sealed class DashboardNotificationTestTests
     public async Task EverySendTest_IsAuditedWithItsPrincipalActionTargetAndResult_AndARefusalWithItsReason()
     {
         await using var app = await NotificationApp.StartAsync(environment: "Production", protect: Policies);
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
 
-        await app.RequestTestAsync(Rule, Operator);
-        await app.RequestTestAsync(Rule, Operator);
-        (await app.PostTestAsync(NotificationApp.Body("not-published"), Operator)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        await app.RequestTestAsync(_rule, _operator);
+        await app.RequestTestAsync(_rule, _operator);
+        (await app.PostTestAsync(NotificationApp.Body("not-published"), _operator)).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
-        var audited = $"\"{Operator.Name}\"";
+        var audited = $"\"{_operator.Name}\"";
         var done = app.App.Logged("DashboardActionPerformed");
         done.Select(e => (e.EventId.Id, e.Level, e.Value("Principal"), e.Value("Action"), e.Value("Target"), e.Value("Result"))).Should().Equal(
-            (3012, LogLevel.Information, (object?)audited, (object?)"send notification test", (object?)$"notification rule \"{Rule}\"", (object?)"test delivery 1 is pending"),
-            (3012, LogLevel.Information, audited, "send notification test", $"notification rule \"{Rule}\"", "test delivery 1 is pending"));
+            (3012, LogLevel.Information, (object?)audited, (object?)"send notification test", (object?)$"notification rule \"{_rule}\"", (object?)"test delivery 1 is pending"),
+            (3012, LogLevel.Information, audited, "send notification test", $"notification rule \"{_rule}\"", "test delivery 1 is pending"));
         app.App.Logged("DashboardActionRejected").Select(e => (e.EventId.Id, e.Value("Principal"), e.Value("Action"), e.Value("Target"), e.Value("Rejection")))
             .Should().Equal((3013, (object?)audited, (object?)"send notification test", (object?)"notification rule \"not-published\"", (object?)"UnknownRule"));
     }
@@ -424,11 +424,11 @@ public sealed class DashboardNotificationTestTests
     public async Task WhenTheStoreFailsTheTestRequest_ItIs503WithTheFixedText_AndTheErrorGoesOnlyToTheLog()
     {
         await using var app = await NotificationApp.StartAsync();
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
         var failure = new InvalidOperationException("The store at db-host-7 refused the connection.");
         app.Store.TestRequestFailure = failure;
 
-        using var response = await app.PostTestAsync(NotificationApp.Body(Rule));
+        using var response = await app.PostTestAsync(NotificationApp.Body(_rule));
         var text = await response.Content.ReadAsStringAsync(Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
@@ -439,7 +439,7 @@ public sealed class DashboardNotificationTestTests
         app.App.Logged("DashboardActionPerformed").Should().BeEmpty();
 
         app.Store.TestRequestFailure = null;
-        (await app.RequestTestAsync(Rule)).GetProperty("id").GetInt64().Should().Be(1, "the failed request wrote nothing, and the next one is served");
+        (await app.RequestTestAsync(_rule)).GetProperty("id").GetInt64().Should().Be(1, "the failed request wrote nothing, and the next one is served");
     }
 
     [Fact]
@@ -447,10 +447,10 @@ public sealed class DashboardNotificationTestTests
     public async Task AStoreThatCannotKeepATestDelivery_Is409NothingWasChanged()
     {
         await using var app = await NotificationApp.StartAsync();
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
         app.Store.TestRequestFailure = new NotSupportedException("This store keeps no notification delivery.");
 
-        using var response = await app.PostTestAsync(NotificationApp.Body(Rule));
+        using var response = await app.PostTestAsync(NotificationApp.Body(_rule));
         var text = await response.Content.ReadAsStringAsync(Ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
@@ -466,21 +466,21 @@ public sealed class DashboardNotificationTestTests
     public async Task EachStatusSendTestAnswers_IsDocumentedForIt_AndEachRefusalIsAProblem()
     {
         await using var app = await NotificationApp.StartAsync(environment: "Production", protect: Policies);
-        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(Rule));
+        await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
         var document = await Json.ReadAsync(await app.App.GetAsync(TestApp.Path + "/api/openapi.json", OperateApi.Viewer));
         var operation = document.GetProperty("paths").GetProperty("/notifications/test").GetProperty("post");
         var responses = operation.GetProperty("responses");
         var answered = new List<HttpStatusCode>();
 
-        await ShouldBeDocumentedAsync(NotificationApp.Body(Rule), Operator, HttpStatusCode.Accepted);
-        await ShouldBeDocumentedAsync("{}", Operator, HttpStatusCode.BadRequest);
-        await ShouldBeDocumentedAsync(NotificationApp.Body(Rule), Principal.Anonymous, HttpStatusCode.Unauthorized);
-        await ShouldBeDocumentedAsync(NotificationApp.Body(Rule), OperateApi.Viewer, HttpStatusCode.Forbidden);
-        await ShouldBeDocumentedAsync(NotificationApp.Body("not-published"), Operator, HttpStatusCode.NotFound);
+        await ShouldBeDocumentedAsync(NotificationApp.Body(_rule), _operator, HttpStatusCode.Accepted);
+        await ShouldBeDocumentedAsync("{}", _operator, HttpStatusCode.BadRequest);
+        await ShouldBeDocumentedAsync(NotificationApp.Body(_rule), Principal.Anonymous, HttpStatusCode.Unauthorized);
+        await ShouldBeDocumentedAsync(NotificationApp.Body(_rule), OperateApi.Viewer, HttpStatusCode.Forbidden);
+        await ShouldBeDocumentedAsync(NotificationApp.Body("not-published"), _operator, HttpStatusCode.NotFound);
         app.Store.TestRequestFailure = new NotSupportedException();
-        await ShouldBeDocumentedAsync(NotificationApp.Body(Rule), Operator, HttpStatusCode.Conflict);
+        await ShouldBeDocumentedAsync(NotificationApp.Body(_rule), _operator, HttpStatusCode.Conflict);
         app.Store.TestRequestFailure = new InvalidOperationException("The store is down.");
-        await ShouldBeDocumentedAsync(NotificationApp.Body(Rule), Operator, HttpStatusCode.ServiceUnavailable);
+        await ShouldBeDocumentedAsync(NotificationApp.Body(_rule), _operator, HttpStatusCode.ServiceUnavailable);
 
         responses.EnumerateObject().Select(r => r.Name).Should().Contain(answered.Select(s => ((int)s).ToString(CultureInfo.InvariantCulture)));
         operation.GetProperty("operationId").GetString().Should().Be("sendNotificationTest");
@@ -506,7 +506,7 @@ public sealed class DashboardNotificationTestTests
 
     private static Task<NotificationApp> StartAlertsNodeAsync(NotificationApp dashboard) => NotificationApp.StartAsync(
         b => b.AddAlerts(a => a
-            .AddRule(NotificationSeed.Rule(Rule, "ops-log"))
+            .AddRule(NotificationSeed.Rule(_rule, "ops-log"))
             .AddChannel(new NotificationChannel { Name = "ops-log", Type = NotificationChannelType.Logger })),
         mapped: false,
         shared: dashboard);
@@ -518,7 +518,7 @@ public sealed class DashboardNotificationTestTests
             ["id", "rule", "subject", "state", "isTest", "isDigest", "attempts", "createdAt", "updatedAt", "nextAttemptAt", "lastError", "node"],
             "every property is written, in the documented order");
         delivery.GetProperty("id").GetInt64().Should().BePositive();
-        delivery.GetProperty("rule").GetString().Should().Be(Rule);
+        delivery.GetProperty("rule").GetString().Should().Be(_rule);
         delivery.GetProperty("subject").GetString().Should().Be(NotificationDelivery.TestSubject);
         delivery.GetProperty("state").GetString().Should().Be("pending");
         delivery.GetProperty("isTest").GetBoolean().Should().BeTrue();

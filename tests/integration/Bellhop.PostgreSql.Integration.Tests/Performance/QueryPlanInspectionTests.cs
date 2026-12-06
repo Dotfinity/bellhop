@@ -24,14 +24,14 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
 {
     // A statement's reads are counted in rows, which do not depend on where the rows lie; a few more rows of an index's
     // edge or a probe that finds nothing are noise, a statement that reads the added rows reads thousands more.
-    private const double Slack = 50;
-    private const long EdgeBuffers = 30;
-    private const int PageSize = 51;
-    private const string CustomerTag = "customer:42";
-    private const string Flow = "flow-62500";
+    private const double _slack = 50;
+    private const long _edgeBuffers = 30;
+    private const int _pageSize = 51;
+    private const string _customerTag = "customer:42";
+    private const string _flow = "flow-62500";
 
     // What FewestMatchesAsync answers for no filter: more than any count.
-    private const long NoFilter = long.MaxValue / 8;
+    private const long _noFilter = long.MaxValue / 8;
 
     private static StoreSql Sql => InventoryCases.Sql;
 
@@ -93,7 +93,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         {
             measured.Plan.ScansOf("job_transitions").Where(n => QueryPlan.Text(n, "Index Name") == "job_transitions_finished")
                 .Should().HaveCount(3, "each finished state's transitions are walked through the index: {0}", measured.Plan.Describe());
-            measured.Plan.AllBuffers.Should().BeLessThanOrEqualTo(EdgeBuffers, "with nothing expired the walks stop at the index's edge: {0}", measured.Plan.Describe());
+            measured.Plan.AllBuffers.Should().BeLessThanOrEqualTo(_edgeBuffers, "with nothing expired the walks stop at the index's edge: {0}", measured.Plan.Describe());
         }
     }
 
@@ -167,7 +167,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         var failures = new List<string>();
         var report = new StringBuilder();
         var cases = 0;
-        foreach (var (tag, correlationId) in new (string?, string?)[] { (CustomerTag, null), (null, Flow), (CustomerTag, Flow) })
+        foreach (var (tag, correlationId) in new (string?, string?)[] { (_customerTag, null), (null, _flow), (_customerTag, _flow) })
         {
             var walked = await CountAsync(correlationId is not null
                 ? $"SELECT count(*) FROM bellhop.job_index WHERE index_name = '{IJobIndex.CorrelationIdIndex}' AND value = '{correlationId}'"
@@ -176,7 +176,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             {
                 cases++;
                 var other = await FewestMatchesAsync(combination);
-                var fewest = other == NoFilter ? walked : Math.Max(walked, other);
+                var fewest = other == _noFilter ? walked : Math.Max(walked, other);
                 var measured = await MeasureAsync(JobsByIndex(combination, tag, correlationId));
                 var read = measured.Plan.RowsRead("jobs");
                 var label = $"tag {tag}, correlation id {correlationId}, {combination}";
@@ -212,7 +212,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         var failures = new List<string>();
         var report = new StringBuilder();
         var cases = 0;
-        foreach (var tag in new[] { null, CustomerTag })
+        foreach (var tag in new[] { null, _customerTag })
         {
             foreach (var names in new string[]?[] { null, ["task-7"], ["task-7", "task-8"] })
             {
@@ -232,7 +232,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
                                 var fewest = await FewestDeadLettersAsync(query);
                                 report.AppendLine(CultureInfo.InvariantCulture, $"{label}: {read} jobs read, fewest {fewest}, {measured.Plan.AllBuffers} buffers, {Shape(measured.Plan)}");
                                 var scanned = Scanned(measured, []);
-                                if (scanned.Count > 0 || read > Math.Max(Bound(fewest), deadLetters + PageSize + 100))
+                                if (scanned.Count > 0 || read > Math.Max(Bound(fewest), deadLetters + _pageSize + 100))
                                 {
                                     failures.Add(string.Create(CultureInfo.InvariantCulture, $"{label} read {read} jobs, fewest {fewest}, scanned [{string.Join(", ", scanned)}]:{Environment.NewLine}{measured.Plan.Describe()}"));
                                 }
@@ -301,7 +301,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             var read = measured.Plan.RowsRead("nodes");
             var recent = await CountAsync($"SELECT count(*) FROM bellhop.nodes WHERE last_heartbeat_at >= '{inventory.Anchor - TimeSpan.FromDays(1):O}'::timestamptz");
             TestContext.Current.TestOutputHelper?.WriteLine($"{name}: {read} node records read, {recent} with a recent heartbeat, {measured.Plan.AllBuffers} buffers{Environment.NewLine}{measured.Plan.Describe()}");
-            if (read > (2 * recent) + PageSize)
+            if (read > (2 * recent) + _pageSize)
             {
                 failures.Add($"{name} read {read} node records, {recent} of them recent:{Environment.NewLine}{measured.Plan.Describe()}");
             }
@@ -420,7 +420,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         if (inventoryCase.Grows is null)
         {
             full.Plan.AllRowsRead.Should().BeLessThanOrEqualTo(
-                (half.Plan.AllRowsRead * 3 / 2) + Slack,
+                (half.Plan.AllRowsRead * 3 / 2) + _slack,
                 "the statement reads about as many rows with twice the jobs: {0}, then {1}{2}{3}",
                 half.Plan.AllRowsRead,
                 full.Plan.AllRowsRead,
@@ -440,7 +440,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     /// Four times the page or four times the fewest jobs a filter matches, and a thousand more: about one filter's jobs, far
     /// below a table; for no filter, a walk from the newest job or the cursor that keeps every job, twice the page.
     /// </summary>
-    private static double Bound(long fewest) => fewest == NoFilter ? (2 * PageSize) + 100 : (4.0 * Math.Max(PageSize, fewest)) + 1000;
+    private static double Bound(long fewest) => fewest == _noFilter ? (2 * _pageSize) + 100 : (4.0 * Math.Max(_pageSize, fewest)) + 1000;
 
     /// <summary>The value each filter takes when a combination gives it: rare names, a small queue, a parent of a thousand, a day's range a day back, a cursor below it.</summary>
     private JobFilterValues Filters() => new(
@@ -525,7 +525,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             InventoryCases.Add(p, "parent_id", NpgsqlDbType.Text, c.Parent?.Value);
             InventoryCases.Add(p, "from", NpgsqlDbType.TimestampTz, c.From);
             InventoryCases.Add(p, "before", NpgsqlDbType.TimestampTz, c.Before);
-            InventoryCases.Add(p, "size", NpgsqlDbType.Integer, PageSize);
+            InventoryCases.Add(p, "size", NpgsqlDbType.Integer, _pageSize);
         });
     }
 
@@ -548,7 +548,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             InventoryCases.Add(p, "parent_id", NpgsqlDbType.Text, c.Parent?.Value);
             InventoryCases.Add(p, "from", NpgsqlDbType.TimestampTz, c.From);
             InventoryCases.Add(p, "before", NpgsqlDbType.TimestampTz, c.Before);
-            InventoryCases.Add(p, "size", NpgsqlDbType.Integer, PageSize);
+            InventoryCases.Add(p, "size", NpgsqlDbType.Integer, _pageSize);
         });
     }
 
@@ -564,11 +564,11 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             InventoryCases.Add(p, "queue", NpgsqlDbType.Text, query.Queue);
             InventoryCases.Add(p, "from", NpgsqlDbType.TimestampTz, query.DeadLetteredFrom);
             InventoryCases.Add(p, "before", NpgsqlDbType.TimestampTz, query.DeadLetteredBefore);
-            InventoryCases.Add(p, "size", NpgsqlDbType.Integer, PageSize);
+            InventoryCases.Add(p, "size", NpgsqlDbType.Integer, _pageSize);
         });
 
     /// <summary>
-    /// The fewest jobs of the default namespace any one filter of the combination matches on its own; <see cref="NoFilter"/>
+    /// The fewest jobs of the default namespace any one filter of the combination matches on its own; <see cref="_noFilter"/>
     /// for none. The cursor is where the page starts, not a filter: a walk from it stops at the page's end.
     /// </summary>
     private async Task<long> FewestMatchesAsync(JobFilterCombination c)
@@ -599,7 +599,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             counts.Add(await CountJobsAsync($"created_at >= '{c.From ?? DateTimeOffset.MinValue:O}'::timestamptz AND created_at < '{c.Before ?? DateTimeOffset.MaxValue:O}'::timestamptz"));
         }
 
-        return counts.Count == 0 ? NoFilter : counts.Min();
+        return counts.Count == 0 ? _noFilter : counts.Min();
     }
 
     /// <summary>

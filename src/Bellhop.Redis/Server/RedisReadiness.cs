@@ -73,7 +73,7 @@ namespace Bellhop.Redis.Server;
 internal sealed class RedisReadiness : IReconcilingState, IDisposable
 {
     // Each check overtaken by another change of the connection costs its round trips, so a call waits for a few only.
-    private const int MaxChecks = 10;
+    private const int _maxChecks = 10;
 
     private readonly RedisConnection _connection;
     private readonly RedisKey _route;
@@ -263,12 +263,12 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
                 return passed;
             }
 
-            if (checks == MaxChecks)
+            if (checks == _maxChecks)
             {
                 throw new RedisConnectionException(
                     ConnectionFailureType.SocketFailure,
                     CommandFlags.None,
-                    $"The connection to the Redis server changed {MaxChecks} times while the store checked the server on it, " +
+                    $"The connection to the Redis server changed {_maxChecks} times while the store checked the server on it, " +
                     "so the store could not finish a check; the next call checks again.",
                     null,
                     CommandStatus.Unknown);

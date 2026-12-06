@@ -13,16 +13,16 @@ namespace Bellhop.Acceptance.Tests.Scenarios;
 public sealed class NodeFailureTests(DemoApps apps)
 {
     // Bellhop's ShutdownTimeout is cut to keep a graceful stop short.
-    private const string Settings = """{ "Bellhop": { "ShutdownTimeout": "00:00:02" } }""";
+    private const string _settings = """{ "Bellhop": { "ShutdownTimeout": "00:00:02" } }""";
 
     // Held jobs created at most until both workers run one: a worker left idle claims long before.
-    private const int MaxHolds = 20;
+    private const int _maxHolds = 20;
 
     // A recovery waits for the lease to end, on a machine that may be loaded.
-    private static readonly TimeSpan RecoveryTimeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan _recoveryTimeout = TimeSpan.FromSeconds(90);
 
     // Long enough for several of a node's claim passes, to see that a job is left waiting.
-    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan _settle = TimeSpan.FromSeconds(3);
 
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(ScenarioStores.Selected), MemberType = typeof(ScenarioStores))]
@@ -35,7 +35,7 @@ public sealed class NodeFailureTests(DemoApps apps)
     [Trait("Req", "REQ-140")]
     public async Task AWorkerKilledPausedOrStopped_HandsItsJobsToAnotherNode_AndAStaleRunWritesNothing(ScenarioStore store)
     {
-        await using var cluster = await ScenarioCluster.StartAsync(apps, store, "scenario-node-failures", Settings);
+        await using var cluster = await ScenarioCluster.StartAsync(apps, store, "scenario-node-failures", _settings);
         var record = cluster.Record;
 
         const string KillStep = "Kill a worker mid-job";
@@ -75,7 +75,7 @@ public sealed class NodeFailureTests(DemoApps apps)
                 survivor = cluster.Workers.Single(w => w != killed);
             }
 
-            (await cluster.RunOfAsync(id, attempt: 2, RecoveryTimeout)).Should().BeSameAs(survivor);
+            (await cluster.RunOfAsync(id, attempt: 2, _recoveryTimeout)).Should().BeSameAs(survivor);
             await survivor.ReleaseAsync("killed-1");
             var job = await survivor.UntilFinishedAsync(id);
             var history = (await survivor.ReadHistoryAsync(id))!;
@@ -112,7 +112,7 @@ public sealed class NodeFailureTests(DemoApps apps)
                 await paused.SuspendAsync();
                 try
                 {
-                    recovering = await cluster.RunOfAsync(id, attempt: 2, RecoveryTimeout);
+                    recovering = await cluster.RunOfAsync(id, attempt: 2, _recoveryTimeout);
                     claimed = (await cluster.Client.GetJobAsync(id))!;
                 }
                 finally
@@ -174,7 +174,7 @@ public sealed class NodeFailureTests(DemoApps apps)
 
             foreach (var id in held)
             {
-                var job = await taking.UntilFinishedAsync(id, RecoveryTimeout);
+                var job = await taking.UntilFinishedAsync(id, _recoveryTimeout);
                 var history = (await taking.ReadHistoryAsync(id))!;
                 observed.Add($"{id}: {history.Describe()}; runs {cluster.RunsOf(id)}");
                 job.State.Should().Be(JobState.Succeeded);
@@ -308,7 +308,7 @@ public sealed class NodeFailureTests(DemoApps apps)
             // runs some through the kill.
             while (cluster.IsClustered && runs.Distinct().Count() < workers.Count)
             {
-                ids.Count.Should().BeLessThan(MaxHolds, "a worker that runs none of {0} held jobs claims the next", ids.Count);
+                ids.Count.Should().BeLessThan(_maxHolds, "a worker that runs none of {0} held jobs claims the next", ids.Count);
                 await HoldAsync();
                 runs.Add(await cluster.RunOfAsync(ids[^1]));
             }
@@ -332,7 +332,7 @@ public sealed class NodeFailureTests(DemoApps apps)
 
             foreach (var id in killed)
             {
-                (await cluster.RunOfAsync(id, attempt: 2, RecoveryTimeout)).Should().NotBeSameAs(victim);
+                (await cluster.RunOfAsync(id, attempt: 2, _recoveryTimeout)).Should().NotBeSameAs(victim);
             }
 
             foreach (var tag in tags)
@@ -342,7 +342,7 @@ public sealed class NodeFailureTests(DemoApps apps)
 
             foreach (var id in ids)
             {
-                var job = await client.UntilFinishedAsync(id, RecoveryTimeout);
+                var job = await client.UntilFinishedAsync(id, _recoveryTimeout);
                 var history = (await client.ReadHistoryAsync(id))!;
                 observed.Add($"{id}: {history.Describe()}; runs {cluster.RunsOf(id)}; events {cluster.EventsOf(id)}");
                 job.State.Should().Be(JobState.Succeeded);
@@ -377,9 +377,9 @@ public sealed class NodeFailureTests(DemoApps apps)
             var first = await client.CreateJobAsync("hold-keyed kill key-1");
             var victim = await cluster.RunOfAsync(first);
             var second = await client.CreateJobAsync("hold-keyed kill key-2");
-            await Task.Delay(Settle, AcceptanceRun.Ct);
+            await Task.Delay(_settle, AcceptanceRun.Ct);
             var waiting = (await client.GetJobAsync(second))!;
-            observed.Add($"{first} holds held:kill on {victim.Name}; {second} created after it reads {waiting.State}, attempt {waiting.Attempt}, {Settle.TotalSeconds:0} s later");
+            observed.Add($"{first} holds held:kill on {victim.Name}; {second} created after it reads {waiting.State}, attempt {waiting.Attempt}, {_settle.TotalSeconds:0} s later");
             waiting.State.Should().Be(JobState.Enqueued, "the key is held by the first job's run");
             waiting.Attempt.Should().Be(0, "waiting for a key counts no attempt");
             var (_, killedBy) = await KillAsync(victim, observed);
@@ -388,18 +388,18 @@ public sealed class NodeFailureTests(DemoApps apps)
                 () => Task.FromResult(cluster.Runs().FirstOrDefault(r => (r.Job == first && r.Attempt == 2) || (r.Job == second && r.Attempt == 1))),
                 r => r.Job is not null,
                 $"the recovered {first} or the waiting {second} runs",
-                RecoveryTimeout);
+                _recoveryTimeout);
             var (later, laterTag, laterAttempt) = next.Job == first ? (second, "key-2", 0) : (first, "key-1", 1);
-            await Task.Delay(Settle, AcceptanceRun.Ct);
+            await Task.Delay(_settle, AcceptanceRun.Ct);
             var blocked = (await client.GetJobAsync(later))!;
-            observed.Add($"{next.Job} took the key first, as attempt {next.Attempt} on {next.Node}; {later} reads {blocked.State}, attempt {blocked.Attempt}, {Settle.TotalSeconds:0} s later");
+            observed.Add($"{next.Job} took the key first, as attempt {next.Attempt} on {next.Node}; {later} reads {blocked.State}, attempt {blocked.Attempt}, {_settle.TotalSeconds:0} s later");
             next.Job.Should().Be(second, "the recovery enqueues the killed job again after the waiting one was enqueued");
             blocked.State.Should().Be(JobState.Enqueued, "one job at a time holds the key");
             blocked.Attempt.Should().Be(laterAttempt);
             cluster.Runs().Should().NotContain(r => r.Job == later && r.Attempt > laterAttempt);
 
             await ReleaseAsync(next.Tag);
-            await cluster.RunOfAsync(later, laterAttempt + 1, RecoveryTimeout);
+            await cluster.RunOfAsync(later, laterAttempt + 1, _recoveryTimeout);
             await ReleaseAsync(laterTag);
             var firstJob = await client.UntilFinishedAsync(first);
             var secondJob = await client.UntilFinishedAsync(second);
@@ -431,8 +431,8 @@ public sealed class NodeFailureTests(DemoApps apps)
             var victim = await cluster.RunOfAsync(id, attempt: 2);
             var (_, killedBy) = await KillAsync(victim, observed);
 
-            var job = await client.UntilFinishedAsync(id, RecoveryTimeout);
-            await Task.Delay(Settle, AcceptanceRun.Ct);
+            var job = await client.UntilFinishedAsync(id, _recoveryTimeout);
+            await Task.Delay(_settle, AcceptanceRun.Ct);
             var history = (await client.ReadHistoryAsync(id))!;
             var deadLettered = cluster.Nodes.SelectMany(n => n.Logs.Where(l => l.IsBellhop && l.EventId == 2071 && l.State.GetValueOrDefault("JobId") == id).Select(l => (n.Name, Line: l))).ToList();
             observed.Add($"{history.Describe()}; runs {cluster.RunsOf(id)}; events {cluster.EventsOf(id)}; 2071 by {string.Join(", ", deadLettered.Select(d => $"{d.Name}: {d.Line.Message}"))}");
@@ -459,15 +459,15 @@ public sealed class NodeFailureTests(DemoApps apps)
             var victim = await cluster.RunOfAsync(parent);
             await KillAsync(victim, observed);
 
-            await cluster.RunOfAsync(parent, attempt: 2, RecoveryTimeout);
+            await cluster.RunOfAsync(parent, attempt: 2, _recoveryTimeout);
             var awaiting = (await client.GetJobAsync(continuation))!;
             observed.Add($"while the recovered {parent} runs, {continuation} reads {awaiting.State}");
             awaiting.State.Should().Be(JobState.Awaiting, "an interrupted attempt is no outcome of the parent");
             await ReleaseAsync("parent-1");
 
-            var child = await client.UntilFinishedAsync(continuation, RecoveryTimeout);
+            var child = await client.UntilFinishedAsync(continuation, _recoveryTimeout);
             var parentJob = await client.UntilFinishedAsync(parent);
-            await Task.Delay(Settle, AcceptanceRun.Ct);
+            await Task.Delay(_settle, AcceptanceRun.Ct);
             var parentHistory = (await client.ReadHistoryAsync(parent))!;
             var childHistory = (await client.ReadHistoryAsync(continuation))!;
             observed.Add($"{parent}: {parentHistory.Describe()}; runs {cluster.RunsOf(parent)}");

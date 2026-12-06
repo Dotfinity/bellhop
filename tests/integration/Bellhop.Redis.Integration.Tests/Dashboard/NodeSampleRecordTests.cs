@@ -10,7 +10,7 @@ namespace Bellhop.Redis.Tests.Dashboard;
 public sealed class NodeSampleRecordTests(RedisServer server) : RedisTest(server)
 {
     // A time finer than a microsecond, in an offset other than UTC: the store keeps it to the microsecond.
-    private static readonly DateTimeOffset TakenAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.FromHours(2)).AddTicks(1_234_567);
+    private static readonly DateTimeOffset _takenAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.FromHours(2)).AddTicks(1_234_567);
 
     [Fact]
     [Trait("Req", "REQ-314")]
@@ -19,20 +19,20 @@ public sealed class NodeSampleRecordTests(RedisServer server) : RedisTest(server
     {
         var store = Scope.CreateStore();
 
-        await store.WriteNodeSampleAsync(Sample("node:1", TakenAt, cpu: 0.1 + 0.2), Ct);
-        await store.WriteNodeSampleAsync(Sample("client", TakenAt, concurrency: null, utilisation: null), Ct);
+        await store.WriteNodeSampleAsync(Sample("node:1", _takenAt, cpu: 0.1 + 0.2), Ct);
+        await store.WriteNodeSampleAsync(Sample("client", _takenAt, concurrency: null, utilisation: null), Ct);
 
         var admin = Server.AdminDatabase;
-        var micros = Microseconds(TakenAt);
+        var micros = Microseconds(_takenAt);
         var cpu = BitConverter.DoubleToInt64Bits(0.1 + 0.2);
         var utilisation = BitConverter.DoubleToInt64Bits(0.375);
         ((string?)await admin.HashGetAsync(store.Keys.NodeSamples, $"{micros}:node:1")).Should().Be($"{cpu}:210000000:64000000:2:3:8:{utilisation}");
         ((string?)await admin.HashGetAsync(store.Keys.NodeSamples, $"{micros}:client")).Should().Be($"{BitConverter.DoubleToInt64Bits(0.25)}:210000000:64000000:2:3::");
         (await admin.SortedSetScoreAsync(store.Keys.NodeSampleTimes, $"{micros}:node:1")).Should().Be(micros);
 
-        var read = await store.GetNodeSamplesAsync(TakenAt, Ct);
+        var read = await store.GetNodeSamplesAsync(_takenAt, Ct);
         read.Select(s => (s.Node, s.TakenAt, s.Concurrency)).Should().Equal(
-            [("client", TakenAt.AddTicks(-(TakenAt.UtcTicks % 10)), null), ("node:1", TakenAt.AddTicks(-(TakenAt.UtcTicks % 10)), 8)],
+            [("client", _takenAt.AddTicks(-(_takenAt.UtcTicks % 10)), null), ("node:1", _takenAt.AddTicks(-(_takenAt.UtcTicks % 10)), 8)],
             "the samples read back, a node with a colon included, the time kept to the microsecond");
         read[1].Cpu.Should().Be(0.1 + 0.2);
     }
@@ -47,13 +47,13 @@ public sealed class NodeSampleRecordTests(RedisServer server) : RedisTest(server
         for (var node = 0; node < 1_203; node++)
         {
             // Most share one time, so a step ends inside them; a few come before and after it.
-            var at = node % 100 == 0 ? TakenAt.AddSeconds(node % 300 == 0 ? -1 : 1) : TakenAt;
+            var at = node % 100 == 0 ? _takenAt.AddSeconds(node % 300 == 0 ? -1 : 1) : _takenAt;
             await store.WriteNodeSampleAsync(Sample($"node-{node:D4}", at), Ct);
             written.Add(($"node-{node:D4}", at.AddTicks(-(at.UtcTicks % 10))));
         }
 
         var lines = await CallRecording.RecordAsync(Scope, async () =>
-            (await store.GetNodeSamplesAsync(TakenAt.AddSeconds(-1), Ct)).Select(s => (s.Node, s.TakenAt)).Should().Equal(written, "every sample is read once, by node"));
+            (await store.GetNodeSamplesAsync(_takenAt.AddSeconds(-1), Ct)).Select(s => (s.Node, s.TakenAt)).Should().Equal(written, "every sample is read once, by node"));
 
         var sent = CallRecording.Sent(lines);
         sent.Where(l => l.Command is "ZRANGEBYSCORE" or "ZRANGE").Should().HaveCount(3, "1,203 samples take three steps of 500")
@@ -69,17 +69,17 @@ public sealed class NodeSampleRecordTests(RedisServer server) : RedisTest(server
         var store = Scope.CreateStore();
         for (var node = 0; node < 1_100; node++)
         {
-            await store.WriteNodeSampleAsync(Sample($"node-{node}", TakenAt.AddMilliseconds(node)), Ct);
+            await store.WriteNodeSampleAsync(Sample($"node-{node}", _takenAt.AddMilliseconds(node)), Ct);
         }
 
         var removed = 0;
-        var lines = await CallRecording.RecordAsync(Scope, async () => removed = await store.RemoveNodeSamplesAsync(TakenAt.AddDays(1), 700, Ct));
+        var lines = await CallRecording.RecordAsync(Scope, async () => removed = await store.RemoveNodeSamplesAsync(_takenAt.AddDays(1), 700, Ct));
 
         removed.Should().Be(700);
         CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().Equal(["remove-node-samples", "remove-node-samples"], "500 and then 200");
-        (await store.GetNodeSamplesAsync(TakenAt, Ct)).Should().HaveCount(400).And.OnlyContain(s => s.TakenAt > TakenAt.AddMilliseconds(699), "the oldest go first, the times kept to the microsecond");
+        (await store.GetNodeSamplesAsync(_takenAt, Ct)).Should().HaveCount(400).And.OnlyContain(s => s.TakenAt > _takenAt.AddMilliseconds(699), "the oldest go first, the times kept to the microsecond");
 
-        (await store.RemoveNodeSamplesAsync(TakenAt.AddDays(1), int.MaxValue, Ct)).Should().Be(400, "a call that finds fewer than a step's worth stops");
+        (await store.RemoveNodeSamplesAsync(_takenAt.AddDays(1), int.MaxValue, Ct)).Should().Be(400, "a call that finds fewer than a step's worth stops");
     }
 
     [Fact]
@@ -87,11 +87,11 @@ public sealed class NodeSampleRecordTests(RedisServer server) : RedisTest(server
     public async Task ARecordNotInTheLayoutsForm_FailsTheRead_WithoutQuotingIt()
     {
         var store = Scope.CreateStore();
-        var micros = Microseconds(TakenAt);
+        var micros = Microseconds(_takenAt);
         await Server.AdminDatabase.HashSetAsync(store.Keys.NodeSamples, $"{micros}:node-1", "secret-figures");
         await Server.AdminDatabase.SortedSetAddAsync(store.Keys.NodeSampleTimes, $"{micros}:node-1", micros);
 
-        var failure = await FluentActions.Awaiting(() => store.GetNodeSamplesAsync(TakenAt, Ct)).Should().ThrowAsync<FormatException>();
+        var failure = await FluentActions.Awaiting(() => store.GetNodeSamplesAsync(_takenAt, Ct)).Should().ThrowAsync<FormatException>();
 
         failure.Which.Message.Should().Contain("docs/redis-key-layout.md").And.NotContain("secret-figures");
     }

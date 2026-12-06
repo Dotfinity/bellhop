@@ -9,10 +9,10 @@ namespace Bellhop.Acceptance.Tests.Scenarios;
 public sealed class JobDataTests(DemoApps apps)
 {
     // A queue only the billing node serves.
-    private const string BillingQueue = "only-billing";
+    private const string _billingQueue = "only-billing";
 
     // Long enough for several of a node's claim passes, to see that a job is left waiting.
-    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _settle = TimeSpan.FromSeconds(5);
 
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(ScenarioStores.Selected), MemberType = typeof(ScenarioStores))]
@@ -81,7 +81,7 @@ public sealed class JobDataTests(DemoApps apps)
             await record.StepAsync(NamespacesStep, NamespacesExpected, async observed =>
             {
                 var billing = await cluster.StartNodeAsync(
-                    "billing", ScenarioRoles.Worker, "--Bellhop:Namespace=billing", "--Scenario:Recurring=false", "--Bellhop:Worker:Queues:0=default", $"--Bellhop:Worker:Queues:1={BillingQueue}");
+                    "billing", ScenarioRoles.Worker, "--Bellhop:Namespace=billing", "--Scenario:Recurring=false", "--Bellhop:Worker:Queues:0=default", $"--Bellhop:Worker:Queues:1={_billingQueue}");
                 var ours = await cluster.Client.CreateJobAsync("enqueue namespace-default");
                 var theirs = await billing.CreateJobAsync("enqueue namespace-billing");
                 (await cluster.Client.UntilFinishedAsync(ours)).State.Should().Be(JobState.Succeeded);
@@ -95,12 +95,12 @@ public sealed class JobDataTests(DemoApps apps)
                 crossTheirs.Should().BeNull();
 
                 // Only billing serves the queue, so no worker of this namespace races it to the job waiting there.
-                var waiting = await cluster.Client.CreateJobAsync($"hold {BillingQueue} namespace-waiting");
-                var billingOwn = await billing.CreateJobAsync($"schedule-to {BillingQueue} 1 namespace-billing-queue");
+                var waiting = await cluster.Client.CreateJobAsync($"hold {_billingQueue} namespace-waiting");
+                var billingOwn = await billing.CreateJobAsync($"schedule-to {_billingQueue} 1 namespace-billing-queue");
                 (await billing.UntilFinishedAsync(billingOwn)).State.Should().Be(JobState.Succeeded, "billing claims its own jobs from the queue");
-                await Task.Delay(Settle, AcceptanceRun.Ct);
+                await Task.Delay(_settle, AcceptanceRun.Ct);
                 var stillWaiting = (await cluster.Client.GetJobAsync(waiting))!;
-                observed.Add($"default job {waiting} in {BillingQueue} reads {stillWaiting.State}, attempt {stillWaiting.Attempt}, {Settle.TotalSeconds:0} s after billing ran its own {billingOwn} there ({cluster.RunsOf(billingOwn)}); runs of it: {cluster.RunsOf(waiting)}");
+                observed.Add($"default job {waiting} in {_billingQueue} reads {stillWaiting.State}, attempt {stillWaiting.Attempt}, {_settle.TotalSeconds:0} s after billing ran its own {billingOwn} there ({cluster.RunsOf(billingOwn)}); runs of it: {cluster.RunsOf(waiting)}");
                 stillWaiting.State.Should().Be(JobState.Enqueued, "a worker of another namespace never claims this namespace's job");
                 stillWaiting.Attempt.Should().Be(0);
                 cluster.Runs().Should().NotContain(r => r.Job == waiting);

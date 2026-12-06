@@ -18,16 +18,16 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 [Collection(Measurements.Name)]
 public sealed class RecurringScaleTests(PostgresServer server)
 {
-    private const int Definitions = 100_000;
-    private const int Due = 100;
-    private const int Passes = 5;
-    private const string Template = "tenant-00000/report";
+    private const int _definitions = 100_000;
+    private const int _due = 100;
+    private const int _passes = 5;
+    private const string _template = "tenant-00000/report";
 
-    private static readonly StoreSql Sql = new("bellhop");
+    private static readonly StoreSql _sql = new("bellhop");
 
     // Spread over the whole table, so the due rows are not all on the first pages.
-    private static readonly string[] DueNames =
-        [.. Enumerable.Range(0, Due).Select(i => string.Create(CultureInfo.InvariantCulture, $"tenant-{i * 250:D5}/report"))];
+    private static readonly string[] _dueNames =
+        [.. Enumerable.Range(0, _due).Select(i => string.Create(CultureInfo.InvariantCulture, $"tenant-{i * 250:D5}/report"))];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -41,12 +41,12 @@ public sealed class RecurringScaleTests(PostgresServer server)
         await SeedAsync(db, store);
         await using var connection = await db.OpenAsync();
 
-        var none = await QueryPlan.ExplainAsync(connection, Sql.GetDueRecurringJobs, "ANALYZE, BUFFERS", BatchSize);
+        var none = await QueryPlan.ExplainAsync(connection, _sql.GetDueRecurringJobs, "ANALYZE, BUFFERS", BatchSize);
         await MakeDueAsync(db);
-        var some = await QueryPlan.ExplainAsync(connection, Sql.GetDueRecurringJobs, "ANALYZE, BUFFERS", BatchSize);
+        var some = await QueryPlan.ExplainAsync(connection, _sql.GetDueRecurringJobs, "ANALYZE, BUFFERS", BatchSize);
 
         Report($"None due, {none.Buffers} buffers:\n{none.Describe()}");
-        Report($"{Due} due, {some.Buffers} buffers:\n{some.Describe()}");
+        Report($"{_due} due, {some.Buffers} buffers:\n{some.Describe()}");
         foreach (var plan in new[] { none, some })
         {
             ShouldReadTheNextRunIndexAsARange(plan);
@@ -54,12 +54,12 @@ public sealed class RecurringScaleTests(PostgresServer server)
 
         none.ActualRows.Should().Be(0);
         none.Buffers.Should().BeLessThanOrEqualTo(10, "with nothing due the range is empty: the index's first pages, not the table's thousands");
-        some.ActualRows.Should().Be(Due);
-        some.Buffers.Should().BeLessThanOrEqualTo(Due * 2, "the range holds the due rows only: about one heap page each and a few index pages");
+        some.ActualRows.Should().Be(_due);
+        some.Buffers.Should().BeLessThanOrEqualTo(_due * 2, "the range holds the due rows only: about one heap page each and a few index pages");
 
         // The plan a prepared statement settles on after its first runs, whatever the batch size.
         await using (var prepare = new NpgsqlCommand(
-            $"SET plan_cache_mode = force_generic_plan; PREPARE due_read(integer, text) AS {Sql.GetDueRecurringJobs.Replace("@max_count", "$1", StringComparison.Ordinal).Replace("@namespace", "$2", StringComparison.Ordinal)}",
+            $"SET plan_cache_mode = force_generic_plan; PREPARE due_read(integer, text) AS {_sql.GetDueRecurringJobs.Replace("@max_count", "$1", StringComparison.Ordinal).Replace("@namespace", "$2", StringComparison.Ordinal)}",
             connection))
         {
             await prepare.ExecuteNonQueryAsync(Ct);
@@ -68,10 +68,10 @@ public sealed class RecurringScaleTests(PostgresServer server)
         var generic = await QueryPlan.ExplainAsync(connection, $"EXECUTE due_read({RecurringTrigger.BatchSize}, 'default')", "ANALYZE, BUFFERS");
         Report($"Generic plan, {generic.Buffers} buffers:\n{generic.Describe()}");
         ShouldReadTheNextRunIndexAsARange(generic);
-        generic.ActualRows.Should().Be(Due);
+        generic.ActualRows.Should().Be(_due);
 
         // Not a poll: what each heartbeat's reconciliation pass costs the server, as it reads every definition.
-        var full = await QueryPlan.ExplainAsync(connection, Sql.GetRecurringJobs, "ANALYZE, BUFFERS");
+        var full = await QueryPlan.ExplainAsync(connection, _sql.GetRecurringJobs, "ANALYZE, BUFFERS");
         Report(FormattableString.Invariant($"Full read of every definition: {full.ExecutionMilliseconds:F1} ms, {full.Buffers} buffers:\n{full.Describe()}"));
     }
 
@@ -97,7 +97,7 @@ public sealed class RecurringScaleTests(PostgresServer server)
             var dueBefore = node.Store.DueReads;
             var fullBefore = node.Store.RecurringReads;
 
-            for (var pass = 0; pass < Passes; pass++)
+            for (var pass = 0; pass < _passes; pass++)
             {
                 await RunPassAsync(node, trigger);
             }
@@ -105,11 +105,11 @@ public sealed class RecurringScaleTests(PostgresServer server)
             var reads = node.Store.DueReads - dueBefore;
             var counted = await SettledAsync(db, role, evictions, () => reads);
 
-            Report($"{Passes} trigger passes over {Definitions} definitions: the node read the due jobs {reads} times, the server ran:");
+            Report($"{_passes} trigger passes over {_definitions} definitions: the node read the due jobs {reads} times, the server ran:");
             ReportRecurringStatements(counted);
-            reads.Should().Be(Passes, "each pass reads the due jobs once");
-            Calls(counted, Sql.GetDueRecurringJobs).Should().Be(Passes, "each due read is one statement at the server");
-            Calls(counted, Sql.GetRecurringJobs).Should().Be(0, "a trigger pass never reads every definition");
+            reads.Should().Be(_passes, "each pass reads the due jobs once");
+            Calls(counted, _sql.GetDueRecurringJobs).Should().Be(_passes, "each due read is one statement at the server");
+            Calls(counted, _sql.GetRecurringJobs).Should().Be(0, "a trigger pass never reads every definition");
             (node.Store.RecurringReads - fullBefore).Should().Be(0);
         }
         finally
@@ -147,7 +147,7 @@ public sealed class RecurringScaleTests(PostgresServer server)
             }
 
             var before = nodes.Select(n => n.Node.Store.DueReads).ToArray();
-            for (var pass = 0; pass < Passes; pass++)
+            for (var pass = 0; pass < _passes; pass++)
             {
                 foreach (var (node, trigger) in nodes)
                 {
@@ -161,8 +161,8 @@ public sealed class RecurringScaleTests(PostgresServer server)
                 var counted = await SettledAsync(db, roles[i], evictions[i], () => reads);
                 Report($"Node {i + 1} of 2 read the due jobs {reads} times; the server ran:");
                 ReportRecurringStatements(counted);
-                reads.Should().Be(Passes, $"each pass of node {i + 1} reads the due jobs once");
-                Calls(counted, Sql.GetDueRecurringJobs).Should().Be(Passes, $"each due read of node {i + 1} is one statement at the server");
+                reads.Should().Be(_passes, $"each pass of node {i + 1} reads the due jobs once");
+                Calls(counted, _sql.GetDueRecurringJobs).Should().Be(_passes, $"each due read of node {i + 1} is one statement at the server");
             }
         }
         finally
@@ -201,14 +201,14 @@ public sealed class RecurringScaleTests(PostgresServer server)
             await RunPassAsync(node, trigger);
             var counted = await SettledAsync(db, role, evictions, () => node.Store.DueReads - before);
 
-            Report($"One pass with {Due} of {Definitions} definitions due; the server ran:");
+            Report($"One pass with {_due} of {_definitions} definitions due; the server ran:");
             ReportRecurringStatements(counted);
             (node.Store.DueReads - before).Should().Be(1, "the pass found every due definition in one batch and lost no write, so it did not read again");
-            Calls(counted, Sql.GetDueRecurringJobs).Should().Be(1, "the pass found all the due definitions with one statement");
-            (await db.ScalarAsync<long>(DueNamesWhere("next_run_at > now()"))).Should().Be(Due, "each due definition was triggered and moved its next run on");
+            Calls(counted, _sql.GetDueRecurringJobs).Should().Be(1, "the pass found all the due definitions with one statement");
+            (await db.ScalarAsync<long>(DueNamesWhere("next_run_at > now()"))).Should().Be(_due, "each due definition was triggered and moved its next run on");
             (await db.ScalarAsync<long>(
-                    $"SELECT count(DISTINCT name) FROM bellhop.recurring_occurrences WHERE name IN ({string.Join(", ", DueNames.Select(n => $"'{n}'"))})"))
-                .Should().Be(Due, "each trigger created its occurrence");
+                    $"SELECT count(DISTINCT name) FROM bellhop.recurring_occurrences WHERE name IN ({string.Join(", ", _dueNames.Select(n => $"'{n}'"))})"))
+                .Should().Be(_due, "each trigger created its occurrence");
         }
         finally
         {
@@ -229,7 +229,7 @@ public sealed class RecurringScaleTests(PostgresServer server)
 
     /// <summary>
     /// Stores one runtime recurring job of PlainJob through the manager, as an application would, and clones it in SQL to
-    /// <see cref="Definitions"/> with names of four jobs per tenant, each next due a second after the one before, from an
+    /// <see cref="_definitions"/> with names of four jobs per tenant, each next due a second after the one before, from an
     /// hour on, so none comes due while the test runs unless it makes it due.
     /// Runtime jobs are never orphaned by reconciliation, so every definition stays Active.
     /// </summary>
@@ -237,7 +237,7 @@ public sealed class RecurringScaleTests(PostgresServer server)
     {
         await using (var client = await JobNode.StartAsync(store, clock: await db.NowAsync()))
         {
-            await client.Host.Services.GetRequiredService<IRecurringJobManager>().AddAsync(Template, "0 * * * *", new PlainJob("tenant", 1), ct: Ct);
+            await client.Host.Services.GetRequiredService<IRecurringJobManager>().AddAsync(_template, "0 * * * *", new PlainJob("tenant", 1), ct: Ct);
         }
 
         await db.ExecuteAsync(
@@ -249,14 +249,14 @@ public sealed class RecurringScaleTests(PostgresServer server)
                 t.origin, t.state, t.state_before_orphan, t.job_name, t.schedule, t.time_mode, t.time_zone, t.misfire_policy,
                 t.overlap_policy, t.orphan_policy, t.allow_runtime_override, t.payload, t.definition_hash, now() + interval '1 hour' + g * interval '1 second',
                 t.max_queued_occurrences, t.max_run_all_occurrences, nextval('bellhop.recurring_versions')
-            FROM bellhop.recurring_jobs AS t, generate_series(1, {Definitions - 1}) AS g
-            WHERE t.name = '{Template}';
-            UPDATE bellhop.recurring_jobs SET next_run_at = now() + interval '1 hour' WHERE name = '{Template}';
+            FROM bellhop.recurring_jobs AS t, generate_series(1, {_definitions - 1}) AS g
+            WHERE t.name = '{_template}';
+            UPDATE bellhop.recurring_jobs SET next_run_at = now() + interval '1 hour' WHERE name = '{_template}';
             """);
         await db.ExecuteAsync("ANALYZE bellhop.recurring_jobs");
         (await db.ScalarAsync<long>(
                 $"SELECT count(*) FROM bellhop.recurring_jobs WHERE state = {(int)RecurringJobState.Active} AND origin = {(int)RecurringJobOrigin.Runtime} AND next_run_at > now()"))
-            .Should().Be(Definitions, "every definition is Active and none is due yet");
+            .Should().Be(_definitions, "every definition is Active and none is due yet");
     }
 
     private static Task MakeDueAsync(TestDatabase db) =>
@@ -264,7 +264,7 @@ public sealed class RecurringScaleTests(PostgresServer server)
 
     private static string DueNamesWhere(string condition) => $"SELECT count(*) FROM bellhop.recurring_jobs WHERE {DueNamesIn()} AND {condition}";
 
-    private static string DueNamesIn() => $"name IN ({string.Join(", ", DueNames.Select(n => $"'{n}'"))})";
+    private static string DueNamesIn() => $"name IN ({string.Join(", ", _dueNames.Select(n => $"'{n}'"))})";
 
     private static PostgreSqlJobStore StoreOf(TestDatabase db, string role) =>
         new(StatementStatistics.ConnectionStringOf(db, role), new PostgreSqlStoreOptions(), NullLoggerFactory.Instance);
@@ -327,7 +327,7 @@ public sealed class RecurringScaleTests(PostgresServer server)
         TestDatabase db, string role, long evictions, Func<int> dueReads)
     {
         await Polling.UntilAsync(
-            async () => Calls(await StatementStatistics.ReadAsync(db, role, evictions), Sql.GetDueRecurringJobs) == dueReads(),
+            async () => Calls(await StatementStatistics.ReadAsync(db, role, evictions), _sql.GetDueRecurringJobs) == dueReads(),
             "the server counted as many due statements as the node made due reads",
             TimeSpan.FromSeconds(15));
         return await StatementStatistics.ReadAsync(db, role, evictions);
@@ -340,9 +340,9 @@ public sealed class RecurringScaleTests(PostgresServer server)
     {
         foreach (var (query, calls, total) in statements.Where(s => s.Query.Contains("recurring_jobs", StringComparison.Ordinal)).OrderByDescending(s => s.Calls))
         {
-            var which = StatementStatistics.IsStatement(query, Sql.GetDueRecurringJobs) ? "due read"
-                : StatementStatistics.IsStatement(query, Sql.GetRecurringJobs) ? "full read"
-                : StatementStatistics.IsStatement(query, Sql.ReplaceRecurringJob) ? "write"
+            var which = StatementStatistics.IsStatement(query, _sql.GetDueRecurringJobs) ? "due read"
+                : StatementStatistics.IsStatement(query, _sql.GetRecurringJobs) ? "full read"
+                : StatementStatistics.IsStatement(query, _sql.ReplaceRecurringJob) ? "write"
                 : "other";
             Report(FormattableString.Invariant($"  {calls,4} x {total / calls,8:F3} ms  {which,-10}  {StatementStatistics.OneLine(query)}"));
         }

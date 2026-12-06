@@ -28,7 +28,7 @@ internal static class NotificationCooldownStoreChecks
 
     public static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(10);
 
-    private static readonly TimeSpan LongLease = TimeSpan.FromDays(1);
+    private static readonly TimeSpan _longLease = TimeSpan.FromDays(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -298,7 +298,7 @@ internal static class NotificationCooldownStoreChecks
         await passTime(shortLease + TimeSpan.FromSeconds(1));
         (await store.CreateRuleNotificationDeliveryAsync(a1.Token, Firing("c", 1), Ct)).Should().BeNull("a1's lease expired, though nobody took it yet");
         (await store.CreateNotificationDigestsAsync(a1.Token, Ct)).Should().BeNull();
-        var a2 = (await store.TakeNotificationLeaseAsync("a2", LongLease, Ct))!;
+        var a2 = (await store.TakeNotificationLeaseAsync("a2", _longLease, Ct))!;
         (await store.CreateRuleNotificationDeliveryAsync(a1.Token, Firing("d", 1), Ct)).Should().BeNull("a2 holds the lease");
         Rows(await AllAsync(store)).Should().Equal(before, "a refused firing writes no delivery; the store's time moved, so the times are not compared");
 
@@ -643,7 +643,7 @@ internal static class NotificationCooldownStoreChecks
             (await store.ReleaseNotificationLeaseAsync(a1.Token, Ct)).Should().BeTrue();
         }
 
-        var a2 = (await store.TakeNotificationLeaseAsync("a2", LongLease, Ct))!;
+        var a2 = (await store.TakeNotificationLeaseAsync("a2", _longLease, Ct))!;
         var aAgain = await FireAsync(store, a2, "a", cap: 2);
         aAgain.Should().BeEquivalentTo(new { State = NotificationDeliveryState.Suppressed, IsCapped = false, Node = "a2" }, "a's subject cooldown, opened under a1, is still open");
         Kind(await FireAsync(store, a2, "b", cap: 2)).Should().Be(Duplicate, "b is still pending");
@@ -757,7 +757,7 @@ internal static class NotificationCooldownStoreChecks
         digest.Digest.Subjects.Should().Equal(subjects);
     }
 
-    public static async Task<NotificationLease> TakeAsync(IJobStore store) => (await store.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+    public static async Task<NotificationLease> TakeAsync(IJobStore store) => (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
 
     public static async Task<NotificationDelivery> FireAsync(IJobStore store, NotificationLease lease, string subject, int cap, string rule = RuleName)
     {

@@ -16,15 +16,15 @@ namespace Bellhop.SqlServer.Tests.Performance;
 /// </summary>
 public sealed class RecurringScaleTests(SqlServerServer server)
 {
-    private const int Definitions = 20_000;
-    private const int Due = 100;
-    private const string Template = "tenant-00000/report";
+    private const int _definitions = 20_000;
+    private const int _due = 100;
+    private const string _template = "tenant-00000/report";
 
-    private static readonly StoreSql Sql = new("bellhop");
+    private static readonly StoreSql _sql = new("bellhop");
 
     // Spread over the whole table, so the due rows are not all on the first pages.
-    private static readonly string[] DueNames =
-        [.. Enumerable.Range(0, Due).Select(i => string.Create(CultureInfo.InvariantCulture, $"tenant-{i * (Definitions / 4 / Due):D5}/report"))];
+    private static readonly string[] _dueNames =
+        [.. Enumerable.Range(0, _due).Select(i => string.Create(CultureInfo.InvariantCulture, $"tenant-{i * (_definitions / 4 / _due):D5}/report"))];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -41,7 +41,7 @@ public sealed class RecurringScaleTests(SqlServerServer server)
         await MakeDueAsync(db);
         var some = await ActualPlanAsync(db);
 
-        foreach (var (plan, rows) in new[] { (none, 0), (some, Due) })
+        foreach (var (plan, rows) in new[] { (none, 0), (some, _due) })
         {
             Report($"{rows} due:\n{Describe(plan)}");
             var seek = plan.Descendants(Showplan("RelOp"))
@@ -74,13 +74,13 @@ public sealed class RecurringScaleTests(SqlServerServer server)
 
         var due = await store.GetDueRecurringJobsAsync(RecurringTrigger.BatchSize, Ct);
 
-        due.Should().HaveCount(Due);
+        due.Should().HaveCount(_due);
         (await recording.ReadAsync()).Should().ContainSingle("one poll is one statement")
             .Which.Statement.Should().Contain("recurring_jobs");
     }
 
     /// <summary>
-    /// Stores one runtime recurring job through the store and clones it in SQL to <see cref="Definitions"/> with names of
+    /// Stores one runtime recurring job through the store and clones it in SQL to <see cref="_definitions"/> with names of
     /// four jobs per tenant, each next due a second after the one before, from an hour on, so none is due until the test
     /// makes some due.
     /// </summary>
@@ -90,7 +90,7 @@ public sealed class RecurringScaleTests(SqlServerServer server)
         (await store.AddRecurringJobAsync(
             new RecurringJobRecord
             {
-                Name = Template,
+                Name = _template,
                 Origin = RecurringJobOrigin.Runtime,
                 State = RecurringJobState.Active,
                 JobName = "PlainJob",
@@ -114,16 +114,16 @@ public sealed class RecurringScaleTests(SqlServerServer server)
                 DATEADD(second, 3600 + n.g, SYSUTCDATETIME()), NEXT VALUE FOR bellhop.recurring_versions,
                 t.max_queued_occurrences, t.max_run_all_occurrences, t.active_from, t.active_until, t.namespace
             FROM bellhop.recurring_jobs AS t CROSS JOIN numbers AS n
-            WHERE t.name = N'{Template}' AND n.g BETWEEN 1 AND {Definitions - 1};
+            WHERE t.name = N'{_template}' AND n.g BETWEEN 1 AND {_definitions - 1};
             UPDATE STATISTICS bellhop.recurring_jobs WITH FULLSCAN;
             """);
         (await db.ScalarAsync<int>(
                 $"SELECT COUNT(*) FROM bellhop.recurring_jobs WHERE state = {(int)RecurringJobState.Active} AND next_run_at > SYSUTCDATETIME()"))
-            .Should().Be(Definitions, "every definition is Active and none is due yet");
+            .Should().Be(_definitions, "every definition is Active and none is due yet");
     }
 
     private static Task MakeDueAsync(TestDatabase db) =>
-        db.ExecuteAsync($"UPDATE bellhop.recurring_jobs SET next_run_at = DATEADD(second, -30, SYSUTCDATETIME()) WHERE name IN ({string.Join(", ", DueNames.Select(n => $"N'{n}'"))})");
+        db.ExecuteAsync($"UPDATE bellhop.recurring_jobs SET next_run_at = DATEADD(second, -30, SYSUTCDATETIME()) WHERE name IN ({string.Join(", ", _dueNames.Select(n => $"N'{n}'"))})");
 
     /// <summary>
     /// The actual plan of the store's due query, run as the store runs it: parameterized, with the trigger's batch size and
@@ -137,7 +137,7 @@ public sealed class RecurringScaleTests(SqlServerServer server)
             await statistics.ExecuteNonQueryAsync(Ct);
         }
 
-        await using var command = new SqlCommand(Sql.GetDueRecurringJobs, connection);
+        await using var command = new SqlCommand(_sql.GetDueRecurringJobs, connection);
         command.Parameters.Add(new SqlParameter("@max_count", SqlDbType.Int) { Value = RecurringTrigger.BatchSize });
         command.Parameters.Add(new SqlParameter("@namespace", SqlDbType.NVarChar, StoreNamespace.MaxLength) { Value = StoreNamespace.Default });
         await using var reader = await command.ExecuteReaderAsync(Ct);

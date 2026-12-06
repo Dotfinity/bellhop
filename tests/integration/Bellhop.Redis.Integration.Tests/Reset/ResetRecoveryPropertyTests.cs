@@ -18,14 +18,14 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class ResetRecoveryPropertyTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const int Steps = 80;
-    private const string Queue = "q";
+    private const int _steps = 80;
+    private const string _queue = "q";
 
-    private static readonly int[] Seeds = [5, 13, 21, 34, 55, 89];
+    private static readonly int[] _seeds = [5, 13, 21, 34, 55, 89];
 
-    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _leaseDuration = TimeSpan.FromSeconds(30);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private readonly List<ResetNode> _nodes = [];
 
@@ -38,7 +38,7 @@ public sealed class ResetRecoveryPropertyTests(RedisServer server) : RedisTest(s
     public async Task RandomRuns_NeverHoldTwoActiveJobsWithOneUniqueKey_AndKeepAnOutcomeExactlyWhenTheStoreWasResetSinceTheClaim()
     {
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var seed in Seeds)
+        foreach (var seed in _seeds)
         {
             await new Run(this, seed, seen).ExecuteAsync();
         }
@@ -102,7 +102,7 @@ public sealed class ResetRecoveryPropertyTests(RedisServer server) : RedisTest(s
         {
             _workers = [Node("w1"), Node("w2")];
             _client = Scope.CreateStore(_namespace);
-            for (_step = 0; _step < Steps; _step++)
+            for (_step = 0; _step < _steps; _step++)
             {
                 try
                 {
@@ -130,7 +130,7 @@ public sealed class ResetRecoveryPropertyTests(RedisServer server) : RedisTest(s
 
         private ResetNode Node(string name)
         {
-            var node = new ResetNode(Scope, name, LeaseDuration, _namespace);
+            var node = new ResetNode(Scope, name, _leaseDuration, _namespace);
             test._nodes.Add(node);
             return node;
         }
@@ -144,11 +144,11 @@ public sealed class ResetRecoveryPropertyTests(RedisServer server) : RedisTest(s
                 case < 14:
                     _action = "enqueue";
                     var key = _random.Next(10) < 7 ? _keys[_random.Next(_keys.Length)] : null;
-                    await _client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: key), "client", Ct);
+                    await _client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: key), "client", Ct);
                     break;
                 case < 34:
                     _action = $"claim on {worker.Name}";
-                    if (await worker.ClaimAsync(LeaseDuration, Queue) is { } claim)
+                    if (await worker.ClaimAsync(_leaseDuration, _queue) is { } claim)
                     {
                         Count("claimed");
                         _runs.Add(new Claimed(claim.Job.Id, claim.Job.UniqueKey, claim.LeaseToken, worker, _resets));
@@ -172,7 +172,7 @@ public sealed class ResetRecoveryPropertyTests(RedisServer server) : RedisTest(s
                     {
                         Count("flush beside a unique key");
                         _action = $"duplicate of {holder.UniqueKey}";
-                        await _client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: holder.UniqueKey), "client", Ct);
+                        await _client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: holder.UniqueKey), "client", Ct);
                         await HeartbeatAsync(holder);
                     }
 
@@ -208,7 +208,7 @@ public sealed class ResetRecoveryPropertyTests(RedisServer server) : RedisTest(s
                         node.Reseed();
                     }
 
-                    Scope.PassTime(_random.Next(3) == 0 ? TimeSpan.FromMinutes(6) : LeaseDuration + TimeSpan.FromSeconds(1));
+                    Scope.PassTime(_random.Next(3) == 0 ? TimeSpan.FromMinutes(6) : _leaseDuration + TimeSpan.FromSeconds(1));
                     foreach (var node in _workers)
                     {
                         await node.IdleClaimAsync();
@@ -235,7 +235,7 @@ public sealed class ResetRecoveryPropertyTests(RedisServer server) : RedisTest(s
             _action = $"{(renew ? "renewal" : "progress write")} of {run.Job} on {run.Node.Name}";
             var existed = await Admin.KeyExistsAsync(run.Node.Store.Keys.Job(run.Job));
             var accepted = renew
-                ? await run.Node.Store.RenewLeaseAsync(run.Job, run.Token, LeaseDuration, Ct) is not null
+                ? await run.Node.Store.RenewLeaseAsync(run.Job, run.Token, _leaseDuration, Ct) is not null
                 : await run.Node.Store.SetJobProgressAsync(run.Job, run.Token, 0.5, null, Ct);
             if (!accepted)
             {
@@ -269,8 +269,8 @@ public sealed class ResetRecoveryPropertyTests(RedisServer server) : RedisTest(s
             var ended = end switch
             {
                 0 => await store.MarkJobSucceededAsync(run.Job, run.Token, run.Node.Name, null, Ct),
-                1 => await store.MarkJobFailedAsync(run.Job, run.Token, run.Node.Name, Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct),
-                _ => await store.MarkJobFailedAsync(run.Job, run.Token, run.Node.Name, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
+                1 => await store.MarkJobFailedAsync(run.Job, run.Token, run.Node.Name, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct),
+                _ => await store.MarkJobFailedAsync(run.Job, run.Token, run.Node.Name, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
             };
             if (existed)
             {
@@ -336,7 +336,7 @@ public sealed class ResetRecoveryPropertyTests(RedisServer server) : RedisTest(s
             await Admin.KeyDeleteAsync(deleted.Node.Store.Keys.Job(deleted.Job));
 
             // The queue's running count, which the after-test checks hold to the Processing jobs.
-            await Admin.HashDecrementAsync(deleted.Node.Store.Keys.Running, Queue);
+            await Admin.HashDecrementAsync(deleted.Node.Store.Keys.Running, _queue);
             return deleted;
         }
 

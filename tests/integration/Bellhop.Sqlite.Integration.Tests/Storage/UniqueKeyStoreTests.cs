@@ -12,16 +12,16 @@ namespace Bellhop.Sqlite.Tests.Storage;
 /// </summary>
 public sealed class UniqueKeyStoreTests
 {
-    private const string Key = "order-42";
+    private const string _key = "order-42";
 
     // SQLite's result code for a violated constraint, and its extended code for a unique one.
-    private const int SqliteConstraint = 19;
-    private const int SqliteConstraintUnique = 2067;
+    private const int _sqliteConstraint = 19;
+    private const int _sqliteConstraintUnique = 2067;
 
     // A unique index over the payload, as a DBA might add: two jobs of one payload conflict on it.
-    private const string OnePayloadIndex = "CREATE UNIQUE INDEX \"test_one_payload\" ON \"bellhop_jobs\" (payload)";
+    private const string _onePayloadIndex = "CREATE UNIQUE INDEX \"test_one_payload\" ON \"bellhop_jobs\" (payload)";
 
-    private const string JobAndHistoryCounts =
+    private const string _jobAndHistoryCounts =
         "SELECT (SELECT count(*) FROM \"bellhop_jobs\") || ',' || (SELECT count(*) FROM \"bellhop_job_transitions\")";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -91,18 +91,18 @@ public sealed class UniqueKeyStoreTests
         await using var db = SqliteTestDatabase.Create();
         var store = db.CreateStore();
         await store.MigrateAsync(Ct);
-        var holder = (await store.CreateJobAsync(Keyed(Key, 1), "client", Ct)).JobId;
+        var holder = (await store.CreateJobAsync(Keyed(_key, 1), "client", Ct)).JobId;
 
         var refused = await FluentActions.Awaiting(() => db.ExecuteAsync(Insert("default", JobState.Enqueued)))
             .Should().ThrowAsync<SqliteException>();
         await db.ExecuteAsync(Insert("default", JobState.Succeeded));
         await db.ExecuteAsync(Insert("other", JobState.Enqueued));
 
-        (refused.Which.SqliteErrorCode, refused.Which.SqliteExtendedErrorCode).Should().Be((SqliteConstraint, SqliteConstraintUnique));
+        (refused.Which.SqliteErrorCode, refused.Which.SqliteExtendedErrorCode).Should().Be((_sqliteConstraint, _sqliteConstraintUnique));
         refused.Which.Message.Should().Contain("bellhop_jobs.namespace, bellhop_jobs.unique_key");
-        (await db.ReadAsync($"SELECT namespace || ':' || state FROM \"bellhop_jobs\" WHERE unique_key = '{Key}' ORDER BY id"))
+        (await db.ReadAsync($"SELECT namespace || ':' || state FROM \"bellhop_jobs\" WHERE unique_key = '{_key}' ORDER BY id"))
             .Should().Equal(["default:1", "default:3", "other:1"], "only the second active holder of the namespace was refused");
-        (await store.CreateJobAsync(Keyed(Key, 2), "client", Ct)).Should().BeEquivalentTo(
+        (await store.CreateJobAsync(Keyed(_key, 2), "client", Ct)).Should().BeEquivalentTo(
             new JobCreation(holder, JobCreationOutcome.Duplicate), "the store's holder still holds the key");
     }
 
@@ -118,14 +118,14 @@ public sealed class UniqueKeyStoreTests
         var store = db.CreateStore();
         await store.MigrateAsync(Ct);
         await store.CreateJobAsync(Keyed("first", 1), "client", Ct);
-        await db.ExecuteAsync(OnePayloadIndex);
+        await db.ExecuteAsync(_onePayloadIndex);
 
         var refused = await FluentActions.Awaiting(() => store.CreateJobAsync(SamePayload(key), "client", Ct))
             .Should().ThrowAsync<SqliteException>();
 
-        (refused.Which.SqliteErrorCode, refused.Which.SqliteExtendedErrorCode).Should().Be((SqliteConstraint, SqliteConstraintUnique));
+        (refused.Which.SqliteErrorCode, refused.Which.SqliteExtendedErrorCode).Should().Be((_sqliteConstraint, _sqliteConstraintUnique));
         refused.Which.Message.Should().Contain("bellhop_jobs.payload");
-        (await db.ReadAsync(JobAndHistoryCounts)).Should().Equal(["1,1"], "the refused job's write rolled back");
+        (await db.ReadAsync(_jobAndHistoryCounts)).Should().Equal(["1,1"], "the refused job's write rolled back");
     }
 
     [Fact]
@@ -137,18 +137,18 @@ public sealed class UniqueKeyStoreTests
         var store = db.CreateStore();
         await store.MigrateAsync(Ct);
         await store.CreateJobAsync(Keyed("first", 1), "client", Ct);
-        await db.ExecuteAsync(OnePayloadIndex);
+        await db.ExecuteAsync(_onePayloadIndex);
 
         var refused = await FluentActions.Awaiting(() => store.CreateJobsAsync([Keyed("a", 2), SamePayload("b"), Keyed("c", 3)], "client", Ct))
             .Should().ThrowAsync<SqliteException>();
 
-        (refused.Which.SqliteErrorCode, refused.Which.SqliteExtendedErrorCode).Should().Be((SqliteConstraint, SqliteConstraintUnique));
-        (await db.ReadAsync(JobAndHistoryCounts)).Should().Equal(["1,1"], "the call is one write transaction, rolled back whole");
+        (refused.Which.SqliteErrorCode, refused.Which.SqliteExtendedErrorCode).Should().Be((_sqliteConstraint, _sqliteConstraintUnique));
+        (await db.ReadAsync(_jobAndHistoryCounts)).Should().Equal(["1,1"], "the call is one write transaction, rolled back whole");
     }
 
     private static string Insert(string namespaceName, JobState state) => $"""
         INSERT INTO "bellhop_jobs" (namespace, name, queue, priority, state, payload, created_at, max_attempts,
             retry_delay_ticks, timeout_ticks, unique_key)
-        VALUES ('{namespaceName}', 'PlainJob', 'default', 0, {(int)state}, '{"{}"}', 0, 1, '[]', 0, '{Key}')
+        VALUES ('{namespaceName}', 'PlainJob', 'default', 0, {(int)state}, '{"{}"}', 0, 1, '[]', 0, '{_key}')
         """;
 }

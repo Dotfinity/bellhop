@@ -14,12 +14,12 @@ namespace Bellhop.Redis.Tests.Server;
 /// </summary>
 public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
 {
-    private const int Steps = 60;
-    private const double DropChance = 0.25;
+    private const int _steps = 60;
+    private const double _dropChance = 0.25;
 
-    private static readonly string[] Nodes = ["node-a", "node-b"];
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly string[] _nodes = ["node-a", "node-b"];
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     [Theory]
     [Trait("Req", "TECH-57")]
@@ -60,14 +60,14 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
                 }
             });
         var store = Scope.CreateStore(hooked);
-        var probe = new JobProbe(Server, store.Keys, ["default"], [0, 5], Nodes, ["PlainJob"]);
+        var probe = new JobProbe(Server, store.Keys, ["default"], [0, 5], _nodes, ["PlainJob"]);
         await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
         var failed = 0;
 
-        for (var i = 0; i < Steps; i++)
+        for (var i = 0; i < _steps; i++)
         {
             var ids = await probe.JobIdsAsync();
-            if (pending == Drop.None && drops.NextDouble() < DropChance)
+            if (pending == Drop.None && drops.NextDouble() < _dropChance)
             {
                 (pending, next) = (next, next == Drop.BeforeScript ? Drop.AfterScript : Drop.BeforeScript);
             }
@@ -119,7 +119,7 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
         // The token is read from the job's hash: a claim whose reply was lost still holds the job.
         async Task<string> TokenAsync(JobInfo job) => (string)(await Server.AdminDatabase.HashGetAsync(store.Keys.Job(job.Id), RedisJobFields.LeaseToken))!;
 
-        var node = Nodes[random.Next(Nodes.Length)];
+        var node = _nodes[random.Next(_nodes.Length)];
         switch (random.Next(12))
         {
             case 0:
@@ -129,16 +129,16 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
                 await store.CreateJobsAsync([new NewJob("PlainJob", "{}", "default"), new NewJob("PlainJob", "{}", "default", priority: 5)], "client", Ct);
                 break;
             case 2 or 3:
-                await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], Lease), Ct);
+                await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], _lease), Ct);
                 break;
             case 4 when Pick(JobState.Processing) is { } job:
                 await store.MarkJobSucceededAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, null, Ct);
                 break;
             case 5 when Pick(JobState.Processing) is { } job:
-                await store.MarkJobFailedAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
+                await store.MarkJobFailedAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
                 break;
             case 6 when Pick(JobState.Processing) is { } job:
-                await store.MarkJobFailedAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                await store.MarkJobFailedAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
                 break;
             case 7 when Pick(JobState.Enqueued, JobState.Failed, JobState.Processing) is { } job:
                 await store.CancelJobAsync(job.Id, "operator", Ct);

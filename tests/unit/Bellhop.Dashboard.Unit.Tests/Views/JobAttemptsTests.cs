@@ -11,8 +11,8 @@ namespace Bellhop.Dashboard.Tests.Views;
 /// </summary>
 public sealed class JobAttemptsTests
 {
-    private static readonly DateTimeOffset T0 = new(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly DateTimeOffset _t0 = new(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     [Fact]
     [Trait("Req", "REQ-309")]
@@ -31,13 +31,13 @@ public sealed class JobAttemptsTests
         var history = History(
             Created(),
             Claimed("node-a", 1),
-            Ended(JobState.Failed, JobTransitionReason.Failed, "node-a", 2, Failure),
+            Ended(JobState.Failed, JobTransitionReason.Failed, "node-a", 2, _failure),
             Change(JobState.Failed, JobState.Enqueued, JobTransitionReason.Promoted, "promoter", 3),
             Claimed("node-b", 4),
             Ended(JobState.Succeeded, JobTransitionReason.Succeeded, "node-b", 5));
 
         JobAttempts.From(history, JobState.Succeeded).Should().Equal(
-            new JobAttempt(1, "node-a", At(1), At(2), "failed", JobTransitionReason.Failed, Failure, null),
+            new JobAttempt(1, "node-a", At(1), At(2), "failed", JobTransitionReason.Failed, _failure, null),
             new JobAttempt(2, "node-b", At(4), At(5), "succeeded", JobTransitionReason.Succeeded, null, null));
     }
 
@@ -45,10 +45,10 @@ public sealed class JobAttemptsTests
     [Trait("Req", "REQ-309")]
     public void AnInlineRunThatFailed_IsAFailedAttempt()
     {
-        var history = History(Created(), Claimed("web-1", 1), Ended(JobState.DeadLettered, JobTransitionReason.InlineFailure, "web-1", 1, Failure));
+        var history = History(Created(), Claimed("web-1", 1), Ended(JobState.DeadLettered, JobTransitionReason.InlineFailure, "web-1", 1, _failure));
 
         JobAttempts.From(history, JobState.DeadLettered).Should().Equal(
-            new JobAttempt(1, "web-1", At(1), At(1), "failed", JobTransitionReason.InlineFailure, Failure, null));
+            new JobAttempt(1, "web-1", At(1), At(1), "failed", JobTransitionReason.InlineFailure, _failure, null));
     }
 
     public static TheoryData<JobState> LeaseExpiryEnds => new(JobState.Enqueued, JobState.DeadLettered, JobState.Cancelled);
@@ -76,7 +76,7 @@ public sealed class JobAttemptsTests
             Claimed("node-b", 3),
             Ended(JobState.Enqueued, JobTransitionReason.Shutdown, "node-b", 4),
             Claimed("node-c", 5),
-            Ended(JobState.Failed, JobTransitionReason.Failed, "node-c", 6, Failure),
+            Ended(JobState.Failed, JobTransitionReason.Failed, "node-c", 6, _failure),
             Change(JobState.Failed, JobState.Enqueued, JobTransitionReason.Promoted, "promoter", 7),
             Claimed("node-d", 8));
 
@@ -91,10 +91,10 @@ public sealed class JobAttemptsTests
         var history = History(
             Created(),
             Claimed("node-a", 1),
-            Ended(JobState.Failed, JobTransitionReason.Failed, "node-a", 2, Failure),
+            Ended(JobState.Failed, JobTransitionReason.Failed, "node-a", 2, _failure),
             Change(JobState.Failed, JobState.Enqueued, JobTransitionReason.Promoted, "promoter", 3),
             Claimed("node-a", 4),
-            Ended(JobState.DeadLettered, JobTransitionReason.AttemptsExhausted, "node-a", 5, Failure),
+            Ended(JobState.DeadLettered, JobTransitionReason.AttemptsExhausted, "node-a", 5, _failure),
             Change(JobState.DeadLettered, JobState.Enqueued, JobTransitionReason.Requeued, "operator", 6),
             Claimed("node-b", 7),
             Ended(JobState.Succeeded, JobTransitionReason.Succeeded, "node-b", 8));
@@ -241,7 +241,7 @@ public sealed class JobAttemptsTests
         return open;
     }
 
-    private static DateTimeOffset At(int seconds) => T0.AddSeconds(seconds);
+    private static DateTimeOffset At(int seconds) => _t0.AddSeconds(seconds);
 
     private static List<JobTransition> History(params JobTransition[] transitions) => [.. transitions];
 

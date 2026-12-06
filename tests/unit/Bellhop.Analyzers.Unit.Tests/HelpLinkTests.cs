@@ -9,9 +9,9 @@ namespace Bellhop.Analyzers.Tests;
 /// </summary>
 public sealed class HelpLinkTests
 {
-    private const string DiagnosticsPage = "docs/diagnostics.md";
+    private const string _diagnosticsPage = "docs/diagnostics.md";
 
-    private static readonly Lazy<string> Root = new(() =>
+    private static readonly Lazy<string> _root = new(() =>
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
@@ -32,16 +32,16 @@ public sealed class HelpLinkTests
     [Trait("Req", "TECH-111")]
     public void EveryRule_LinksToItsAnchorOnTheDiagnosticsPage_WhichHasIt()
     {
-        var projectUrl = XDocument.Load(Path.Combine(Root.Value, "src", "Directory.Build.props"))
+        var projectUrl = XDocument.Load(Path.Combine(_root.Value, "src", "Directory.Build.props"))
             .Descendants().Single(e => e.Name.LocalName == "PackageProjectUrl").Value.Trim().TrimEnd('/');
-        var page = File.ReadAllText(Path.Combine(Root.Value, DiagnosticsPage));
+        var page = File.ReadAllText(Path.Combine(_root.Value, _diagnosticsPage));
         var rules = AnalyzerRun.AllAnalyzers.SelectMany(a => a.SupportedDiagnostics).DistinctBy(d => d.Id).ToList();
 
         rules.Select(d => d.Id).Should().BeEquivalentTo(["BELLHOP001", "BELLHOP002", "BELLHOP003", "BELLHOP004", "BELLHOP005"]);
         rules.Should().AllSatisfy(rule =>
         {
             rule.HelpLinkUri.Should().Be($"{projectUrl}/diagnostics/#{rule.Id}", "the link leads to {0}'s row", rule.Id);
-            page.Should().Contain($"| <a id=\"{rule.Id}\"></a>`{rule.Id}` |", "{0} documents {1} in a row with its anchor", DiagnosticsPage, rule.Id);
+            page.Should().Contain($"| <a id=\"{rule.Id}\"></a>`{rule.Id}` |", "{0} documents {1} in a row with its anchor", _diagnosticsPage, rule.Id);
         });
     }
 }

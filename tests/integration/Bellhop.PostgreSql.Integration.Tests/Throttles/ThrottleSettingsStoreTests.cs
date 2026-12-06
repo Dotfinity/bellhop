@@ -9,7 +9,7 @@ namespace Bellhop.PostgreSql.Tests.Throttles;
 /// </summary>
 public sealed class ThrottleSettingsStoreTests(PostgresServer server)
 {
-    private static readonly RateLimit TenPerMinute = new(10, TimeSpan.FromMinutes(1), RateLimitWindow.Fixed);
+    private static readonly RateLimit _tenPerMinute = new(10, TimeSpan.FromMinutes(1), RateLimitWindow.Fixed);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -89,7 +89,7 @@ public sealed class ThrottleSettingsStoreTests(PostgresServer server)
         var sliding = new RateLimit(5, TimeSpan.FromMilliseconds(1500), RateLimitWindow.Sliding);
 
         (await store.SetRateLimitAsync("api", null, Ct)).Should().BeFalse();
-        (await store.SetRateLimitAsync("api", TenPerMinute, Ct)).Should().BeTrue();
+        (await store.SetRateLimitAsync("api", _tenPerMinute, Ct)).Should().BeTrue();
         (await store.SetRateLimitAsync("api", new RateLimit(10, TimeSpan.FromSeconds(60), RateLimitWindow.Fixed), Ct)).Should().BeFalse("an equal limit is no change");
         (await store.SetConcurrencyKeyMaxAsync("api", 4, Ct)).Should().BeTrue();
         (await store.SetRateLimitAsync("api", sliding, Ct)).Should().BeTrue();
@@ -132,7 +132,7 @@ public sealed class ThrottleSettingsStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
 
         await FluentActions.Awaiting(() => store.SetConcurrencyKeyMaxAsync(key, 2, Ct)).Should().ThrowAsync<ArgumentException>().WithParameterName(nameof(key));
-        await FluentActions.Awaiting(() => store.SetRateLimitAsync(key, TenPerMinute, Ct)).Should().ThrowAsync<ArgumentException>().WithParameterName(nameof(key));
+        await FluentActions.Awaiting(() => store.SetRateLimitAsync(key, _tenPerMinute, Ct)).Should().ThrowAsync<ArgumentException>().WithParameterName(nameof(key));
 
         (await RowsAsync(db)).Should().Be(0);
     }
@@ -148,12 +148,12 @@ public sealed class ThrottleSettingsStoreTests(PostgresServer server)
         await cancelled.CancelAsync();
 
         await FluentActions.Awaiting(() => store.SetConcurrencyKeyMaxAsync(null!, 2, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.SetRateLimitAsync(null!, TenPerMinute, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.SetRateLimitAsync(null!, _tenPerMinute, Ct)).Should().ThrowAsync<ArgumentNullException>();
         (await FluentActions.Awaiting(() => store.SetConcurrencyKeyMaxAsync("k", 0, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>())
             .WithParameterName("max");
         await FluentActions.Awaiting(() => store.SetConcurrencyKeyMaxAsync("k", -1, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.SetConcurrencyKeyMaxAsync("k", 2, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.SetRateLimitAsync("k", TenPerMinute, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.SetRateLimitAsync("k", _tenPerMinute, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetThrottlesAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         (await RowsAsync(db)).Should().Be(0);
 
@@ -200,12 +200,12 @@ public sealed class ThrottleSettingsStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         await store.SetConcurrencyKeyMaxAsync("k", 2, Ct);
-        await store.SetRateLimitAsync("k", TenPerMinute, Ct);
+        await store.SetRateLimitAsync("k", _tenPerMinute, Ct);
         await using var channel = await ChannelListener.StartAsync(db);
         await channel.NotificationsSinceLastReadAsync();
 
         (await store.SetConcurrencyKeyMaxAsync("k", 2, Ct)).Should().BeFalse();
-        (await store.SetRateLimitAsync("k", TenPerMinute, Ct)).Should().BeFalse();
+        (await store.SetRateLimitAsync("k", _tenPerMinute, Ct)).Should().BeFalse();
         (await store.SetConcurrencyKeyMaxAsync("none", null, Ct)).Should().BeFalse();
 
         (await channel.NotificationsSinceLastReadAsync()).Should().Be(0);

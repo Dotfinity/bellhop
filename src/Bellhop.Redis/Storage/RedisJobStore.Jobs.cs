@@ -16,7 +16,7 @@ internal sealed partial class RedisJobStore
     /// How many more ids than its jobs a create names keys for, so that many creates on other nodes may take sequence
     /// numbers between its read and its script before it has to read again.
     /// </summary>
-    private const int SpareIdSlots = 16;
+    private const int _spareIdSlots = 16;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -161,7 +161,7 @@ internal sealed partial class RedisJobStore
             var sequence = database.StringGetAsync(_keys.Sequence);
             var batchSequence = batch is null ? null : database.StringGetAsync(_keys.BatchSequence);
             var holders = jobs.Select(j => j.Job.UniqueKey is { } key ? database.StringGetAsync(_keys.Unique(key)) : null).ToList();
-            var parents = jobs.Select(j => j.Continues is { } parent ? database.HashGetAsync(_keys.Job(parent), RedisJobFields.Read(ContinuedFields)) : null).ToList();
+            var parents = jobs.Select(j => j.Continues is { } parent ? database.HashGetAsync(_keys.Job(parent), RedisJobFields.Read(_continuedFields)) : null).ToList();
             var based = await sequence.ConfigureAwait(false);
             var batchBased = batchSequence is null ? RedisValue.Null : await batchSequence.ConfigureAwait(false);
             var reads = new JobRead[jobs.Count];
@@ -180,13 +180,13 @@ internal sealed partial class RedisJobStore
             // What each holder is, for a call whose next job may continue it in its place.
             if (extended)
             {
-                var holderFields = reads.Select(r => r.Holder is { } holder ? database.HashGetAsync(_keys.Job(holder), RedisJobFields.Read(ContinuedFields)) : null).ToList();
+                var holderFields = reads.Select(r => r.Holder is { } holder ? database.HashGetAsync(_keys.Job(holder), RedisJobFields.Read(_continuedFields)) : null).ToList();
                 for (var i = 0; i < jobs.Count; i++)
                 {
                     if (holderFields[i] is { } fieldsRead)
                     {
                         var fields = await fieldsRead.ConfigureAwait(false);
-                        reads[i] = reads[i] with { HolderActive = !fields[0].IsNull && ActiveStates.Contains((string)fields[0]!), HolderCorrelation = (string?)fields[1] };
+                        reads[i] = reads[i] with { HolderActive = !fields[0].IsNull && _activeStates.Contains((string)fields[0]!), HolderCorrelation = (string?)fields[1] };
                     }
                 }
             }
@@ -240,7 +240,7 @@ internal sealed partial class RedisJobStore
     {
         var call = new ScriptCall();
         call.Key(_keys.Sequence);
-        var slots = jobs.Count + SpareIdSlots;
+        var slots = jobs.Count + _spareIdSlots;
         var first = AddIdSlots(call, based, slots);
 
         call.Add(based);
@@ -271,7 +271,7 @@ internal sealed partial class RedisJobStore
             call.Add(batch ?? "");
             call.Add(call.Key(_keys.BatchSequence));
             call.Add(batchBased);
-            var batchSlots = batch is null ? 0 : SpareIdSlots + 1;
+            var batchSlots = batch is null ? 0 : _spareIdSlots + 1;
             call.Add(batchSlots);
             var firstBatch = 0;
             for (var slot = 1; slot <= batchSlots; slot++)
@@ -383,7 +383,7 @@ internal sealed partial class RedisJobStore
     private void AddRecord(ScriptCall call, PlannedJob planned, JobRead read, string? correlation, string middle)
     {
         var job = planned.Job;
-        var scheduled = planned.Code == ScheduledCode;
+        var scheduled = planned.Code == _scheduledCode;
         var holder = read.Holder;
         call.Add(planned.Code.ToString());
         call.Add(job.Priority);
@@ -508,12 +508,12 @@ internal sealed partial class RedisJobStore
 
     // The record code of a job created Scheduled; the create script decides the state of a continuation ('p') and a
     // batch continuation ('b') itself.
-    private const char ScheduledCode = '0';
+    private const char _scheduledCode = '0';
 
-    private static readonly ImmutableArray<RedisValue> ContinuedFields = [RedisJobFields.State, RedisJobFields.CorrelationId];
+    private static readonly ImmutableArray<RedisValue> _continuedFields = [RedisJobFields.State, RedisJobFields.CorrelationId];
 
     // Scheduled, Enqueued, Processing, Failed, Awaiting and Unroutable jobs hold their unique keys.
-    private static readonly FrozenSet<string> ActiveStates = new[] { "0", "1", "2", "4", "7", "8" }.ToFrozenSet(StringComparer.Ordinal);
+    private static readonly FrozenSet<string> _activeStates = new[] { "0", "1", "2", "4", "7", "8" }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>A job a create call stores, in the state its time puts it in, with its scheduledAt and duplicate policy.</summary>
     /// <param name="Job">The job.</param>

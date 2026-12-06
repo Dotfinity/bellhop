@@ -10,10 +10,10 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class ProgressNodeTests(PostgresServer server)
 {
-    private static readonly EnqueueOptions NoTimeout = new() { Timeout = TimeSpan.FromDays(30) };
+    private static readonly EnqueueOptions _noTimeout = new() { Timeout = TimeSpan.FromDays(30) };
 
     // Only bounds a wait on an event that is due at once, so a broken build fails instead of hanging.
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -40,7 +40,7 @@ public sealed class ProgressNodeTests(PostgresServer server)
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddFlowJobs(script), clock: startedAt);
         try
         {
-            var id = (await node.Client.EnqueueAsync(new FlowJob("work"), NoTimeout, Ct)).JobId;
+            var id = (await node.Client.EnqueueAsync(new FlowJob("work"), _noTimeout, Ct)).JobId;
             await Polling.UntilAsync(
                 () =>
                 {
@@ -56,7 +56,7 @@ public sealed class ProgressNodeTests(PostgresServer server)
             half.ReportedAt.Should().BeOnOrAfter(startedAt, "the store's clock times the report");
 
             resume.SetResult();
-            await mostly.Task.WaitAsync(Within, Ct);
+            await mostly.Task.WaitAsync(_within, Ct);
 
             var replaced = (await reader.GetJobAsync(id, Ct))!;
             replaced.State.Should().Be(JobState.Processing);
@@ -103,7 +103,7 @@ public sealed class ProgressNodeTests(PostgresServer server)
             store, worker: true, configure: b => b.AddFlowJobs(script).AddWorker(o => o.Concurrency = 1), clock: await db.NowAsync());
         try
         {
-            var id = (await node.Client.EnqueueAsync(new FlowJob("held"), NoTimeout, Ct)).JobId;
+            var id = (await node.Client.EnqueueAsync(new FlowJob("held"), _noTimeout, Ct)).JobId;
             await Polling.UntilAsync(
                 () =>
                 {
@@ -124,14 +124,14 @@ public sealed class ProgressNodeTests(PostgresServer server)
             var before = (await reader.GetJobAsync(id, Ct))!;
             var calls = node.Store.ProgressWrites.Count;
 
-            await context.ReportProgressAsync(0.6, "stale").WaitAsync(Within, Ct);
+            await context.ReportProgressAsync(0.6, "stale").WaitAsync(_within, Ct);
 
             (await reader.GetJobAsync(id, Ct)).Should().BeEquivalentTo(before, "the store refused the stale run's report");
             node.Store.ProgressWrites.Should().HaveCount(calls + 1);
             var warning = node.Logged("StaleProgressRefused").Should().ContainSingle().Subject;
             (warning.EventId.Id, warning.Level, warning.Value("JobId")).Should().Be((2084, LogLevel.Warning, (object?)id));
 
-            await context.ReportProgressAsync(0.9, "and again").WaitAsync(Within, Ct);
+            await context.ReportProgressAsync(0.9, "and again").WaitAsync(_within, Ct);
 
             node.Store.ProgressWrites.Should().HaveCount(calls + 1, "a refused run's later reports make no store call");
             node.Logged("StaleProgressRefused").Should().ContainSingle();

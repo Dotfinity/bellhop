@@ -11,19 +11,19 @@ namespace Bellhop.Redis.Tests.Scripts;
 /// </summary>
 public sealed class CommandRecordingChecksTests
 {
-    private const string Prefix = "p:";
-    private const string Store = "10.0.0.1:5001";
-    private const string Other = "10.0.0.2:5002";
-    private const string Token = "token-1";
-    private const string StoreHash = Prefix + "{_shared}:store";
-    private const string Lock = Prefix + "{_shared}:migration-lock";
+    private const string _prefix = "p:";
+    private const string _store = "10.0.0.1:5001";
+    private const string _other = "10.0.0.2:5002";
+    private const string _token = "token-1";
+    private const string _storeHash = _prefix + "{_shared}:store";
+    private const string _lock = _prefix + "{_shared}:migration-lock";
 
     /// <summary>A server time in microseconds, as MONITOR stamps lines.</summary>
-    private const long T = 1_796_193_056_000_000;
+    private const long _t = 1_796_193_056_000_000;
 
-    private static readonly string Now = Time(T + 5999);
+    private static readonly string _now = Time(_t + 5999);
 
-    private static RecordingRules Rules => RecordingRules.ForStore(Prefix);
+    private static RecordingRules Rules => RecordingRules.ForStore(_prefix);
 
     private static string MigrateSha => RedisScripts.MigrateLayout.Sha1;
 
@@ -44,7 +44,7 @@ public sealed class CommandRecordingChecksTests
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
         var call = lines[evalsha];
-        lines.Insert(evalsha + 1, MonitorLine.Of(call.Microseconds + 1, Store, ["EVAL", RedisScripts.MigrateLayout.Source, .. call.Arguments.Skip(2)]));
+        lines.Insert(evalsha + 1, MonitorLine.Of(call.Microseconds + 1, _store, ["EVAL", RedisScripts.MigrateLayout.Source, .. call.Arguments.Skip(2)]));
 
         Check(lines).Should().BeEmpty();
     }
@@ -55,19 +55,19 @@ public sealed class CommandRecordingChecksTests
     public void StoreCallsInterleavedOnOneConnection_EachWithItsOwnTimeAndItsOwnNoscriptReload_Pass()
     {
         // Call a reads TIME, call b reads TIME, then each runs its script, and the server answers both with NOSCRIPT.
-        var (a, b) = (Time(T + 1000), Time(T + 900_000));
+        var (a, b) = (Time(_t + 1000), Time(_t + 900_000));
         var release = RedisScripts.ReleaseMigrationLock;
         List<MonitorLine> lines =
         [
-            MonitorLine.Of(T, Store, "CLIENT", "SETNAME", "store-1"),
-            MonitorLine.Of(T + 1001, Store, "TIME"),
-            MonitorLine.Of(T + 900_001, Store, "TIME"),
-            MonitorLine.Of(T + 950_000, Store, "EVALSHA", release.Sha1, "1", Lock, a, "token-a"),
-            MonitorLine.Of(T + 950_100, Store, "EVALSHA", release.Sha1, "1", Lock, b, "token-b"),
-            MonitorLine.Of(T + 950_200, Store, "EVAL", release.Source, "1", Lock, a, "token-a"),
-            MonitorLine.Of(T + 950_201, "lua", "GET", Lock),
-            MonitorLine.Of(T + 950_300, Store, "EVAL", release.Source, "1", Lock, b, "token-b"),
-            MonitorLine.Of(T + 950_301, "lua", "GET", Lock),
+            MonitorLine.Of(_t, _store, "CLIENT", "SETNAME", "store-1"),
+            MonitorLine.Of(_t + 1001, _store, "TIME"),
+            MonitorLine.Of(_t + 900_001, _store, "TIME"),
+            MonitorLine.Of(_t + 950_000, _store, "EVALSHA", release.Sha1, "1", _lock, a, "token-a"),
+            MonitorLine.Of(_t + 950_100, _store, "EVALSHA", release.Sha1, "1", _lock, b, "token-b"),
+            MonitorLine.Of(_t + 950_200, _store, "EVAL", release.Source, "1", _lock, a, "token-a"),
+            MonitorLine.Of(_t + 950_201, "lua", "GET", _lock),
+            MonitorLine.Of(_t + 950_300, _store, "EVAL", release.Source, "1", _lock, b, "token-b"),
+            MonitorLine.Of(_t + 950_301, "lua", "GET", _lock),
         ];
 
         Check(lines).Should().BeEmpty();
@@ -79,7 +79,7 @@ public sealed class CommandRecordingChecksTests
     {
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
-        lines[evalsha] = lines[evalsha] with { Microseconds = T + 6000 + RecordingChecks.TimeSlackMicroseconds - 1 };
+        lines[evalsha] = lines[evalsha] with { Microseconds = _t + 6000 + RecordingChecks.TimeSlackMicroseconds - 1 };
 
         Check(lines).Should().BeEmpty();
     }
@@ -91,7 +91,7 @@ public sealed class CommandRecordingChecksTests
         // MONITOR can stamp a script line a few milliseconds before the TIME reply the call read.
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
-        lines[evalsha] = MonitorLine.Of(lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(lines[evalsha].Microseconds + 44_000), Token, "0", "1");
+        lines[evalsha] = MonitorLine.Of(lines[evalsha].Microseconds, _store, "EVALSHA", MigrateSha, "2", _storeHash, _lock, Time(lines[evalsha].Microseconds + 44_000), _token, "0", "1");
 
         Check(lines).Should().BeEmpty();
     }
@@ -105,8 +105,8 @@ public sealed class CommandRecordingChecksTests
     {
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
-        var spanning = Prefix + "{_shared}{" + namespaceName + "}:job:1";
-        lines[evalsha] = MonitorLine.Of(lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "3", StoreHash, Lock, spanning, Now, Token, "0", "1");
+        var spanning = _prefix + "{_shared}{" + namespaceName + "}:job:1";
+        lines[evalsha] = MonitorLine.Of(lines[evalsha].Microseconds, _store, "EVALSHA", MigrateSha, "3", _storeHash, _lock, spanning, _now, _token, "0", "1");
         var rules = declared ? Rules with { SpanningScripts = new HashSet<string>(StringComparer.Ordinal) { MigrateSha } } : Rules;
 
         var violations = RecordingChecks.Violations(lines, n => n.StartsWith("store-", StringComparison.Ordinal), rules);
@@ -128,7 +128,7 @@ public sealed class CommandRecordingChecksTests
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
         lines[evalsha] = MonitorLine.Of(
-            lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "4", StoreHash, Lock, Prefix + "{_shared}{default}:job:1", Prefix + "{_shared}{billing}:job:2", Now, Token, "0", "1");
+            lines[evalsha].Microseconds, _store, "EVALSHA", MigrateSha, "4", _storeHash, _lock, _prefix + "{_shared}{default}:job:1", _prefix + "{_shared}{billing}:job:2", _now, _token, "0", "1");
         var rules = Rules with { SpanningScripts = new HashSet<string>(StringComparer.Ordinal) { MigrateSha } };
 
         RecordingChecks.Violations(lines, n => n.StartsWith("store-", StringComparison.Ordinal), rules)
@@ -144,8 +144,8 @@ public sealed class CommandRecordingChecksTests
         const long Offset = 3_600_000_000;
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
-        lines[evalsha] = MonitorLine.Of(lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 5999 + Offset), Token, "0", "1");
-        var rules = RecordingRules.ForStore(Prefix, used ? [0, Offset] : [0, Offset + 1_000_000]);
+        lines[evalsha] = MonitorLine.Of(lines[evalsha].Microseconds, _store, "EVALSHA", MigrateSha, "2", _storeHash, _lock, Time(_t + 5999 + Offset), _token, "0", "1");
+        var rules = RecordingRules.ForStore(_prefix, used ? [0, Offset] : [0, Offset + 1_000_000]);
 
         var violations = RecordingChecks.Violations(lines, n => n.StartsWith("store-", StringComparison.Ordinal), rules);
 
@@ -165,7 +165,7 @@ public sealed class CommandRecordingChecksTests
     {
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
-        var eval = MonitorLine.Of(lines[evalsha].Microseconds + 1, Store, ["EVAL", RedisScripts.MigrateLayout.Source, .. lines[evalsha].Arguments.Skip(2)]);
+        var eval = MonitorLine.Of(lines[evalsha].Microseconds + 1, _store, ["EVAL", RedisScripts.MigrateLayout.Source, .. lines[evalsha].Arguments.Skip(2)]);
         lines.InsertRange(evalsha + 1, [eval, eval with { Microseconds = eval.Microseconds + 1 }]);
 
         Check(lines).Should().ContainSingle(v => v.StartsWith("TECH-61: EVAL sends", StringComparison.Ordinal), "one EVALSHA answers one EVAL");
@@ -179,12 +179,12 @@ public sealed class CommandRecordingChecksTests
     public void SelectAndCommandsOnAnotherDatabase_AreTheApplicationsOnAMultiplexerTheStoreBorrows_AndTheStoresOnItsOwn(bool borrowed)
     {
         var lines = Migration();
-        lines[1] = MonitorLine.Of(2, Store, "CLIENT", "SETNAME", borrowed ? "store-1" + RecordingRules.ApplicationSuffix : "store-1");
+        lines[1] = MonitorLine.Of(2, _store, "CLIENT", "SETNAME", borrowed ? "store-1" + RecordingRules.ApplicationSuffix : "store-1");
         lines.InsertRange(2,
         [
-            MonitorLine.Of(3, Store, "SELECT", "3"),
-            MonitorLine.Of(4, Store, "GET", "the-applications-key").OnDatabase(3),
-            MonitorLine.Of(5, Store, "SELECT", "0").OnDatabase(3),
+            MonitorLine.Of(3, _store, "SELECT", "3"),
+            MonitorLine.Of(4, _store, "GET", "the-applications-key").OnDatabase(3),
+            MonitorLine.Of(5, _store, "SELECT", "0").OnDatabase(3),
         ]);
 
         var violations = Check(lines);
@@ -205,8 +205,8 @@ public sealed class CommandRecordingChecksTests
     public void StoresCommandBreakingARule_OnAMultiplexerItBorrows_StillFails()
     {
         var lines = Migration();
-        lines[1] = MonitorLine.Of(2, Store, "CLIENT", "SETNAME", "store-1" + RecordingRules.ApplicationSuffix);
-        lines.Add(MonitorLine.Of(T + 9000, Store, "KEYS", Prefix + "*"));
+        lines[1] = MonitorLine.Of(2, _store, "CLIENT", "SETNAME", "store-1" + RecordingRules.ApplicationSuffix);
+        lines.Add(MonitorLine.Of(_t + 9000, _store, "KEYS", _prefix + "*"));
 
         Check(lines).Should().ContainSingle().Which.Should().StartWith("TECH-55: the store never uses KEYS");
     }
@@ -219,10 +219,10 @@ public sealed class CommandRecordingChecksTests
         var lines = Migration();
         lines.AddRange(
         [
-            MonitorLine.Of(100, Other, "CLIENT", "SETNAME", "admin"),
-            MonitorLine.Of(101, Other, "KEYS", "*"),
-            MonitorLine.Of(102, Other, "SCRIPT", "FLUSH"),
-            MonitorLine.Of(103, Other, "SET", "x", "1").OnDatabase(1),
+            MonitorLine.Of(100, _other, "CLIENT", "SETNAME", "admin"),
+            MonitorLine.Of(101, _other, "KEYS", "*"),
+            MonitorLine.Of(102, _other, "SCRIPT", "FLUSH"),
+            MonitorLine.Of(103, _other, "SET", "x", "1").OnDatabase(1),
         ]);
 
         Check(lines).Should().BeEmpty();
@@ -300,17 +300,17 @@ public sealed class CommandRecordingChecksTests
         var lines = Migration();
         lines.InsertRange(2,
         [
-            MonitorLine.Of(3, Store, "CLIENT", "SETINFO", "lib-name", "SE.Redis"),
-            MonitorLine.Of(3, Store, "CLIENT", "ID"),
-            MonitorLine.Of(3, Store, "INFO", "replication"),
-            MonitorLine.Of(3, Store, "CLUSTER", "SLOTS"),
-            MonitorLine.Of(3, Store, "CLUSTER", "NODES"),
-            MonitorLine.Of(3, Store, "GET", RecordingChecks.TieBreakerKey),
-            MonitorLine.Of(3, Store, "ECHO", "x"),
-            MonitorLine.Of(3, Store, "PING"),
-            MonitorLine.Of(3, Store, "SUBSCRIBE", RecordingChecks.ConfigurationChannel),
+            MonitorLine.Of(3, _store, "CLIENT", "SETINFO", "lib-name", "SE.Redis"),
+            MonitorLine.Of(3, _store, "CLIENT", "ID"),
+            MonitorLine.Of(3, _store, "INFO", "replication"),
+            MonitorLine.Of(3, _store, "CLUSTER", "SLOTS"),
+            MonitorLine.Of(3, _store, "CLUSTER", "NODES"),
+            MonitorLine.Of(3, _store, "GET", RecordingChecks.TieBreakerKey),
+            MonitorLine.Of(3, _store, "ECHO", "x"),
+            MonitorLine.Of(3, _store, "PING"),
+            MonitorLine.Of(3, _store, "SUBSCRIBE", RecordingChecks.ConfigurationChannel),
         ]);
-        lines.Add(MonitorLine.Of(500, Store, "QUIT"));
+        lines.Add(MonitorLine.Of(500, _store, "QUIT"));
 
         Check(lines).Should().BeEmpty();
     }
@@ -321,10 +321,10 @@ public sealed class CommandRecordingChecksTests
     public void SubscribeAndUnsubscribeOfTheStoresWakeChannels_Pass()
     {
         var lines = Migration();
-        lines.Add(MonitorLine.Of(500, Store, "SUBSCRIBE", "bellhop:{_shared}:controls"));
-        lines.Add(MonitorLine.Of(501, Store, "SUBSCRIBE", "bellhop:{_shared}{default}:wake"));
-        lines.Add(MonitorLine.Of(502, Store, "SUBSCRIBE", "bellhop:{_shared}{default}:queue:mail:wake"));
-        lines.Add(MonitorLine.Of(503, Store, "UNSUBSCRIBE", "bellhop:{_shared}{default}:wake"));
+        lines.Add(MonitorLine.Of(500, _store, "SUBSCRIBE", "bellhop:{_shared}:controls"));
+        lines.Add(MonitorLine.Of(501, _store, "SUBSCRIBE", "bellhop:{_shared}{default}:wake"));
+        lines.Add(MonitorLine.Of(502, _store, "SUBSCRIBE", "bellhop:{_shared}{default}:queue:mail:wake"));
+        lines.Add(MonitorLine.Of(503, _store, "UNSUBSCRIBE", "bellhop:{_shared}{default}:wake"));
 
         Check(lines).Should().BeEmpty();
     }
@@ -335,14 +335,14 @@ public sealed class CommandRecordingChecksTests
     {
         List<MonitorLine> lines =
         [
-            MonitorLine.Of(1, Store, "AUTH", "(redacted)"),
-            MonitorLine.Of(2, Store, "HELLO", "3", "AUTH", "(redacted)", "(redacted)", "SETNAME", "store-1"),
-            MonitorLine.Of(3, Other, "HELLO", "3"),
-            MonitorLine.Of(4, Other, "CLIENT", "SETNAME", "store-2"),
-            MonitorLine.Of(5, Other, "EVALSHA", MigrateSha, "1", Lock, "4"),
-            MonitorLine.Of(6, "lua", "GET", Lock),
-            MonitorLine.Of(7, Other, "CLIENT", "SETNAME", "renamed"),
-            MonitorLine.Of(8, Other, "PING"),
+            MonitorLine.Of(1, _store, "AUTH", "(redacted)"),
+            MonitorLine.Of(2, _store, "HELLO", "3", "AUTH", "(redacted)", "(redacted)", "SETNAME", "store-1"),
+            MonitorLine.Of(3, _other, "HELLO", "3"),
+            MonitorLine.Of(4, _other, "CLIENT", "SETNAME", "store-2"),
+            MonitorLine.Of(5, _other, "EVALSHA", MigrateSha, "1", _lock, "4"),
+            MonitorLine.Of(6, "lua", "GET", _lock),
+            MonitorLine.Of(7, _other, "CLIENT", "SETNAME", "renamed"),
+            MonitorLine.Of(8, _other, "PING"),
         ];
 
         RecordingChecks.Attribute(lines).Select(l => (l.Name, l.Parent)).Should().Equal(
@@ -358,16 +358,16 @@ public sealed class CommandRecordingChecksTests
         // The server gives a closed connection's address to a new one; MONITOR shows each new connection's AUTH.
         List<MonitorLine> lines =
         [
-            MonitorLine.Of(1, Store, "GET", "named-before-the-recording"),
-            MonitorLine.Of(2, Store, "AUTH", "(redacted)"),
-            MonitorLine.Of(3, Store, "HELLO", "3"),
-            MonitorLine.Of(4, Store, "CLIENT", "SETNAME", "store-1"),
-            MonitorLine.Of(5, Store, "EVALSHA", MigrateSha, "1", Lock, "5"),
-            MonitorLine.Of(6, "lua", "GET", Lock),
-            MonitorLine.Of(7, Store, "AUTH", "(redacted)"),
-            MonitorLine.Of(8, Store, "GET", "named-out-of-sight"),
+            MonitorLine.Of(1, _store, "GET", "named-before-the-recording"),
+            MonitorLine.Of(2, _store, "AUTH", "(redacted)"),
+            MonitorLine.Of(3, _store, "HELLO", "3"),
+            MonitorLine.Of(4, _store, "CLIENT", "SETNAME", "store-1"),
+            MonitorLine.Of(5, _store, "EVALSHA", MigrateSha, "1", _lock, "5"),
+            MonitorLine.Of(6, "lua", "GET", _lock),
+            MonitorLine.Of(7, _store, "AUTH", "(redacted)"),
+            MonitorLine.Of(8, _store, "GET", "named-out-of-sight"),
         ];
-        var known = listed ? new Dictionary<string, string>(StringComparer.Ordinal) { [Store] = "store-2" } : null;
+        var known = listed ? new Dictionary<string, string>(StringComparer.Ordinal) { [_store] = "store-2" } : null;
 
         var attributed = RecordingChecks.Attribute(lines, known);
 
@@ -391,18 +391,18 @@ public sealed class CommandRecordingChecksTests
         const string OtherHash = "q:{_shared}:store";
         List<MonitorLine> other =
         [
-            MonitorLine.Of(T + 1000, Store, "HGET", OtherHash, "layout"),
-            MonitorLine.Of(T + 1100, Store, "EVALSHA", MigrateSha, "2", OtherHash, "q:{_shared}:migration-lock", Now, Token, "0", "1"),
-            MonitorLine.Of(T + 1101, "lua", "HGET", OtherHash, "layout"),
+            MonitorLine.Of(_t + 1000, _store, "HGET", OtherHash, "layout"),
+            MonitorLine.Of(_t + 1100, _store, "EVALSHA", MigrateSha, "2", OtherHash, "q:{_shared}:migration-lock", _now, _token, "0", "1"),
+            MonitorLine.Of(_t + 1101, "lua", "HGET", OtherHash, "layout"),
         ];
         var lines = Migration();
         if (otherFirst)
         {
-            lines.InsertRange(0, [.. other, MonitorLine.Of(T + 2000, Store, "AUTH", "(redacted)")]);
+            lines.InsertRange(0, [.. other, MonitorLine.Of(_t + 2000, _store, "AUTH", "(redacted)")]);
         }
         else
         {
-            lines.AddRange([MonitorLine.Of(T + 9000, Store, "AUTH", "(redacted)"), .. other]);
+            lines.AddRange([MonitorLine.Of(_t + 9000, _store, "AUTH", "(redacted)"), .. other]);
         }
 
         Check(lines).Should().BeEmpty();
@@ -440,10 +440,10 @@ public sealed class CommandRecordingChecksTests
         var lines = Migration();
         lines.InsertRange(2,
         [
-            MonitorLine.Of(3, Store, "HELLO"),
-            MonitorLine.Of(4, Store, "EVAL", RecordingChecks.InfoScript, "0"),
+            MonitorLine.Of(3, _store, "HELLO"),
+            MonitorLine.Of(4, _store, "EVAL", RecordingChecks.InfoScript, "0"),
             MonitorLine.Of(5, "lua", "INFO"),
-            MonitorLine.Of(6, Store, "EVAL", RecordingChecks.ProbeScript, "0"),
+            MonitorLine.Of(6, _store, "EVAL", RecordingChecks.ProbeScript, "0"),
         ]);
 
         Check(lines).Should().BeEmpty();
@@ -463,11 +463,11 @@ public sealed class CommandRecordingChecksTests
         lines.AddRange(broken switch
         {
             "a command in the trivial script" =>
-                [MonitorLine.Of(T + 9000, Store, "EVAL", RecordingChecks.ProbeScript, "0"), MonitorLine.Of(T + 9001, "lua", "GET", Lock)],
+                [MonitorLine.Of(_t + 9000, _store, "EVAL", RecordingChecks.ProbeScript, "0"), MonitorLine.Of(_t + 9001, "lua", "GET", _lock)],
             "a write in the INFO script" =>
-                [MonitorLine.Of(T + 9000, Store, "EVAL", RecordingChecks.InfoScript, "0"), MonitorLine.Of(T + 9001, "lua", "SET", Lock, "x", "NX", "PX", "1")],
-            "another keyless script" => [MonitorLine.Of(T + 9000, Store, "EVAL", "return 2", "0")],
-            "the trivial script with a key" => [MonitorLine.Of(T + 9000, Store, "EVAL", RecordingChecks.ProbeScript, "1", Lock)],
+                [MonitorLine.Of(_t + 9000, _store, "EVAL", RecordingChecks.InfoScript, "0"), MonitorLine.Of(_t + 9001, "lua", "SET", _lock, "x", "NX", "PX", "1")],
+            "another keyless script" => [MonitorLine.Of(_t + 9000, _store, "EVAL", "return 2", "0")],
+            "the trivial script with a key" => [MonitorLine.Of(_t + 9000, _store, "EVAL", RecordingChecks.ProbeScript, "1", _lock)],
             _ => throw new ArgumentOutOfRangeException(nameof(broken), broken, "No such broken rule."),
         });
 
@@ -481,11 +481,11 @@ public sealed class CommandRecordingChecksTests
     {
         List<MonitorLine> lines =
         [
-            MonitorLine.Of(1, Store, "AUTH", "(redacted)"),
-            MonitorLine.Of(2, Store, "HELLO", "3", "AUTH", "(redacted)", "(redacted)", "SETNAME", "store-1"),
-            MonitorLine.Of(3, Store, "HELLO"),
-            MonitorLine.Of(4, Store, "INFO"),
-            MonitorLine.Of(5, Store, "GET", Lock),
+            MonitorLine.Of(1, _store, "AUTH", "(redacted)"),
+            MonitorLine.Of(2, _store, "HELLO", "3", "AUTH", "(redacted)", "(redacted)", "SETNAME", "store-1"),
+            MonitorLine.Of(3, _store, "HELLO"),
+            MonitorLine.Of(4, _store, "INFO"),
+            MonitorLine.Of(5, _store, "GET", _lock),
         ];
 
         var attributed = RecordingChecks.Attribute(lines);
@@ -501,20 +501,20 @@ public sealed class CommandRecordingChecksTests
     {
         List<(MonitorLine Line, bool Detection)> cases =
         [
-            (MonitorLine.Of(1, Store, "HELLO"), true),
-            (MonitorLine.Of(1, Store, "hello"), true),
-            (MonitorLine.Of(1, Store, "HELLO", "3"), false),
-            (MonitorLine.Of(1, Store, "INFO"), true),
-            (MonitorLine.Of(1, Store, "INFO", "replication"), false),
-            (MonitorLine.Of(1, Store, "EVAL", RecordingChecks.ProbeScript, "0"), true),
-            (MonitorLine.Of(1, Store, "EVAL", RecordingChecks.InfoScript, "0"), true),
-            (MonitorLine.Of(1, Store, "EVAL", RecordingChecks.ProbeScript, "1", Lock), false),
-            (MonitorLine.Of(1, Store, "EVAL", RedisScripts.MigrateLayout.Source, "0"), false),
-            (MonitorLine.Of(1, Store, "EVALSHA", MigrateSha, "0"), false),
-            (MonitorLine.Of(1, Store, "CONFIG", "GET", "maxmemory-policy"), true),
-            (MonitorLine.Of(1, Store, "CONFIG", "GET", "appendonly"), true),
-            (MonitorLine.Of(1, Store, "CONFIG", "GET", "maxmemory"), false),
-            (MonitorLine.Of(1, Store, "CONFIG", "SET", "appendonly", "yes"), false),
+            (MonitorLine.Of(1, _store, "HELLO"), true),
+            (MonitorLine.Of(1, _store, "hello"), true),
+            (MonitorLine.Of(1, _store, "HELLO", "3"), false),
+            (MonitorLine.Of(1, _store, "INFO"), true),
+            (MonitorLine.Of(1, _store, "INFO", "replication"), false),
+            (MonitorLine.Of(1, _store, "EVAL", RecordingChecks.ProbeScript, "0"), true),
+            (MonitorLine.Of(1, _store, "EVAL", RecordingChecks.InfoScript, "0"), true),
+            (MonitorLine.Of(1, _store, "EVAL", RecordingChecks.ProbeScript, "1", _lock), false),
+            (MonitorLine.Of(1, _store, "EVAL", RedisScripts.MigrateLayout.Source, "0"), false),
+            (MonitorLine.Of(1, _store, "EVALSHA", MigrateSha, "0"), false),
+            (MonitorLine.Of(1, _store, "CONFIG", "GET", "maxmemory-policy"), true),
+            (MonitorLine.Of(1, _store, "CONFIG", "GET", "appendonly"), true),
+            (MonitorLine.Of(1, _store, "CONFIG", "GET", "maxmemory"), false),
+            (MonitorLine.Of(1, _store, "CONFIG", "SET", "appendonly", "yes"), false),
             (MonitorLine.Of(1, "lua", "INFO"), false),
         ];
 
@@ -528,14 +528,14 @@ public sealed class CommandRecordingChecksTests
     {
         List<MonitorLine> lines =
         [
-            MonitorLine.Of(1, Store, "HELLO"),
-            MonitorLine.Of(2, Store, "EVAL", RecordingChecks.InfoScript, "0"),
+            MonitorLine.Of(1, _store, "HELLO"),
+            MonitorLine.Of(2, _store, "EVAL", RecordingChecks.InfoScript, "0"),
             MonitorLine.Of(3, "lua", "INFO"),
-            MonitorLine.Of(4, Store, "EVAL", RecordingChecks.ProbeScript, "0"),
-            MonitorLine.Of(5, Store, "TIME"),
-            MonitorLine.Of(6, Store, "EVALSHA", MigrateSha, "1", Lock, "6"),
-            MonitorLine.Of(7, "lua", "GET", Lock),
-            MonitorLine.Of(8, Store, "INFO"),
+            MonitorLine.Of(4, _store, "EVAL", RecordingChecks.ProbeScript, "0"),
+            MonitorLine.Of(5, _store, "TIME"),
+            MonitorLine.Of(6, _store, "EVALSHA", MigrateSha, "1", _lock, "6"),
+            MonitorLine.Of(7, "lua", "GET", _lock),
+            MonitorLine.Of(8, _store, "INFO"),
         ];
 
         RecordingChecks.WithoutDetection(lines).Select(l => l.Microseconds).Should().Equal(5, 6, 7);
@@ -547,16 +547,16 @@ public sealed class CommandRecordingChecksTests
     {
         List<MonitorLine> lines =
         [
-            MonitorLine.Of(1, Store, "HELLO"),
-            MonitorLine.Of(2, Store, "INFO"),
-            MonitorLine.Of(3, Store, "EVAL", RecordingChecks.ProbeScript, "0"),
-            MonitorLine.Of(4, Store, "HELLO"),
-            MonitorLine.Of(5, Store, "GET", Lock),
-            MonitorLine.Of(6, Store, "HELLO"),
-            MonitorLine.Of(7, Store, "EVAL", RecordingChecks.InfoScript, "0"),
+            MonitorLine.Of(1, _store, "HELLO"),
+            MonitorLine.Of(2, _store, "INFO"),
+            MonitorLine.Of(3, _store, "EVAL", RecordingChecks.ProbeScript, "0"),
+            MonitorLine.Of(4, _store, "HELLO"),
+            MonitorLine.Of(5, _store, "GET", _lock),
+            MonitorLine.Of(6, _store, "HELLO"),
+            MonitorLine.Of(7, _store, "EVAL", RecordingChecks.InfoScript, "0"),
             MonitorLine.Of(8, "lua", "INFO"),
-            MonitorLine.Of(9, Store, "EVAL", RecordingChecks.ProbeScript, "0"),
-            MonitorLine.Of(10, Store, "HELLO"),
+            MonitorLine.Of(9, _store, "EVAL", RecordingChecks.ProbeScript, "0"),
+            MonitorLine.Of(10, _store, "HELLO"),
         ];
 
         RecordingChecks.Checks(lines).Should().Equal(
@@ -566,11 +566,11 @@ public sealed class CommandRecordingChecksTests
     /// <summary>The store's server check on one connection, as its own multiplexer sends it, from <paramref name="at"/> on.</summary>
     private static IEnumerable<MonitorLine> Detection(long at) =>
     [
-        MonitorLine.Of(at, Store, "HELLO"),
-        MonitorLine.Of(at + 1, Store, "INFO"),
-        MonitorLine.Of(at + 2, Store, "EVAL", RecordingChecks.ProbeScript, "0"),
-        MonitorLine.Of(at + 3, Store, "CONFIG", "GET", "maxmemory-policy"),
-        MonitorLine.Of(at + 4, Store, "CONFIG", "GET", "appendonly"),
+        MonitorLine.Of(at, _store, "HELLO"),
+        MonitorLine.Of(at + 1, _store, "INFO"),
+        MonitorLine.Of(at + 2, _store, "EVAL", RecordingChecks.ProbeScript, "0"),
+        MonitorLine.Of(at + 3, _store, "CONFIG", "GET", "maxmemory-policy"),
+        MonitorLine.Of(at + 4, _store, "CONFIG", "GET", "appendonly"),
     ];
 
     private static string Time(long microseconds) => microseconds.ToString(CultureInfo.InvariantCulture);
@@ -581,18 +581,18 @@ public sealed class CommandRecordingChecksTests
     /// <summary>A migration as the store records it: the handshake, the lock, one TIME, the read, the two scripts.</summary>
     private static List<MonitorLine> Migration() =>
     [
-        MonitorLine.Of(1, Store, "HELLO", "3"),
-        MonitorLine.Of(2, Store, "CLIENT", "SETNAME", "store-1"),
-        MonitorLine.Of(T + 5000, Store, "SET", Lock, Token, "NX", "PX", "30000"),
-        MonitorLine.Of(T + 6000, Store, "TIME"),
-        MonitorLine.Of(T + 6500, Store, "HGET", StoreHash, "layout"),
-        MonitorLine.Of(T + 7000, Store, "EVALSHA", MigrateSha, "2", StoreHash, Lock, Now, Token, "0", "1"),
-        MonitorLine.Of(T + 7001, "lua", "GET", Lock),
-        MonitorLine.Of(T + 7002, "lua", "HGET", StoreHash, "layout"),
-        MonitorLine.Of(T + 7003, "lua", "HSET", StoreHash, "layout", "1"),
-        MonitorLine.Of(T + 8000, Store, "EVALSHA", RedisScripts.ReleaseMigrationLock.Sha1, "1", Lock, Now, Token),
-        MonitorLine.Of(T + 8001, "lua", "GET", Lock),
-        MonitorLine.Of(T + 8002, "lua", "DEL", Lock),
+        MonitorLine.Of(1, _store, "HELLO", "3"),
+        MonitorLine.Of(2, _store, "CLIENT", "SETNAME", "store-1"),
+        MonitorLine.Of(_t + 5000, _store, "SET", _lock, _token, "NX", "PX", "30000"),
+        MonitorLine.Of(_t + 6000, _store, "TIME"),
+        MonitorLine.Of(_t + 6500, _store, "HGET", _storeHash, "layout"),
+        MonitorLine.Of(_t + 7000, _store, "EVALSHA", MigrateSha, "2", _storeHash, _lock, _now, _token, "0", "1"),
+        MonitorLine.Of(_t + 7001, "lua", "GET", _lock),
+        MonitorLine.Of(_t + 7002, "lua", "HGET", _storeHash, "layout"),
+        MonitorLine.Of(_t + 7003, "lua", "HSET", _storeHash, "layout", "1"),
+        MonitorLine.Of(_t + 8000, _store, "EVALSHA", RedisScripts.ReleaseMigrationLock.Sha1, "1", _lock, _now, _token),
+        MonitorLine.Of(_t + 8001, "lua", "GET", _lock),
+        MonitorLine.Of(_t + 8002, "lua", "DEL", _lock),
     ];
 
     private static List<MonitorLine> Broken(string broken)
@@ -600,75 +600,75 @@ public sealed class CommandRecordingChecksTests
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
         var call = lines[evalsha];
-        void Add(params string[] arguments) => lines.Add(MonitorLine.Of(T + 9000, Store, arguments));
-        void ReplaceCall(params string[] arguments) => lines[evalsha] = MonitorLine.Of(call.Microseconds, Store, arguments);
+        void Add(params string[] arguments) => lines.Add(MonitorLine.Of(_t + 9000, _store, arguments));
+        void ReplaceCall(params string[] arguments) => lines[evalsha] = MonitorLine.Of(call.Microseconds, _store, arguments);
         void AddInScript(params string[] arguments) => lines.Insert(evalsha + 1, MonitorLine.Of(call.Microseconds + 1, "lua", arguments));
 
         switch (broken)
         {
-            case "KEYS": Add("KEYS", Prefix + "*"); break;
-            case "XADD": Add("XADD", Prefix + "{_shared}{default}:s", "*", "f", "v"); break;
-            case "XREADGROUP": Add("XREADGROUP", "GROUP", "g", "c", "STREAMS", Prefix + "{_shared}{default}:s", ">"); break;
-            case "HEXPIRE": Add("HEXPIRE", Prefix + "{_shared}{default}:job:1", "10", "FIELDS", "1", "f"); break;
-            case "HPERSIST": Add("HPERSIST", Prefix + "{_shared}{default}:job:1", "FIELDS", "1", "f"); break;
+            case "KEYS": Add("KEYS", _prefix + "*"); break;
+            case "XADD": Add("XADD", _prefix + "{_shared}{default}:s", "*", "f", "v"); break;
+            case "XREADGROUP": Add("XREADGROUP", "GROUP", "g", "c", "STREAMS", _prefix + "{_shared}{default}:s", ">"); break;
+            case "HEXPIRE": Add("HEXPIRE", _prefix + "{_shared}{default}:job:1", "10", "FIELDS", "1", "f"); break;
+            case "HPERSIST": Add("HPERSIST", _prefix + "{_shared}{default}:job:1", "FIELDS", "1", "f"); break;
             case "FUNCTION LOAD": Add("FUNCTION", "LOAD", "#!lua name=x"); break;
-            case "FCALL": Add("FCALL", "f", "1", Lock); break;
+            case "FCALL": Add("FCALL", "f", "1", _lock); break;
             case "CLIENT TRACKING": Add("CLIENT", "TRACKING", "on"); break;
-            case "ZRANGEBYLEX": Add("ZRANGEBYLEX", Prefix + "{_shared}{default}:nodes", "-", "+"); break;
+            case "ZRANGEBYLEX": Add("ZRANGEBYLEX", _prefix + "{_shared}{default}:nodes", "-", "+"); break;
             case "SELECT": Add("SELECT", "0"); break;
             case "WAIT": Add("WAIT", "1", "0"); break;
-            case "MSET": Add("MSET", Prefix + "{_shared}{default}:a", "1", Prefix + "{_shared}{default}:b", "2"); break;
+            case "MSET": Add("MSET", _prefix + "{_shared}{default}:a", "1", _prefix + "{_shared}{default}:b", "2"); break;
             case "PSUBSCRIBE": Add("PSUBSCRIBE", "bellhop*"); break;
-            case "SUBSCRIBE to keyspace events": Add("SUBSCRIBE", "__keyspace@0__:" + Lock); break;
+            case "SUBSCRIBE to keyspace events": Add("SUBSCRIBE", "__keyspace@0__:" + _lock); break;
             case "CONFIG SET notify-keyspace-events": Add("CONFIG", "SET", "notify-keyspace-events", "KEA"); break;
             case "FLUSHALL": Add("FLUSHALL"); break;
             case "SCRIPT LOAD": Add("SCRIPT", "LOAD", RedisScripts.MigrateLayout.Source); break;
-            case "SET without PX": Add("SET", Lock, Token, "NX"); break;
-            case "SET with EX": Add("SET", Lock, Token, "NX", "EX", "30"); break;
-            case "SET without NX": Add("SET", Lock, Token, "PX", "30000"); break;
-            case "a command on database 1": lines.Add(MonitorLine.Of(T + 9000, Store, "HGET", StoreHash, "layout").OnDatabase(1)); break;
+            case "SET without PX": Add("SET", _lock, _token, "NX"); break;
+            case "SET with EX": Add("SET", _lock, _token, "NX", "EX", "30"); break;
+            case "SET without NX": Add("SET", _lock, _token, "PX", "30000"); break;
+            case "a command on database 1": lines.Add(MonitorLine.Of(_t + 9000, _store, "HGET", _storeHash, "layout").OnDatabase(1)); break;
             case "a key outside the prefix": Add("GET", "other:x"); break;
-            case "a unique key written by HSET": Add("HSET", Prefix + "{_shared}{default}:unique:order-7", "f", "v"); break;
-            case "a unique key written by INCR": Add("INCR", Prefix + "{_shared}{default}:unique:order-7"); break;
-            case "a concurrency counter changed outside a script": Add("INCR", Prefix + "{_shared}:concurrency:k"); break;
+            case "a unique key written by HSET": Add("HSET", _prefix + "{_shared}{default}:unique:order-7", "f", "v"); break;
+            case "a unique key written by INCR": Add("INCR", _prefix + "{_shared}{default}:unique:order-7"); break;
+            case "a concurrency counter changed outside a script": Add("INCR", _prefix + "{_shared}:concurrency:k"); break;
             case "EVALSHA between MULTI and EXEC":
-                lines.Insert(evalsha, MonitorLine.Of(call.Microseconds - 1, Store, "MULTI"));
-                lines.Add(MonitorLine.Of(T + 9000, Store, "EXEC"));
+                lines.Insert(evalsha, MonitorLine.Of(call.Microseconds - 1, _store, "MULTI"));
+                lines.Add(MonitorLine.Of(_t + 9000, _store, "EXEC"));
                 break;
             case "no TIME before the script": lines.RemoveAll(l => l.Command == "TIME"); break;
             case "a TIME on another connection only":
-                lines[lines.FindIndex(l => l.Command == "TIME")] = MonitorLine.Of(T + 6000, Other, "TIME");
+                lines[lines.FindIndex(l => l.Command == "TIME")] = MonitorLine.Of(_t + 6000, _other, "TIME");
                 break;
             case "a TIME on the address's earlier connection only":
                 // The store's connection reconnects on the same address between the TIME and the script call.
                 lines.InsertRange(lines.FindIndex(l => l.Command == "TIME") + 1,
                 [
-                    MonitorLine.Of(T + 6100, Store, "AUTH", "(redacted)"),
-                    MonitorLine.Of(T + 6101, Store, "HELLO", "3"),
-                    MonitorLine.Of(T + 6102, Store, "CLIENT", "SETNAME", "store-1"),
+                    MonitorLine.Of(_t + 6100, _store, "AUTH", "(redacted)"),
+                    MonitorLine.Of(_t + 6101, _store, "HELLO", "3"),
+                    MonitorLine.Of(_t + 6102, _store, "CLIENT", "SETNAME", "store-1"),
                 ]);
                 break;
-            case "ARGV[1] older than the TIME": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 6000 - RecordingChecks.TimeSlackMicroseconds - 1), Token, "0", "1"); break;
+            case "ARGV[1] older than the TIME": ReplaceCall("EVALSHA", MigrateSha, "2", _storeHash, _lock, Time(_t + 6000 - RecordingChecks.TimeSlackMicroseconds - 1), _token, "0", "1"); break;
             case "ARGV[1] after every TIME":
-                lines.Insert(evalsha, MonitorLine.Of(T + 6900, Store, "TIME"));
-                lines[evalsha + 1] = MonitorLine.Of(T + 600_000, Store, ["EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 6900 + RecordingChecks.TimeSlackMicroseconds + 1), Token, "0", "1"]);
+                lines.Insert(evalsha, MonitorLine.Of(_t + 6900, _store, "TIME"));
+                lines[evalsha + 1] = MonitorLine.Of(_t + 600_000, _store, ["EVALSHA", MigrateSha, "2", _storeHash, _lock, Time(_t + 6900 + RecordingChecks.TimeSlackMicroseconds + 1), _token, "0", "1"]);
                 break;
             case "ARGV[1] later than the call beyond the slack":
-                ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 7000 + RecordingChecks.TimeSlackMicroseconds + 1), Token, "0", "1");
+                ReplaceCall("EVALSHA", MigrateSha, "2", _storeHash, _lock, Time(_t + 7000 + RecordingChecks.TimeSlackMicroseconds + 1), _token, "0", "1");
                 break;
-            case "ARGV[1] not an integer": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, "1.79e15", Token, "0", "1"); break;
+            case "ARGV[1] not an integer": ReplaceCall("EVALSHA", MigrateSha, "2", _storeHash, _lock, "1.79e15", _token, "0", "1"); break;
             case "TIME in a script": AddInScript("TIME"); break;
-            case "a script touching an undeclared key": AddInScript("GET", Prefix + "{_shared}:other"); break;
-            case "a script moving to an undeclared list": AddInScript("LMOVE", Lock, Prefix + "{_shared}:elsewhere", "LEFT", "RIGHT"); break;
-            case "KEYS of two hash tags": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Prefix + "{default}:x", Now, Token, "0", "1"); break;
-            case "a script with no KEYS": ReplaceCall("EVALSHA", MigrateSha, "0", Now, Token, "0", "1"); break;
-            case "a script command after no script call": lines.Insert(4, MonitorLine.Of(6001, "lua", "GET", Lock)); break;
-            case "a Streams command in a script": AddInScript("XADD", Lock, "*", "f", "v"); break;
+            case "a script touching an undeclared key": AddInScript("GET", _prefix + "{_shared}:other"); break;
+            case "a script moving to an undeclared list": AddInScript("LMOVE", _lock, _prefix + "{_shared}:elsewhere", "LEFT", "RIGHT"); break;
+            case "KEYS of two hash tags": ReplaceCall("EVALSHA", MigrateSha, "2", _storeHash, _prefix + "{default}:x", _now, _token, "0", "1"); break;
+            case "a script with no KEYS": ReplaceCall("EVALSHA", MigrateSha, "0", _now, _token, "0", "1"); break;
+            case "a script command after no script call": lines.Insert(4, MonitorLine.Of(6001, "lua", "GET", _lock)); break;
+            case "a Streams command in a script": AddInScript("XADD", _lock, "*", "f", "v"); break;
             case "EVAL in a script": AddInScript("EVAL", "return 1", "0"); break;
-            case "SET without NX in a script": AddInScript("SET", Lock, "x", "PX", "100"); break;
+            case "SET without NX in a script": AddInScript("SET", _lock, "x", "PX", "100"); break;
             case "EVAL with no EVALSHA before it": ReplaceCall(["EVAL", RedisScripts.MigrateLayout.Source, .. call.Arguments.Skip(2)]); break;
             case "EVAL after an EVALSHA of other arguments":
-                lines.Insert(evalsha + 1, MonitorLine.Of(call.Microseconds + 1, Store, ["EVAL", RedisScripts.MigrateLayout.Source, "2", StoreHash, Lock, Now, "another-token", "0", "1"]));
+                lines.Insert(evalsha + 1, MonitorLine.Of(call.Microseconds + 1, _store, ["EVAL", RedisScripts.MigrateLayout.Source, "2", _storeHash, _lock, _now, "another-token", "0", "1"]));
                 break;
             case "EVALSHA of a script that is not the store's": ReplaceCall(["EVALSHA", new string('0', 40), .. call.Arguments.Skip(2)]); break;
             default: throw new ArgumentOutOfRangeException(nameof(broken), broken, "No such broken rule.");

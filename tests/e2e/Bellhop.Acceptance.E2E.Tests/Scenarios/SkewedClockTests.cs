@@ -13,16 +13,16 @@ namespace Bellhop.Acceptance.Tests.Scenarios;
 /// </summary>
 public sealed class SkewedClockTests(DemoApps apps)
 {
-    private static readonly TimeSpan Skew = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan Lease = ScenarioCluster.LeaseDuration;
+    private static readonly TimeSpan _skew = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan _lease = ScenarioCluster.LeaseDuration;
 
     // How far a measured skew may be from the offset: the container's clock and the machine's may differ a little.
-    private static readonly TimeSpan SkewTolerance = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan _skewTolerance = TimeSpan.FromSeconds(5);
 
     // How far a stamp of the store's may be from a read of its clock around it: a statement's now and a later read's.
-    private static readonly TimeSpan StampTolerance = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _stampTolerance = TimeSpan.FromSeconds(1);
 
-    private static readonly TimeSpan Delay = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _delay = TimeSpan.FromSeconds(10);
 
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(ScenarioStores.Selected), MemberType = typeof(ScenarioStores))]
@@ -50,20 +50,20 @@ public sealed class SkewedClockTests(DemoApps apps)
             return;
         }
 
-        var ahead = await cluster.StartNodeAsync("worker-ahead", ScenarioRoles.Worker, $"--Scenario:ClockOffset={Skew:c}", "--Bellhop:Worker:Queues:0=ahead");
-        var behind = await cluster.StartNodeAsync("worker-behind", ScenarioRoles.Worker, $"--Scenario:ClockOffset=-{Skew:c}", "--Bellhop:Worker:Queues:0=behind");
+        var ahead = await cluster.StartNodeAsync("worker-ahead", ScenarioRoles.Worker, $"--Scenario:ClockOffset={_skew:c}", "--Bellhop:Worker:Queues:0=ahead");
+        var behind = await cluster.StartNodeAsync("worker-behind", ScenarioRoles.Worker, $"--Scenario:ClockOffset=-{_skew:c}", "--Bellhop:Worker:Queues:0=behind");
 
         await record.StepAsync(WarningStep, WarningExpected, async observed =>
         {
-            foreach (var (node, direction, offset) in new[] { (ahead, "ahead of", Skew), (behind, "behind", -Skew) })
+            foreach (var (node, direction, offset) in new[] { (ahead, "ahead of", _skew), (behind, "behind", -_skew) })
             {
                 var clocks = await node.ReadClocksAsync();
                 var warning = await node.WaitForEventAsync(1018, "warns that its clock is skewed from the store's");
                 observed.Add($"{node.Name} reads {clocks.Node:O} while the store reads {clocks.Store:O}; {warning.EventId} {warning.Level}: {warning.Message}");
-                (clocks.Node - clocks.Store).Should().BeCloseTo(offset, SkewTolerance, "the node's clock is skewed by its offset from the store's, which keeps the machine's");
+                (clocks.Node - clocks.Store).Should().BeCloseTo(offset, _skewTolerance, "the node's clock is skewed by its offset from the store's, which keeps the machine's");
                 warning.Level.Should().Be("Warning");
                 warning.State["Direction"].Should().Be(direction);
-                TimeSpan.Parse(warning.State["Skew"], CultureInfo.InvariantCulture).Should().BeCloseTo(Skew, SkewTolerance, "the warning names the measured skew");
+                TimeSpan.Parse(warning.State["Skew"], CultureInfo.InvariantCulture).Should().BeCloseTo(_skew, _skewTolerance, "the warning names the measured skew");
             }
         });
 
@@ -72,7 +72,7 @@ public sealed class SkewedClockTests(DemoApps apps)
             // The store's clock is also read on the client node, which is not skewed: stamps compared only with each
             // other would agree as well if the store took its now from the node ahead.
             var before = (await cluster.Client.ReadClocksAsync()).Store;
-            var id = await ahead.CreateJobAsync($"schedule-to ahead {Delay.TotalSeconds:0} skew-due");
+            var id = await ahead.CreateJobAsync($"schedule-to ahead {_delay.TotalSeconds:0} skew-due");
             var created = (await cluster.Client.ReadClocksAsync()).Store;
             var scheduled = (await ahead.GetJobAsync(id))!;
             var job = await ahead.UntilFinishedAsync(id, TimeSpan.FromSeconds(90));
@@ -80,17 +80,17 @@ public sealed class SkewedClockTests(DemoApps apps)
             var history = (await ahead.ReadHistoryAsync(id))!;
             observed.Add($"the store's clock, read on {cluster.Client.Name}: {before:O} before the create, {created:O} after it, {after:O} once the job finished");
             observed.Add($"job {id} created {scheduled.CreatedAt:O}, due {scheduled.ScheduledAt:O}; {history.Describe()}; runs {cluster.RunsOf(id)}");
-            scheduled.CreatedAt.Should().BeOnOrAfter(before - StampTolerance).And.BeOnOrBefore(created + StampTolerance, "the store stamps the job with its own now, not the node's");
-            scheduled.ScheduledAt!.Value.Should().BeOnOrAfter(before + Delay - StampTolerance).And.BeOnOrBefore(created + Delay + StampTolerance, "the delay counts from the store's now");
-            (scheduled.ScheduledAt.Value - scheduled.CreatedAt).Should().BeCloseTo(Delay, TimeSpan.FromSeconds(1), "the delay counts from the store's now");
+            scheduled.CreatedAt.Should().BeOnOrAfter(before - _stampTolerance).And.BeOnOrBefore(created + _stampTolerance, "the store stamps the job with its own now, not the node's");
+            scheduled.ScheduledAt!.Value.Should().BeOnOrAfter(before + _delay - _stampTolerance).And.BeOnOrBefore(created + _delay + _stampTolerance, "the delay counts from the store's now");
+            (scheduled.ScheduledAt.Value - scheduled.CreatedAt).Should().BeCloseTo(_delay, TimeSpan.FromSeconds(1), "the delay counts from the store's now");
             job.State.Should().Be(JobState.Succeeded);
             var promoted = history.Single(t => t.To == JobState.Enqueued);
             var claimed = history.Single(t => t.Reason == JobTransitionReason.Claimed);
-            claimed.At.Should().BeOnOrBefore(after + StampTolerance, "the store stamps the claim with its own now, not the node's");
+            claimed.At.Should().BeOnOrBefore(after + _stampTolerance, "the store stamps the claim with its own now, not the node's");
             promoted.At.Should().BeOnOrAfter(scheduled.ScheduledAt.Value, "it is enqueued once the store's clock reaches its due time");
             claimed.At.Should().BeOnOrAfter(scheduled.ScheduledAt.Value, "it is claimed once the store's clock reaches its due time");
             claimed.Node.Should().Contain($":{ahead.Id}:", "only the node ahead drains its queue");
-            (claimed.At - scheduled.ScheduledAt.Value).Should().BeLessThan(Skew / 2, "the skew does not delay it either");
+            (claimed.At - scheduled.ScheduledAt.Value).Should().BeLessThan(_skew / 2, "the skew does not delay it either");
         });
 
         await record.StepAsync(LeaseStep, LeaseExpected, async observed =>
@@ -101,7 +101,7 @@ public sealed class SkewedClockTests(DemoApps apps)
 
             // Three leases: a lease stamped by the node's clock would have ended two minutes before it was taken.
             var held = DateTimeOffset.UtcNow;
-            while (DateTimeOffset.UtcNow - held < 3 * Lease)
+            while (DateTimeOffset.UtcNow - held < 3 * _lease)
             {
                 var running = (await cluster.Client.GetJobAsync(id))!;
                 running.State.Should().Be(JobState.Processing, "the lease of a running holder does not end");
@@ -117,8 +117,8 @@ public sealed class SkewedClockTests(DemoApps apps)
                 .Where(l => l.IsBellhop && l.EventId is 2020 or 2029 && l.State.GetValueOrDefault("JobId") == id)
                 .Select(l => DateTimeOffset.Parse(l.State["LeaseExpiresAt"], CultureInfo.InvariantCulture))
                 .ToList();
-            observed.Add($"job {id} claimed by {behind.Name} at {claimedAt:O}, held {3 * Lease.TotalSeconds:0} s; lease ends stamped {string.Join(", ", leaseEnds.Select(e => e.ToString("HH:mm:ss", CultureInfo.InvariantCulture)))}; {history.Describe()}; events {cluster.EventsOf(id)}");
-            leaseEnds.Should().NotBeEmpty().And.OnlyContain(e => e >= claimedAt + Lease - TimeSpan.FromSeconds(1), "each lease runs LeaseDuration from the store's now, not from the node's two minutes earlier");
+            observed.Add($"job {id} claimed by {behind.Name} at {claimedAt:O}, held {3 * _lease.TotalSeconds:0} s; lease ends stamped {string.Join(", ", leaseEnds.Select(e => e.ToString("HH:mm:ss", CultureInfo.InvariantCulture)))}; {history.Describe()}; events {cluster.EventsOf(id)}");
+            leaseEnds.Should().NotBeEmpty().And.OnlyContain(e => e >= claimedAt + _lease - TimeSpan.FromSeconds(1), "each lease runs LeaseDuration from the store's now, not from the node's two minutes earlier");
             job.State.Should().Be(JobState.Succeeded);
             job.Attempt.Should().Be(1);
             history.Select(t => t.Reason).Should().Equal(JobTransitionReason.Created, JobTransitionReason.Claimed, JobTransitionReason.Succeeded);

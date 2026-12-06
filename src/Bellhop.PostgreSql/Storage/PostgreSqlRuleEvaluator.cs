@@ -36,14 +36,14 @@ namespace Bellhop.PostgreSql.Storage;
 internal sealed class PostgreSqlRuleEvaluator
 {
     // A failure-rate evaluation counts at most this many pages of transitions; the rest wait for the next one.
-    private const int RatePageSize = 10_000;
-    private const int MaxRatePages = 3;
+    private const int _ratePageSize = 10_000;
+    private const int _maxRatePages = 3;
 
     // The most counts per job name one evaluation drops: a minute's row each minute is all the steady state adds.
-    private const int RatePrunePerName = 100;
+    private const int _ratePrunePerName = 100;
 
     // The counts per minute a window can reach back to; older ones are dropped but the latest of them, a window's start.
-    private static readonly long KeptRateMicroseconds = NotificationRule.MaxDuration.Ticks / TimeSpan.TicksPerMicrosecond;
+    private static readonly long _keptRateMicroseconds = NotificationRule.MaxDuration.Ticks / TimeSpan.TicksPerMicrosecond;
 
     private readonly Func<NpgsqlConnection, NpgsqlTransaction, string, NotificationFiring, CancellationToken, Task<NotificationDelivery>> _decide;
     private readonly string _getVersion;
@@ -206,7 +206,7 @@ internal sealed class PostgreSqlRuleEvaluator
                 FROM {s}.job_transitions AS t
                 WHERE t.id > (SELECT p.last_transition FROM {s}.notification_rate_progress AS p WHERE p.singleton)
                 ORDER BY t.id
-                LIMIT {RatePageSize}
+                LIMIT {_ratePageSize}
             ), ended AS MATERIALIZED (
                 SELECT (SELECT j.name FROM {s}.jobs AS j WHERE j.id = g.job_id) AS name, g.at, g.reason
                 FROM page AS g
@@ -255,7 +255,7 @@ internal sealed class PostgreSqlRuleEvaluator
                 FROM {s}.notification_rate_totals AS t
                 CROSS JOIN LATERAL (
                     SELECT c.minute FROM {s}.notification_rate_counts AS c
-                    WHERE c.name = t.name AND c.minute < now() - {KeptRateMicroseconds} * interval '1 microsecond'
+                    WHERE c.name = t.name AND c.minute < now() - {_keptRateMicroseconds} * interval '1 microsecond'
                     ORDER BY c.minute DESC
                     LIMIT 1
                 ) AS kept
@@ -263,7 +263,7 @@ internal sealed class PostgreSqlRuleEvaluator
                     SELECT c.ctid FROM {s}.notification_rate_counts AS c
                     WHERE c.name = t.name AND c.minute < kept.minute
                     ORDER BY c.minute
-                    LIMIT {RatePrunePerName}
+                    LIMIT {_ratePrunePerName}
                 ) AS d))
             """;
 
@@ -643,7 +643,7 @@ internal sealed class PostgreSqlRuleEvaluator
 
     /// <summary>
     /// Brings the failure-rate counts up to date: starts them at the latest transition when none were kept, counts up to
-    /// <see cref="MaxRatePages"/> pages of the transitions after the last one counted, and drops the counts no window can
+    /// <see cref="_maxRatePages"/> pages of the transitions after the last one counted, and drops the counts no window can
     /// reach.
     /// </summary>
     private async Task CountRatesAsync(Run run, CancellationToken ct)
@@ -654,15 +654,15 @@ internal sealed class PostgreSqlRuleEvaluator
         }
 
         var behind = true;
-        for (var page = 0; page < MaxRatePages && behind; page++)
+        for (var page = 0; page < _maxRatePages && behind; page++)
         {
             await using var command = run.Command(_countRates);
-            behind = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is int counted && counted == RatePageSize;
+            behind = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is int counted && counted == _ratePageSize;
         }
 
         if (behind && Interlocked.Exchange(ref _ratesBehind, 1) == 0)
         {
-            PostgreSqlLog.NotificationRatesBehind(_logger, _schema, MaxRatePages * RatePageSize);
+            PostgreSqlLog.NotificationRatesBehind(_logger, _schema, _maxRatePages * _ratePageSize);
         }
         else if (!behind && Interlocked.Exchange(ref _ratesBehind, 0) == 1)
         {

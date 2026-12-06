@@ -13,7 +13,7 @@ namespace Bellhop.PostgreSql.Tests.Schema;
 /// </summary>
 public sealed class ApiKeyMigrationTests(PostgresServer server)
 {
-    private static readonly DateTimeOffset CreatedAt = new(2026, 12, 3, 9, 30, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _createdAt = new(2026, 12, 3, 9, 30, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -59,8 +59,8 @@ public sealed class ApiKeyMigrationTests(PostgresServer server)
         KeyHash = Hash(hashDigit),
         CreatedBy = "operator",
         Dashboard = "/jobs",
-        CreatedAt = CreatedAt,
-        ExpiresAt = CreatedAt.AddDays(90),
+        CreatedAt = _createdAt,
+        ExpiresAt = _createdAt.AddDays(90),
     };
 
     private static string Hash(char digit) => new(digit, NewApiKey.KeyHashLength);

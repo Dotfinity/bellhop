@@ -14,7 +14,7 @@ internal static class NotificationCommands
 {
     // What StackExchange.Redis sends of its own on a connection, none of which reads or writes a key. The GET of its
     // tie-breaker key is left out on purpose: a node's own multiplexer must not send it.
-    private static readonly HashSet<string> Handshake = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> _handshake = new(StringComparer.Ordinal)
     {
         "AUTH", "HELLO", "PING", "ECHO", "INFO", "QUIT", "ROLE",
     };
@@ -55,7 +55,7 @@ internal static class NotificationCommands
                 { Command: "CLIENT", Subcommand: "SETNAME" or "SETINFO" or "ID" } => null,
                 { Command: "CONFIG", Subcommand: "GET" } => null,
                 { Command: "CLUSTER", Subcommand: "NODES" or "SLOTS" or "SHARDS" } => null,
-                _ when Handshake.Contains(line.Command) => null,
+                _ when _handshake.Contains(line.Command) => null,
                 _ => "a node sends Redis only PUBLISH, SUBSCRIBE and UNSUBSCRIBE: it never reads or writes a key",
             };
             if (problem is not null)

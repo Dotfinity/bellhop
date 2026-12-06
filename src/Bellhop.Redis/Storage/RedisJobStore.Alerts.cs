@@ -12,7 +12,7 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     // How many entries one read of the enqueued jobs or the heartbeats takes.
-    private const int AlertPageSize = 1_000;
+    private const int _alertPageSize = 1_000;
 
     // 1 once this store recorded its namespace in the register of namespaces.
     private int _namespaceRecorded;
@@ -264,7 +264,7 @@ internal sealed partial class RedisJobStore
 
         call.Add("1");
         call.Add(call.Key(_keys.AlertMarks(AlertLogs.Nodes)));
-        call.Add(now - RedisText.Microseconds(NodeRecordKept));
+        call.Add(now - RedisText.Microseconds(_nodeRecordKept));
         call.Add(at);
         call.Add(after);
         call.Add(taken.Count);
@@ -284,9 +284,9 @@ internal sealed partial class RedisJobStore
         IDatabase database, RedisKeys keys, string name, StoredVersion version, long lostAt, int maxCount)
     {
         var lost = new List<(long, string, string)>();
-        for (var skip = 0; lost.Count < maxCount; skip += AlertPageSize)
+        for (var skip = 0; lost.Count < maxCount; skip += _alertPageSize)
         {
-            var page = await database.SortedSetRangeByScoreWithScoresAsync(keys.NodeHeartbeats, version.NodesAt, lostAt, skip: skip, take: AlertPageSize)
+            var page = await database.SortedSetRangeByScoreWithScoresAsync(keys.NodeHeartbeats, version.NodesAt, lostAt, skip: skip, take: _alertPageSize)
                 .ConfigureAwait(false);
             var candidates = page
                 .Select(e => (At: (long)e.Score, Node: (string)e.Element!))
@@ -301,7 +301,7 @@ internal sealed partial class RedisJobStore
                 }
             }
 
-            if (page.Length < AlertPageSize)
+            if (page.Length < _alertPageSize)
             {
                 break;
             }

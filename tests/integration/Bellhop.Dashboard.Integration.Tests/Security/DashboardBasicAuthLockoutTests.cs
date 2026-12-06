@@ -11,9 +11,9 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class DashboardBasicAuthLockoutTests
 {
-    private static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan _window = TimeSpan.FromMinutes(15);
 
-    private static readonly string[] Addresses = ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5"];
+    private static readonly string[] _addresses = ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5"];
 
     [Fact]
     [Trait("Req", "REQ-304")]
@@ -41,13 +41,13 @@ public sealed class DashboardBasicAuthLockoutTests
     public async Task AUserWhoFailsOnceFromEachOfFiveAddresses_IsLockedOut_ThoughNoAddressIs()
     {
         await using var app = await BasicAuthApp.StartAsync();
-        foreach (var address in Addresses)
+        foreach (var address in _addresses)
         {
             await app.FailAsync(BasicAuthUser.Alice.Name, address);
         }
 
         (await app.SignInAsync(BasicAuthUser.Alice, BasicAuthApp.Home)).Status.Should().Be(HttpStatusCode.Unauthorized);
-        foreach (var address in Addresses)
+        foreach (var address in _addresses)
         {
             (await app.SignInAsync(BasicAuthUser.Bob, address)).Status.Should().Be(HttpStatusCode.OK, "{0} failed only once", address);
         }
@@ -73,7 +73,7 @@ public sealed class DashboardBasicAuthLockoutTests
 
         var locked = app.App.Logged("DashboardBasicAuthLockedOut").Should().ContainSingle().Subject;
         (locked.Level, locked.Value("Subject"), locked.Value("Failures"), locked.Value("Window"))
-            .Should().Be((LogLevel.Warning, (object?)$"the client address {BasicAuthApp.Office}", (object?)5, (object?)Window));
+            .Should().Be((LogLevel.Warning, (object?)$"the client address {BasicAuthApp.Office}", (object?)5, (object?)_window));
     }
 
     [Theory]
@@ -88,13 +88,13 @@ public sealed class DashboardBasicAuthLockoutTests
         var fifth = app.Clock.GetUtcNow();
         var (user, address) = Victim(kind);
 
-        app.Clock.Advance(Window - TimeSpan.FromSeconds(1));
+        app.Clock.Advance(_window - TimeSpan.FromSeconds(1));
         (await app.SignInAsync(user, address)).Status.Should().Be(HttpStatusCode.Unauthorized, "less than the window has passed");
 
-        app.Clock.SetUtcNow(fifth + Window + TimeSpan.FromSeconds(1));
+        app.Clock.SetUtcNow(fifth + _window + TimeSpan.FromSeconds(1));
         (await app.SignInAsync(user, address)).Status.Should().Be(HttpStatusCode.OK, "the refused attempt did not extend the lockout");
         var locked = app.App.Logged("DashboardBasicAuthLockedOut").Should().ContainSingle().Subject;
-        locked.Value("LockedUntil").Should().Be(fifth + Window);
+        locked.Value("LockedUntil").Should().Be(fifth + _window);
     }
 
     [Theory]
@@ -107,7 +107,7 @@ public sealed class DashboardBasicAuthLockoutTests
         await using var app = await BasicAuthApp.StartAsync(BasicAuthUser.Five);
         await FailAsync(app, kind, 4);
 
-        app.Clock.Advance(Window + TimeSpan.FromSeconds(1));
+        app.Clock.Advance(_window + TimeSpan.FromSeconds(1));
         await FailAsync(app, kind, 1);
 
         var (user, address) = Victim(kind);
@@ -122,11 +122,11 @@ public sealed class DashboardBasicAuthLockoutTests
         await using var app = await BasicAuthApp.StartAsync();
         for (var i = 0; i < 4; i++)
         {
-            await app.FailAsync(BasicAuthUser.Alice.Name, Addresses[i]);
+            await app.FailAsync(BasicAuthUser.Alice.Name, _addresses[i]);
         }
 
         (await app.SignInAsync(BasicAuthUser.Alice, BasicAuthApp.Home)).Status.Should().Be(HttpStatusCode.OK);
-        await app.FailAsync(BasicAuthUser.Alice.Name, Addresses[4]);
+        await app.FailAsync(BasicAuthUser.Alice.Name, _addresses[4]);
 
         (await app.SignInAsync(BasicAuthUser.Alice, BasicAuthApp.Home)).Status.Should().Be(HttpStatusCode.Unauthorized, "the verified password is not let past the lockout");
     }
@@ -230,7 +230,7 @@ public sealed class DashboardBasicAuthLockoutTests
 
             if (kind == "user")
             {
-                await app.FailAsync(BasicAuthUser.Alice.Name, Addresses[i]);
+                await app.FailAsync(BasicAuthUser.Alice.Name, _addresses[i]);
             }
             else
             {

@@ -12,7 +12,7 @@ internal static class BulkCreateStoreChecks
 {
     public const string Node = "client";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -101,7 +101,7 @@ internal static class BulkCreateStoreChecks
         var ids = creations.Select(c => c.JobId).ToList();
 
         var claimed = new List<JobId>();
-        var claim = new JobClaim("node-a", [Queue], ["PlainJob"], Lease);
+        var claim = new JobClaim("node-a", [Queue], ["PlainJob"], _lease);
         while (await store.ClaimJobAsync(claim, Ct) is { } job)
         {
             claimed.Add(job.Job.Id);

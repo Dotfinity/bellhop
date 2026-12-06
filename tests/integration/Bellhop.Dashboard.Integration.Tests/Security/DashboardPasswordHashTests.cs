@@ -11,62 +11,62 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class DashboardPasswordHashTests
 {
-    private const string Password = "pw-helper-1f6b3c2d";
+    private const string _password = "pw-helper-1f6b3c2d";
 
     // Each costs 600,000 iterations, so they are made once for the class.
-    private static readonly Lazy<string> First = new(() => DashboardPasswordHash.Create(Password));
-    private static readonly Lazy<string> Second = new(() => DashboardPasswordHash.Create(Password));
+    private static readonly Lazy<string> _first = new(() => DashboardPasswordHash.Create(_password));
+    private static readonly Lazy<string> _second = new(() => DashboardPasswordHash.Create(_password));
 
-    private static readonly string Salt16 = Base64(new byte[16]);
-    private static readonly string Hash32 = Base64(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
+    private static readonly string _salt16 = Base64(new byte[16]);
+    private static readonly string _hash32 = Base64(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
 
     public static TheoryData<string, string> Unsupported => new()
     {
-        { Password, "it may be the password itself, in plain text" },
+        { _password, "it may be the password itself, in plain text" },
         { "hunter2", "it may be the password itself, in plain text" },
-        { " $pbkdf2-sha256$i=600000$" + Salt16 + "$" + Hash32, "it may be the password itself, in plain text" },
+        { " $pbkdf2-sha256$i=600000$" + _salt16 + "$" + _hash32, "it may be the password itself, in plain text" },
         { "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRzb21lc2FsdA$RdescudvJCsgt3ub+b+dWRWJTmaaJObGRdescudvJCs", "Argon2" },
         { "$argon2i$v=19$m=4096,t=3,p=1$c29tZXNhbHQ$iWh06vD8Fy27wf9npn6FXWiCX4K6pW6Ue1Bnzz07Z8A", "Argon2" },
-        { "$pbkdf2-sha1$i=600000$" + Salt16 + "$" + Base64(new byte[20]), "PBKDF2-HMAC-SHA1" },
-        { "$pbkdf2$600000$" + Salt16 + "$" + Base64(new byte[20]), "PBKDF2-HMAC-SHA1" },
+        { "$pbkdf2-sha1$i=600000$" + _salt16 + "$" + Base64(new byte[20]), "PBKDF2-HMAC-SHA1" },
+        { "$pbkdf2$600000$" + _salt16 + "$" + Base64(new byte[20]), "PBKDF2-HMAC-SHA1" },
         { "$2b$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW", "it is not in the form" },
-        { "$pbkdf2-sha512$i=600000$" + Salt16 + "$" + Hash32, "it is not in the form" },
-        { "$PBKDF2-SHA256$i=600000$" + Salt16 + "$" + Hash32, "it is not in the form" },
-        { "$pbkdf2-sha256$i=599999$" + Salt16 + "$" + Hash32, "fewer than 600,000 iterations" },
-        { "$pbkdf2-sha256$i=1$" + Salt16 + "$" + Hash32, "fewer than 600,000 iterations" },
-        { "$pbkdf2-sha256$i=10000001$" + Salt16 + "$" + Hash32, "more than 10,000,000 iterations" },
-        { "$pbkdf2-sha256$i=999999999999$" + Salt16 + "$" + Hash32, "more than 10,000,000 iterations" },
-        { "$pbkdf2-sha256$i=0600000$" + Salt16 + "$" + Hash32, "not a decimal number" },
-        { "$pbkdf2-sha256$i=+600000$" + Salt16 + "$" + Hash32, "not a decimal number" },
-        { "$pbkdf2-sha256$i=$" + Salt16 + "$" + Hash32, "not a decimal number" },
-        { "$pbkdf2-sha256$i=6e5$" + Salt16 + "$" + Hash32, "not a decimal number" },
-        { "$pbkdf2-sha256$i=600000$" + Salt16, "it is not in the form" },
-        { "$pbkdf2-sha256$i=600000$" + Salt16 + "$" + Hash32 + "$", "it is not in the form" },
-        { "$pbkdf2-sha256$i=600000$" + Base64(new byte[15]) + "$" + Hash32, "its salt is not 16 to 64 bytes" },
-        { "$pbkdf2-sha256$i=600000$" + Base64(new byte[65]) + "$" + Hash32, "its salt is not 16 to 64 bytes" },
-        { "$pbkdf2-sha256$i=600000$$" + Hash32, "its salt is not 16 to 64 bytes" },
-        { "$pbkdf2-sha256$i=600000$" + Convert.ToBase64String(new byte[16]) + "$" + Hash32, "its salt is not 16 to 64 bytes" },
-        { "$pbkdf2-sha256$i=600000$" + Salt16.Replace('A', '-') + "$" + Hash32, "its salt is not 16 to 64 bytes" },
-        { "$pbkdf2-sha256$i=600000$" + Salt16[..10] + " " + Salt16[11..] + "$" + Hash32, "its salt is not 16 to 64 bytes" },
-        { "$pbkdf2-sha256$i=600000$" + Salt16 + "$" + Base64(new byte[31]), "its hash is not 32 bytes" },
-        { "$pbkdf2-sha256$i=600000$" + Salt16 + "$" + Base64(new byte[33]), "its hash is not 32 bytes" },
-        { "$pbkdf2-sha256$i=600000$" + Salt16 + "$" + Convert.ToBase64String(new byte[32]), "its hash is not 32 bytes" },
-        { "$pbkdf2-sha256$i=600000$" + Salt16 + "$" + Hash32 + "\n", "its hash is not 32 bytes" },
+        { "$pbkdf2-sha512$i=600000$" + _salt16 + "$" + _hash32, "it is not in the form" },
+        { "$PBKDF2-SHA256$i=600000$" + _salt16 + "$" + _hash32, "it is not in the form" },
+        { "$pbkdf2-sha256$i=599999$" + _salt16 + "$" + _hash32, "fewer than 600,000 iterations" },
+        { "$pbkdf2-sha256$i=1$" + _salt16 + "$" + _hash32, "fewer than 600,000 iterations" },
+        { "$pbkdf2-sha256$i=10000001$" + _salt16 + "$" + _hash32, "more than 10,000,000 iterations" },
+        { "$pbkdf2-sha256$i=999999999999$" + _salt16 + "$" + _hash32, "more than 10,000,000 iterations" },
+        { "$pbkdf2-sha256$i=0600000$" + _salt16 + "$" + _hash32, "not a decimal number" },
+        { "$pbkdf2-sha256$i=+600000$" + _salt16 + "$" + _hash32, "not a decimal number" },
+        { "$pbkdf2-sha256$i=$" + _salt16 + "$" + _hash32, "not a decimal number" },
+        { "$pbkdf2-sha256$i=6e5$" + _salt16 + "$" + _hash32, "not a decimal number" },
+        { "$pbkdf2-sha256$i=600000$" + _salt16, "it is not in the form" },
+        { "$pbkdf2-sha256$i=600000$" + _salt16 + "$" + _hash32 + "$", "it is not in the form" },
+        { "$pbkdf2-sha256$i=600000$" + Base64(new byte[15]) + "$" + _hash32, "its salt is not 16 to 64 bytes" },
+        { "$pbkdf2-sha256$i=600000$" + Base64(new byte[65]) + "$" + _hash32, "its salt is not 16 to 64 bytes" },
+        { "$pbkdf2-sha256$i=600000$$" + _hash32, "its salt is not 16 to 64 bytes" },
+        { "$pbkdf2-sha256$i=600000$" + Convert.ToBase64String(new byte[16]) + "$" + _hash32, "its salt is not 16 to 64 bytes" },
+        { "$pbkdf2-sha256$i=600000$" + _salt16.Replace('A', '-') + "$" + _hash32, "its salt is not 16 to 64 bytes" },
+        { "$pbkdf2-sha256$i=600000$" + _salt16[..10] + " " + _salt16[11..] + "$" + _hash32, "its salt is not 16 to 64 bytes" },
+        { "$pbkdf2-sha256$i=600000$" + _salt16 + "$" + Base64(new byte[31]), "its hash is not 32 bytes" },
+        { "$pbkdf2-sha256$i=600000$" + _salt16 + "$" + Base64(new byte[33]), "its hash is not 32 bytes" },
+        { "$pbkdf2-sha256$i=600000$" + _salt16 + "$" + Convert.ToBase64String(new byte[32]), "its hash is not 32 bytes" },
+        { "$pbkdf2-sha256$i=600000$" + _salt16 + "$" + _hash32 + "\n", "its hash is not 32 bytes" },
     };
 
     public static TheoryData<string> Supported => new()
     {
-        "$pbkdf2-sha256$i=600000$" + Salt16 + "$" + Hash32,
-        "$pbkdf2-sha256$i=10000000$" + Salt16 + "$" + Hash32,
-        "$pbkdf2-sha256$i=600000$" + Base64(new byte[64]) + "$" + Hash32,
-        "$pbkdf2-sha256$i=600000$" + Base64(new byte[17]) + "$" + Hash32,
+        "$pbkdf2-sha256$i=600000$" + _salt16 + "$" + _hash32,
+        "$pbkdf2-sha256$i=10000000$" + _salt16 + "$" + _hash32,
+        "$pbkdf2-sha256$i=600000$" + Base64(new byte[64]) + "$" + _hash32,
+        "$pbkdf2-sha256$i=600000$" + Base64(new byte[17]) + "$" + _hash32,
     };
 
     [Fact]
     [Trait("Req", "TECH-94")]
     public void Create_WritesPbkdf2Sha256_At600000Iterations_WithA16ByteSaltAndA32ByteHash_WithoutPadding()
     {
-        var parts = First.Value.Split('$');
+        var parts = _first.Value.Split('$');
 
         parts.Should().HaveCount(5);
         (parts[0], parts[1], parts[2]).Should().Be((string.Empty, "pbkdf2-sha256", "i=600000"));
@@ -80,9 +80,9 @@ public sealed class DashboardPasswordHashTests
     [Trait("Req", "TECH-94")]
     public void Create_ComputesRfc2898Pbkdf2WithSha256_OverThePasswordsUtf8()
     {
-        DashboardPasswordHash.TryParse(First.Value, out var stored, out _).Should().BeTrue();
+        DashboardPasswordHash.TryParse(_first.Value, out var stored, out _).Should().BeTrue();
 
-        var expected = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(Password), stored!.Salt, 600_000, HashAlgorithmName.SHA256, 32);
+        var expected = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(_password), stored!.Salt, 600_000, HashAlgorithmName.SHA256, 32);
 
         stored.Hash.Should().Equal(expected, "the derived part is PBKDF2-HMAC-SHA256 of the password, computed apart from the helper");
     }
@@ -91,7 +91,7 @@ public sealed class DashboardPasswordHashTests
     [Trait("Req", "TECH-94")]
     public void TryParse_ReadsTheHelpersOutputBack_With600000Iterations()
     {
-        DashboardPasswordHash.TryParse(First.Value, out var stored, out var problem).Should().BeTrue(problem);
+        DashboardPasswordHash.TryParse(_first.Value, out var stored, out var problem).Should().BeTrue(problem);
 
         stored!.Iterations.Should().Be(DashboardPasswordHash.Iterations).And.Be(600_000);
         stored.Salt.Should().HaveCount(16);
@@ -102,13 +102,13 @@ public sealed class DashboardPasswordHashTests
     [Trait("Req", "TECH-94")]
     public void Create_TwiceForOnePassword_GivesTwoHashesWithDifferentSalts_AndBothVerify()
     {
-        DashboardPasswordHash.TryParse(First.Value, out var first, out _).Should().BeTrue();
-        DashboardPasswordHash.TryParse(Second.Value, out var second, out _).Should().BeTrue();
+        DashboardPasswordHash.TryParse(_first.Value, out var first, out _).Should().BeTrue();
+        DashboardPasswordHash.TryParse(_second.Value, out var second, out _).Should().BeTrue();
 
-        First.Value.Should().NotBe(Second.Value);
+        _first.Value.Should().NotBe(_second.Value);
         first!.Salt.Should().NotEqual(second!.Salt);
-        DashboardPasswordHash.Verify(Encoding.UTF8.GetBytes(Password), first).Should().BeTrue();
-        DashboardPasswordHash.Verify(Encoding.UTF8.GetBytes(Password), second).Should().BeTrue();
+        DashboardPasswordHash.Verify(Encoding.UTF8.GetBytes(_password), first).Should().BeTrue();
+        DashboardPasswordHash.Verify(Encoding.UTF8.GetBytes(_password), second).Should().BeTrue();
     }
 
     [Theory]
@@ -120,7 +120,7 @@ public sealed class DashboardPasswordHashTests
     [Trait("Req", "TECH-94")]
     public void Verify_AnyOtherPassword_Fails(string other)
     {
-        DashboardPasswordHash.TryParse(First.Value, out var stored, out _).Should().BeTrue();
+        DashboardPasswordHash.TryParse(_first.Value, out var stored, out _).Should().BeTrue();
 
         DashboardPasswordHash.Verify(Encoding.UTF8.GetBytes(other), stored!).Should().BeFalse();
     }

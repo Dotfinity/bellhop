@@ -8,11 +8,11 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     // A record starts with its state, the decimal value of ApiKeyState, which the scripts read and replace there.
-    private const string ActiveRecordState = "0";
+    private const string _activeRecordState = "0";
 
     // State, scope, creation, expiry, name, dashboard and creator. The dashboard's path may hold colons, so it is kept
     // percent-encoded (RFC 3986), which holds none; the creator comes last, as it may hold colons too.
-    private const int ApiKeyRecordParts = 7;
+    private const int _apiKeyRecordParts = 7;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -28,7 +28,7 @@ internal sealed partial class RedisJobStore
         var expires = key.ExpiresAt is { } expiresAt ? RedisText.Integer(RedisText.Microseconds(expiresAt)) : "";
         var record = string.Join(
             ':',
-            ActiveRecordState,
+            _activeRecordState,
             RedisText.Integer((long)key.Scope),
             RedisText.Integer(RedisText.Microseconds(key.CreatedAt)),
             expires,
@@ -155,9 +155,9 @@ internal sealed partial class RedisJobStore
     /// <exception cref="FormatException">The record is not in the layout's form; the message quotes neither it nor the hash.</exception>
     private ApiKeyInfo ApiKeyOf(string keyHash, string record)
     {
-        var parts = record.Split(':', ApiKeyRecordParts);
-        var state = parts.Length == ApiKeyRecordParts ? (ApiKeyState)RedisText.ParseInteger(parts[0]) : (ApiKeyState)(-1);
-        var scope = parts.Length == ApiKeyRecordParts ? (ApiKeyScope)RedisText.ParseInteger(parts[1]) : (ApiKeyScope)(-1);
+        var parts = record.Split(':', _apiKeyRecordParts);
+        var state = parts.Length == _apiKeyRecordParts ? (ApiKeyState)RedisText.ParseInteger(parts[0]) : (ApiKeyState)(-1);
+        var scope = parts.Length == _apiKeyRecordParts ? (ApiKeyScope)RedisText.ParseInteger(parts[1]) : (ApiKeyScope)(-1);
         if (!Enum.IsDefined(state) || !Enum.IsDefined(scope))
         {
             throw new FormatException(

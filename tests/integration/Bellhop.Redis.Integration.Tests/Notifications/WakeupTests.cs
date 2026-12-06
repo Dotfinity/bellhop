@@ -11,10 +11,10 @@ namespace Bellhop.Redis.Tests.Notifications;
 /// </summary>
 public sealed class WakeupTests(RedisServer server) : RedisTest(server)
 {
-    private static readonly string Payload = """{"To":"ada@example.com","Count":1}""";
+    private static readonly string _payload = """{"To":"ada@example.com","Count":1}""";
 
     // Only bounds a wait on what is due at once, so a broken build fails instead of hanging.
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(15);
 
     [Fact]
     [Trait("Req", "TECH-63")]
@@ -25,14 +25,14 @@ public sealed class WakeupTests(RedisServer server) : RedisTest(server)
             b => b.UseRedis(connection, o => o.KeyPrefix = Scope.Prefix).AddWorker(),
             new Dictionary<string, string?> { ["Bellhop:PollInterval"] = "1.00:00:00" });
         var enqueuer = Scope.CreateStore();
-        var first = (await enqueuer.CreateJobAsync(new NewJob("PlainJob", Payload, "default"), "node-a", Ct)).JobId;
+        var first = (await enqueuer.CreateJobAsync(new NewJob("PlainJob", _payload, "default"), "node-a", Ct)).JobId;
         await host.StartAsync();
         await UntilSucceededAsync(enqueuer, first, "the job enqueued before the node started");
         await UntilIdleAsync(ClientName(connection));
 
         var lines = await CallRecording.RecordAsync(Scope, async () =>
         {
-            var second = (await enqueuer.CreateJobAsync(new NewJob("PlainJob", Payload, "default"), "node-a", Ct)).JobId;
+            var second = (await enqueuer.CreateJobAsync(new NewJob("PlainJob", _payload, "default"), "node-a", Ct)).JobId;
             await UntilSucceededAsync(enqueuer, second, "the job enqueued while the node was idle");
         });
 
@@ -55,7 +55,7 @@ public sealed class WakeupTests(RedisServer server) : RedisTest(server)
         await UntilIdleAsync(application.ClientName);
         var enqueuer = Scope.CreateStore();
 
-        var id = (await enqueuer.CreateJobAsync(new NewJob("PlainJob", Payload, "default"), "node-a", Ct)).JobId;
+        var id = (await enqueuer.CreateJobAsync(new NewJob("PlainJob", _payload, "default"), "node-a", Ct)).JobId;
         await Task.Delay(TimeSpan.FromMilliseconds(500), Ct);
         (await enqueuer.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued, "the wake-up was lost, and the poll is not due");
 
@@ -108,7 +108,7 @@ public sealed class WakeupTests(RedisServer server) : RedisTest(server)
 
             (await store.GetJobAsync(ids[0], Ct))!.State.Should().Be(JobState.Succeeded);
             (await store.GetJobAsync(ids[1], Ct))!.State.Should().Be(JobState.Enqueued);
-            await waiting.WaitAsync(Within, Ct);
+            await waiting.WaitAsync(_within, Ct);
             await store.DisposeAsync();
         }
         finally
@@ -139,11 +139,11 @@ public sealed class WakeupTests(RedisServer server) : RedisTest(server)
                 return subscribed >= 0 && lines.Skip(subscribed).Any(l => l.Name == client && !l.Line.IsLua && IsClaim(l.Line));
             },
             "the worker subscribed and claimed",
-            Within);
+            _within);
         await Task.Delay(TimeSpan.FromMilliseconds(300), Ct);
     }
 
     private static Task UntilSucceededAsync(IJobStore store, JobId id, string what) =>
-        Polling.UntilAsync(async () => (await store.GetJobAsync(id, Ct))?.State == JobState.Succeeded, $"{what} succeeded", Within);
+        Polling.UntilAsync(async () => (await store.GetJobAsync(id, Ct))?.State == JobState.Succeeded, $"{what} succeeded", _within);
 
 }

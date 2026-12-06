@@ -29,16 +29,16 @@ namespace Bellhop.Sqlite.Storage;
 internal sealed class SqliteRuleEvaluator
 {
     // A failure-rate evaluation counts at most this many pages of transitions; the rest wait for the next one.
-    private const int RatePageSize = 10_000;
-    private const int MaxRatePages = 3;
+    private const int _ratePageSize = 10_000;
+    private const int _maxRatePages = 3;
 
     // The most counts per job name one evaluation drops: a minute's row each minute is all the steady state adds.
-    private const int RatePrunePerName = 100;
+    private const int _ratePrunePerName = 100;
 
     // A threshold or tolerance the trigger does not read is stored as -1 (no setting is negative), so the unique key
     // compares every version as values: SQLite keeps a NaN as NULL.
-    private const double NoThreshold = -1;
-    private const long NoTolerance = -1;
+    private const double _noThreshold = -1;
+    private const long _noTolerance = -1;
 
     private readonly Func<Scope, string, NotificationFiring, CancellationToken, Task<NotificationDelivery>> _decide;
     private readonly string _getVersion;
@@ -179,7 +179,7 @@ internal sealed class SqliteRuleEvaluator
 
         _ratePage = $"""
             SELECT count(*), max(p.id)
-            FROM (SELECT t.id FROM {transitions} AS t WHERE t.id > @after ORDER BY t.id LIMIT {RatePageSize}) AS p
+            FROM (SELECT t.id FROM {transitions} AS t WHERE t.id > @after ORDER BY t.id LIMIT {_ratePageSize}) AS p
             """;
 
         // The page's ended attempts, each given its job's name (a removed job's are skipped), counted per name and minute
@@ -244,7 +244,7 @@ internal sealed class SqliteRuleEvaluator
                             ORDER BY k.minute DESC
                             LIMIT 1)
                 ) AS d
-                WHERE d.place <= {RatePrunePerName})
+                WHERE d.place <= {_ratePrunePerName})
             """;
 
         // The ended attempts in the window are the totals less the latest counts at or before its start.
@@ -569,7 +569,7 @@ internal sealed class SqliteRuleEvaluator
 
     /// <summary>
     /// Brings the failure-rate counts up to date: starts them at the latest transition when none were kept, counts up to
-    /// <see cref="MaxRatePages"/> pages of the transitions after the last one counted, and drops the counts no window can
+    /// <see cref="_maxRatePages"/> pages of the transitions after the last one counted, and drops the counts no window can
     /// reach.
     /// </summary>
     private async Task CountRatesAsync(Scope scope, CancellationToken ct)
@@ -580,14 +580,14 @@ internal sealed class SqliteRuleEvaluator
         }
 
         var behind = true;
-        for (var page = 0; page < MaxRatePages && behind; page++)
+        for (var page = 0; page < _maxRatePages && behind; page++)
         {
-            behind = await CountRatePageAsync(scope, ct).ConfigureAwait(false) == RatePageSize;
+            behind = await CountRatePageAsync(scope, ct).ConfigureAwait(false) == _ratePageSize;
         }
 
         if (behind && Interlocked.Exchange(ref _ratesBehind, 1) == 0)
         {
-            SqliteLog.NotificationRatesBehind(_logger, _tablePrefix, MaxRatePages * RatePageSize);
+            SqliteLog.NotificationRatesBehind(_logger, _tablePrefix, _maxRatePages * _ratePageSize);
         }
         else if (!behind && Interlocked.Exchange(ref _ratesBehind, 0) == 1)
         {
@@ -706,8 +706,8 @@ internal sealed class SqliteRuleEvaluator
     {
         Add(parameters, "rule", SqliteType.Text, rule.Name);
         Add(parameters, "trigger", SqliteType.Integer, (long)rule.Trigger);
-        Add(parameters, "threshold", SqliteType.Real, rule.Threshold ?? NoThreshold);
-        Add(parameters, "tolerance_ticks", SqliteType.Integer, rule.Tolerance?.Ticks ?? NoTolerance);
+        Add(parameters, "threshold", SqliteType.Real, rule.Threshold ?? _noThreshold);
+        Add(parameters, "tolerance_ticks", SqliteType.Integer, rule.Tolerance?.Ticks ?? _noTolerance);
     }
 
     /// <summary>One evaluation in progress: its write, the lease holder, the rule and settings, and the deliveries it created.</summary>

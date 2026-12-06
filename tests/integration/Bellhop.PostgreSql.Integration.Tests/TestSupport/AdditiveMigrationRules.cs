@@ -25,11 +25,11 @@ namespace Bellhop.PostgreSql.Tests.TestSupport;
 /// </remarks>
 public static partial class AdditiveMigrationRules
 {
-    private const string NotKnownToAdd =
+    private const string _notKnownToAdd =
         "is not a statement the check knows only adds or widens (CREATE of a new object, ADD COLUMN, DROP NOT NULL, " +
         "SET DEFAULT, a widening TYPE change, INSERT ... ON CONFLICT DO NOTHING or the version stamp)";
 
-    private static readonly (Regex Pattern, string Why)[] Refusals =
+    private static readonly (Regex Pattern, string Why)[] _refusals =
     [
         (Drop(), "drops an object, a column, a constraint or a default"),
         (Rename(), "renames an object or a column"),
@@ -41,12 +41,12 @@ public static partial class AdditiveMigrationRules
         (Replace(), "replaces an existing object"),
     ];
 
-    private static readonly Regex[] AdditiveForms = [CreateObject(), AddColumn(), WidenColumn(), InsertIfMissing(), VersionStamp()];
+    private static readonly Regex[] _additiveForms = [CreateObject(), AddColumn(), WidenColumn(), InsertIfMissing(), VersionStamp()];
 
-    private static readonly HashSet<(string From, string To)> IntegerWidenings =
+    private static readonly HashSet<(string From, string To)> _integerWidenings =
         [("smallint", "integer"), ("smallint", "bigint"), ("integer", "bigint")];
 
-    private static readonly Dictionary<string, string> TypeAliases = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, string> _typeAliases = new(StringComparer.Ordinal)
     {
         ["int2"] = "smallint",
         ["int"] = "integer",
@@ -141,7 +141,7 @@ public static partial class AdditiveMigrationRules
 
     private static IEnumerable<string> Problems(string statement, IReadOnlyDictionary<string, string> columnTypes, HashSet<string> added)
     {
-        var refused = Refusals
+        var refused = _refusals
             .Where(rule => rule.Pattern.IsMatch(statement) && !(rule.Pattern == UniqueIndex() && IndexesOnlyAddedColumns(statement, added)))
             .Select(rule => rule.Why)
             .ToList();
@@ -155,7 +155,7 @@ public static partial class AdditiveMigrationRules
             return TypeChangeProblem(change, columnTypes) is { } problem ? [problem] : [];
         }
 
-        return AdditiveForms.Any(form => form.IsMatch(statement)) ? [] : [NotKnownToAdd];
+        return _additiveForms.Any(form => form.IsMatch(statement)) ? [] : [_notKnownToAdd];
     }
 
     // A unique index over columns the same migration adds holds no entry of the release before, which never writes
@@ -184,7 +184,7 @@ public static partial class AdditiveMigrationRules
 
         var to = Normalise(change.Groups["type"].Value);
         var widens = to == from
-            || IntegerWidenings.Contains((from, to))
+            || _integerWidenings.Contains((from, to))
             || (to == "text" && from.StartsWith("character varying", StringComparison.Ordinal));
         return widens ? null : $"changes {column} from {from} to {to}, which is not a widening the check knows";
     }
@@ -192,7 +192,7 @@ public static partial class AdditiveMigrationRules
     private static string Normalise(string type)
     {
         var lower = type.Trim().ToLowerInvariant();
-        return TypeAliases.GetValueOrDefault(lower, lower);
+        return _typeAliases.GetValueOrDefault(lower, lower);
     }
 
     private static IEnumerable<string> Statements(string sql) =>

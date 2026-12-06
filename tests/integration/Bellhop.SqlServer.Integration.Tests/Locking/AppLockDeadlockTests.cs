@@ -11,7 +11,7 @@ namespace Bellhop.SqlServer.Tests.Locking;
 /// </summary>
 public sealed class AppLockDeadlockTests(SqlServerServer server)
 {
-    private const string OtherResource = "bellhop-test:other";
+    private const string _otherResource = "bellhop-test:other";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -35,7 +35,7 @@ public sealed class AppLockDeadlockTests(SqlServerServer server)
                 if (++attempts == 1)
                 {
                     // The lower priority makes this transaction the victim, rather than the test's.
-                    await ExecuteAsync(connection, transaction, $"SET DEADLOCK_PRIORITY LOW; {TakeLock(OtherResource)}");
+                    await ExecuteAsync(connection, transaction, $"SET DEADLOCK_PRIORITY LOW; {TakeLock(_otherResource)}");
                     tookOther.SetResult();
                     await ExecuteAsync(connection, transaction, sql.TakeControlsExclusive);
                 }
@@ -45,7 +45,7 @@ public sealed class AppLockDeadlockTests(SqlServerServer server)
             Ct);
         await tookOther.Task.WaitAsync(Ct);
         await Polling.UntilAsync(async () => (await db.BlockedByAsync(session.ServerProcessId)).Count > 0, "the store's transaction waits for the controls lock");
-        await ExecuteAsync(session, holding, TakeLock(OtherResource));
+        await ExecuteAsync(session, holding, TakeLock(_otherResource));
 
         (await run).Should().Be(2, "the transaction chosen as the deadlock's victim was run again");
         await holding.RollbackAsync(Ct);

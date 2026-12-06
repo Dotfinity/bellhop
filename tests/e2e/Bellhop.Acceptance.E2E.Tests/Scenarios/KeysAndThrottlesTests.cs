@@ -10,8 +10,8 @@ namespace Bellhop.Acceptance.Tests.Scenarios;
 public sealed class KeysAndThrottlesTests(DemoApps apps)
 {
     // The rate limit the run sets: at most this many starts in any window of this length.
-    private const int RateLimit = 2;
-    private static readonly TimeSpan RateWindow = TimeSpan.FromSeconds(5);
+    private const int _rateLimit = 2;
+    private static readonly TimeSpan _rateWindow = TimeSpan.FromSeconds(5);
 
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(ScenarioStores.Selected), MemberType = typeof(ScenarioStores))]
@@ -68,11 +68,11 @@ public sealed class KeysAndThrottlesTests(DemoApps apps)
 
         await record.StepAsync("Rate limit", "INV-109, REQ-156, REQ-158: a limit of 2 starts per sliding 5 s, set at runtime, holds on every worker; held jobs wait Enqueued", async observed =>
         {
-            var set = await cluster.Client.AskForAsync($"rate-limit scenario-rate {RateLimit} {RateWindow.TotalSeconds:0}", "set ");
+            var set = await cluster.Client.AskForAsync($"rate-limit scenario-rate {_rateLimit} {_rateWindow.TotalSeconds:0}", "set ");
             var applied = await cluster.WaitForEventAsync(2211, "the rate limit is logged as set");
             observed.Add($"set {set}; {applied.Node} logged 2211: {applied.Line.Message}");
             var ids = new List<string>();
-            for (var i = 1; i <= 2 * RateLimit; i++)
+            for (var i = 1; i <= 2 * _rateLimit; i++)
             {
                 ids.Add(await cluster.Client.CreateJobAsync($"enqueue-rated rated-{i}"));
             }
@@ -90,7 +90,7 @@ public sealed class KeysAndThrottlesTests(DemoApps apps)
             observed.Add($"starts {string.Join(", ", starts.Select(s => s.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)))} by {string.Join(", ", ids.Select(cluster.RunsOf))}");
             foreach (var start in starts)
             {
-                starts.Count(s => s > start - RateWindow && s <= start).Should().BeLessThanOrEqualTo(RateLimit, "no more than {0} jobs start in the {1} window ending at {2:O}", RateLimit, RateWindow, start);
+                starts.Count(s => s > start - _rateWindow && s <= start).Should().BeLessThanOrEqualTo(_rateLimit, "no more than {0} jobs start in the {1} window ending at {2:O}", _rateLimit, _rateWindow, start);
             }
         });
 

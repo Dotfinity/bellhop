@@ -27,31 +27,31 @@ internal static class InventoryCases
     /// <summary>The store's size for a text without a limit, nvarchar(max).</summary>
     public const int MaxText = -1;
 
-    private const string QueueDepths = "the page counts each listed queue's enqueued jobs of the namespace from jobs_enqueued_namespace " +
+    private const string _queueDepths = "the page counts each listed queue's enqueued jobs of the namespace from jobs_enqueued_namespace " +
         "alone, so it reads those queues' backlogs";
 
-    private const string ThrottleKeys = "the keys are every throttle setting's and every processing job's key, and each listed key's " +
+    private const string _throttleKeys = "the keys are every throttle setting's and every processing job's key, and each listed key's " +
         "running and waiting jobs are counted, so it reads the settings, the processing jobs with a key and the listed keys' waiting jobs";
 
-    private static readonly TimeSpan Succeeded = TimeSpan.FromDays(7);
-    private static readonly TimeSpan DeadLettered = TimeSpan.FromDays(30);
-    private static readonly TimeSpan DeadLetteredAWeek = TimeSpan.FromDays(7);
-    private static readonly TimeSpan Forever = TimeSpan.FromDays(3650);
-    private static readonly TimeSpan Day = TimeSpan.FromDays(1);
+    private static readonly TimeSpan _succeeded = TimeSpan.FromDays(7);
+    private static readonly TimeSpan _deadLettered = TimeSpan.FromDays(30);
+    private static readonly TimeSpan _deadLetteredAWeek = TimeSpan.FromDays(7);
+    private static readonly TimeSpan _forever = TimeSpan.FromDays(3650);
+    private static readonly TimeSpan _day = TimeSpan.FromDays(1);
 
     // The notification statements are the alerts store's own, read from it as the store builds them.
-    private static readonly string[] AlertStatementNames = ["_getLease", "_getRules", "_getLatestDeliveries", "_getLatestDeliveriesInState"];
-    private static readonly Lazy<IReadOnlyDictionary<string, string>> AlertStatements = new(ReadAlertStatements);
+    private static readonly string[] _alertStatementNames = ["_getLease", "_getRules", "_getLatestDeliveries", "_getLatestDeliveriesInState"];
+    private static readonly Lazy<IReadOnlyDictionary<string, string>> _alertStatements = new(ReadAlertStatements);
 
     /// <summary>Every command of retention cleanup, by what it does.</summary>
     public static IReadOnlyList<InventoryCase> Cleanup { get; } =
     [
         // One command walks the expired jobs, locks them, removes them with their history, logs and index entries, and
         // cancels their awaiting continuations.
-        new("expired jobs, none expired", _ => Statement(RemoveExpired(Forever, Forever, Forever, CleanupBatch))) { Returns = 0, MaxRows = 50 },
-        new("expired jobs, a backlog", _ => Statement(RemoveExpired(Succeeded, Succeeded, DeadLettered, CleanupBatch))) { Returns = CleanupBatch, MaxRows = 14000 },
-        new("expired jobs, a backlog, a batch of 100", _ => Statement(RemoveExpired(Succeeded, Succeeded, DeadLettered, 100))) { Returns = 100, MaxRows = 2800 },
-        new("removable batches", _ => Statement(LockRemovableBatches(DeadLettered)))
+        new("expired jobs, none expired", _ => Statement(RemoveExpired(_forever, _forever, _forever, CleanupBatch))) { Returns = 0, MaxRows = 50 },
+        new("expired jobs, a backlog", _ => Statement(RemoveExpired(_succeeded, _succeeded, _deadLettered, CleanupBatch))) { Returns = CleanupBatch, MaxRows = 14000 },
+        new("expired jobs, a backlog, a batch of 100", _ => Statement(RemoveExpired(_succeeded, _succeeded, _deadLettered, 100))) { Returns = 100, MaxRows = 2800 },
+        new("removable batches", _ => Statement(LockRemovableBatches(_deadLettered)))
         {
             Returns = CleanupBatch,
             Ordered = ["batches"],
@@ -62,9 +62,9 @@ internal static class InventoryCases
         // dead letters a week.
         new("removal of batches with their members, and their awaiting continuations' cancellation", async scope =>
         {
-            await scope.ExecuteAsync(AwaitCompletedBatches(await scope.ColumnAsync<long>(LockRemovableBatches(DeadLetteredAWeek))));
+            await scope.ExecuteAsync(AwaitCompletedBatches(await scope.ColumnAsync<long>(LockRemovableBatches(_deadLetteredAWeek))));
             var picked = await scope.ReadAsync(
-                LockRemovableBatches(DeadLetteredAWeek),
+                LockRemovableBatches(_deadLetteredAWeek),
                 static r => (Id: r.GetInt64(0), Stored: r.GetInt64(1), Locked: r.GetBoolean(2), Member: r.IsDBNull(3) ? (long?)null : r.GetInt64(3)));
             // As the store takes them: the batches locked whole, each with every stored member.
             var taken = picked.GroupBy(static b => b.Id)
@@ -72,14 +72,14 @@ internal static class InventoryCases
                 .ToList();
             return new InventoryStatement(Sql.RemoveBatches, p =>
             {
-                Retentions(p, Succeeded, Succeeded, DeadLetteredAWeek);
+                Retentions(p, _succeeded, _succeeded, _deadLetteredAWeek);
                 Add(p, "batch_ids", SqlDbType.NVarChar, JsonText.Numbers(taken.Select(static b => b.Key)), MaxText);
                 Add(p, "member_ids", SqlDbType.NVarChar, JsonText.Numbers(taken.SelectMany(static b => b).Where(static m => m.Member is not null).Select(static m => m.Member!.Value)), MaxText);
                 Add(p, "node", SqlDbType.NVarChar, "cleaner", JobTransition.MaxNodeLength);
             });
         }) { Returns = CleanupBatch, MaxRows = 16000 },
-        new("missed instants, a backlog", _ => Statement(RemoveMisses(DeadLettered))) { Returns = CleanupBatch, MaxRows = 2000 },
-        new("missed instants, none expired", _ => Statement(RemoveMisses(Forever))) { Returns = 0, MaxRows = 50 },
+        new("missed instants, a backlog", _ => Statement(RemoveMisses(_deadLettered))) { Returns = CleanupBatch, MaxRows = 2000 },
+        new("missed instants, none expired", _ => Statement(RemoveMisses(_forever))) { Returns = 0, MaxRows = 50 },
         new("node samples, a backlog", scope => Statement(RemoveSamples(scope.Anchor - TimeSpan.FromDays(7)))) { Returns = CleanupBatch, MaxRows = 750 },
         new("node samples, none expired", scope => Statement(RemoveSamples(scope.Anchor - TimeSpan.FromDays(30)))) { Returns = 0, MaxRows = 50 },
     ];
@@ -122,18 +122,18 @@ internal static class InventoryCases
             var nodes = await scope.ColumnAsync<string>(new InventoryStatement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: true, after: null)));
             return new InventoryStatement(Sql.GetSamplesOfNodes, p =>
             {
-                SqlServerJobStore.AddTime(p, "since", scope.Anchor - Day);
+                SqlServerJobStore.AddTime(p, "since", scope.Anchor - _day);
                 Add(p, "nodes", SqlDbType.NVarChar, JsonText.Array(nodes.Take(25)), MaxText);
             });
         }) { Returns = 3_600, MaxRows = 5500 },
 
         // The queues page.
-        new("queues page", _ => Statement(Sql.GetQueuePage, p => Page(p, null, NewJob.MaxQueueLength, 101))) { Returns = 101, WholeTables = ["queues"], Grows = QueueDepths },
+        new("queues page", _ => Statement(Sql.GetQueuePage, p => Page(p, null, NewJob.MaxQueueLength, 101))) { Returns = 101, WholeTables = ["queues"], Grows = _queueDepths },
         new("queues page, later", _ => Statement(Sql.GetQueuePage, p => Page(p, "q-075", NewJob.MaxQueueLength, 101)))
         {
             Returns = 86,
             WholeTables = ["queues"],
-            Grows = QueueDepths,
+            Grows = _queueDepths,
         },
         new("queues page's processing controls", _ => Statement(Sql.GetProcessingControls, _ => { }))
         {
@@ -172,34 +172,34 @@ internal static class InventoryCases
         {
             Returns = 101,
             WholeTables = ["throttles"],
-            Grows = ThrottleKeys,
+            Grows = _throttleKeys,
         },
         new("throttles page, later", _ => Statement(Sql.GetThrottleKeys, p => Page(p, "tenant-150", NewJob.MaxThrottleKeyLength, 101)))
         {
             Returns = 101,
             WholeTables = ["throttles"],
-            Grows = ThrottleKeys,
+            Grows = _throttleKeys,
         },
 
         // The launches page.
         new("launches", _ => Statement(Sql.GetLaunches, p => Add(p, "max_count", SqlDbType.Int, 100))) { Returns = 100, MaxRows = 200 },
 
         // The notifications page: the latest deliveries walk the deliveries' key from the newest under the page's TOP.
-        new("notifications lease", _ => Statement(AlertStatements.Value["_getLease"], _ => { })) { Returns = 1, MaxRows = 50, WholeTables = ["notification_lease"] },
-        new("notifications rules", _ => Statement(AlertStatements.Value["_getRules"], _ => { }))
+        new("notifications lease", _ => Statement(_alertStatements.Value["_getLease"], _ => { })) { Returns = 1, MaxRows = 50, WholeTables = ["notification_lease"] },
+        new("notifications rules", _ => Statement(_alertStatements.Value["_getRules"], _ => { }))
         {
             Returns = 5,
             MaxRows = 50,
             WholeTables = ["notification_rule_set", "notification_rules"],
         },
         new("notifications latest deliveries", _ => Statement(
-            AlertStatements.Value["_getLatestDeliveries"], p => Add(p, "max_count", SqlDbType.Int, 50)))
+            _alertStatements.Value["_getLatestDeliveries"], p => Add(p, "max_count", SqlDbType.Int, 50)))
         {
             Returns = 50,
             MaxRows = 150,
             Ordered = ["notification_deliveries"],
         },
-        new("notifications latest failed deliveries", _ => Statement(AlertStatements.Value["_getLatestDeliveriesInState"], p =>
+        new("notifications latest failed deliveries", _ => Statement(_alertStatements.Value["_getLatestDeliveriesInState"], p =>
         {
             Add(p, "state", SqlDbType.Int, 3);
             Add(p, "max_count", SqlDbType.Int, 50);
@@ -292,7 +292,7 @@ internal static class InventoryCases
     private static InventoryStatement LockRemovableBatches(TimeSpan deadLettered) =>
         new(Sql.LockRemovableBatches, p =>
         {
-            Retentions(p, Succeeded, Succeeded, deadLettered);
+            Retentions(p, _succeeded, _succeeded, deadLettered);
             Add(p, "max_count", SqlDbType.Int, CleanupBatch);
             Add(p, "skipped", SqlDbType.NVarChar, JsonText.Numbers([]), MaxText);
         });
@@ -322,8 +322,8 @@ internal static class InventoryCases
     // it for the nodes page, 25 a page and one more.
     private static void SeenNodes(SqlParameterCollection p, DateTimeOffset anchor, bool samples, string? after)
     {
-        SqlServerJobStore.AddTime(p, "heartbeat_since", anchor - Day);
-        SqlServerJobStore.AddTime(p, "sample_since", samples ? anchor - Day : null);
+        SqlServerJobStore.AddTime(p, "heartbeat_since", anchor - _day);
+        SqlServerJobStore.AddTime(p, "sample_since", samples ? anchor - _day : null);
         Add(p, "after", SqlDbType.NVarChar, after, JobTransition.MaxNodeLength);
         Add(p, "max_count", SqlDbType.Int, 26);
         Add(p, "unnamed", SqlDbType.Bit, true);
@@ -351,7 +351,7 @@ internal static class InventoryCases
     {
         using var store = new SqlServerJobStore("Server=unused", new SqlServerStoreOptions(), NullLoggerFactory.Instance);
         var alerts = new SqlServerAlertsStore(store, "bellhop", NullLogger.Instance);
-        return AlertStatementNames.ToDictionary(
+        return _alertStatementNames.ToDictionary(
             name => name,
             name => (string)typeof(SqlServerAlertsStore).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(alerts)!,
             StringComparer.Ordinal);

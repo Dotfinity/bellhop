@@ -13,14 +13,14 @@ namespace Bellhop.Sqlite.Tests.Storage;
 /// </summary>
 public sealed class NotificationTimeExtremeTests
 {
-    private const string Node = "a1";
+    private const string _node = "a1";
 
-    private const string DeliveriesAndCooldowns = """
+    private const string _deliveriesAndCooldowns = """
         SELECT (SELECT count(*) FROM "bellhop_notification_deliveries") || ','
             || (SELECT count(*) FROM "bellhop_notification_rule_cooldowns")
         """;
 
-    private static readonly TimeSpan Day = TimeSpan.FromDays(1);
+    private static readonly TimeSpan _day = TimeSpan.FromDays(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -30,14 +30,14 @@ public sealed class NotificationTimeExtremeTests
     public async Task ARuleFiringATickBeforeTheLatestTime_ThrowsArgumentOutOfRange_AndWritesNoDeliveryOrCooldown()
     {
         await using var db = SqliteTestDatabase.Create();
-        var (store, clock, lease) = await LeasedStoreAsync(db, DateTimeOffset.MaxValue - Day);
-        clock.Advance(Day - TimeSpan.FromTicks(1));
+        var (store, clock, lease) = await LeasedStoreAsync(db, DateTimeOffset.MaxValue - _day);
+        clock.Advance(_day - TimeSpan.FromTicks(1));
         var firing = new NotificationFiring { Rule = "dead-letters", Subject = "job-1", Cooldown = TimeSpan.FromMinutes(10), MaxDeliveriesPerCooldown = 5 };
 
         await FluentActions.Awaiting(() => store.CreateRuleNotificationDeliveryAsync(lease.Token, firing, Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithParameterName("firing");
 
-        (await db.ReadAsync(DeliveriesAndCooldowns)).Should().Equal(["0,0"]);
+        (await db.ReadAsync(_deliveriesAndCooldowns)).Should().Equal(["0,0"]);
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public sealed class NotificationTimeExtremeTests
     public async Task AnEvaluationThatFiresATickBeforeTheLatestTime_ThrowsArgumentOutOfRange_AndWritesNoDeliveryOrCooldown()
     {
         await using var db = SqliteTestDatabase.Create();
-        var (store, clock, lease) = await LeasedStoreAsync(db, DateTimeOffset.MaxValue - Day);
+        var (store, clock, lease) = await LeasedStoreAsync(db, DateTimeOffset.MaxValue - _day);
         var rule = new NotificationRule { Name = "dead-letters", Trigger = NotificationTrigger.DeadLettered, Channel = "ops" };
         (await store.EvaluateNotificationRuleAsync(lease.Token, Evaluation(rule), Ct))!.Started.Should().BeTrue();
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{\"To\":\"p\",\"Count\":1}", "default", maxAttempts: 1), "client", Ct)).JobId;
@@ -54,12 +54,12 @@ public sealed class NotificationTimeExtremeTests
         (await store.MarkJobFailedAsync(
             id, claim.LeaseToken, "runner", new JobFailure("System.Exception", "failed", "trace"), null, JobTransitionReason.AttemptsExhausted, null, Ct))
             .Should().NotBeNull();
-        clock.Advance(Day - TimeSpan.FromTicks(1));
+        clock.Advance(_day - TimeSpan.FromTicks(1));
 
         await FluentActions.Awaiting(() => store.EvaluateNotificationRuleAsync(lease.Token, Evaluation(rule), Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithParameterName("firing");
 
-        (await db.ReadAsync(DeliveriesAndCooldowns)).Should().Equal(["0,0"], "the evaluation's write rolled back whole");
+        (await db.ReadAsync(_deliveriesAndCooldowns)).Should().Equal(["0,0"], "the evaluation's write rolled back whole");
     }
 
     // Each reaches back further than the store's time from the earliest time: the window and tolerances 5 to 10
@@ -104,7 +104,7 @@ public sealed class NotificationTimeExtremeTests
         var clock = new FakeTimeProvider(start);
         var store = db.CreateStore(clock: clock);
         await store.MigrateAsync(Ct);
-        var lease = await store.TakeNotificationLeaseAsync(Node, Day, Ct);
+        var lease = await store.TakeNotificationLeaseAsync(_node, _day, Ct);
         lease.Should().NotBeNull();
         return (store, clock, lease!);
     }

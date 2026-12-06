@@ -15,7 +15,7 @@ namespace Bellhop.Testing.Tests.Inline;
 /// </summary>
 public sealed class InlineDeferralTests
 {
-    private const string TenantReport = "tenant-report";
+    private const string _tenantReport = "tenant-report";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -108,7 +108,7 @@ public sealed class InlineDeferralTests
                     await client.CreateBatchAsync("tenant-batch", [new BatchJob(new TenantJob(2)), new BatchJob(new TenantJob(3))], ct: ct);
                     break;
                 default:
-                    var occurrence = await started!.Services.GetRequiredService<IRecurringJobManager>().TriggerAsync(TenantReport, ct: ct);
+                    var occurrence = await started!.Services.GetRequiredService<IRecurringJobManager>().TriggerAsync(_tenantReport, ct: ct);
                     occurrence.State.Should().Be(RecurringOccurrenceState.Started);
                     break;
             }
@@ -117,7 +117,7 @@ public sealed class InlineDeferralTests
         });
         await using var harness = started = await InlineHarness.StartAsync(script);
         finished = (await harness.Client.EnqueueAsync(new ScriptedJob(10), ct: Ct)).JobId;
-        await harness.Services.GetRequiredService<IRecurringJobManager>().AddAsync(TenantReport, "0 0 1 1 *", new TenantJob(2), ct: Ct);
+        await harness.Services.GetRequiredService<IRecurringJobManager>().AddAsync(_tenantReport, "0 0 1 1 *", new TenantJob(2), ct: Ct);
 
         await harness.Client.EnqueueAsync(new TenantJob(1), ct: Ct);
 

@@ -11,7 +11,7 @@ namespace Bellhop.Redis.Tests.Keys;
 /// </summary>
 public sealed class KeyLayoutCompatibilityTests
 {
-    private const string DocumentPath = "docs/redis-key-layout.md";
+    private const string _documentPath = "docs/redis-key-layout.md";
 
     private static string BuildText => File.ReadAllText(RepositoryFiles.KeyLayoutDocument).ReplaceLineEndings("\n");
 
@@ -21,7 +21,7 @@ public sealed class KeyLayoutCompatibilityTests
     public void TheBuildsLayout_AgainstTheBaselines_OnlyAddsKeysFieldsAndChannels()
     {
         var baseline = SameMajorBaseline();
-        var before = KeyLayout.Parse(baseline.ReadFile(DocumentPath));
+        var before = KeyLayout.Parse(baseline.ReadFile(_documentPath));
 
         var violations = KeyLayoutCompatibility.Violations(before, KeyLayout.Document);
 

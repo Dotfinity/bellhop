@@ -13,11 +13,11 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class NoWorkerBannerTests
 {
-    private const int Cases = 40;
-    private const int StepsPerCase = 30;
+    private const int _cases = 40;
+    private const int _stepsPerCase = 30;
 
-    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
-    private static readonly TimeSpan NodeLostAfter = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
+    private static readonly TimeSpan _nodeLostAfter = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -28,7 +28,7 @@ public sealed class NoWorkerBannerTests
         await using var app = await OverviewApp.StartAsync();
         await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-1", []), Ct);
         var seen = app.Clock.GetUtcNow();
-        app.Clock.Advance(NodeLostAfter + TimeSpan.FromSeconds(1));
+        app.Clock.Advance(_nodeLostAfter + TimeSpan.FromSeconds(1));
 
         var worker = Worker(await app.OverviewAsync());
 
@@ -55,7 +55,7 @@ public sealed class NoWorkerBannerTests
         await using var app = await OverviewApp.StartAsync();
         await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-1", []), Ct);
         var seen = app.Clock.GetUtcNow();
-        app.Clock.Advance(NodeLostAfter - Tick);
+        app.Clock.Advance(_nodeLostAfter - _tick);
 
         Worker(await app.OverviewAsync()).Should().Be(new WorkerStatus(true, seen));
     }
@@ -70,7 +70,7 @@ public sealed class NoWorkerBannerTests
         await Eventually.Async(() => worker.Store.HeartbeatCalls >= 1, "the worker has sent its heartbeat");
         await worker.App.App.StopAsync(Ct);
         var last = (await web.Memory.GetNodesAsync(Ct)).Should().ContainSingle().Subject.LastHeartbeatAt;
-        web.Options.NodeLostAfter.Should().Be(NodeLostAfter, "the default");
+        web.Options.NodeLostAfter.Should().Be(_nodeLostAfter, "the default");
 
         web.Clock.Advance(last + TimeSpan.FromMinutes(4) - web.Clock.GetUtcNow());
         Worker(await web.OverviewAsync()).Should().Be(new WorkerStatus(true, last), "a rolling deploy does not bring the banner up");
@@ -127,7 +127,7 @@ public sealed class NoWorkerBannerTests
         string[] workers = ["worker-a", "worker-b", "worker-c"];
         var exactlyAtTheEdge = 0;
 
-        await RandomCases.ForAllAsync(Cases, async random =>
+        await RandomCases.ForAllAsync(_cases, async random =>
         {
             await using var app = await OverviewApp.StartAsync();
 
@@ -135,13 +135,13 @@ public sealed class NoWorkerBannerTests
             var poll = app.PollInterval;
             TimeSpan[] advances =
             [
-                poll, poll * 30, poll * 60, poll * 120, NodeLostAfter - poll, NodeLostAfter, NodeLostAfter + poll,
+                poll, poll * 30, poll * 60, poll * 120, _nodeLostAfter - poll, _nodeLostAfter, _nodeLostAfter + poll,
             ];
             advances.Should().OnlyContain(a => a >= poll);
             var sending = workers.ToHashSet(StringComparer.Ordinal);
             var heartbeats = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
             var steps = new List<string>();
-            for (var step = 0; step < StepsPerCase; step++)
+            for (var step = 0; step < _stepsPerCase; step++)
             {
                 switch (random.Next(4))
                 {
@@ -171,13 +171,13 @@ public sealed class NoWorkerBannerTests
                 app.Clock.Advance(advance);
                 steps.Add($"+{advance}");
                 var now = app.Clock.GetUtcNow();
-                if (heartbeats.Values.Any(at => now - at == NodeLostAfter))
+                if (heartbeats.Values.Any(at => now - at == _nodeLostAfter))
                 {
                     exactlyAtTheEdge++;
                 }
 
                 var expected = new WorkerStatus(
-                    heartbeats.Values.Any(at => now - at < NodeLostAfter),
+                    heartbeats.Values.Any(at => now - at < _nodeLostAfter),
                     heartbeats.Count == 0 ? null : heartbeats.Values.Max());
                 var overview = await app.OverviewAsync();
                 var because = string.Join(", ", steps);
@@ -185,7 +185,7 @@ public sealed class NoWorkerBannerTests
                 Worker(overview).Should().Be(expected, because);
                 overview.GetProperty("nodes").EnumerateArray()
                     .Select(n => (n.GetProperty("node").GetString()!, n.GetProperty("alive").GetBoolean()))
-                    .Should().Equal(heartbeats.OrderBy(h => h.Key, StringComparer.Ordinal).Select(h => (h.Key, now - h.Value < NodeLostAfter)), because);
+                    .Should().Equal(heartbeats.OrderBy(h => h.Key, StringComparer.Ordinal).Select(h => (h.Key, now - h.Value < _nodeLostAfter)), because);
             }
         });
 

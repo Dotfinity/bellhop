@@ -15,9 +15,9 @@ namespace Bellhop.Redis.Tests.Storage;
 /// </summary>
 public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
 {
-    private const string Node = "node-a";
+    private const string _node = "node-a";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan _lease = TimeSpan.FromSeconds(90);
 
     [Fact]
     [Trait("Req", "TECH-62")]
@@ -28,12 +28,12 @@ public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
         (await Admin.ListRangeAsync(store.Keys.Ready("default", 0))).Should().Equal([(RedisValue)id.Value]);
 
         ClaimedJob? claimed = null;
-        var lines = await CallRecording.RecordAsync(Scope, async () => claimed = await store.ClaimJobAsync(new JobClaim(Node, ["default"], ["PlainJob"], Lease), Ct));
+        var lines = await CallRecording.RecordAsync(Scope, async () => claimed = await store.ClaimJobAsync(new JobClaim(_node, ["default"], ["PlainJob"], _lease), Ct));
 
         claimed!.Job.Id.Should().Be(id);
         (await Admin.ListRangeAsync(store.Keys.Ready("default", 0))).Should().BeEmpty();
-        (await Admin.ListRangeAsync(store.Keys.Working("default", Node))).Should().Equal([(RedisValue)id.Value]);
-        var deadline = CallTime(lines) + Microseconds(Lease);
+        (await Admin.ListRangeAsync(store.Keys.Working("default", _node))).Should().Equal([(RedisValue)id.Value]);
+        var deadline = CallTime(lines) + Microseconds(_lease);
         (await Admin.SortedSetScoreAsync(store.Keys.Leases, id.Value)).Should().Be(deadline);
         Microseconds(claimed.Job.LeaseExpiresAt!.Value - DateTimeOffset.UnixEpoch).Should().Be(deadline);
     }
@@ -44,14 +44,14 @@ public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
     {
         var store = Scope.CreateStore();
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        var claimed = (await store.ClaimJobAsync(new JobClaim(Node, ["default"], ["PlainJob"], Lease), Ct))!;
+        var claimed = (await store.ClaimJobAsync(new JobClaim(_node, ["default"], ["PlainJob"], _lease), Ct))!;
         var first = await Admin.SortedSetScoreAsync(store.Keys.Leases, id.Value);
         Scope.PassTime(TimeSpan.FromSeconds(30));
 
         DateTimeOffset? renewed = null;
-        var lines = await CallRecording.RecordAsync(Scope, async () => renewed = await store.RenewLeaseAsync(id, claimed.LeaseToken, Lease, Ct));
+        var lines = await CallRecording.RecordAsync(Scope, async () => renewed = await store.RenewLeaseAsync(id, claimed.LeaseToken, _lease, Ct));
 
-        var deadline = CallTime(lines) + Microseconds(Lease);
+        var deadline = CallTime(lines) + Microseconds(_lease);
         Microseconds(renewed!.Value - DateTimeOffset.UnixEpoch).Should().Be(deadline);
         var score = await Admin.SortedSetScoreAsync(store.Keys.Leases, id.Value);
         score.Should().Be(deadline);
@@ -65,16 +65,16 @@ public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
     {
         var store = Scope.CreateStore(clock: new FakeTimeProvider(DateTimeOffset.UtcNow.AddDays(1)));
         var ids = (await store.CreateJobsAsync([new NewJob("PlainJob", "{}", "default"), new NewJob("PlainJob", "{}", "default")], "client", Ct)).Select(c => c.JobId).ToList();
-        var shortLease = (await store.ClaimJobByIdAsync(ids[0], Node, TimeSpan.FromSeconds(30), Ct)).Claimed!;
-        var longLease = (await store.ClaimJobByIdAsync(ids[1], Node, TimeSpan.FromMinutes(10), Ct)).Claimed!;
+        var shortLease = (await store.ClaimJobByIdAsync(ids[0], _node, TimeSpan.FromSeconds(30), Ct)).Claimed!;
+        var longLease = (await store.ClaimJobByIdAsync(ids[1], _node, TimeSpan.FromMinutes(10), Ct)).Claimed!;
 
-        (await store.RecoverExpiredLeasesAsync(10, Node, Ct)).Should().BeEmpty("no deadline has passed by the server's clock, whatever the node's says");
+        (await store.RecoverExpiredLeasesAsync(10, _node, Ct)).Should().BeEmpty("no deadline has passed by the server's clock, whatever the node's says");
         Scope.PassTime(TimeSpan.FromMinutes(1));
-        var recovered = await store.RecoverExpiredLeasesAsync(10, Node, Ct);
+        var recovered = await store.RecoverExpiredLeasesAsync(10, _node, Ct);
 
         recovered.Select(j => (j.Id, j.State)).Should().Equal((shortLease.Job.Id, JobState.Enqueued));
         (await Admin.SortedSetRangeByRankAsync(store.Keys.Leases)).Should().Equal([(RedisValue)longLease.Job.Id.Value], "the lease that has not passed is left alone");
-        (await Admin.ListRangeAsync(store.Keys.Working("default", Node))).Should().Equal([(RedisValue)longLease.Job.Id.Value]);
+        (await Admin.ListRangeAsync(store.Keys.Working("default", _node))).Should().Equal([(RedisValue)longLease.Job.Id.Value]);
         (await Admin.ListRangeAsync(store.Keys.Ready("default", 0))).Should().Equal([(RedisValue)shortLease.Job.Id.Value]);
     }
 
@@ -98,7 +98,7 @@ public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
         var claimers = nodes.Select((node, n) => Task.Run(async () =>
         {
             await start.Task;
-            while (await stores[n % storeCount].ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], Lease), Ct) is { } job)
+            while (await stores[n % storeCount].ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], _lease), Ct) is { } job)
             {
                 claimed[n].Add((job.Job.Id.Value, job.LeaseToken));
             }
@@ -109,7 +109,7 @@ public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
             await start.Task;
             while (!done.IsCancellationRequested)
             {
-                taken.Add((string[])(await Admin.ScriptEvaluateAsync(ReadWorkingLists, working))!);
+                taken.Add((string[])(await Admin.ScriptEvaluateAsync(_readWorkingLists, working))!);
             }
 
             return taken;
@@ -121,7 +121,7 @@ public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
         var all = claimed.SelectMany(c => c).ToList();
         all.Select(c => c.Id).Should().BeEquivalentTo(ids, "every job is claimed exactly once");
         all.Select(c => c.Token).Should().OnlyHaveUniqueItems();
-        (await samples).Append((string[])(await Admin.ScriptEvaluateAsync(ReadWorkingLists, working))!)
+        (await samples).Append((string[])(await Admin.ScriptEvaluateAsync(_readWorkingLists, working))!)
             .Should().OnlyContain(sample => sample.Length == sample.Distinct().Count(), "no job is in two working lists at any moment");
         for (var n = 0; n < nodes.Count; n++)
         {
@@ -142,7 +142,7 @@ public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
     public async Task AClaim_TakesAClaimableJob_Behind150JobsOfAHeldConcurrencyKey_InOneScriptCall()
     {
         var store = Scope.CreateStore();
-        var claim = new JobClaim(Node, ["default"], ["PlainJob"], Lease);
+        var claim = new JobClaim(_node, ["default"], ["PlainJob"], _lease);
         var held = await store.CreateJobsAsync([.. Enumerable.Range(0, 151).Select(_ => new NewJob("PlainJob", "{}", "default", concurrencyKey: "tenant-1"))], "client", Ct);
         var claimable = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(held[0].JobId, "the key admits one job at a time, and it is first");
@@ -160,7 +160,7 @@ public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
     public async Task AClaimWhoseScriptTakesNoneOfAFullWindow_ReadsTheNextWindow_AndCallsAgainWithTheSameTime()
     {
         var store = Scope.CreateStore();
-        var claim = new JobClaim(Node, ["default"], ["PlainJob"], Lease);
+        var claim = new JobClaim(_node, ["default"], ["PlainJob"], _lease);
         (await store.SetRateLimitAsync("mailer", new RateLimit(1, TimeSpan.FromHours(1), RateLimitWindow.Sliding), Ct)).Should().BeTrue();
         var limited = await store.CreateJobsAsync([.. Enumerable.Range(0, 151).Select(_ => new NewJob("PlainJob", "{}", "default", rateLimitKey: "mailer"))], "client", Ct);
         var claimable = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
@@ -184,11 +184,11 @@ public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
         (await store.SetQueueConcurrencyLimitAsync("busy", 1, Ct)).Should().BeTrue();
         await store.CreateJobsAsync([.. Enumerable.Range(0, 150).Select(_ => new NewJob("PlainJob", "{}", "busy"))], "client", Ct);
         var claimable = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        (await store.ClaimJobAsync(new JobClaim(Node, ["busy"], ["PlainJob"], Lease), Ct)).Should().NotBeNull("the queue's one slot is free");
+        (await store.ClaimJobAsync(new JobClaim(_node, ["busy"], ["PlainJob"], _lease), Ct)).Should().NotBeNull("the queue's one slot is free");
 
         ClaimedJob? claimed = null;
         var lines = await CallRecording.RecordAsync(
-            Scope, async () => claimed = await store.ClaimJobAsync(new JobClaim(Node, ["busy", "default"], ["PlainJob"], Lease), Ct));
+            Scope, async () => claimed = await store.ClaimJobAsync(new JobClaim(_node, ["busy", "default"], ["PlainJob"], _lease), Ct));
 
         claimed!.Job.Id.Should().Be(claimable, "the queue listed first is at its limit");
         CallRecording.Sent(lines).Where(l => l.Command == "LRANGE").Select(l => l.Arguments[1])
@@ -196,7 +196,7 @@ public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
     }
 
     // Every id the working lists hold, read in one step.
-    private const string ReadWorkingLists = """
+    private const string _readWorkingLists = """
         local ids = {}
         for i = 1, #KEYS do
           for _, id in ipairs(redis.call('LRANGE', KEYS[i], 0, -1)) do

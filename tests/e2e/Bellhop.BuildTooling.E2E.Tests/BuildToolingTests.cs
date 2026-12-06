@@ -9,7 +9,7 @@ namespace Bellhop.BuildTooling.Tests;
 /// </summary>
 public sealed class BuildToolingTests : IDisposable
 {
-    private static readonly TimeSpan ToolTimeout = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan _toolTimeout = TimeSpan.FromMinutes(3);
 
     private readonly string _sample = typeof(BuildToolingTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .Single(a => a.Key == "SampleAssembly").Value!;
@@ -111,7 +111,7 @@ public sealed class BuildToolingTests : IDisposable
         var stdout = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
         var stderr = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(ToolTimeout);
+        timeout.CancelAfter(_toolTimeout);
         try
         {
             await process.WaitForExitAsync(timeout.Token);
@@ -119,7 +119,7 @@ public sealed class BuildToolingTests : IDisposable
         catch (OperationCanceledException exception)
         {
             process.Kill(entireProcessTree: true);
-            throw new TimeoutException($"{fileName} {string.Join(' ', start.ArgumentList)} did not finish within {ToolTimeout}.", exception);
+            throw new TimeoutException($"{fileName} {string.Join(' ', start.ArgumentList)} did not finish within {_toolTimeout}.", exception);
         }
 
         return (process.ExitCode, $"{await stdout}{Environment.NewLine}{await stderr}");

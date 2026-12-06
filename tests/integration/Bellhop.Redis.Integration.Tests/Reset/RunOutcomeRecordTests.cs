@@ -17,13 +17,13 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const string Node = "node-1";
-    private const string Finisher = "node-2";
-    private const string Queue = "mail";
-    private const long Earlier = 60_000_000;
+    private const string _node = "node-1";
+    private const string _finisher = "node-2";
+    private const string _queue = "mail";
+    private const long _earlier = 60_000_000;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private readonly CapturingLoggerProvider _logs = new();
     private ILoggerFactory? _factory;
@@ -53,8 +53,8 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
     {
         var store = Worker();
         var job = (await store.CreateJobAsync(
-            new NewJob("PlainJob", "{\"to\":\"ada\"}", Queue, uniqueKey: "invoice-7", concurrencyKey: "tenant-42", tags: ["billing"]), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+            new NewJob("PlainJob", "{\"to\":\"ada\"}", _queue, uniqueKey: "invoice-7", concurrencyKey: "tenant-42", tags: ["billing"]), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         var claim = await HashAsync(store.Keys.Job(job));
         await Scope.FlushAsync();
 
@@ -70,14 +70,14 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
             _ => JobState.DeadLettered,
         };
         var info = (await store.GetJobAsync(job, Ct))!;
-        (info.Id, info.Name, info.State, info.Queue, info.Payload, info.UniqueKey).Should().Be((job, "PlainJob", state, Queue, "{\"to\":\"ada\"}", "invoice-7"));
+        (info.Id, info.Name, info.State, info.Queue, info.Payload, info.UniqueKey).Should().Be((job, "PlainJob", state, _queue, "{\"to\":\"ada\"}", "invoice-7"));
         (info.LeaseOwner, info.LeaseExpiresAt, info.RetryAt).Should().Be((null, null, null), "a failure is not retried: no retry schedule survived");
         var history = (await store.GetJobHistoryAsync(job, Ct))!.Should().ContainSingle().Which;
         (history.From, history.To, history.Reason, history.Node, history.At).Should().Be(
-            (JobState.Processing, state, JobTransitionReason.RecreatedAfterReset, Finisher, RedisText.Time(callTime)));
+            (JobState.Processing, state, JobTransitionReason.RecreatedAfterReset, _finisher, RedisText.Time(callTime)));
         if (end is "retry" or "dead")
         {
-            (history.Failure!.ExceptionType, history.Failure.Message, history.Failure.StackTrace).Should().Be((Failure.ExceptionType, Failure.Message, Failure.StackTrace));
+            (history.Failure!.ExceptionType, history.Failure.Message, history.Failure.StackTrace).Should().Be((_failure.ExceptionType, _failure.Message, _failure.StackTrace));
         }
         else
         {
@@ -123,8 +123,8 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
             await Scope.WriteGenerationAsync(0, null, await Server.ServerMicrosecondsAsync());
         }
 
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         var seen = (await Scope.GenerationAsync()).Marker!.Value;
         await EraseAsync(store, job, marker, seen);
 
@@ -155,12 +155,12 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
     public async Task AHandBackAtShutdown_OfARunWhoseRecordAFlushErased_WritesNothing()
     {
         var store = Worker();
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
 
         var released = true;
-        var lines = await CallRecording.RecordAsync(Scope, async () => released = await store.ReleaseJobAsync(job, token, Finisher, Ct));
+        var lines = await CallRecording.RecordAsync(Scope, async () => released = await store.ReleaseJobAsync(job, token, _finisher, Ct));
 
         released.Should().BeFalse();
         CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().NotContain("recreate-run");
@@ -175,12 +175,12 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
     public async Task ARunWhoseRenewalRecreatedItsRecord_EndsAsUsual_WithNoMinimalRecord()
     {
         var store = Worker();
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: "invoice-7"), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, uniqueKey: "invoice-7"), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
-        (await store.RenewLeaseAsync(job, token, Lease, Ct)).Should().NotBeNull();
+        (await store.RenewLeaseAsync(job, token, _lease, Ct)).Should().NotBeNull();
 
-        var lines = await CallRecording.RecordAsync(Scope, async () => (await store.MarkJobSucceededAsync(job, token, Finisher, null, Ct)).Should().NotBeNull());
+        var lines = await CallRecording.RecordAsync(Scope, async () => (await store.MarkJobSucceededAsync(job, token, _finisher, null, Ct)).Should().NotBeNull());
 
         CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().Contain("end-runs").And.NotContain("recreate-run");
         var history = (await store.GetJobHistoryAsync(job, Ct))!.Should().ContainSingle().Which;
@@ -203,17 +203,17 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
                 : Task.CompletedTask);
         var store = Scope.CreateStore(hooked, loggerFactory: Factory);
         store.WorkerStarting();
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         jobKey = store.Keys.Job(job);
         await Scope.FlushAsync();
         Volatile.Write(ref failing, true);
 
-        await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(job, token, Finisher, null, Ct)).Should().ThrowAsync<RedisConnectionException>();
+        await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(job, token, _finisher, null, Ct)).Should().ThrowAsync<RedisConnectionException>();
 
         store.Runs.TryGet(token, out _).Should().BeTrue("the end had no reply, and the core may try it again");
         Volatile.Write(ref failing, false);
-        (await store.MarkJobSucceededAsync(job, token, Finisher, null, Ct)).Should().Be(ResolvedContinuations.None);
+        (await store.MarkJobSucceededAsync(job, token, _finisher, null, Ct)).Should().Be(ResolvedContinuations.None);
         (await store.GetJobAsync(job, Ct))!.State.Should().Be(JobState.Succeeded);
         store.Runs.TryGet(token, out _).Should().BeFalse();
     }
@@ -237,20 +237,20 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         });
         var store = Scope.CreateStore(hooked, loggerFactory: Factory);
         store.WorkerStarting();
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         jobKey = store.Keys.Job(job);
         leases = store.Keys.Leases;
         Volatile.Write(ref flushing, 1);
 
-        var ended = await store.MarkJobSucceededAsync(job, token, Finisher, null, Ct);
+        var ended = await store.MarkJobSucceededAsync(job, token, _finisher, null, Ct);
 
         Volatile.Read(ref flushing).Should().Be(0, "the flush ran between the read and the end-runs script");
         ended.Should().Be(ResolvedContinuations.None, "the outcome was kept");
         (await store.GetJobAsync(job, Ct))!.State.Should().Be(JobState.Succeeded);
         var history = (await store.GetJobHistoryAsync(job, Ct))!.Should().ContainSingle().Which;
         (history.From, history.To, history.Reason, history.Node).Should().Be(
-            (JobState.Processing, JobState.Succeeded, JobTransitionReason.RecreatedAfterReset, Finisher));
+            (JobState.Processing, JobState.Succeeded, JobTransitionReason.RecreatedAfterReset, _finisher));
         _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "RunOutcomeRecreated");
         store.Runs.TryGet(token, out _).Should().BeFalse("the end got its reply");
     }
@@ -264,15 +264,15 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         // Pins an open race, not a wanted outcome: the flush erased the live re-claim's record too, so the stale run's end
         // finds nothing to protect and its outcome wins. Expect this test to change when the race is closed. Each node's
         // store remembers only the run it claimed.
-        using var a = new ResetNode(Scope, Node, Lease);
-        using var b = new ResetNode(Scope, Finisher, Lease);
+        using var a = new ResetNode(Scope, _node, _lease);
+        using var b = new ResetNode(Scope, _finisher, _lease);
         var client = Scope.CreateStore();
         var job = (await client.CreateJobAsync(
-            new NewJob("PlainJob", "{}", Queue, uniqueKey: "invoice-7", concurrencyKey: "tenant-42"), "client", Ct)).JobId;
-        var stale = (await a.Store.ClaimJobByIdAsync(job, a.Name, Lease, Ct)).Claimed!.LeaseToken;
-        Scope.PassTime(Lease + TimeSpan.FromSeconds(1));
+            new NewJob("PlainJob", "{}", _queue, uniqueKey: "invoice-7", concurrencyKey: "tenant-42"), "client", Ct)).JobId;
+        var stale = (await a.Store.ClaimJobByIdAsync(job, a.Name, _lease, Ct)).Claimed!.LeaseToken;
+        Scope.PassTime(_lease + TimeSpan.FromSeconds(1));
         (await client.RecoverExpiredLeasesAsync(10, "sweeper", Ct)).Select(j => j.Id).Should().Equal([job]);
-        var reclaim = (await b.Store.ClaimJobByIdAsync(job, b.Name, Lease, Ct)).Claimed!.LeaseToken;
+        var reclaim = (await b.Store.ClaimJobByIdAsync(job, b.Name, _lease, Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
 
         var ended = await a.Store.MarkJobSucceededAsync(job, stale, a.Name, null, Ct);
@@ -284,10 +284,10 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         ResolvedContinuations? failed = ResolvedContinuations.None;
         var lines = await CallRecording.RecordAsync(Scope, async () =>
         {
-            renewed = await b.Store.RenewLeaseAsync(job, reclaim, Lease, Ct);
+            renewed = await b.Store.RenewLeaseAsync(job, reclaim, _lease, Ct);
             progressed = await b.Store.SetJobProgressAsync(job, reclaim, 0.5, "half way", Ct);
             succeeded = await b.Store.MarkJobSucceededAsync(job, reclaim, b.Name, null, Ct);
-            failed = await b.Store.MarkJobFailedAsync(job, reclaim, b.Name, Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
+            failed = await b.Store.MarkJobFailedAsync(job, reclaim, b.Name, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
         });
 
         renewed.Should().BeNull("the minimal record holds no lease, so the re-claim's renewal finds its record ended");
@@ -303,7 +303,7 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         (info.State, info.LeaseOwner, info.LeaseExpiresAt).Should().Be((JobState.Succeeded, (string?)null, (DateTimeOffset?)null));
         var history = (await client.GetJobHistoryAsync(job, Ct))!.Should().ContainSingle("the job was ended once").Which;
         (history.From, history.To, history.Reason, history.Node).Should().Be(
-            (JobState.Processing, JobState.Succeeded, JobTransitionReason.RecreatedAfterReset, Node));
+            (JobState.Processing, JobState.Succeeded, JobTransitionReason.RecreatedAfterReset, _node));
         var database = Server.AdminDatabase;
         (await HashAsync(client.Keys.Job(job))).Keys.Should().NotContain(["lease-owner", "lease-token", "lease-expires"]);
         (await database.SortedSetScoreAsync(client.Keys.Leases, job.Value)).Should().BeNull("no lease is held");
@@ -320,16 +320,16 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
     {
         var store = Scope.CreateStore();
         var jobs = (await store.CreateJobsAsync(
-            [new NewJob("PlainJob", "{}", Queue), new NewJob("PlainJob", "{}", Queue), new NewJob("PlainJob", "{}", Queue)], "client", Ct)).Select(c => c.JobId).ToList();
-        var first = (await store.ClaimJobByIdAsync(jobs[0], Node, Lease, Ct)).Claimed!.LeaseToken;
+            [new NewJob("PlainJob", "{}", _queue), new NewJob("PlainJob", "{}", _queue), new NewJob("PlainJob", "{}", _queue)], "client", Ct)).Select(c => c.JobId).ToList();
+        var first = (await store.ClaimJobByIdAsync(jobs[0], _node, _lease, Ct)).Claimed!.LeaseToken;
         Scope.PassTime(TimeSpan.FromDays(1));
 
-        var second = (await store.ClaimJobByIdAsync(jobs[1], Node, Lease, Ct)).Claimed!.LeaseToken;
+        var second = (await store.ClaimJobByIdAsync(jobs[1], _node, _lease, Ct)).Claimed!.LeaseToken;
 
         store.Runs.TryGet(first, out _).Should().BeTrue("its lease ended less than a day ago");
 
-        Scope.PassTime(Lease + TimeSpan.FromSeconds(1));
-        var third = await store.ClaimJobAsync(new JobClaim(Node, [Queue], ["PlainJob"], Lease), Ct);
+        Scope.PassTime(_lease + TimeSpan.FromSeconds(1));
+        var third = await store.ClaimJobAsync(new JobClaim(_node, [_queue], ["PlainJob"], _lease), Ct);
 
         third!.Job.Id.Should().Be(jobs[2]);
         store.Runs.TryGet(first, out _).Should().BeFalse("its lease ended more than a day before this claim");
@@ -347,10 +347,10 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
     {
         var store = Worker();
         var client = Scope.CreateStore();
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, tags: ["billing", "team:ops"]), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, tags: ["billing", "team:ops"]), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
-        await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, tags: ["billing"]), "client", Ct);
+        await client.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, tags: ["billing"]), "client", Ct);
 
         (await EndAsync(end, store, job, token)).Should().Be(ResolvedContinuations.None, "the outcome was kept");
 
@@ -374,17 +374,17 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
     }
 
     private static Task IdleClaimAsync(RedisJobStore store) =>
-        store.ClaimJobAsync(new JobClaim(Node, ["idle"], ["PlainJob"], Lease), TestContext.Current.CancellationToken);
+        store.ClaimJobAsync(new JobClaim(_node, ["idle"], ["PlainJob"], _lease), TestContext.Current.CancellationToken);
 
     private static Task<ResolvedContinuations?> EndAsync(string end, RedisJobStore store, JobId job, string token)
     {
         var ct = TestContext.Current.CancellationToken;
         return end switch
         {
-            "succeed" => store.MarkJobSucceededAsync(job, token, Finisher, null, ct),
-            "retry" => store.MarkJobFailedAsync(job, token, Finisher, Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, ct),
-            "dead" => store.MarkJobFailedAsync(job, token, Finisher, Failure, null, JobTransitionReason.AttemptsExhausted, null, ct),
-            _ => store.MarkJobCancelledAsync(job, token, Finisher, null, null, ct),
+            "succeed" => store.MarkJobSucceededAsync(job, token, _finisher, null, ct),
+            "retry" => store.MarkJobFailedAsync(job, token, _finisher, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, ct),
+            "dead" => store.MarkJobFailedAsync(job, token, _finisher, _failure, null, JobTransitionReason.AttemptsExhausted, null, ct),
+            _ => store.MarkJobCancelledAsync(job, token, _finisher, null, null, ct),
         };
     }
 
@@ -399,7 +399,7 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         {
             // The job's hash and its count in the queue's running jobs, which the after-test checks compare.
             await Server.AdminDatabase.KeyDeleteAsync(store.Keys.Job(job));
-            await Server.AdminDatabase.HashDeleteAsync(store.Keys.Running, Queue);
+            await Server.AdminDatabase.HashDeleteAsync(store.Keys.Running, _queue);
             return;
         }
 
@@ -419,7 +419,7 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
                 await Scope.WriteGenerationAsync(seen, seen, lastReset);
                 break;
             case "older":
-                await Scope.WriteGenerationAsync(seen - Earlier, null, lastReset - Earlier);
+                await Scope.WriteGenerationAsync(seen - _earlier, null, lastReset - _earlier);
                 break;
             case "a later last reset":
                 await Scope.WriteGenerationAsync(seen, null, lastReset + 1);

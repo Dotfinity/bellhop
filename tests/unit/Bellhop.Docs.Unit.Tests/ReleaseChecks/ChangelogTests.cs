@@ -10,7 +10,7 @@ namespace Bellhop.Docs.Tests.ReleaseChecks;
 public sealed class ChangelogTests
 {
     // Its line numbers are the ones the tests name.
-    private static readonly string Released = """
+    private static readonly string _released = """
         # Changelog
 
         All notable changes to Bellhop.
@@ -46,8 +46,8 @@ public sealed class ChangelogTests
 
     private static string Replacing(string old, string replacement)
     {
-        Released.Should().Contain(old);
-        return Released.Replace(old, replacement, StringComparison.Ordinal);
+        _released.Should().Contain(old);
+        return _released.Replace(old, replacement, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public sealed class ChangelogTests
     [InlineData("1.1.0", "preview.1")]
     [InlineData("1.0.0", "rc.1")]
     public void AChangelogWithTheBuildsEntry_IsAccepted(string versionPrefix, string? versionSuffix) =>
-        Changelog.Violations(Released, versionPrefix, versionSuffix).Should().BeEmpty();
+        Changelog.Violations(_released, versionPrefix, versionSuffix).Should().BeEmpty();
 
     [Theory]
     [Trait("Req", "NFR-23")]
@@ -80,7 +80,7 @@ public sealed class ChangelogTests
     [InlineData("1.2.0", "preview.1", "has no entry for 1.2.0 or a later version marked Unreleased, which this pre-release (1.2.0-preview.1) prepares")]
     [InlineData("1.0.1", "preview.1", "has no entry for 1.0.1 or a later version marked Unreleased")]
     public void ABuildWithoutItsEntry_IsRefused(string versionPrefix, string? versionSuffix, string expected) =>
-        Changelog.Violations(Released, versionPrefix, versionSuffix).Should().ContainSingle().Which.Should().Contain(expected);
+        Changelog.Violations(_released, versionPrefix, versionSuffix).Should().ContainSingle().Which.Should().Contain(expected);
 
     [Fact]
     [Trait("Req", "NFR-23")]
@@ -135,7 +135,7 @@ public sealed class ChangelogTests
     [Trait("Req", "NFR-23")]
     public void ASecondEntry_FurtherDown_IsRefused_AsADuplicate()
     {
-        var changelog = Released + "\n## [1.1.0] - 2027-03-01\n\n### Fixed\n\n- Again.\n";
+        var changelog = _released + "\n## [1.1.0] - 2027-03-01\n\n### Fixed\n\n- Again.\n";
 
         Changelog.Violations(changelog, "1.1.0", null).Should().ContainSingle()
             .Which.Should().StartWith("CHANGELOG.md:32: a second entry for 1.1.0 (the first is on line 11)");

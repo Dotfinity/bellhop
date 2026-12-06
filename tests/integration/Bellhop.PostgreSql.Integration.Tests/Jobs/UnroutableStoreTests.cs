@@ -11,7 +11,7 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// <summary>Node records, unroutable marking and the return of unroutable jobs on the PostgreSQL store.</summary>
 public sealed class UnroutableStoreTests(PostgresServer server)
 {
-    private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _fiveMinutes = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -58,7 +58,7 @@ public sealed class UnroutableStoreTests(PostgresServer server)
         }
 
         await db.ExecuteAsync("UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 hour'");
-        await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct);
+        await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "a", Ct);
         var b = new NodeHeartbeat("b", ["report.monthly", "old-report"]);
 
         (await store.ReturnUnroutableJobsAsync(new NodeHeartbeat("c", []), 10, Ct)).Should().BeEmpty("c has no handlers");
@@ -70,8 +70,8 @@ public sealed class UnroutableStoreTests(PostgresServer server)
         var returned = (await store.GetJobHistoryAsync(ids[0], Ct))![^1];
         (returned.From, returned.To, returned.Reason, returned.Node).Should().Be(
             (JobState.Unroutable, JobState.Enqueued, JobTransitionReason.HandlerRegistered, "b"));
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct)).Should().BeEmpty("a returned job waits afresh from its return");
-        (await store.ClaimJobAsync(new JobClaim("b", ["default"], ["old-report"], FiveMinutes), Ct))!.Job.Id.Should().Be(ids[0]);
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "a", Ct)).Should().BeEmpty("a returned job waits afresh from its return");
+        (await store.ClaimJobAsync(new JobClaim("b", ["default"], ["old-report"], _fiveMinutes), Ct))!.Job.Id.Should().Be(ids[0]);
     }
 
     [Fact]
@@ -93,14 +93,14 @@ public sealed class UnroutableStoreTests(PostgresServer server)
         await db.ExecuteAsync("UPDATE bellhop.nodes SET last_heartbeat_at = last_heartbeat_at - interval '1 hour' WHERE node = 'lost'");
         var before = (await store.GetJobAsync(oldest, Ct))!;
 
-        var first = await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 1, "sweeper", Ct);
-        var second = await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "sweeper", Ct);
+        var first = await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 1, "sweeper", Ct);
+        var second = await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "sweeper", Ct);
 
         var after = first.Should().ContainSingle().Which;
         after.Should().BeEquivalentTo(before, o => o.Excluding(j => j.State), "only the state changes");
         after.State.Should().Be(JobState.Unroutable);
         second.Select(j => j.Id).Should().Equal([newer], "a live node lists one name, a lost node's names do not count, and a fresh job waits");
-        (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "sweeper", Ct)).Should().BeEmpty("each job is marked once");
+        (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "sweeper", Ct)).Should().BeEmpty("each job is marked once");
         (await store.GetJobAsync(listed, Ct))!.State.Should().Be(JobState.Enqueued);
         (await store.GetJobAsync(fresh, Ct))!.State.Should().Be(JobState.Enqueued);
         var marked = (await store.GetJobHistoryAsync(oldest, Ct))![^1];
@@ -131,7 +131,7 @@ public sealed class UnroutableStoreTests(PostgresServer server)
             await write.ExecuteNonQueryAsync(Ct);
         }
 
-        var sweep = store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct);
+        var sweep = store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "a", Ct);
         await Polling.UntilAsync(
             async () => sweep.IsCompleted || await db.ScalarAsync<bool>(
                 """

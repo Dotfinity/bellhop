@@ -9,7 +9,7 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class TimeRangeStoreTests(PostgresServer server)
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -50,7 +50,7 @@ public sealed class TimeRangeStoreTests(PostgresServer server)
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithParameterName("claim");
         (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued, "the claim was not made");
 
-        var claimed = (await store.ClaimJobAsync(Claim(Lease), Ct))!;
+        var claimed = (await store.ClaimJobAsync(Claim(_lease), Ct))!;
         await FluentActions.Awaiting(() => store.RenewLeaseAsync(id, claimed.LeaseToken, TimeSpan.MaxValue, Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithParameterName("leaseDuration");
         await FluentActions.Awaiting(() => store.MarkJobFailedAsync(

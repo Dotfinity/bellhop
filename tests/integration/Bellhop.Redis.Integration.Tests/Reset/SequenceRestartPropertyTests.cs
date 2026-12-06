@@ -10,9 +10,9 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class SequenceRestartPropertyTests(RedisServer server) : RedisTest(server)
 {
-    private const int Steps = 25;
+    private const int _steps = 25;
 
-    private static readonly int[] Seeds = [3, 17, 29, 43, 61];
+    private static readonly int[] _seeds = [3, 17, 29, 43, 61];
 
     [Fact]
     [Trait("Req", "REQ-522")]
@@ -23,10 +23,10 @@ public sealed class SequenceRestartPropertyTests(RedisServer server) : RedisTest
         var given = new HashSet<string>(StringComparer.Ordinal);
         var flushes = 0;
         string? last = null;
-        foreach (var seed in Seeds)
+        foreach (var seed in _seeds)
         {
             var random = new Random(seed);
-            for (var step = 0; step < Steps; step++)
+            for (var step = 0; step < _steps; step++)
             {
                 var roll = random.Next(10);
                 if (roll < 2)

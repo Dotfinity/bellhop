@@ -26,23 +26,23 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
         nameof(JobTransitionReason.BatchRemoved), nameof(JobTransitionReason.ParentRemoved), "member deleted",
     ];
 
-    private static readonly ImmutableArray<string?> Keys = [null, null, null, null, "k1", "k2"];
+    private static readonly ImmutableArray<string?> _keys = [null, null, null, null, "k1", "k2"];
 
-    private static readonly ImmutableArray<DuplicatePolicy> Policies = [DuplicatePolicy.Ignore, DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
+    private static readonly ImmutableArray<DuplicatePolicy> _policies = [DuplicatePolicy.Ignore, DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
 
-    private static readonly ImmutableArray<ContinuationCondition> BatchConditions = [ContinuationCondition.OnBatchSucceeded, ContinuationCondition.OnBatchCompleted];
+    private static readonly ImmutableArray<ContinuationCondition> _batchConditions = [ContinuationCondition.OnBatchSucceeded, ContinuationCondition.OnBatchCompleted];
 
-    private static readonly ImmutableArray<ContinuationCondition> JobConditions =
+    private static readonly ImmutableArray<ContinuationCondition> _jobConditions =
         [ContinuationCondition.OnSuccess, ContinuationCondition.OnFailure, ContinuationCondition.OnCompletion];
 
-    private static readonly ImmutableArray<JobTransitionReason> DeadLetterReasons =
+    private static readonly ImmutableArray<JobTransitionReason> _deadLetterReasons =
         [JobTransitionReason.AttemptsExhausted, JobTransitionReason.RetryDeclined, JobTransitionReason.PermanentFailure, JobTransitionReason.Timeout];
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
-    private static readonly TimeSpan Retention = TimeSpan.FromHours(1);
+    private static readonly TimeSpan _retention = TimeSpan.FromHours(1);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private readonly List<Tracked> _batches = [];
     private readonly List<JobId> _ever = [new JobId("no-such-job")];
@@ -77,7 +77,7 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
                 return "create";
             case 4:
                 var parent = random.Pick(_ever);
-                var added = await Store.CreateContinuationAsync(Job(parent), random.Pick(JobConditions), "client", Ct);
+                var added = await Store.CreateContinuationAsync(Job(parent), random.Pick(_jobConditions), "client", Ct);
                 if (added is not null)
                 {
                     Remember(added.JobId);
@@ -85,7 +85,7 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
 
                 return "add a continuation";
             case 5 or 6 or 7:
-                if (await PickAsync(JobState.Enqueued) is { } enqueued && (await Store.ClaimJobByIdAsync(enqueued, "runner", Lease, Ct)).Claimed is { } claimed)
+                if (await PickAsync(JobState.Enqueued) is { } enqueued && (await Store.ClaimJobByIdAsync(enqueued, "runner", _lease, Ct)).Claimed is { } claimed)
                 {
                     _claims[enqueued] = claimed.LeaseToken;
                 }
@@ -137,11 +137,11 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
                 return "recover";
             case 18:
                 await s.PassTimeAsync(TimeSpan.FromMinutes(random.Next(1, 90)));
-                await Store.RemoveExpiredJobsAsync(Retention, Retention, Retention, 100, "cleaner", Ct);
+                await Store.RemoveExpiredJobsAsync(_retention, _retention, _retention, 100, "cleaner", Ct);
                 return "retention";
             default:
                 await s.PassTimeAsync(TimeSpan.FromMinutes(random.Next(1, 90)));
-                await Store.RemoveExpiredBatchesAsync(Retention, Retention, Retention, random.Next(1, 6), "cleaner", Ct);
+                await Store.RemoveExpiredBatchesAsync(_retention, _retention, _retention, random.Next(1, 6), "cleaner", Ct);
                 return "batch retention";
         }
     }
@@ -287,7 +287,7 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
     {
         var members = Enumerable.Range(0, random.Next(1, 5)).Select(_ => Job()).ToList();
         var continuations = Enumerable.Range(0, random.Next(0, 4))
-            .Select(_ => new NewBatchContinuation(Job(), random.Pick(BatchConditions)))
+            .Select(_ => new NewBatchContinuation(Job(), random.Pick(_batchConditions)))
             .ToList();
         var before = (await s.AllJobsAsync()).Count;
 
@@ -327,10 +327,10 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
                 await Store.MarkJobSucceededAsync(id, token, "runner", null, Ct);
                 return "succeed";
             case 3:
-                await Store.MarkJobFailedAsync(id, token, "runner", Failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed, null, Ct);
+                await Store.MarkJobFailedAsync(id, token, "runner", _failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed, null, Ct);
                 return "fail and retry";
             case 4:
-                await Store.MarkJobFailedAsync(id, token, "runner", Failure, null, random.Pick(DeadLetterReasons), null, Ct);
+                await Store.MarkJobFailedAsync(id, token, "runner", _failure, null, random.Pick(_deadLetterReasons), null, Ct);
                 return "dead-letter";
             default:
                 await Store.CancelJobAsync(id, "operator", Ct);
@@ -340,7 +340,7 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
     }
 
     private NewJob Job(JobId? parentId = null) =>
-        new("PlainJob", "{}", "default", parentId: parentId, maxAttempts: random.Next(1, 3), uniqueKey: random.Pick(Keys), duplicatePolicy: random.Pick(Policies));
+        new("PlainJob", "{}", "default", parentId: parentId, maxAttempts: random.Next(1, 3), uniqueKey: random.Pick(_keys), duplicatePolicy: random.Pick(_policies));
 
     private void Count(string what) => seen[what] = seen.GetValueOrDefault(what) + 1;
 

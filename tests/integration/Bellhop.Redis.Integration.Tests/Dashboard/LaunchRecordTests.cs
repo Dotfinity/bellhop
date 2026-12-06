@@ -11,7 +11,7 @@ namespace Bellhop.Redis.Tests.Dashboard;
 public sealed class LaunchRecordTests(RedisServer server) : RedisTest(server)
 {
     // A launch time finer than a microsecond: the store keeps it to the microsecond.
-    private static readonly DateTimeOffset LaunchedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.FromHours(2)).AddTicks(1_234_567);
+    private static readonly DateTimeOffset _launchedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.FromHours(2)).AddTicks(1_234_567);
 
     [Fact]
     [Trait("Req", "REQ-323")]
@@ -27,7 +27,7 @@ public sealed class LaunchRecordTests(RedisServer server) : RedisTest(server)
         (first, second).Should().Be((1L, 2L), "ids come from the namespace's counter");
         var admin = Server.AdminDatabase;
         ((string?)await admin.StringGetAsync(store.Keys.LaunchSequence)).Should().Be("2");
-        var time = (LaunchedAt.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / TimeSpan.TicksPerMicrosecond;
+        var time = (_launchedAt.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / TimeSpan.TicksPerMicrosecond;
         var members = await admin.SortedSetRangeByRankWithScoresAsync(store.Keys.Launches);
         members.Select(m => ((string?)m.Element, m.Score)).Should().Equal(
             ($"1:1:116:{time}19:{job.Value}~14:Report: weekly9:basic:ops", 1d),
@@ -37,7 +37,7 @@ public sealed class LaunchRecordTests(RedisServer server) : RedisTest(server)
         listed.Select(l => (l.Id, l.Kind, l.JobId, l.RecurringJobName, l.JobName, l.LaunchedBy)).Should().Equal(
             (2L, LaunchKind.Recurring, (JobId?)null, "weekly:report", "Report: weekly", "apikey:ci"),
             (1L, LaunchKind.Schedule, job, (string?)null, "Report: weekly", "basic:ops"));
-        listed.Should().OnlyContain(l => l.LaunchedAt == LaunchedAt.AddTicks(-7) && l.LaunchedAt.Offset == TimeSpan.Zero, "a part finer than a microsecond is dropped");
+        listed.Should().OnlyContain(l => l.LaunchedAt == _launchedAt.AddTicks(-7) && l.LaunchedAt.Offset == TimeSpan.Zero, "a part finer than a microsecond is dropped");
     }
 
     [Fact]
@@ -87,6 +87,6 @@ public sealed class LaunchRecordTests(RedisServer server) : RedisTest(server)
         JobId = job,
         RecurringJobName = recurringJobName,
         LaunchedBy = launchedBy,
-        LaunchedAt = LaunchedAt,
+        LaunchedAt = _launchedAt,
     };
 }

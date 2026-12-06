@@ -20,11 +20,11 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </remarks>
 public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const string Node = "node-1";
+    private const string _node = "node-1";
 
-    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(1);
-    private static readonly long LeaseMicroseconds = RedisText.Microseconds(LeaseDuration);
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _leaseDuration = TimeSpan.FromSeconds(1);
+    private static readonly long _leaseMicroseconds = RedisText.Microseconds(_leaseDuration);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     private readonly CapturingLoggerProvider _logs = new();
 
@@ -76,11 +76,11 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
         var store = await ResetWorkerAsync(factory);
         var reset = await Scope.GenerationAsync();
 
-        await UntilServerTimeAsync(reset.Marker!.Value + LeaseMicroseconds + 1);
+        await UntilServerTimeAsync(reset.Marker!.Value + _leaseMicroseconds + 1);
         var waited = await ClaimAsync(store);
 
         waited.Mode.Should().Be("read");
-        waited.Time.Should().BeGreaterThan(reset.Marker!.Value + LeaseMicroseconds);
+        waited.Time.Should().BeGreaterThan(reset.Marker!.Value + _leaseMicroseconds);
         store.Readiness.State.Should().Be(RedisStoreState.Reconciling, "re-seeding has not finished");
         (await Scope.GenerationAsync()).IsFlagged.Should().BeTrue();
 
@@ -164,7 +164,7 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
         var reset = await Scope.GenerationAsync();
         store.Reseeded(store.ReseedPassStarting());
         await Server.AdminDatabase.HashDeleteAsync(Scope.GenerationKey(), "reconciling");
-        await UntilServerTimeAsync(reset.Marker!.Value + LeaseMicroseconds);
+        await UntilServerTimeAsync(reset.Marker!.Value + _leaseMicroseconds);
 
         var lines = await CallRecording.RecordAsync(Scope, () => store.ClaimJobAsync(Claim(), Ct));
 
@@ -183,7 +183,7 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
         var store = await ResetWorkerAsync(factory);
         var reset = await Scope.GenerationAsync();
         store.Reseeded(store.ReseedPassStarting());
-        await UntilServerTimeAsync(reset.Marker!.Value + LeaseMicroseconds);
+        await UntilServerTimeAsync(reset.Marker!.Value + _leaseMicroseconds);
         await Scope.RemoveGenerationAsync();
 
         var lines = await CallRecording.RecordAsync(Scope, () => store.ClaimJobAsync(Claim(), Ct));
@@ -203,15 +203,15 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
     public async Task AStoreWithoutTheWorker_NeverClearsAFlag()
     {
         await Scope.WriteGenerationAsync(1_000, 1_000, 1_000);
-        var client = Scope.CreateStore(bellhop: new BellhopOptions { LeaseDuration = LeaseDuration });
+        var client = Scope.CreateStore(bellhop: new BellhopOptions { LeaseDuration = _leaseDuration });
         var job = (await client.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         client.Reseeded(client.ReseedPassStarting());
-        await Task.Delay(LeaseDuration * 1.2, Ct);
+        await Task.Delay(_leaseDuration * 1.2, Ct);
 
         var lines = await CallRecording.RecordAsync(Scope, async () =>
         {
             (await client.ClaimJobAsync(Claim(), Ct)).Should().BeNull();
-            (await client.ClaimJobByIdAsync(job, Node, Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls);
+            (await client.ClaimJobByIdAsync(job, _node, _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls);
         });
 
         CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().NotContain("generation");
@@ -223,12 +223,12 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
 
     private ILoggerFactory Factory() => LoggerFactory.Create(b => b.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
 
-    private static JobClaim Claim() => new(Node, ["default"], ["PlainJob"], Lease);
+    private static JobClaim Claim() => new(_node, ["default"], ["PlainJob"], _lease);
 
     /// <summary>A worker store that saw the seeded marker, then replaced it after it went: Reconciling, not re-seeded yet.</summary>
     private async Task<RedisJobStore> ResetWorkerAsync(ILoggerFactory factory, TimeSpan? leaseDuration = null)
     {
-        var store = Scope.CreateStore(loggerFactory: factory, bellhop: new BellhopOptions { LeaseDuration = leaseDuration ?? LeaseDuration });
+        var store = Scope.CreateStore(loggerFactory: factory, bellhop: new BellhopOptions { LeaseDuration = leaseDuration ?? _leaseDuration });
         store.WorkerStarting();
         await ClaimAsync(store);
         await Scope.RemoveGenerationAsync();

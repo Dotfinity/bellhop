@@ -59,24 +59,24 @@ namespace Bellhop.SqlServer.Storage;
 internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposable
 {
     // The length of OBJECT_ID's parameter: a multi-part name, quoted.
-    private const int ObjectNameLength = 776;
+    private const int _objectNameLength = 776;
 
-    private const int IdLength = 19;
+    private const int _idLength = 19;
 
     // The size SqlClient gives an nvarchar(max) parameter.
-    private const int MaxText = -1;
+    private const int _maxText = -1;
 
     // A batch that loses a race on the unique index to a write it could not see is run again; after this many, the key is
     // changing faster than the store can decide, and the call fails. The count is per call, so a bulk call of many
     // contended keys shares it among them.
-    private const int MaxKeyAttempts = 10;
+    private const int _maxKeyAttempts = 10;
 
     // A transaction or a lone statement chosen as a deadlock's victim, by SQL Server or by sp_getapplock, is rolled back
     // whole, so it is run again, at most this many times in all.
-    private const int MaxDeadlockAttempts = 5;
+    private const int _maxDeadlockAttempts = 5;
 
     // SQL Server's error for a deadlock's victim.
-    private const int DeadlockVictim = 1205;
+    private const int _deadlockVictim = 1205;
 
     private readonly string _connectionString;
     private readonly string _migrationConnectionString;
@@ -349,7 +349,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     {
         var parameters = JsonText.Object(job.Parameters);
         var (lostRaces, deadlocks) = (0, 0);
-        while (lostRaces < MaxKeyAttempts)
+        while (lostRaces < _maxKeyAttempts)
         {
             (bool Fits, long? Created, long? Holder, bool Rescheduled) row;
             if (connection is not null && transaction is not null)
@@ -436,20 +436,20 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         Add(p, "name", SqlDbType.NVarChar, job.Name, NewJob.MaxNameLength);
         Add(p, "queue", SqlDbType.NVarChar, job.Queue, NewJob.MaxQueueLength);
         Add(p, "priority", SqlDbType.Int, job.Priority);
-        Add(p, "payload", SqlDbType.NVarChar, job.Payload, MaxText);
+        Add(p, "payload", SqlDbType.NVarChar, job.Payload, _maxText);
         Add(p, "max_attempts", SqlDbType.Int, job.MaxAttempts);
-        Add(p, "retry_delay_ticks", SqlDbType.NVarChar, JsonText.Ticks(job.RetryDelays), MaxText);
+        Add(p, "retry_delay_ticks", SqlDbType.NVarChar, JsonText.Ticks(job.RetryDelays), _maxText);
         Add(p, "timeout_ticks", SqlDbType.BigInt, job.Timeout.Ticks);
         Add(p, "parent_id", SqlDbType.NVarChar, job.ParentId?.Value, JobId.MaxLength);
-        Add(p, "trace_parent", SqlDbType.NVarChar, job.TraceParent, MaxText);
+        Add(p, "trace_parent", SqlDbType.NVarChar, job.TraceParent, _maxText);
         Add(p, "trace_state", SqlDbType.NVarChar, job.TraceState, NewJob.MaxTraceStateLength);
         Add(p, "unique_key", SqlDbType.NVarChar, job.UniqueKey, NewJob.MaxUniqueKeyLength);
         Add(p, "concurrency_key", SqlDbType.NVarChar, job.ConcurrencyKey, NewJob.MaxThrottleKeyLength);
         Add(p, "rate_limit_key", SqlDbType.NVarChar, job.RateLimitKey, NewJob.MaxThrottleKeyLength);
         Add(p, "long_running", SqlDbType.Bit, job.IsLongRunning);
-        Add(p, "tags", SqlDbType.NVarChar, JsonText.Array(job.Tags), MaxText);
+        Add(p, "tags", SqlDbType.NVarChar, JsonText.Array(job.Tags), _maxText);
         Add(p, "correlation_id", SqlDbType.NVarChar, job.CorrelationId, NewJob.MaxCorrelationIdLength);
-        Add(p, "parameters", SqlDbType.NVarChar, parameters, MaxText);
+        Add(p, "parameters", SqlDbType.NVarChar, parameters, _maxText);
         Add(p, "replace_schedule", SqlDbType.Bit, job.DuplicatePolicy == DuplicatePolicy.ReplaceSchedule);
         Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
         return await ReadSingleAsync(
@@ -484,7 +484,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
         var json = JsonText.Write(writer => WriteJobs(writer, jobs));
         var (lostRaces, deadlocks) = (0, 0);
-        while (lostRaces < MaxKeyAttempts)
+        while (lostRaces < _maxKeyAttempts)
         {
             IReadOnlyList<(long? Created, long? Holder, int? RefusedOrdinal, long? RefusedHolder)> rows;
             try
@@ -492,7 +492,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 // The batch begins and commits its own transaction, so the call is one round trip.
                 await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
                 await using var command = Command(_sql.CreateJobs, connection);
-                Add(command.Parameters, "jobs", SqlDbType.NVarChar, json, MaxText);
+                Add(command.Parameters, "jobs", SqlDbType.NVarChar, json, _maxText);
                 Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
                 rows = await ReadAllAsync(
                     command,
@@ -671,8 +671,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 async connection =>
                 {
                     await using var probe = Command(_sql.HasClaimableJob, connection);
-                    Add(probe.Parameters, "queues", SqlDbType.NVarChar, queues, MaxText);
-                    Add(probe.Parameters, "names", SqlDbType.NVarChar, names, MaxText);
+                    Add(probe.Parameters, "queues", SqlDbType.NVarChar, queues, _maxText);
+                    Add(probe.Parameters, "names", SqlDbType.NVarChar, names, _maxText);
                     return await ReadSingleAsync(probe, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false);
                 },
                 ct).ConfigureAwait(false);
@@ -686,8 +686,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             _sql.ClaimJob,
             parameters =>
             {
-                Add(parameters, "queues", SqlDbType.NVarChar, queues, MaxText);
-                Add(parameters, "names", SqlDbType.NVarChar, names, MaxText);
+                Add(parameters, "queues", SqlDbType.NVarChar, queues, _maxText);
+                Add(parameters, "names", SqlDbType.NVarChar, names, _maxText);
                 Add(parameters, "node", SqlDbType.NVarChar, claim.Node, JobTransition.MaxNodeLength);
                 Add(parameters, "lease", SqlDbType.BigInt, claim.LeaseDuration.Ticks);
                 Add(parameters, "long_running_limit", SqlDbType.Int, claim.LongRunningLimit);
@@ -805,10 +805,10 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     Add(p, "id", SqlDbType.BigInt, id);
                     Add(p, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
                     Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-                    Add(p, "parameters", SqlDbType.NVarChar, parametersJson, MaxText);
+                    Add(p, "parameters", SqlDbType.NVarChar, parametersJson, _maxText);
                     if (result is not null)
                     {
-                        Add(p, "result", SqlDbType.NVarChar, result.Json, MaxText);
+                        Add(p, "result", SqlDbType.NVarChar, result.Json, _maxText);
                         Add(p, "result_size", SqlDbType.BigInt, result.Size);
                     }
 
@@ -872,10 +872,10 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
                     Add(p, "retry_delay", SqlDbType.BigInt, retryDelay?.Ticks);
                     Add(p, "reason", SqlDbType.Int, (int)reason);
-                    Add(p, "exception_type", SqlDbType.NVarChar, failure.ExceptionType, MaxText);
-                    Add(p, "message", SqlDbType.NVarChar, failure.Message, MaxText);
-                    Add(p, "stack_trace", SqlDbType.NVarChar, failure.StackTrace, MaxText);
-                    Add(p, "parameters", SqlDbType.NVarChar, parametersJson, MaxText);
+                    Add(p, "exception_type", SqlDbType.NVarChar, failure.ExceptionType, _maxText);
+                    Add(p, "message", SqlDbType.NVarChar, failure.Message, _maxText);
+                    Add(p, "stack_trace", SqlDbType.NVarChar, failure.StackTrace, _maxText);
+                    Add(p, "parameters", SqlDbType.NVarChar, parametersJson, _maxText);
 
                     await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
                     await reader.ReadOrCancelAsync(ct).ConfigureAwait(false);
@@ -1053,10 +1053,10 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     Add(p, "id", SqlDbType.BigInt, id);
                     Add(p, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
                     Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-                    Add(p, "exception_type", SqlDbType.NVarChar, failure?.ExceptionType, MaxText);
-                    Add(p, "message", SqlDbType.NVarChar, failure?.Message, MaxText);
-                    Add(p, "stack_trace", SqlDbType.NVarChar, failure?.StackTrace, MaxText);
-                    Add(p, "parameters", SqlDbType.NVarChar, parametersJson, MaxText);
+                    Add(p, "exception_type", SqlDbType.NVarChar, failure?.ExceptionType, _maxText);
+                    Add(p, "message", SqlDbType.NVarChar, failure?.Message, _maxText);
+                    Add(p, "stack_trace", SqlDbType.NVarChar, failure?.StackTrace, _maxText);
+                    Add(p, "parameters", SqlDbType.NVarChar, parametersJson, _maxText);
 
                     await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
                     var marked = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false);
@@ -1118,7 +1118,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         }
 
         var (lostRaces, deadlocks) = (0, 0);
-        while (lostRaces < MaxKeyAttempts)
+        while (lostRaces < _maxKeyAttempts)
         {
             try
             {
@@ -1187,7 +1187,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 Add(p, "after_id", SqlDbType.BigInt, afterId);
                 Add(p, "after", SqlDbType.NVarChar, page.After?.Value, JobId.MaxLength);
                 Add(p, "name", SqlDbType.NVarChar, query.Names?[0], NewJob.MaxNameLength);
-                Add(p, "names", SqlDbType.NVarChar, query.Names is { } names ? JsonText.Array(names) : null, MaxText);
+                Add(p, "names", SqlDbType.NVarChar, query.Names is { } names ? JsonText.Array(names) : null, _maxText);
                 Add(p, "queue", SqlDbType.NVarChar, query.Queue, NewJob.MaxQueueLength);
                 if (query.Tag is not null)
                 {
@@ -1345,8 +1345,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await using (var command = Command(_sql.RecordHeartbeat, connection, transaction))
                 {
                     Add(command.Parameters, "node", SqlDbType.NVarChar, heartbeat.Node, JobTransition.MaxNodeLength);
-                    Add(command.Parameters, "names", SqlDbType.NVarChar, names, MaxText);
-                    Add(command.Parameters, "recurring_jobs", SqlDbType.NVarChar, recurring, MaxText);
+                    Add(command.Parameters, "names", SqlDbType.NVarChar, names, _maxText);
+                    Add(command.Parameters, "recurring_jobs", SqlDbType.NVarChar, recurring, _maxText);
                     await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
                 }
 
@@ -1376,7 +1376,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 IReadOnlyList<JobId> returned;
                 await using (var command = Command(_sql.ReturnUnroutableJobs, connection, transaction))
                 {
-                    Add(command.Parameters, "names", SqlDbType.NVarChar, names, MaxText);
+                    Add(command.Parameters, "names", SqlDbType.NVarChar, names, _maxText);
                     Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
                     Add(command.Parameters, "node", SqlDbType.NVarChar, heartbeat.Node, JobTransition.MaxNodeLength);
                     returned = await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
@@ -1850,7 +1850,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             async connection =>
             {
                 await using var command = Command(_sql.GetLastOutcomes, connection);
-                Add(command.Parameters, "names", SqlDbType.NVarChar, JsonText.Array(names), MaxText);
+                Add(command.Parameters, "names", SqlDbType.NVarChar, JsonText.Array(names), _maxText);
                 return await ReadAllAsync(command, static reader => (Name: reader.GetString(6), Outcome: ReadOutcome(reader)), ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
@@ -2189,7 +2189,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 }
 
                 Add(p, "state", SqlDbType.Int, (int?)query.State);
-                Add(p, "names", SqlDbType.NVarChar, query.Names is { } names ? JsonText.Array(names) : null, MaxText);
+                Add(p, "names", SqlDbType.NVarChar, query.Names is { } names ? JsonText.Array(names) : null, _maxText);
                 Add(p, "queue", SqlDbType.NVarChar, query.Queue, NewJob.MaxQueueLength);
                 Add(p, "parent_id", SqlDbType.NVarChar, query.ParentId?.Value, JobId.MaxLength);
                 AddTime(p, "from", query.CreatedFrom);
@@ -2491,7 +2491,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 await using var command = Command(_sql.GetSamplesOfNodes, connection);
                 AddTime(command.Parameters, "since", since);
-                Add(command.Parameters, "nodes", SqlDbType.NVarChar, JsonText.Array(named), MaxText);
+                Add(command.Parameters, "nodes", SqlDbType.NVarChar, JsonText.Array(named), _maxText);
                 return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
@@ -2726,7 +2726,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
         ct.ThrowIfCancellationRequested();
         var (lostRaces, deadlocks) = (0, 0);
-        while (lostRaces < MaxKeyAttempts)
+        while (lostRaces < _maxKeyAttempts)
         {
             try
             {
@@ -2824,7 +2824,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
         ct.ThrowIfCancellationRequested();
         var (lostRaces, deadlocks) = (0, 0);
-        while (lostRaces < MaxKeyAttempts)
+        while (lostRaces < _maxKeyAttempts)
         {
             try
             {
@@ -2911,8 +2911,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await using (var command = Command(_sql.RemoveBatches, connection, transaction))
                 {
                     AddRetentions(command.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
-                    Add(command.Parameters, "batch_ids", SqlDbType.NVarChar, JsonText.Numbers(taken.Select(static b => b.Id)), MaxText);
-                    Add(command.Parameters, "member_ids", SqlDbType.NVarChar, JsonText.Numbers(taken.SelectMany(static b => b.Locked)), MaxText);
+                    Add(command.Parameters, "batch_ids", SqlDbType.NVarChar, JsonText.Numbers(taken.Select(static b => b.Id)), _maxText);
+                    Add(command.Parameters, "member_ids", SqlDbType.NVarChar, JsonText.Numbers(taken.SelectMany(static b => b.Locked)), _maxText);
                     Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
                     await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
                     while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
@@ -2963,14 +2963,14 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     {
         var skipped = new List<long>();
         List<(long Id, long[] Locked)> taken = [];
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        for (var attempt = 1; attempt <= _maxKeyAttempts; attempt++)
         {
             var picked = new List<(long Id, long Stored, bool BatchLocked, List<long> Locked)>();
             await using (var command = Command(_sql.LockRemovableBatches, connection, transaction))
             {
                 AddRetentions(command.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
                 Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-                Add(command.Parameters, "skipped", SqlDbType.NVarChar, JsonText.Numbers(skipped), MaxText);
+                Add(command.Parameters, "skipped", SqlDbType.NVarChar, JsonText.Numbers(skipped), _maxText);
                 await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
                 while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
                 {
@@ -3207,7 +3207,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     Add(p, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
                     Add(p, "limit", SqlDbType.BigInt, append.Limit);
                     Add(p, "truncated", SqlDbType.Bit, append.Truncated);
-                    Add(p, "lines", SqlDbType.NVarChar, lines, MaxText);
+                    Add(p, "lines", SqlDbType.NVarChar, lines, _maxText);
                     await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
                     truncated = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? reader.GetBoolean(0) : null;
                 }
@@ -3307,7 +3307,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 Add(command.Parameters, "id", SqlDbType.BigInt, id);
                 Add(command.Parameters, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
                 Add(command.Parameters, "fraction", SqlDbType.Float, fraction);
-                Add(command.Parameters, "message", SqlDbType.NVarChar, message, MaxText);
+                Add(command.Parameters, "message", SqlDbType.NVarChar, message, _maxText);
                 return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false) == 1;
             },
             ct).ConfigureAwait(false);
@@ -3404,7 +3404,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     private async Task<bool> TableExistsAsync(SqlConnection connection, string table, CancellationToken ct)
     {
         await using var command = Command("SELECT CAST(CASE WHEN OBJECT_ID(@table, N'U') IS NULL THEN 0 ELSE 1 END AS bit)", connection);
-        Add(command.Parameters, "table", SqlDbType.NVarChar, table, ObjectNameLength);
+        Add(command.Parameters, "table", SqlDbType.NVarChar, table, _objectNameLength);
         return await ReadSingleAsync(command, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false);
     }
 
@@ -3607,7 +3607,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <summary>
     /// Runs <paramref name="run"/>, and again after a run chosen as a deadlock's victim, by SQL Server or by sp_getapplock,
-    /// which changed nothing, logging each; the last of <see cref="MaxDeadlockAttempts"/> runs fails with its own error.
+    /// which changed nothing, logging each; the last of <see cref="_maxDeadlockAttempts"/> runs fails with its own error.
     /// </summary>
     private async Task<T> RunAgainAfterDeadlockAsync<T>(string operation, Func<Task<T>> run)
     {
@@ -3617,7 +3617,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 return await run().ConfigureAwait(false);
             }
-            catch (SqlException exception) when (IsDeadlock(exception) && attempt < MaxDeadlockAttempts)
+            catch (SqlException exception) when (IsDeadlock(exception) && attempt < _maxDeadlockAttempts)
             {
                 SqlServerLog.DeadlockRetried(_logger, operation, attempt);
             }
@@ -3798,7 +3798,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     private async Task<StoredJob> CreateStoredJobAsync(
         SqlConnection connection, SqlTransaction transaction, StoredJobPlan plan, string node, DateTimeOffset? at, CancellationToken ct)
     {
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        for (var attempt = 1; attempt <= _maxKeyAttempts; attempt++)
         {
             await using var command = Command(_sql.StoreJobs, connection, transaction);
             AddStoredJobs(command.Parameters, [plan], batchId: null, at, node);
@@ -3871,7 +3871,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     private static void AddStoredJobs(
         SqlParameterCollection parameters, IReadOnlyList<StoredJobPlan> planned, long? batchId, DateTimeOffset? at, string node)
     {
-        Add(parameters, "jobs", SqlDbType.NVarChar, JsonText.Write(writer => WriteStoredJobs(writer, planned)), MaxText);
+        Add(parameters, "jobs", SqlDbType.NVarChar, JsonText.Write(writer => WriteStoredJobs(writer, planned)), _maxText);
         Add(parameters, "batch_id", SqlDbType.BigInt, batchId);
         AddTime(parameters, "at", at);
         Add(parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
@@ -4236,16 +4236,16 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     private static bool IsLostKeyRace(SqlException exception) => exception.Number == StoreSql.LostKeyRaceError;
 
     // A deadlock's victim, as SQL Server reports it or as a batch reports sp_getapplock's.
-    private static bool IsDeadlock(SqlException exception) => exception.Number is DeadlockVictim or StoreSql.AppLockDeadlockError;
+    private static bool IsDeadlock(SqlException exception) => exception.Number is _deadlockVictim or StoreSql.AppLockDeadlockError;
 
     /// <summary>
     /// Whether a call's run that failed as a deadlock's victim is run again, counting and logging it when it is. A call
     /// counts its deadlocks apart from the runs it lost on the unique index, and, as in <see cref="InTransactionAsync"/>,
-    /// the last of <see cref="MaxDeadlockAttempts"/> deadlocks fails the call with its own error.
+    /// the last of <see cref="_maxDeadlockAttempts"/> deadlocks fails the call with its own error.
     /// </summary>
     private bool RetriesDeadlock(SqlException exception, string operation, ref int deadlocks)
     {
-        if (!IsDeadlock(exception) || deadlocks >= MaxDeadlockAttempts - 1)
+        if (!IsDeadlock(exception) || deadlocks >= _maxDeadlockAttempts - 1)
         {
             return false;
         }
@@ -4262,7 +4262,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     private static bool TryParseId(JobId jobId, out long id)
     {
         id = 0;
-        return jobId.Value.Length == IdLength
+        return jobId.Value.Length == _idLength
             && long.TryParse(jobId.Value, NumberStyles.None, CultureInfo.InvariantCulture, out id);
     }
 
@@ -4278,7 +4278,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     private static bool TryParseBatchId(string batchId, out long id)
     {
         id = 0;
-        return batchId.Length == IdLength && long.TryParse(batchId, NumberStyles.None, CultureInfo.InvariantCulture, out id);
+        return batchId.Length == _idLength && long.TryParse(batchId, NumberStyles.None, CultureInfo.InvariantCulture, out id);
     }
 
     /// <summary>The store id of a job this store read: its ids are always 19 digits.</summary>
@@ -4490,19 +4490,19 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             Add(p, "name", SqlDbType.NVarChar, job.Name, NewJob.MaxNameLength);
             Add(p, "queue", SqlDbType.NVarChar, job.Queue, NewJob.MaxQueueLength);
             Add(p, "priority", SqlDbType.Int, job.Priority);
-            Add(p, "payload", SqlDbType.NVarChar, job.Payload, MaxText);
+            Add(p, "payload", SqlDbType.NVarChar, job.Payload, _maxText);
             Add(p, "max_attempts", SqlDbType.Int, job.MaxAttempts);
-            Add(p, "retry_delay_ticks", SqlDbType.NVarChar, JsonText.Ticks(job.RetryDelays), MaxText);
+            Add(p, "retry_delay_ticks", SqlDbType.NVarChar, JsonText.Ticks(job.RetryDelays), _maxText);
             Add(p, "timeout_ticks", SqlDbType.BigInt, job.Timeout.Ticks);
             Add(p, "parent_id", SqlDbType.NVarChar, job.ParentId?.Value, JobId.MaxLength);
-            Add(p, "trace_parent", SqlDbType.NVarChar, job.TraceParent, MaxText);
+            Add(p, "trace_parent", SqlDbType.NVarChar, job.TraceParent, _maxText);
             Add(p, "trace_state", SqlDbType.NVarChar, job.TraceState, NewJob.MaxTraceStateLength);
             Add(p, "concurrency_key", SqlDbType.NVarChar, job.ConcurrencyKey, NewJob.MaxThrottleKeyLength);
             Add(p, "rate_limit_key", SqlDbType.NVarChar, job.RateLimitKey, NewJob.MaxThrottleKeyLength);
             Add(p, "long_running", SqlDbType.Bit, job.IsLongRunning);
-            Add(p, "tags", SqlDbType.NVarChar, JsonText.Array(job.Tags), MaxText);
+            Add(p, "tags", SqlDbType.NVarChar, JsonText.Array(job.Tags), _maxText);
             Add(p, "correlation_id", SqlDbType.NVarChar, job.CorrelationId, NewJob.MaxCorrelationIdLength);
-            Add(p, "parameters", SqlDbType.NVarChar, JsonText.Object(job.Parameters), MaxText);
+            Add(p, "parameters", SqlDbType.NVarChar, JsonText.Object(job.Parameters), _maxText);
             Add(p, "occurrence_id", SqlDbType.BigInt, occurrenceId);
             Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
             AddTime(p, "at", at);
@@ -4541,21 +4541,21 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         Add(p, "skip_reason", SqlDbType.Int, (int?)skipReason);
         AddTime(p, "scheduled_for", scheduledFor);
         Add(p, "job_name", SqlDbType.NVarChar, job?.Name, NewJob.MaxNameLength);
-        Add(p, "payload", SqlDbType.NVarChar, job?.Payload, MaxText);
+        Add(p, "payload", SqlDbType.NVarChar, job?.Payload, _maxText);
         Add(p, "queue", SqlDbType.NVarChar, job?.Queue, NewJob.MaxQueueLength);
         Add(p, "priority", SqlDbType.Int, job?.Priority);
         Add(p, "max_attempts", SqlDbType.Int, job?.MaxAttempts);
-        Add(p, "retry_delay_ticks", SqlDbType.NVarChar, job is null ? null : JsonText.Ticks(job.RetryDelays), MaxText);
+        Add(p, "retry_delay_ticks", SqlDbType.NVarChar, job is null ? null : JsonText.Ticks(job.RetryDelays), _maxText);
         Add(p, "timeout_ticks", SqlDbType.BigInt, job?.Timeout.Ticks);
         Add(p, "parent_id", SqlDbType.NVarChar, job?.ParentId?.Value, JobId.MaxLength);
-        Add(p, "trace_parent", SqlDbType.NVarChar, job?.TraceParent, MaxText);
+        Add(p, "trace_parent", SqlDbType.NVarChar, job?.TraceParent, _maxText);
         Add(p, "trace_state", SqlDbType.NVarChar, job?.TraceState, NewJob.MaxTraceStateLength);
         Add(p, "concurrency_key", SqlDbType.NVarChar, job?.ConcurrencyKey, NewJob.MaxThrottleKeyLength);
         Add(p, "rate_limit_key", SqlDbType.NVarChar, job?.RateLimitKey, NewJob.MaxThrottleKeyLength);
         Add(p, "long_running", SqlDbType.Bit, job?.IsLongRunning);
-        Add(p, "tags", SqlDbType.NVarChar, job is null ? null : JsonText.Array(job.Tags), MaxText);
+        Add(p, "tags", SqlDbType.NVarChar, job is null ? null : JsonText.Array(job.Tags), _maxText);
         Add(p, "correlation_id", SqlDbType.NVarChar, job?.CorrelationId, NewJob.MaxCorrelationIdLength);
-        Add(p, "parameters", SqlDbType.NVarChar, job is null ? null : JsonText.Object(job.Parameters), MaxText);
+        Add(p, "parameters", SqlDbType.NVarChar, job is null ? null : JsonText.Object(job.Parameters), _maxText);
         AddTime(p, "at", at);
         return await ReadSingleAsync(command, static reader => (reader.GetInt64(0), ReadTime(reader, 1)), ct).ConfigureAwait(false);
     }
@@ -4600,11 +4600,11 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         Add(p, "missed_count", SqlDbType.BigInt, missed.Count);
         Add(p, "dropped_count", SqlDbType.BigInt, missed.Dropped);
         Add(p, "dropped_by", SqlDbType.Int, (int?)missed.DroppedBy);
-        Add(p, "occurrence_ids", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => (long?)o.Id)), MaxText);
-        Add(p, "occurrence_states", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => (long?)o.State)), MaxText);
-        Add(p, "occurrence_skip_reasons", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => (long?)o.SkipReason)), MaxText);
-        Add(p, "occurrence_scheduled_for", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => (long?)o.ScheduledFor.UtcTicks)), MaxText);
-        Add(p, "occurrence_job_ids", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => o.JobId is { } job && TryParseId(job, out var id) ? id : (long?)null)), MaxText);
+        Add(p, "occurrence_ids", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => (long?)o.Id)), _maxText);
+        Add(p, "occurrence_states", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => (long?)o.State)), _maxText);
+        Add(p, "occurrence_skip_reasons", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => (long?)o.SkipReason)), _maxText);
+        Add(p, "occurrence_scheduled_for", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => (long?)o.ScheduledFor.UtcTicks)), _maxText);
+        Add(p, "occurrence_job_ids", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => o.JobId is { } job && TryParseId(job, out var id) ? id : (long?)null)), _maxText);
         AddTime(p, "at", at);
         var (missId, recordedAt) = await ReadSingleAsync(command, static reader => (reader.GetInt64(0), ReadTime(reader, 1)), ct).ConfigureAwait(false);
         return new RecurringMiss
@@ -4708,15 +4708,15 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         Add(parameters, "state", SqlDbType.Int, (int)job.State);
         Add(parameters, "state_before_orphan", SqlDbType.Int, (int?)job.StateBeforeOrphan);
         Add(parameters, "job_name", SqlDbType.NVarChar, job.JobName, NewJob.MaxNameLength);
-        Add(parameters, "schedule", SqlDbType.NVarChar, job.Schedule, MaxText);
+        Add(parameters, "schedule", SqlDbType.NVarChar, job.Schedule, _maxText);
         Add(parameters, "time_mode", SqlDbType.Int, (int)job.TimeMode);
-        Add(parameters, "time_zone", SqlDbType.NVarChar, job.TimeZone, MaxText);
+        Add(parameters, "time_zone", SqlDbType.NVarChar, job.TimeZone, _maxText);
         Add(parameters, "misfire_policy", SqlDbType.Int, (int)job.MisfirePolicy);
         Add(parameters, "overlap_policy", SqlDbType.Int, (int)job.OverlapPolicy);
         Add(parameters, "orphan_policy", SqlDbType.Int, (int)job.OrphanPolicy);
         Add(parameters, "allow_runtime_override", SqlDbType.Bit, job.AllowRuntimeOverride);
-        Add(parameters, "payload", SqlDbType.NVarChar, job.Payload, MaxText);
-        Add(parameters, "definition_hash", SqlDbType.NVarChar, job.DefinitionHash, MaxText);
+        Add(parameters, "payload", SqlDbType.NVarChar, job.Payload, _maxText);
+        Add(parameters, "definition_hash", SqlDbType.NVarChar, job.DefinitionHash, _maxText);
         AddTime(parameters, "next_run_at", job.NextRunAt);
         Add(parameters, "max_queued_occurrences", SqlDbType.Int, job.MaxQueuedOccurrences);
         Add(parameters, "max_run_all_occurrences", SqlDbType.Int, job.MaxRunAllOccurrences);

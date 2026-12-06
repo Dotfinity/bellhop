@@ -9,7 +9,7 @@ namespace Bellhop.PostgreSql.Tests.Notifications;
 /// </summary>
 public sealed class NotificationLeaseHostTests(PostgresServer server)
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan _interval = TimeSpan.FromSeconds(20);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -57,14 +57,14 @@ public sealed class NotificationLeaseHostTests(PostgresServer server)
             clock: clock,
             recordTimers: true);
         await node.Host.StartAsync(Ct);
-        await Eventually.Async(() => node.Timers!.StartsOf(Interval).Count >= 1, "the node's first notification check was done");
+        await Eventually.Async(() => node.Timers!.StartsOf(_interval).Count >= 1, "the node's first notification check was done");
         return node;
     }
 
     private static async Task RunCheckAsync(JobNode node)
     {
-        var done = node.Timers!.StartsOf(Interval).Count;
-        node.Clock.Advance(Interval);
-        await Eventually.Async(() => node.Timers!.StartsOf(Interval).Count > done, "the node's notification check was done");
+        var done = node.Timers!.StartsOf(_interval).Count;
+        node.Clock.Advance(_interval);
+        await Eventually.Async(() => node.Timers!.StartsOf(_interval).Count > done, "the node's notification check was done");
     }
 }

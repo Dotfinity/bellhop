@@ -16,8 +16,8 @@ namespace Bellhop.PostgreSql.Tests.Namespaces;
 /// </summary>
 public sealed class NamespaceInstanceTests(PostgresServer server)
 {
-    private static readonly TimeSpan PollA = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan PollB = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan _pollA = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _pollB = TimeSpan.FromSeconds(3);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -34,8 +34,8 @@ public sealed class NamespaceInstanceTests(PostgresServer server)
         var clockB = new TimerRecordingClock(timeB);
         var ranA = new NamespaceRecorder();
         var ranB = new NamespaceRecorder();
-        var a = Instance(db, "a", clockA, ranA, PollA, bellhop => bellhop.AddRecurring("a-nightly", "0 3 * * *", new NamespacedJob("a", 0)));
-        var b = Instance(db, "b", clockB, ranB, PollB, bellhop => bellhop.AddRecurring("b-nightly", "0 4 * * *", new NamespacedJob("b", 0)));
+        var a = Instance(db, "a", clockA, ranA, _pollA, bellhop => bellhop.AddRecurring("a-nightly", "0 3 * * *", new NamespacedJob("a", 0)));
+        var b = Instance(db, "b", clockB, ranB, _pollB, bellhop => bellhop.AddRecurring("b-nightly", "0 4 * * *", new NamespacedJob("b", 0)));
         try
         {
             await a.StartAsync(Ct);
@@ -48,8 +48,8 @@ public sealed class NamespaceInstanceTests(PostgresServer server)
             }
 
             var jobA = (await Client(a).EnqueueAsync(new NamespacedJob("a", 1), ct: Ct)).JobId;
-            await RunUntilAsync(() => ranA.Ran.Count == 1, timeA, PollA, "instance A ran its job");
-            await RunUntilAsync(() => ranB.Ran.Count == 3, timeB, PollB, "instance B ran its jobs");
+            await RunUntilAsync(() => ranA.Ran.Count == 1, timeA, _pollA, "instance A ran its job");
+            await RunUntilAsync(() => ranB.Ran.Count == 3, timeB, _pollB, "instance B ran its jobs");
 
             ranA.Ran.Should().Equal([("a", 1, jobA)], "A ran its one job and none of B's, though all four share a name and a queue");
             ranB.Ran.Select(r => (r.App, r.Id)).Should().BeEquivalentTo(jobsB.Select(id => ("b", id)));
@@ -65,14 +65,14 @@ public sealed class NamespaceInstanceTests(PostgresServer server)
             (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs WHERE namespace = 'b'")).Should().Be(3);
             (await Manager(a).ListAsync(Ct)).Select(j => j.Name).Should().Equal("a-nightly");
             (await Manager(b).ListAsync(Ct)).Select(j => j.Name).Should().Equal("b-nightly");
-            clockA.StartsOf(PollA).Should().NotBeEmpty("A waits its own PollInterval");
-            clockA.StartsOf(PollB).Should().BeEmpty("A never waits B's PollInterval");
-            clockB.StartsOf(PollB).Should().NotBeEmpty("B waits its own PollInterval");
-            clockB.StartsOf(PollA).Should().BeEmpty("B never waits A's PollInterval");
+            clockA.StartsOf(_pollA).Should().NotBeEmpty("A waits its own PollInterval");
+            clockA.StartsOf(_pollB).Should().BeEmpty("A never waits B's PollInterval");
+            clockB.StartsOf(_pollB).Should().NotBeEmpty("B waits its own PollInterval");
+            clockB.StartsOf(_pollA).Should().BeEmpty("B never waits A's PollInterval");
 
             await a.StopAsync(Ct);
             var lateB = (await Client(b).EnqueueAsync(new NamespacedJob("b", 4), ct: Ct)).JobId;
-            await RunUntilAsync(() => ranB.Ran.Count == 4, timeB, PollB, "instance B ran a job after A stopped");
+            await RunUntilAsync(() => ranB.Ran.Count == 4, timeB, _pollB, "instance B ran a job after A stopped");
 
             ranB.Ran.Last().Should().Be(("b", 4, lateB));
             ranA.Ran.Should().ContainSingle("A ran nothing more");

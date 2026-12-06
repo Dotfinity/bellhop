@@ -16,12 +16,12 @@ namespace Bellhop.Dashboard.Tests.Streaming;
 /// </summary>
 public sealed partial class JobEventsTests
 {
-    private const string WriteFailed = "The dashboard could not show what the store returned; see the server's log.";
+    private const string _writeFailed = "The dashboard could not show what the store returned; see the server's log.";
 
-    private static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _keepAlive = TimeSpan.FromSeconds(15);
 
     /// <summary>The dashboard-only node's PollInterval, unlike any wait the worker node starts, so the stream's own wait can be told apart.</summary>
-    private static readonly TimeSpan DashboardPoll = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan _dashboardPoll = TimeSpan.FromSeconds(3);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -81,7 +81,7 @@ public sealed partial class JobEventsTests
         var next = await RunUntilNextMessageAsync(app, stream);
 
         next.Comment.Should().Be("keep-alive", "nothing changed, so the stream says only that it is open");
-        (app.Clock.GetUtcNow() - opened).Should().BeGreaterThanOrEqualTo(KeepAlive);
+        (app.Clock.GetUtcNow() - opened).Should().BeGreaterThanOrEqualTo(_keepAlive);
         app.Store.JobReads.Should().BeGreaterThan(reads, "the ticks before the keep-alive read the job again");
     }
 
@@ -150,12 +150,12 @@ public sealed partial class JobEventsTests
             await Eventually.Async(() => app.Store.ReadsHeldNow == 1, "the tick's read reaches the store and hangs there");
 
             // The tick waits for its read only until the keep-alive is due, 15 s after the stream last wrote.
-            await ParkedAsync(clock, KeepAlive - app.PollInterval);
-            clock.Advance(KeepAlive - app.PollInterval);
+            await ParkedAsync(clock, _keepAlive - app.PollInterval);
+            clock.Advance(_keepAlive - app.PollInterval);
             var message = await stream.ReadAsync();
 
             message.Comment.Should().Be("keep-alive");
-            (clock.GetUtcNow() - opened).Should().Be(KeepAlive);
+            (clock.GetUtcNow() - opened).Should().Be(_keepAlive);
             await Eventually.Async(() => app.Store.ReadsHeldNow == 0, "the hung read was cancelled, not left waiting");
             hold.Task.IsCompleted.Should().BeFalse("the store never answered it");
 
@@ -228,7 +228,7 @@ public sealed partial class JobEventsTests
         reconnect.Should().Be(await AnswerAsync(app, $"jobs/{id.Value}"));
         reconnect.Status.Should().Be(HttpStatusCode.InternalServerError);
         using var problem = JsonDocument.Parse(reconnect.Body);
-        problem.RootElement.GetProperty("detail").GetString().Should().Be(WriteFailed);
+        problem.RootElement.GetProperty("detail").GetString().Should().Be(_writeFailed);
     }
 
     [Fact]
@@ -246,7 +246,7 @@ public sealed partial class JobEventsTests
             },
             mapped: false,
             clock: clock);
-        await using var dashboard = await OverviewApp.StartAsync(b => b.AddClient(), options: o => o.PollInterval = DashboardPoll, shared: worker);
+        await using var dashboard = await OverviewApp.StartAsync(b => b.AddClient(), options: o => o.PollInterval = _dashboardPoll, shared: worker);
         try
         {
             var id = (await worker.App.App.Services.GetRequiredService<IJobClient>().EnqueueAsync(new LineJob("ln-7"), ct: Ct)).JobId;
@@ -259,8 +259,8 @@ public sealed partial class JobEventsTests
 
             gates.Second.SetResult();
             await Eventually.Async(() => worker.Store.LogAppendAnswers.Count == 2, "the store holds the handler's second line");
-            await ParkedAsync(clock, DashboardPoll);
-            clock.Advance(DashboardPoll);
+            await ParkedAsync(clock, _dashboardPoll);
+            clock.Advance(_dashboardPoll);
             var added = await stream.NextEventAsync("log");
 
             added.GetProperty("from").GetInt32().Should().Be(1);
@@ -268,8 +268,8 @@ public sealed partial class JobEventsTests
 
             gates.Finish.SetResult();
             await Eventually.Async(() => State(worker, id) == JobState.Succeeded, "the job succeeds");
-            await ParkedAsync(clock, DashboardPoll);
-            clock.Advance(DashboardPoll);
+            await ParkedAsync(clock, _dashboardPoll);
+            clock.Advance(_dashboardPoll);
 
             (await stream.NextEventAsync("job")).GetProperty("state").GetString().Should().Be("succeeded", "the worker's outcome reaches the stream too");
         }

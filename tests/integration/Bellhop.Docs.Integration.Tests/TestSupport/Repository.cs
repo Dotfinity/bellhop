@@ -5,9 +5,9 @@ internal static class Repository
 {
     // Not documentation of Bellhop: the stories and specs are the plan and the requirements, research.md surveys other
     // libraries, and the dashboard's ui folder holds its front-end sources and their dependencies.
-    private static readonly string[] NotPages = ["stories/", "specs/", ".claude/", "artifacts/", "src/Bellhop.Dashboard/ui/", "research.md"];
+    private static readonly string[] _notPages = ["stories/", "specs/", ".claude/", "artifacts/", "src/Bellhop.Dashboard/ui/", "research.md"];
 
-    private static readonly string[] BuildOutput = ["bin", "obj", "node_modules"];
+    private static readonly string[] _buildOutput = ["bin", "obj", "node_modules"];
 
     public static string Root { get; } = FindRoot();
 
@@ -18,7 +18,7 @@ internal static class Repository
     public static IReadOnlyList<string> Pages { get; } =
         [.. Directory.GetFiles(Root, "*.md", SearchOption.AllDirectories)
             .Select(Relative)
-            .Where(path => !NotPages.Any(excluded => path.StartsWith(excluded, StringComparison.Ordinal)) && !IsBuildOutput(path))
+            .Where(path => !_notPages.Any(excluded => path.StartsWith(excluded, StringComparison.Ordinal)) && !IsBuildOutput(path))
             .Order(StringComparer.Ordinal)];
 
     /// <summary>The C# files under <paramref name="directory"/>, relative to the root, build output left out.</summary>
@@ -39,7 +39,7 @@ internal static class Repository
 
     private static string Relative(string path) => Path.GetRelativePath(Root, path).Replace(Path.DirectorySeparatorChar, '/');
 
-    private static bool IsBuildOutput(string relativePath) => relativePath.Split('/').Any(part => BuildOutput.Contains(part));
+    private static bool IsBuildOutput(string relativePath) => relativePath.Split('/').Any(part => _buildOutput.Contains(part));
 
     private static string FindRoot()
     {

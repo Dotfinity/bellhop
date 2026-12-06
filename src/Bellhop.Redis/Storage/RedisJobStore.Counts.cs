@@ -12,7 +12,7 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     /// <summary>How many enqueued jobs one read of the enqueued set takes while it looks for one of a queue not paused.</summary>
-    private const int LagCandidates = 100;
+    private const int _lagCandidates = 100;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -176,7 +176,7 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var controls = database.HashGetAllAsync(_keys.Processing);
-        var first = database.SortedSetRangeByRankWithScoresAsync(_keys.Enqueued, 0, LagCandidates - 1);
+        var first = database.SortedSetRangeByRankWithScoresAsync(_keys.Enqueued, 0, _lagCandidates - 1);
         var fields = await controls.ConfigureAwait(false);
         var waiting = await first.ConfigureAwait(false);
         if (fields.Any(f => f.Name == ControlFields.Maintenance && f.Value == "1"))
@@ -206,13 +206,13 @@ internal sealed partial class RedisJobStore
                 }
             }
 
-            if (waiting.Length < LagCandidates)
+            if (waiting.Length < _lagCandidates)
             {
                 break;
             }
 
             skip += waiting.Length;
-            waiting = await database.SortedSetRangeByRankWithScoresAsync(_keys.Enqueued, skip, skip + LagCandidates - 1).ConfigureAwait(false);
+            waiting = await database.SortedSetRangeByRankWithScoresAsync(_keys.Enqueued, skip, skip + _lagCandidates - 1).ConfigureAwait(false);
         }
 
         return TimeSpan.Zero;

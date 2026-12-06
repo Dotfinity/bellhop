@@ -16,7 +16,7 @@ namespace Bellhop.PostgreSql.Tests.Recurring;
 /// </summary>
 public sealed class OccurrenceStoreTests(PostgresServer server)
 {
-    private const string Name = "sync-crm";
+    private const string _name = "sync-crm";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -45,12 +45,12 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var store = now.CreateStore();
         var occurrences = new PostgresOccurrences(db, store);
 
-        var decision = await occurrences.CreateAsync(Name, policy, payload: "{\"To\":\"crm\",\"Count\":1}");
+        var decision = await occurrences.CreateAsync(_name, policy, payload: "{\"To\":\"crm\",\"Count\":1}");
 
         var job = decision.Job.Should().NotBeNull().And.Subject.As<JobInfo>();
-        (job.Name, job.Payload, job.Queue, job.State, job.UniqueKey).Should().Be(("PlainJob", "{\"To\":\"crm\",\"Count\":1}", Name, JobState.Enqueued, (string?)null));
+        (job.Name, job.Payload, job.Queue, job.State, job.UniqueKey).Should().Be(("PlainJob", "{\"To\":\"crm\",\"Count\":1}", _name, JobState.Enqueued, (string?)null));
         (decision.Occurrence.RecurringJobName, decision.Occurrence.State, decision.Occurrence.JobId, decision.Occurrence.SkipReason)
-            .Should().Be((Name, RecurringOccurrenceState.Started, (JobId?)job.Id, (RecurringOccurrenceSkipReason?)null));
+            .Should().Be((_name, RecurringOccurrenceState.Started, (JobId?)job.Id, (RecurringOccurrenceSkipReason?)null));
         decision.Occurrence.ScheduledFor.Should().Be(now.At, "an occurrence without an instant is for the database's now");
         decision.Cancellations.Should().BeEmpty();
         (await store.GetJobAsync(job.Id, Ct)).Should().BeEquivalentTo(job, "the decision answers the job as stored");
@@ -60,7 +60,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         (await db.ScalarAsync<bool>(FormattableString.Invariant(
             $"SELECT (SELECT xmin FROM bellhop.jobs WHERE id = {PostgresJobs.Number(job.Id)}) = (SELECT xmin FROM bellhop.recurring_occurrences WHERE id = {decision.Occurrence.Id})")))
             .Should().BeTrue("one transaction wrote the occurrence and its job, which the frozen now() alone cannot show");
-        (await occurrences.OccurrencesAsync(Name)).Should().Equal(decision.Occurrence);
+        (await occurrences.OccurrencesAsync(_name)).Should().Equal(decision.Occurrence);
     }
 
     [Fact]
@@ -72,10 +72,10 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         var instant = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.FromHours(2));
 
         var decision = await store.CreateOccurrenceAsync(
-            new NewOccurrence(Name, new NewJob("PlainJob", "{}", Name), OverlapPolicy.Skip, scheduledFor: instant), Trigger, Ct);
+            new NewOccurrence(_name, new NewJob("PlainJob", "{}", _name), OverlapPolicy.Skip, scheduledFor: instant), Trigger, Ct);
 
         (decision.Occurrence.ScheduledFor, decision.Occurrence.ScheduledFor.Offset).Should().Be((instant, TimeSpan.Zero));
-        (await store.GetOccurrencesAsync(Name, Ct)).Single().ScheduledFor.Should().Be(instant);
+        (await store.GetOccurrencesAsync(_name, Ct)).Single().ScheduledFor.Should().Be(instant);
     }
 
     [Theory]
@@ -88,9 +88,9 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var earlier = await occurrences.StartedAsync(Name, OverlapPolicy.Skip, state);
+        var earlier = await occurrences.StartedAsync(_name, OverlapPolicy.Skip, state);
 
-        var decision = await occurrences.CreateAsync(Name, OverlapPolicy.Skip);
+        var decision = await occurrences.CreateAsync(_name, OverlapPolicy.Skip);
 
         if (unfinished)
         {
@@ -119,9 +119,9 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        await occurrences.StartedAsync(Name, OverlapPolicy.Queue, state);
+        await occurrences.StartedAsync(_name, OverlapPolicy.Queue, state);
 
-        var decision = await occurrences.CreateAsync(Name, OverlapPolicy.Queue);
+        var decision = await occurrences.CreateAsync(_name, OverlapPolicy.Queue);
 
         decision.Occurrence.State.Should().Be(unfinished ? RecurringOccurrenceState.Waiting : RecurringOccurrenceState.Started, $"the earlier job is {state}");
         (decision.Job is not null).Should().Be(!unfinished, "only a started occurrence has a job");
@@ -134,10 +134,10 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var earlier = await occurrences.StartedAsync(Name, OverlapPolicy.Skip, JobState.DeadLettered);
+        var earlier = await occurrences.StartedAsync(_name, OverlapPolicy.Skip, JobState.DeadLettered);
         (await store.DeleteJobAsync(earlier, "operator", Ct)).Should().NotBeNull();
 
-        var decision = await occurrences.CreateAsync(Name, OverlapPolicy.Skip);
+        var decision = await occurrences.CreateAsync(_name, OverlapPolicy.Skip);
 
         decision.Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
     }
@@ -170,11 +170,11 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var first = await occurrences.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
-        (await occurrences.CreateAsync(Name, OverlapPolicy.Queue)).Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting);
+        var first = await occurrences.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
+        (await occurrences.CreateAsync(_name, OverlapPolicy.Queue)).Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting);
         await occurrences.MoveAsync(first, JobState.Succeeded);
 
-        var decision = await occurrences.CreateAsync(Name, OverlapPolicy.Skip);
+        var decision = await occurrences.CreateAsync(_name, OverlapPolicy.Skip);
 
         (decision.Occurrence.State, decision.Occurrence.SkipReason).Should().Be(
             (RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Overlap), "a new occurrence never starts ahead of a waiting one");
@@ -223,20 +223,20 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var first = await occurrences.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing, max: 2);
-        var second = await occurrences.CreateAsync(Name, OverlapPolicy.Queue, max: 2, payload: "{\"To\":\"second\",\"Count\":2}");
-        var third = await occurrences.CreateAsync(Name, OverlapPolicy.Queue, max: 2, payload: "{\"To\":\"third\",\"Count\":3}");
+        var first = await occurrences.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing, max: 2);
+        var second = await occurrences.CreateAsync(_name, OverlapPolicy.Queue, max: 2, payload: "{\"To\":\"second\",\"Count\":2}");
+        var third = await occurrences.CreateAsync(_name, OverlapPolicy.Queue, max: 2, payload: "{\"To\":\"third\",\"Count\":3}");
         (await occurrences.StartWaitingAsync()).Should().BeEmpty("the first job still processes");
 
         await occurrences.MoveAsync(first, JobState.Succeeded);
         var started = (await occurrences.StartWaitingAsync("node-b")).Should().ContainSingle().Subject;
 
         started.Occurrence.Should().Be(second.Occurrence with { State = RecurringOccurrenceState.Started, JobId = started.Job!.Id });
-        (started.Job.Payload, started.Job.State, started.Job.Queue).Should().Be(("{\"To\":\"second\",\"Count\":2}", JobState.Enqueued, Name));
+        (started.Job.Payload, started.Job.State, started.Job.Queue).Should().Be(("{\"To\":\"second\",\"Count\":2}", JobState.Enqueued, _name));
         var created = (await occurrences.HistoryAsync(started.Job.Id)).Should().ContainSingle().Subject;
         (created.From, created.To, created.Reason, created.Node).Should().Be(((JobState?)null, JobState.Enqueued, JobTransitionReason.Created, "node-b"));
         started.Cancellations.Should().BeEmpty();
-        (await occurrences.OccurrencesAsync(Name))[2].Should().Be(third.Occurrence, "the third waits behind the second's job");
+        (await occurrences.OccurrencesAsync(_name))[2].Should().Be(third.Occurrence, "the third waits behind the second's job");
         (await occurrences.StartWaitingAsync()).Should().BeEmpty("the second's job is unfinished");
 
         await occurrences.MoveAsync(started.Job.Id, JobState.Succeeded);
@@ -259,14 +259,14 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var first = await occurrences.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
-        var waiting = await occurrences.CreateAsync(Name, OverlapPolicy.Queue);
+        var first = await occurrences.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
+        var waiting = await occurrences.CreateAsync(_name, OverlapPolicy.Queue);
 
         await occurrences.MoveAsync(first, end);
         var started = await occurrences.StartWaitingAsync();
 
         started.Select(d => d.Occurrence.Id).Should().Equal(starts ? [waiting.Occurrence.Id] : [], $"the earlier job is {end}");
-        (await occurrences.OccurrencesAsync(Name))[1].State.Should().Be(starts ? RecurringOccurrenceState.Started : RecurringOccurrenceState.Waiting);
+        (await occurrences.OccurrencesAsync(_name))[1].State.Should().Be(starts ? RecurringOccurrenceState.Started : RecurringOccurrenceState.Waiting);
     }
 
     [Fact]
@@ -377,10 +377,10 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var earlier = await occurrences.StartedAsync(Name, OverlapPolicy.Allow, JobState.Processing);
+        var earlier = await occurrences.StartedAsync(_name, OverlapPolicy.Allow, JobState.Processing);
         var before = await occurrences.JobAsync(earlier);
 
-        var decision = await occurrences.CreateAsync(Name, OverlapPolicy.Allow);
+        var decision = await occurrences.CreateAsync(_name, OverlapPolicy.Allow);
 
         decision.Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
         decision.Cancellations.Should().BeEmpty();
@@ -398,10 +398,10 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var earlier = await occurrences.StartedAsync(Name, OverlapPolicy.CancelPrevious, JobState.Processing);
+        var earlier = await occurrences.StartedAsync(_name, OverlapPolicy.CancelPrevious, JobState.Processing);
         var transitions = (await occurrences.HistoryAsync(earlier)).Count;
 
-        var decision = await occurrences.CreateAsync(Name, OverlapPolicy.CancelPrevious);
+        var decision = await occurrences.CreateAsync(_name, OverlapPolicy.CancelPrevious);
 
         decision.Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
         var cancellation = decision.Cancellations.Should().ContainSingle().Subject;
@@ -421,9 +421,9 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var earlier = await occurrences.StartedAsync(Name, OverlapPolicy.CancelPrevious, state);
+        var earlier = await occurrences.StartedAsync(_name, OverlapPolicy.CancelPrevious, state);
 
-        var decision = await occurrences.CreateAsync(Name, OverlapPolicy.CancelPrevious);
+        var decision = await occurrences.CreateAsync(_name, OverlapPolicy.CancelPrevious);
 
         var cancellation = decision.Cancellations.Should().ContainSingle().Subject;
         (cancellation.Job.Id, cancellation.PreviousState, cancellation.Changed, cancellation.Job.State)
@@ -434,7 +434,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         (await occurrences.JobAsync(earlier)).RetryAt.Should().BeNull();
         await db.ExecuteAsync("UPDATE bellhop.jobs SET retry_at = retry_at - interval '2 hours'");
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), Worker, Ct)).Promoted.Should().BeEmpty("a cancelled job is never retried");
-        (await store.ClaimJobAsync(new JobClaim(Worker, [Name], ["PlainJob"], Lease), Ct))!.Job.Id
+        (await store.ClaimJobAsync(new JobClaim(Worker, [_name], ["PlainJob"], Lease), Ct))!.Job.Id
             .Should().Be(decision.Job.Id, "only the new occurrence's job can be claimed");
     }
 
@@ -445,10 +445,10 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var first = await occurrences.StartedAsync(Name, OverlapPolicy.CancelPrevious, JobState.Processing);
-        var second = await occurrences.StartedAsync(Name, OverlapPolicy.CancelPrevious, JobState.Processing);
+        var first = await occurrences.StartedAsync(_name, OverlapPolicy.CancelPrevious, JobState.Processing);
+        var second = await occurrences.StartedAsync(_name, OverlapPolicy.CancelPrevious, JobState.Processing);
 
-        var decision = await occurrences.CreateAsync(Name, OverlapPolicy.CancelPrevious);
+        var decision = await occurrences.CreateAsync(_name, OverlapPolicy.CancelPrevious);
 
         decision.Cancellations.Select(c => (c.Job.Id, c.PreviousState, c.Changed)).Should().BeEquivalentTo(
             [(first, JobState.Processing, false), (second, JobState.Processing, true)], "the first's request was already recorded");
@@ -464,9 +464,9 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var earlier = await occurrences.StartedAsync(Name, OverlapPolicy.Skip, JobState.Unroutable);
+        var earlier = await occurrences.StartedAsync(_name, OverlapPolicy.Skip, JobState.Unroutable);
 
-        var decision = await occurrences.CreateAsync(Name, OverlapPolicy.Skip);
+        var decision = await occurrences.CreateAsync(_name, OverlapPolicy.Skip);
 
         decision.Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
         await ShouldBeSupersededAsync(occurrences, decision, earlier, Trigger);
@@ -482,10 +482,10 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var processing = await occurrences.StartedAsync(Name, policy, JobState.Processing);
-        var unroutable = await occurrences.StartedAsync(Name, policy, JobState.Unroutable);
+        var processing = await occurrences.StartedAsync(_name, policy, JobState.Processing);
+        var unroutable = await occurrences.StartedAsync(_name, policy, JobState.Unroutable);
 
-        var decision = await occurrences.CreateAsync(Name, policy);
+        var decision = await occurrences.CreateAsync(_name, policy);
 
         await ShouldBeSupersededAsync(occurrences, decision, unroutable, Trigger);
         (await occurrences.JobAsync(processing)).State.Should().Be(JobState.Processing, "a job that is not Unroutable is never superseded");
@@ -500,8 +500,8 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var first = await occurrences.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
-        await occurrences.CreateAsync(Name, OverlapPolicy.Queue);
+        var first = await occurrences.StartedAsync(_name, OverlapPolicy.Queue, JobState.Processing);
+        await occurrences.CreateAsync(_name, OverlapPolicy.Queue);
 
         // Released at a shutdown, then left without a live worker for its handler.
         await occurrences.MoveAsync(first, JobState.Unroutable);
@@ -519,11 +519,11 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var processing = await occurrences.StartedAsync(Name, OverlapPolicy.Allow, JobState.Processing);
-        var unroutable = await occurrences.StartedAsync(Name, OverlapPolicy.Allow, JobState.Unroutable);
+        var processing = await occurrences.StartedAsync(_name, OverlapPolicy.Allow, JobState.Processing);
+        var unroutable = await occurrences.StartedAsync(_name, OverlapPolicy.Allow, JobState.Unroutable);
 
-        var skipped = await occurrences.CreateAsync(Name, OverlapPolicy.Skip);
-        var waiting = await occurrences.CreateAsync(Name, OverlapPolicy.Queue);
+        var skipped = await occurrences.CreateAsync(_name, OverlapPolicy.Skip);
+        var waiting = await occurrences.CreateAsync(_name, OverlapPolicy.Queue);
 
         (skipped.Occurrence.State, waiting.Occurrence.State).Should().Be((RecurringOccurrenceState.Skipped, RecurringOccurrenceState.Waiting));
         (skipped.Cancellations.Count, waiting.Cancellations.Count).Should().Be((0, 0));
@@ -546,7 +546,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var added = PostgresOccurrences.Recurring(Name, OverlapPolicy.Queue, maxQueued) with { MisfirePolicy = MisfirePolicy.RunAll, MaxRunAllOccurrences = maxRunAll };
+        var added = PostgresOccurrences.Recurring(_name, OverlapPolicy.Queue, maxQueued) with { MisfirePolicy = MisfirePolicy.RunAll, MaxRunAllOccurrences = maxRunAll };
 
         (await store.AddRecurringJobAsync(added, Ct)).Should().BeTrue();
 
@@ -570,17 +570,17 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         var manager = node.Host.Services.GetRequiredService<IRecurringJobManager>();
 
         await manager.AddAsync<PlainJob>(
-            Name, "0 * * * *", options: new RecurringJobOptions
+            _name, "0 * * * *", options: new RecurringJobOptions
             {
                 OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 3, MisfirePolicy = MisfirePolicy.RunAll, MaxRunAllOccurrences = 5,
             }, ct: Ct);
-        var first = await manager.TriggerAsync(Name, ct: Ct);
-        var second = await manager.TriggerAsync(Name, ct: Ct);
+        var first = await manager.TriggerAsync(_name, ct: Ct);
+        var second = await manager.TriggerAsync(_name, ct: Ct);
 
         var stored = (await store.GetRecurringJobsAsync(Ct)).Single();
         (stored.MaxQueuedOccurrences, stored.MaxRunAllOccurrences).Should().Be((3, 5));
         (first.State, second.State).Should().Be((RecurringOccurrenceState.Started, RecurringOccurrenceState.Waiting), "the first job is still enqueued");
-        (await store.GetOccurrencesAsync(Name, Ct)).Select(o => o.Id).Should().Equal(first.Id, second.Id);
+        (await store.GetOccurrencesAsync(_name, Ct)).Select(o => o.Id).Should().Equal(first.Id, second.Id);
         node.Logged("RecurringManagementFailed").Should().BeEmpty();
     }
 
@@ -593,7 +593,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
-        var earlier = await occurrences.StartedAsync(Name, OverlapPolicy.Skip, JobState.Unroutable);
+        var earlier = await occurrences.StartedAsync(_name, OverlapPolicy.Skip, JobState.Unroutable);
         await using var session = await db.OpenAsync();
         await using var returning = await session.BeginTransactionAsync(Ct);
         await using (var command = new Npgsql.NpgsqlCommand($"SELECT id FROM bellhop.jobs WHERE id = {PostgresJobs.Number(earlier)} FOR UPDATE", session, returning))
@@ -601,7 +601,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
             await command.ExecuteNonQueryAsync(Ct);
         }
 
-        var decision = Task.Run(() => store.CreateOccurrenceAsync(Occurrence(Name, OverlapPolicy.Skip), Trigger, Ct), Ct);
+        var decision = Task.Run(() => store.CreateOccurrenceAsync(Occurrence(_name, OverlapPolicy.Skip), Trigger, Ct), Ct);
         await Polling.UntilAsync(
             async () => await db.ScalarAsync<long>(
                 "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") > 0,
@@ -624,7 +624,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
             (RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Overlap, (JobInfo?)null, 0),
             "the earlier job was enqueued again, so it is in the way and nothing supersedes it");
         (await occurrences.JobAsync(earlier)).State.Should().Be(JobState.Enqueued);
-        (await ActiveJobsAsync(db, Name)).Should().Be(1);
+        (await ActiveJobsAsync(db, _name)).Should().Be(1);
     }
 
     [Fact]
@@ -676,7 +676,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
-        var occurrence = Occurrence(Name, OverlapPolicy.Skip);
+        var occurrence = Occurrence(_name, OverlapPolicy.Skip);
 
         await FluentActions.Awaiting(() => store.CreateOccurrenceAsync(null!, Trigger, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.CreateOccurrenceAsync(occurrence, null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
@@ -687,9 +687,9 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await FluentActions.Awaiting(() => store.StartWaitingOccurrencesAsync(1, " ", Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.StartWaitingOccurrencesAsync(1, Trigger, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetOccurrencesAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.GetOccurrencesAsync(Name, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.GetOccurrencesAsync(_name, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
-        (await store.GetOccurrencesAsync(Name, Ct)).Should().BeEmpty();
+        (await store.GetOccurrencesAsync(_name, Ct)).Should().BeEmpty();
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);
     }
 
@@ -710,7 +710,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await store.RecordHeartbeatAsync(heartbeat, Ct);
         (await store.ReturnUnroutableJobsAsync(heartbeat, 100, Ct)).Should().NotContain(superseded);
         (await occurrences.JobAsync(superseded)).State.Should().Be(JobState.Cancelled);
-        var claimed = await store.ClaimJobAsync(new JobClaim("late-worker", [Name], ["PlainJob"], Lease), Ct);
+        var claimed = await store.ClaimJobAsync(new JobClaim("late-worker", [_name], ["PlainJob"], Lease), Ct);
         claimed.Should().NotBeNull().And.Subject.As<ClaimedJob>().Job.Id.Should().NotBe(superseded);
     }
 }

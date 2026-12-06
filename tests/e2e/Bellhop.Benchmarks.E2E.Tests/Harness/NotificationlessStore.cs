@@ -12,7 +12,7 @@ namespace Bellhop.Benchmarks.Tests.Harness;
 // Not sealed: DispatchProxy derives the proxy type from this one.
 public class NotificationlessStore : DispatchProxy
 {
-    private static readonly Task NeverEnds = new TaskCompletionSource().Task;
+    private static readonly Task _neverEnds = new TaskCompletionSource().Task;
 
     private IJobStore? _inner;
 
@@ -30,7 +30,7 @@ public class NotificationlessStore : DispatchProxy
         var inner = _inner ?? throw new InvalidOperationException("The store is not wrapped yet.");
         if (targetMethod.Name == nameof(IJobStore.WaitForWorkAsync))
         {
-            return NeverEnds.WaitAsync((CancellationToken)args![0]!);
+            return _neverEnds.WaitAsync((CancellationToken)args![0]!);
         }
 
         // The store's own exceptions reach the caller unwrapped, as they would without the proxy.

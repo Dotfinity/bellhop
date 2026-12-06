@@ -15,7 +15,7 @@ namespace Bellhop.Samples.IntegrationTests;
 /// </summary>
 public sealed class PostgreSqlTests(PostgreSqlFixture postgres) : IClassFixture<PostgreSqlFixture>, IAsyncLifetime
 {
-    private static readonly TimeSpan CompletionTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _completionTimeout = TimeSpan.FromSeconds(30);
 
     private readonly RecordingOrderNotifier _notifier = new();
     private IHost? _host;
@@ -60,7 +60,7 @@ public sealed class PostgreSqlTests(PostgreSqlFixture postgres) : IClassFixture<
         var orderId = Guid.NewGuid();
 
         var enqueued = await Jobs.EnqueueAsync(new SendOrderConfirmation(orderId), ct: ct);
-        var job = await Jobs.WaitForCompletionAsync(enqueued.JobId, CompletionTimeout, ct);
+        var job = await Jobs.WaitForCompletionAsync(enqueued.JobId, _completionTimeout, ct);
 
         job!.State.Should().Be(JobState.Succeeded);
         _notifier.Confirmations.Should().Contain(orderId);
@@ -79,7 +79,7 @@ public sealed class PostgreSqlTests(PostgreSqlFixture postgres) : IClassFixture<
         var enqueued = await Jobs.EnqueueAsync(
             new SendOrderConfirmation(orderId), new EnqueueOptions { Transaction = transaction }, ct);
         await transaction.CommitAsync(ct);
-        var job = await Jobs.WaitForCompletionAsync(enqueued.JobId, CompletionTimeout, ct);
+        var job = await Jobs.WaitForCompletionAsync(enqueued.JobId, _completionTimeout, ct);
 
         job!.State.Should().Be(JobState.Succeeded);
         _notifier.Confirmations.Should().Contain(orderId);
@@ -120,7 +120,7 @@ public sealed class PostgreSqlTests(PostgreSqlFixture postgres) : IClassFixture<
             await transaction.CommitAsync(ct);
         }
 
-        var job = await Jobs.WaitForCompletionAsync(jobId, CompletionTimeout, ct);
+        var job = await Jobs.WaitForCompletionAsync(jobId, _completionTimeout, ct);
 
         job!.State.Should().Be(JobState.Succeeded);
         (await FindOrderAsync(order.Id, ct))!.ShippedAt.Should().NotBeNull("the job shipped the order it was saved with");

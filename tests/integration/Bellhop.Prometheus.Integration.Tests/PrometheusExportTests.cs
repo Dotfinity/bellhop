@@ -17,7 +17,7 @@ namespace Bellhop.Prometheus.Tests;
 /// </summary>
 public sealed class PrometheusExportTests
 {
-    private static readonly DateTimeOffset Start = new(2026, 11, 20, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _start = new(2026, 11, 20, 9, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -27,7 +27,7 @@ public sealed class PrometheusExportTests
     [Trait("Req", "NFR-55")]
     public async Task TheStandardPrometheusExporter_ServesEveryBellhopInstrument_AfterJobsHaveRun()
     {
-        var clock = new FakeTimeProvider(Start);
+        var clock = new FakeTimeProvider(_start);
         var store = new InMemoryJobStore(clock);
 
         // A job a crashed node had claimed, so this node recovers it once its lease has expired: an interruption.

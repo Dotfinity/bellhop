@@ -45,7 +45,7 @@ internal sealed partial class RedisJobStore
         // No job of a batch has a time to reschedule, so only DuplicatePolicy.Error differs from ignoring the held key.
         var planned = batch.Members
             .Select(member => new PlannedJob(member, Code(JobState.Enqueued), null, PolicyOf(member)) { BatchRole = "m" })
-            .Concat(batch.Continuations.Select(c => new PlannedJob(c.Job, BatchContinuationCode, null, PolicyOf(c.Job))
+            .Concat(batch.Continuations.Select(c => new PlannedJob(c.Job, _batchContinuationCode, null, PolicyOf(c.Job))
             {
                 Condition = c.Condition,
                 BatchRole = "c",
@@ -103,19 +103,19 @@ internal sealed partial class RedisJobStore
     private static BatchInfo BatchRecord(string id, Dictionary<string, string> fields) => new()
     {
         Id = id,
-        Name = fields[BatchName],
-        State = (BatchState)RedisText.ParseInteger(fields[BatchStateField]),
-        CreatedAt = RedisText.Time(RedisText.ParseInteger(fields[BatchCreated])),
-        MemberCount = (int)RedisText.ParseInteger(fields[BatchMembers]),
+        Name = fields[_batchName],
+        State = (BatchState)RedisText.ParseInteger(fields[_batchStateField]),
+        CreatedAt = RedisText.Time(RedisText.ParseInteger(fields[_batchCreated])),
+        MemberCount = (int)RedisText.ParseInteger(fields[_batchMembers]),
     };
 
     // The create script's record code of a batch continuation: Awaiting while the batch has members, Enqueued otherwise.
-    private const char BatchContinuationCode = 'b';
+    private const char _batchContinuationCode = 'b';
 
     // The fields of a batch's hash the store reads back.
-    private const string BatchName = "name";
-    private const string BatchStateField = "state";
-    private const string BatchCreated = "created";
-    private const string BatchMembers = "members";
-    private const string BatchUnfinished = "unfinished";
+    private const string _batchName = "name";
+    private const string _batchStateField = "state";
+    private const string _batchCreated = "created";
+    private const string _batchMembers = "members";
+    private const string _batchUnfinished = "unfinished";
 }

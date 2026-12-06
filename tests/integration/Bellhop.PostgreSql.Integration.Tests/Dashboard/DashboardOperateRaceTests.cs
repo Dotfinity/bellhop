@@ -16,7 +16,7 @@ namespace Bellhop.PostgreSql.Tests.Dashboard;
 /// </summary>
 public sealed class DashboardOperateRaceTests(PostgresServer server)
 {
-    private const string Raced = "raced-export";
+    private const string _raced = "raced-export";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -37,18 +37,18 @@ public sealed class DashboardOperateRaceTests(PostgresServer server)
     public async Task AnActionRacingAScheduledTriggerOnAnotherNode_LosesNoWrite_AndNoDueInstantGetsTwoOccurrences(string action, bool actionFirst)
     {
         await using var api = await PostgresOperateApi.StartAsync(server);
-        await api.Manager.AddAsync(Raced, "0 * * * *", new SendWelcomeEmail("raced@example.com"), ct: Ct);
+        await api.Manager.AddAsync(_raced, "0 * * * *", new SendWelcomeEmail("raced@example.com"), ct: Ct);
         var worker = await api.StartWorkerAsync(claims: false);
         await worker.RunTriggersAsync();
-        await OperateApiChecks.MakeDueAsync(api, Raced);
-        var due = (await OperateApiChecks.StoredAsync(api, Raced)).NextRunAt!.Value;
+        await OperateApiChecks.MakeDueAsync(api, _raced);
+        var due = (await OperateApiChecks.StoredAsync(api, _raced)).NextRunAt!.Value;
         var body = action == "edit"
-            ? OperateApiChecks.Body(("name", Raced), ("schedule", "0 8 * * *"), ("timeMode", "utc"))
-            : OperateApiChecks.Body(("name", Raced));
+            ? OperateApiChecks.Body(("name", _raced), ("schedule", "0 8 * * *"), ("timeMode", "utc"))
+            : OperateApiChecks.Body(("name", _raced));
         var now = await api.Store.GetUtcNowAsync(Ct);
 
         Task<(HttpStatusCode Status, string? MediaType, string Body)>? acting = null;
-        await using (var holder = await HoldAsync(api.Db, $"UPDATE bellhop.recurring_jobs SET name = name WHERE name = '{Raced}'"))
+        await using (var holder = await HoldAsync(api.Db, $"UPDATE bellhop.recurring_jobs SET name = name WHERE name = '{_raced}'"))
         {
             // The trigger's pass runs on the thread that moves the worker's clock, so not on the test's.
             void Act() => acting = api.PostAsync("recurring/" + action, body);
@@ -81,7 +81,7 @@ public sealed class DashboardOperateRaceTests(PostgresServer server)
         JsonDocument.Parse(text).RootElement.GetProperty("changed").GetBoolean().Should().BeTrue("the action's change is made whichever write landed first");
         await worker.RunTriggersAsync();
 
-        var stored = await OperateApiChecks.StoredAsync(api, Raced);
+        var stored = await OperateApiChecks.StoredAsync(api, _raced);
         if (action == "edit")
         {
             (stored.Schedule, stored.NextRunAt).Should().Be(
@@ -94,7 +94,7 @@ public sealed class DashboardOperateRaceTests(PostgresServer server)
 
         worker.Logged("RecurringWriteLost").Any(e => Equals(e.Value("Write"), "trigger"))
             .Should().Be(actionFirst, "the trigger's compare-and-set loses exactly when the action's write landed first");
-        var occurrences = await api.Store.GetOccurrencesAsync(Raced, Ct);
+        var occurrences = await api.Store.GetOccurrencesAsync(_raced, Ct);
         occurrences.GroupBy(o => o.ScheduledFor).Should().OnlyContain(g => g.Count() == 1, "no due instant gets two occurrences (INV-203)");
         occurrences.Select(o => o.ScheduledFor).Should().Equal(
             actionFirst ? [] : [due],

@@ -21,7 +21,7 @@ namespace Bellhop.Dashboard.Tests.Network;
 [Collection(typeof(NetworkListeners))]
 public sealed class NoOutboundConnectionTests
 {
-    private const string Tick = "tick@example.com";
+    private const string _tick = "tick@example.com";
 
     [Fact]
     [Trait("Req", "NFR-39")]
@@ -57,7 +57,7 @@ public sealed class NoOutboundConnectionTests
             a => a.MapBellhopDashboard(TestApp.Path),
             b => b.UseInMemoryStore()
                 .AddJob<Visit, VisitHandler>()
-                .AddRecurring("no-outbound-tick", "* * * * * *", new Visit(Tick))
+                .AddRecurring("no-outbound-tick", "* * * * * *", new Visit(_tick))
                 .AddWorker(),
             services: (s, _) => s.AddSingleton(runs),
             recordingStore: false))
@@ -76,7 +76,7 @@ public sealed class NoOutboundConnectionTests
                 (await jobs.WaitForCompletionAsync(id, TimeSpan.FromSeconds(30), ct))!.State.Should().Be(JobState.Succeeded);
             }
 
-            await Eventually.Async(() => runs.Of(Tick) >= 2, "the recurring job has run twice");
+            await Eventually.Async(() => runs.Of(_tick) >= 2, "the recurring job has run twice");
 
             var routeValues = await DashboardAccessTests.SampleRouteValuesAsync(app);
             await DashboardAccessTests.StoreSampleRecurringJobAsync(app.App.Services.GetRequiredService<IJobStore>());

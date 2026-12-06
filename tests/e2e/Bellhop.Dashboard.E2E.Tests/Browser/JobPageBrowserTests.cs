@@ -19,13 +19,13 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// </summary>
 public sealed class JobPageBrowserTests(BrowserFixture browser)
 {
-    private const string LinkText = "Open the <b>customer</b>";
-    private const string NoLogs = "No log lines were captured for this job.";
-    private const string NoProgress = "No progress was reported for this job.";
-    private const string Truncated =
+    private const string _linkText = "Open the <b>customer</b>";
+    private const string _noLogs = "No log lines were captured for this job.";
+    private const string _noProgress = "No progress was reported for this job.";
+    private const string _truncated =
         "The log was cut here: later lines were not kept, because it reached its size limit or they could not be stored.";
 
-    private static readonly LocatorAssertionsToHaveJSPropertyOptions ToHaveValue = new() { Timeout = DashboardPages.Timeout };
+    private static readonly LocatorAssertionsToHaveJSPropertyOptions _toHaveValue = new() { Timeout = DashboardPages.Timeout };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -123,7 +123,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
 
         var cut = logs.GetByTestId("job-log-truncated");
         await Expect(cut).ToBeVisibleAsync(DashboardPages.Visible);
-        (await cut.InnerTextAsync()).Should().Contain(Truncated);
+        (await cut.InnerTextAsync()).Should().Contain(_truncated);
         (await page.EvaluateAsync<bool>(
             """
             () => {
@@ -132,14 +132,14 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
               return (lines[lines.length - 1].compareDocumentPosition(cut) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
             }
             """)).Should().BeTrue("the cut is marked after the last line kept");
-        (await logs.InnerTextAsync()).Should().NotContain(NoLogs);
+        (await logs.InnerTextAsync()).Should().NotContain(_noLogs);
 
         var bar = page.GetByTestId("job-progress-bar");
         (await bar.EvaluateAsync<string>("p => p.tagName")).Should().Be("PROGRESS", "a native bar");
         (await bar.EvaluateAsync<double>("p => p.value")).Should().Be(0.5);
         (await bar.EvaluateAsync<double>("p => p.max")).Should().Be(1);
         var shownProgress = await page.GetByTestId("job-progress").InnerTextAsync();
-        shownProgress.Should().Contain("50%").And.Contain("during attempt 2").And.NotContain(NoProgress);
+        shownProgress.Should().Contain("50%").And.Contain("during attempt 2").And.NotContain(_noProgress);
         shownProgress.Should().Contain(progress.ReportedAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC", "when it was reported");
         (await page.GetByTestId("job-progress-message").InnerTextAsync()).Should().Be(BrowserHost.FamilyProgressMessage, "the message, as text");
         await Expect(page.GetByTestId("job-progress").Locator("i")).ToHaveCountAsync(0);
@@ -198,8 +198,8 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
         (await page.GetByTestId("job-attempts").InnerTextAsync()).Should().Contain("No attempt has run yet.");
         (await DashboardPages.Detail(page).InnerTextAsync()).Should().Contain("This job carries no trace context.");
         await Expect(page.GetByTestId("job-trace-id")).ToHaveCountAsync(0);
-        (await page.GetByTestId("job-logs").InnerTextAsync()).Should().Contain(NoLogs);
-        (await page.GetByTestId("job-progress").InnerTextAsync()).Should().Contain(NoProgress);
+        (await page.GetByTestId("job-logs").InnerTextAsync()).Should().Contain(_noLogs);
+        (await page.GetByTestId("job-progress").InnerTextAsync()).Should().Contain(_noProgress);
         await Expect(page.GetByTestId("job-timeline").Locator("li")).ToHaveCountAsync(1);
         await Expect(page.GetByTestId("job-error")).ToHaveCountAsync(0);
         errors.Should().BeEmpty();
@@ -482,7 +482,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
             await page.GotoAsync(JobUrl(host, id));
 
             var link = page.GetByTestId("job-link");
-            await Expect(link).ToHaveTextAsync(LinkText, new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
+            await Expect(link).ToHaveTextAsync(_linkText, new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
             await Expect(link).ToHaveAttributeAsync("href", "https://crm.example/customers/" + Uri.EscapeDataString(email));
             await Expect(link).ToHaveAttributeAsync("rel", "noopener noreferrer");
             (await link.EvaluateAsync<string>("a => a.tagName")).Should().Be("A");
@@ -495,7 +495,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
 
     /// <summary>A host whose dashboard links each welcome job to the customer it is for.</summary>
     internal static Task<BrowserHost> StartLinkedAsync() =>
-        BrowserHost.StartAsync(dashboard: d => d.AddJobLink<SendWelcomeEmail>(LinkText, job => new Uri("https://crm.example/customers/" + Uri.EscapeDataString(job.Email))));
+        BrowserHost.StartAsync(dashboard: d => d.AddJobLink<SendWelcomeEmail>(_linkText, job => new Uri("https://crm.example/customers/" + Uri.EscapeDataString(job.Email))));
 
     /// <summary>A welcome job stored for <paramref name="email"/>, whose page shows a link.</summary>
     internal static async Task<JobId> LinkedJobAsync(BrowserHost host, string email) =>
@@ -525,7 +525,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
         var (reads, streams) = JobRequests(page);
         await page.GotoAsync(JobUrl(host, id));
         await Expect(LogLines(page)).ToHaveCountAsync(1, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
-        await Expect(page.GetByTestId("job-progress-bar")).ToHaveJSPropertyAsync("value", 0.2, ToHaveValue);
+        await Expect(page.GetByTestId("job-progress-bar")).ToHaveJSPropertyAsync("value", 0.2, _toHaveValue);
 
         await AppendAsync(host, id, run, Line("the export wrote 500 rows"));
 
@@ -534,7 +534,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
 
         (await host.Store.SetJobProgressAsync(id, run.LeaseToken, 0.7, "most of the rows", Ct)).Should().BeTrue();
 
-        await Expect(page.GetByTestId("job-progress-bar")).ToHaveJSPropertyAsync("value", 0.7, ToHaveValue);
+        await Expect(page.GetByTestId("job-progress-bar")).ToHaveJSPropertyAsync("value", 0.7, _toHaveValue);
         await Expect(page.GetByTestId("job-progress-message")).ToHaveTextAsync("most of the rows");
         await Expect(page.GetByTestId("job-progress")).ToContainTextAsync("70%");
         navigations().Should().Be(1, "the page was not reloaded");

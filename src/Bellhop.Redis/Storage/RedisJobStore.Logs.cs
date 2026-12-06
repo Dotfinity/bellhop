@@ -11,10 +11,10 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     /// <summary>The most lines one call of the append script stores; an append with more makes several calls.</summary>
-    private const int MaxLinesPerScript = 500;
+    private const int _maxLinesPerScript = 500;
 
     /// <summary>The entry that ends a log marked truncated; a line is a packed list, which never reads so.</summary>
-    private const string TruncationMark = "truncated";
+    private const string _truncationMark = "truncated";
 
     /// <inheritdoc/>
     /// <remarks>
@@ -55,7 +55,7 @@ internal sealed partial class RedisJobStore
         var start = 0;
         do
         {
-            var count = Math.Min(lines.Count - start, MaxLinesPerScript);
+            var count = Math.Min(lines.Count - start, _maxLinesPerScript);
             var last = start + count == lines.Count;
             var arguments = new List<RedisValue>((2 * count) + 4)
             {
@@ -106,7 +106,7 @@ internal sealed partial class RedisJobStore
         }
 
         var entries = await list.ConfigureAwait(false);
-        var truncated = entries.Length > 0 && entries[^1] == TruncationMark;
+        var truncated = entries.Length > 0 && entries[^1] == _truncationMark;
         var lines = entries.Take(truncated ? entries.Length - 1 : entries.Length).Select(e => UnpackLine((string)e!)).ToList();
         return new JobLog { Lines = lines, Truncated = truncated, Size = lines.Sum(l => l.Size) };
     }
@@ -135,7 +135,7 @@ internal sealed partial class RedisJobStore
                 fraction.ToString("R", CultureInfo.InvariantCulture),
                 message is null ? "" : "1",
                 message ?? "").ConfigureAwait(false);
-            if (!IsReply(reply, MissingReply))
+            if (!IsReply(reply, _missingReply))
             {
                 return (long)reply == 1;
             }

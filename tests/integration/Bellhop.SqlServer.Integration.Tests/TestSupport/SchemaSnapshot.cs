@@ -12,7 +12,7 @@ public static class SchemaSnapshot
 {
     public const string SchemaToken = "<schema>";
 
-    private const string Snapshot =
+    private const string _snapshot =
         """
         DECLARE @schema_id int = SCHEMA_ID(@schema);
         SELECT CONCAT(N'object ', o.type_desc COLLATE DATABASE_DEFAULT, N' ', OBJECT_NAME(o.parent_object_id), N'.', o.name)
@@ -71,7 +71,7 @@ public static class SchemaSnapshot
         """;
 
     // Every user object, schema and type of the database outside the schema; SQL Server's own schemas and roles are not.
-    private const string Outside =
+    private const string _outside =
         """
         SELECT CONCAT(N'object ', o.type_desc COLLATE DATABASE_DEFAULT, N' ', SCHEMA_NAME(o.schema_id), N'.', o.name)
         FROM sys.objects o
@@ -89,7 +89,7 @@ public static class SchemaSnapshot
 
     public static async Task<IReadOnlyList<string>> ReadAsync(SqlConnection connection, string schema, CancellationToken ct)
     {
-        var lines = await ReadLinesAsync(connection, Snapshot, schema, ct);
+        var lines = await ReadLinesAsync(connection, _snapshot, schema, ct);
         await using var exists = new SqlCommand("SELECT CASE WHEN OBJECT_ID(QUOTENAME(@schema) + N'.store_state', N'U') IS NULL THEN 0 ELSE 1 END", connection);
         exists.Parameters.Add(new SqlParameter("@schema", SqlDbType.NVarChar, 128) { Value = schema });
         if ((int)(await exists.ExecuteScalarAsync(ct))! == 1)
@@ -118,7 +118,7 @@ public static class SchemaSnapshot
         ];
 
     public static async Task<IReadOnlyList<string>> ObjectsOutsideAsync(SqlConnection connection, string schema, CancellationToken ct) =>
-        (await ReadLinesAsync(connection, Outside, schema, ct)).Order(StringComparer.Ordinal).ToList();
+        (await ReadLinesAsync(connection, _outside, schema, ct)).Order(StringComparer.Ordinal).ToList();
 
     private static async Task<List<string>> ReadLinesAsync(SqlConnection connection, string sql, string schema, CancellationToken ct)
     {

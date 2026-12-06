@@ -11,7 +11,7 @@ namespace Bellhop.PostgreSql.Tests.TestSupport;
 /// </summary>
 public static class CompatibilitySnapshot
 {
-    private const string Lines =
+    private const string _lines =
         """
         WITH s AS (SELECT oid FROM pg_namespace WHERE nspname = $1)
         SELECT 'table ' || c.relname
@@ -82,7 +82,7 @@ public static class CompatibilitySnapshot
         }
 
         var lines = new List<string>();
-        await using (var command = new NpgsqlCommand(Lines, connection))
+        await using (var command = new NpgsqlCommand(_lines, connection))
         {
             command.Parameters.AddWithValue(schema);
             await using var reader = await command.ExecuteReaderAsync(ct);

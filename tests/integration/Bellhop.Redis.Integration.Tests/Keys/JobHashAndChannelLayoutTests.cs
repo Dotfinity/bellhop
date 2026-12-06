@@ -13,11 +13,11 @@ namespace Bellhop.Redis.Tests.Keys;
 /// </summary>
 public sealed class JobHashAndChannelLayoutTests(RedisServer server) : RedisTest(server)
 {
-    private const string Node = "node-a";
-    private const string Queue = "mail";
+    private const string _node = "node-a";
+    private const string _queue = "mail";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     [Fact]
     [Trait("Req", "NFR-20")]
@@ -66,15 +66,15 @@ public sealed class JobHashAndChannelLayoutTests(RedisServer server) : RedisTest
 
         var store = Scope.CreateStore();
         await DriveEveryStateAsync(store, _ => Task.CompletedTask);
-        await store.SetQueuePausedAsync(Queue, paused: true, Ct);
-        await store.SetQueuePausedAsync(Queue, paused: false, Ct);
+        await store.SetQueuePausedAsync(_queue, paused: true, Ct);
+        await store.SetQueuePausedAsync(_queue, paused: false, Ct);
         await store.SetMaintenanceAsync(maintenanceOn: true, Ct);
         await store.SetMaintenanceAsync(maintenanceOn: false, Ct);
 
         var channels = (await Scope.RecordedAsync()).Where(l => l.Command == "PUBLISH").Select(l => l.Arguments[1]).Distinct(StringComparer.Ordinal).ToList();
 
         channels.Should().Contain(
-            [$"{Scope.Prefix}{{_shared}}{{default}}:wake", $"{Scope.Prefix}{{_shared}}{{default}}:queue:{Queue}:wake", $"{Scope.Prefix}{{_shared}}:controls"],
+            [$"{Scope.Prefix}{{_shared}}{{default}}:wake", $"{Scope.Prefix}{{_shared}}{{default}}:queue:{_queue}:wake", $"{Scope.Prefix}{{_shared}}:controls"],
             "the calls enqueued jobs and admitted claims");
         var documented = KeyLayout.Document.Channels.Select(c => new KeyPattern(c, "string", "").ToRegex(Scope.Prefix)).ToList();
         string.Join(", ", channels.Where(c => !documented.Any(d => d.IsMatch(c))))
@@ -106,7 +106,7 @@ public sealed class JobHashAndChannelLayoutTests(RedisServer server) : RedisTest
 
         async Task<ClaimedJob> ClaimAsync(JobId id)
         {
-            var claimed = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed;
+            var claimed = (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed;
             claimed.Should().NotBeNull("job {0} is enqueued", id);
             await observe(ids);
             return claimed!;
@@ -115,7 +115,7 @@ public sealed class JobHashAndChannelLayoutTests(RedisServer server) : RedisTest
         // Unroutable first: with no node alive, every job enqueued long enough would be marked.
         await StepAsync(CreateAsync(new NewJob("Unhandled", "{}", "parked")));
         Scope.PassTime(TimeSpan.FromSeconds(2));
-        (await store.MarkUnroutableJobsAsync(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 10, Node, Ct)).Should().ContainSingle();
+        (await store.MarkUnroutableJobsAsync(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 10, _node, Ct)).Should().ContainSingle();
         await observe(ids);
 
         (await store.SetConcurrencyKeyMaxAsync("tenant", 10, Ct)).Should().BeTrue();
@@ -127,44 +127,44 @@ public sealed class JobHashAndChannelLayoutTests(RedisServer server) : RedisTest
         (await store.AddJobTagAsync(full, run.LeaseToken, "added", Ct)).Should().BeTrue();
         (await store.RecordDetachmentAsync(full, run.LeaseToken, AttemptDetachment.Abandoned, Ct)).Should().BeTrue();
         await observe(ids);
-        (await store.MarkJobFailedAsync(full, run.LeaseToken, Node, Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(full, run.LeaseToken, _node, _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         await observe(ids);
 
-        await StepAsync(CreateAsync(new NewJob("PlainJob", "{}", Queue, delay: TimeSpan.FromDays(1))));
+        await StepAsync(CreateAsync(new NewJob("PlainJob", "{}", _queue, delay: TimeSpan.FromDays(1))));
 
         var succeeded = await StepAsync(CreateAsync(Full("succeeded")));
         var succeededRun = await ClaimAsync(succeeded);
-        (await store.MarkJobSucceededWithResultAsync(succeeded, succeededRun.LeaseToken, Node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededWithResultAsync(succeeded, succeededRun.LeaseToken, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
         await observe(ids);
 
         var dead = await StepAsync(CreateAsync(Full("dead")));
         var deadRun = await ClaimAsync(dead);
-        (await store.MarkJobFailedAsync(dead, deadRun.LeaseToken, Node, Failure, null, JobTransitionReason.PermanentFailure, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(dead, deadRun.LeaseToken, _node, _failure, null, JobTransitionReason.PermanentFailure, null, Ct)).Should().NotBeNull();
         await observe(ids);
         (await store.RequeueJobAsync(dead, "operator", JobState.DeadLettered, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         await observe(ids);
         var requeuedRun = await ClaimAsync(dead);
-        (await store.MarkJobFailedAsync(dead, requeuedRun.LeaseToken, Node, Failure, null, JobTransitionReason.PermanentFailure, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(dead, requeuedRun.LeaseToken, _node, _failure, null, JobTransitionReason.PermanentFailure, null, Ct)).Should().NotBeNull();
         await observe(ids);
 
-        var cancelled = await StepAsync(CreateAsync(new NewJob("PlainJob", "{}", Queue)));
+        var cancelled = await StepAsync(CreateAsync(new NewJob("PlainJob", "{}", _queue)));
         (await store.CancelJobAsync(cancelled, "operator", Ct))!.Changed.Should().BeTrue();
         await observe(ids);
 
-        var processing = await StepAsync(CreateAsync(new NewJob("PlainJob", "{}", Queue)));
+        var processing = await StepAsync(CreateAsync(new NewJob("PlainJob", "{}", _queue)));
         await ClaimAsync(processing);
         (await store.CancelJobAsync(processing, "operator", Ct)).Should().NotBeNull("a running job's cancellation is requested");
         await observe(ids);
 
-        var parent = await StepAsync(CreateAsync(new NewJob("PlainJob", "{}", Queue)));
+        var parent = await StepAsync(CreateAsync(new NewJob("PlainJob", "{}", _queue)));
         await StepAsync(Task.Run(async () =>
-            (await store.CreateContinuationAsync(new NewJob("PlainJob", "{}", Queue, parentId: parent), ContinuationCondition.OnSuccess, "client", Ct))!.JobId));
+            (await store.CreateContinuationAsync(new NewJob("PlainJob", "{}", _queue, parentId: parent), ContinuationCondition.OnSuccess, "client", Ct))!.JobId));
 
         var batch = await store.CreateBatchAsync(
             new NewBatch(
                 "nightly",
-                [new NewJob("PlainJob", "{}", Queue)],
-                [new NewBatchContinuation(new NewJob("PlainJob", "{}", Queue), ContinuationCondition.OnBatchSucceeded)]),
+                [new NewJob("PlainJob", "{}", _queue)],
+                [new NewBatchContinuation(new NewJob("PlainJob", "{}", _queue), ContinuationCondition.OnBatchSucceeded)]),
             "client",
             Ct);
         ids.AddRange(batch.Members.Concat(batch.Continuations).Select(c => c.JobId));
@@ -174,7 +174,7 @@ public sealed class JobHashAndChannelLayoutTests(RedisServer server) : RedisTest
     private static NewJob Full(string unique) => new(
         "PlainJob",
         "{}",
-        Queue,
+        _queue,
         priority: 5,
         traceParent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
         traceState: "k=v",

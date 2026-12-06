@@ -11,7 +11,7 @@ public static class SchemaSnapshot
 {
     public const string SchemaToken = "<schema>";
 
-    private const string Snapshot =
+    private const string _snapshot =
         """
         SELECT format('relation %s %s owner-is-current-user=%s', c.relkind, c.relname, c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user))
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -45,7 +45,7 @@ public static class SchemaSnapshot
         WHERE n.nspname = $1
         """;
 
-    private const string Outside =
+    private const string _outside =
         """
         WITH foreign_namespaces AS (
             SELECT oid, nspname FROM pg_namespace
@@ -71,7 +71,7 @@ public static class SchemaSnapshot
             await path.ExecuteNonQueryAsync(ct);
         }
 
-        var lines = await ReadLinesAsync(connection, Snapshot, schema, ct);
+        var lines = await ReadLinesAsync(connection, _snapshot, schema, ct);
         await using var exists = new NpgsqlCommand($"SELECT to_regclass('\"{schema}\".store_state') IS NOT NULL", connection);
         if ((bool)(await exists.ExecuteScalarAsync(ct))!)
         {
@@ -120,7 +120,7 @@ public static class SchemaSnapshot
     }
 
     public static async Task<IReadOnlyList<string>> ObjectsOutsideAsync(NpgsqlConnection connection, string schema, CancellationToken ct) =>
-        (await ReadLinesAsync(connection, Outside, schema, ct)).Order(StringComparer.Ordinal).ToList();
+        (await ReadLinesAsync(connection, _outside, schema, ct)).Order(StringComparer.Ordinal).ToList();
 
     private static async Task<List<string>> ReadLinesAsync(NpgsqlConnection connection, string sql, string schema, CancellationToken ct)
     {

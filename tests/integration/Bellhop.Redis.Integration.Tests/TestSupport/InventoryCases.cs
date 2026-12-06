@@ -26,12 +26,12 @@ internal static class InventoryCases
 
     // A page of the list asks for a page and one more, from one index, and reads each job's hash: about three times the
     // page, and a few hundred more for a filter whose jobs are spread through its index.
-    private const long JobsPage = 400;
+    private const long _jobsPage = 400;
 
     // The jobs list's page when the request names no limit, which every filter the seed fills at half the jobs fills.
-    private const int DefaultJobs = 50;
+    private const int _defaultJobs = 50;
 
-    private static readonly string[] States = [.. Enum.GetValues<JobState>().Select(s => JsonNamingPolicy.CamelCase.ConvertName(s.ToString()))];
+    private static readonly string[] _states = [.. Enum.GetValues<JobState>().Select(s => JsonNamingPolicy.CamelCase.ConvertName(s.ToString()))];
 
     public static IReadOnlyList<InventoryCase> All { get; } =
     [
@@ -47,21 +47,21 @@ internal static class InventoryCases
             await Task.Delay(TimeSpan.FromMilliseconds(250), TestContext.Current.CancellationToken);
             (await i.GetAsync("/api/overview")).GetProperty("nodes").GetArrayLength().Should().Be(25);
         }, 1_600),
-        Jobs("jobs, no filter", "", DefaultJobs, JobsPage),
-        Jobs("jobs, a limit of 100", "?limit=100", 100, 2 * JobsPage),
-        new("jobs, the page after a job", i => Page(i, $"/api/jobs?after={i.Middle.Value}", DefaultJobs), JobsPage),
-        .. States.Select(s => Jobs($"jobs, state {s}", $"?state={s}", DefaultJobs, JobsPage)),
-        Jobs("jobs, a common name", "?name=send-email", DefaultJobs, JobsPage),
-        Jobs("jobs, a rare name", "?name=task-7", DefaultJobs, JobsPage),
-        Jobs("jobs, a common queue", "?queue=mail", DefaultJobs, JobsPage),
-        Jobs("jobs, a small queue", $"?queue={InventoryValues.SmallQueue(7)}", 20, JobsPage),
-        Jobs("jobs, a common tag", "?tag=team:1", DefaultJobs, JobsPage),
-        Jobs("jobs, a rare tag", $"?tag={InventoryValues.RareTag(7)}", 20, JobsPage),
-        Jobs("jobs, a correlation id", "?correlationId=flow-1", DefaultJobs, JobsPage),
-        new("jobs, created from a time", i => Page(i, $"/api/jobs?from={Time(i.Anchor.AddDays(-2))}", DefaultJobs), JobsPage),
-        Jobs("jobs, every indexed filter", $"?state=deadLettered&name=task-7&queue={InventoryValues.SmallQueue(7)}&tag={InventoryValues.RareTag(7)}", 20, JobsPage),
-        new("jobs, a parent", i => Page(i, $"/api/jobs?parent={i.FanOutParent.Value}", DefaultJobs), JobsPage),
-        new("jobs, created before a time", i => Page(i, $"/api/jobs?before={Time(i.Anchor.AddDays(-1))}", DefaultJobs), JobsPage, Skip: NoCreatedIndex),
+        Jobs("jobs, no filter", "", _defaultJobs, _jobsPage),
+        Jobs("jobs, a limit of 100", "?limit=100", 100, 2 * _jobsPage),
+        new("jobs, the page after a job", i => Page(i, $"/api/jobs?after={i.Middle.Value}", _defaultJobs), _jobsPage),
+        .. _states.Select(s => Jobs($"jobs, state {s}", $"?state={s}", _defaultJobs, _jobsPage)),
+        Jobs("jobs, a common name", "?name=send-email", _defaultJobs, _jobsPage),
+        Jobs("jobs, a rare name", "?name=task-7", _defaultJobs, _jobsPage),
+        Jobs("jobs, a common queue", "?queue=mail", _defaultJobs, _jobsPage),
+        Jobs("jobs, a small queue", $"?queue={InventoryValues.SmallQueue(7)}", 20, _jobsPage),
+        Jobs("jobs, a common tag", "?tag=team:1", _defaultJobs, _jobsPage),
+        Jobs("jobs, a rare tag", $"?tag={InventoryValues.RareTag(7)}", 20, _jobsPage),
+        Jobs("jobs, a correlation id", "?correlationId=flow-1", _defaultJobs, _jobsPage),
+        new("jobs, created from a time", i => Page(i, $"/api/jobs?from={Time(i.Anchor.AddDays(-2))}", _defaultJobs), _jobsPage),
+        Jobs("jobs, every indexed filter", $"?state=deadLettered&name=task-7&queue={InventoryValues.SmallQueue(7)}&tag={InventoryValues.RareTag(7)}", 20, _jobsPage),
+        new("jobs, a parent", i => Page(i, $"/api/jobs?parent={i.FanOutParent.Value}", _defaultJobs), _jobsPage),
+        new("jobs, created before a time", i => Page(i, $"/api/jobs?before={Time(i.Anchor.AddDays(-1))}", _defaultJobs), _jobsPage, Skip: NoCreatedIndex),
         new("job page", async i =>
         {
             var page = await i.GetAsync($"/api/jobs/{i.FanOutParent.Value}");
@@ -69,7 +69,7 @@ internal static class InventoryCases
             page.GetProperty("moreChildren").GetBoolean().Should().BeTrue();
         }, 500),
         new("dead letters to requeue", async i =>
-            (await i.Store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(), new JobIndexPage(100), TestContext.Current.CancellationToken)).Should().HaveCount(100), 2 * JobsPage),
+            (await i.Store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(), new JobIndexPage(100), TestContext.Current.CancellationToken)).Should().HaveCount(100), 2 * _jobsPage),
         new("recurring jobs", i => Page(i, "/api/recurring", 100, "jobs"), 600),
         new("recurring job", async i =>
             (await i.GetAsync($"/api/recurring/job?name={RedisInventory.BusyRecurringJob}")).GetProperty("name").GetString().Should().Be(RedisInventory.BusyRecurringJob), 50),

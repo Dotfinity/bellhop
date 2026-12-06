@@ -6,7 +6,7 @@ namespace Bellhop.Dashboard.Tests;
 /// </summary>
 public sealed class ThirdPartyNoticesTests
 {
-    private const string Manifest = """
+    private const string _manifest = """
         {
           "dependencies": { "a": "1.0.0", "@scope/c": "3.0.0" },
           "devDependencies": { "d": "4.0.0", "t": "8.0.0" }
@@ -14,7 +14,7 @@ public sealed class ThirdPartyNoticesTests
         """;
 
     // a's b is nested under a, and b's e resolves to the copy nested under a, not the root's.
-    private const string Lock = """
+    private const string _lock = """
         {
           "lockfileVersion": 3,
           "packages": {
@@ -37,7 +37,7 @@ public sealed class ThirdPartyNoticesTests
         }
         """;
 
-    private const string Notices = """
+    private const string _notices = """
         Notices
 
           - a 1.0.0 (MIT), listed here and below
@@ -69,7 +69,7 @@ public sealed class ThirdPartyNoticesTests
         ==========
         """;
 
-    private static readonly string[] Tools = ["t"];
+    private static readonly string[] _tools = ["t"];
 
     [Fact]
     [Trait("Req", "NFR-37")]
@@ -91,7 +91,7 @@ public sealed class ThirdPartyNoticesTests
     [Fact]
     [Trait("Req", "NFR-37")]
     public void NoticesWithAnEntryForEachBundledPackage_AreAccepted() =>
-        ThirdPartyNotices.Violations(Manifest, Lock, Notices, Tools).Should().BeEmpty(
+        ThirdPartyNotices.Violations(_manifest, _lock, _notices, _tools).Should().BeEmpty(
             "d is a development dependency, q an optional peer, o an optional dependency not installed, u what the tool t runs on, and the root's b and e are not a's");
 
     [Theory]
@@ -103,7 +103,7 @@ public sealed class ThirdPartyNoticesTests
     [InlineData("p 5.0.0 (MIT)\n", "p 5.0.0, bundled into the dashboard, has no entry")]
     [InlineData("t 8.0.0 (MIT)\n", "t 8.0.0, bundled into the dashboard, has no entry")]
     public void NoticesWithoutABundledPackage_AreRefused_NamingIt(string heading, string expected) =>
-        ThirdPartyNotices.Violations(Manifest, Lock, Without(heading), Tools)
+        ThirdPartyNotices.Violations(_manifest, _lock, Without(heading), _tools)
             .Should().ContainSingle().Which.Should().StartWith(expected);
 
     [Theory]
@@ -113,20 +113,20 @@ public sealed class ThirdPartyNoticesTests
     [InlineData("e 6.0.0 (MIT)\n", "e 7.0.0 (MIT)\n")]
     [InlineData("@scope/c 3.0.0 (Apache-2.0)\n", "@scope/c 3.0.0 (MIT)\n")]
     public void AnEntryForAnotherVersionOrLicence_IsRefused(string heading, string replacement) =>
-        ThirdPartyNotices.Violations(Manifest, Lock, Notices.ReplaceLineEndings("\n").Replace(heading, replacement, StringComparison.Ordinal), Tools)
+        ThirdPartyNotices.Violations(_manifest, _lock, _notices.ReplaceLineEndings("\n").Replace(heading, replacement, StringComparison.Ordinal), _tools)
             .Should().ContainSingle().Which.Should().Contain($"has no entry \"{heading.TrimEnd()}\"");
 
     [Fact]
     [Trait("Req", "NFR-37")]
     public void ADependencyTheLockfileDoesNotResolve_IsRefused()
     {
-        var manifest = Manifest.Replace("\"a\": \"1.0.0\",", "\"a\": \"1.0.0\", \"missing\": \"1.0.0\",", StringComparison.Ordinal);
+        var manifest = _manifest.Replace("\"a\": \"1.0.0\",", "\"a\": \"1.0.0\", \"missing\": \"1.0.0\",", StringComparison.Ordinal);
 
-        ThirdPartyNotices.Violations(manifest, Lock, Notices, Tools).Should().ContainSingle()
+        ThirdPartyNotices.Violations(manifest, _lock, _notices, _tools).Should().ContainSingle()
             .Which.Should().Be("package-lock.json resolves no missing; run npm install in the dashboard UI.");
     }
 
     // Removes the heading line, leaving the summary line that mentions it, which is no heading.
     private static string Without(string heading) =>
-        Notices.ReplaceLineEndings("\n").Replace("\n" + heading, "\n", StringComparison.Ordinal);
+        _notices.ReplaceLineEndings("\n").Replace("\n" + heading, "\n", StringComparison.Ordinal);
 }

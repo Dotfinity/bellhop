@@ -4,7 +4,7 @@ namespace Bellhop.Benchmarks.Tests.HarnessTests;
 
 public sealed class VerdictsTests
 {
-    private static readonly JobTally AllRan = new(Enqueued: 100, Executed: 100, Duplicates: 0);
+    private static readonly JobTally _allRan = new(Enqueued: 100, Executed: 100, Duplicates: 0);
 
     [Theory]
     [Trait("Req", "TECH-123")]
@@ -13,7 +13,7 @@ public sealed class VerdictsTests
     [InlineData(2.001, Verdict.Fail)]
     public void Judge_EnqueueMedianAgainst2Ms_PassesOnlyStrictlyBelow(double medianMs, Verdict expected)
     {
-        Verdicts.Judge(AllRan, medianMs, Bound.Below(2, "ms")).Should().Be(expected);
+        Verdicts.Judge(_allRan, medianMs, Bound.Below(2, "ms")).Should().Be(expected);
     }
 
     [Theory]
@@ -23,7 +23,7 @@ public sealed class VerdictsTests
     [InlineData(250.0, Verdict.Fail)]
     public void Judge_ScheduleLagWithNotificationsAgainst100Ms_PassesOnlyStrictlyBelow(double medianMs, Verdict expected)
     {
-        Verdicts.Judge(AllRan, medianMs, Bound.Below(100, "ms")).Should().Be(expected);
+        Verdicts.Judge(_allRan, medianMs, Bound.Below(100, "ms")).Should().Be(expected);
     }
 
     [Theory]
@@ -43,7 +43,7 @@ public sealed class VerdictsTests
 
         var bound = Bound.Below(options.PollInterval.TotalMilliseconds, "ms");
 
-        Verdicts.Judge(AllRan, medianMs, bound).Should().Be(expected);
+        Verdicts.Judge(_allRan, medianMs, bound).Should().Be(expected);
     }
 
     [Theory]
@@ -53,7 +53,7 @@ public sealed class VerdictsTests
     [InlineData(4_200.0, Verdict.Pass)]
     public void Judge_ThroughputAgainst1000PerSecond_PassesAtTheBoundAndAbove(double jobsPerSecond, Verdict expected)
     {
-        Verdicts.Judge(AllRan, jobsPerSecond, Bound.NotBelow(1_000, "jobs/s")).Should().Be(expected);
+        Verdicts.Judge(_allRan, jobsPerSecond, Bound.NotBelow(1_000, "jobs/s")).Should().Be(expected);
     }
 
     [Theory]
@@ -63,7 +63,7 @@ public sealed class VerdictsTests
     [InlineData(100.0, Verdict.Pass)]
     public void Judge_CronOnTimePercentAgainst99_PassesAtTheBoundAndAbove(double onTimePercent, Verdict expected)
     {
-        Verdicts.Judge(AllRan, onTimePercent, Bound.NotBelow(99, "%")).Should().Be(expected);
+        Verdicts.Judge(_allRan, onTimePercent, Bound.NotBelow(99, "%")).Should().Be(expected);
     }
 
     [Theory]
@@ -72,7 +72,7 @@ public sealed class VerdictsTests
     [InlineData(20.0, Verdict.Fail)]
     public void Judge_RedisEnqueueToStartMedianAgainst20Ms_PassesOnlyStrictlyBelow(double medianMs, Verdict expected)
     {
-        Verdicts.Judge(AllRan, medianMs, Bound.Below(20, "ms")).Should().Be(expected);
+        Verdicts.Judge(_allRan, medianMs, Bound.Below(20, "ms")).Should().Be(expected);
     }
 
     [Theory]
@@ -104,7 +104,7 @@ public sealed class VerdictsTests
     [Trait("Req", "TECH-123")]
     public void Judge_NoValue_IsIncompleteEvenWhenEveryJobRan()
     {
-        Verdicts.Judge(AllRan, value: null, Bound.Below(2, "ms")).Should().Be(Verdict.Incomplete);
+        Verdicts.Judge(_allRan, value: null, Bound.Below(2, "ms")).Should().Be(Verdict.Incomplete);
     }
 
     [Theory]
@@ -123,7 +123,7 @@ public sealed class VerdictsTests
     public void Judge_NullArguments_AreRejected()
     {
         var noJobs = () => Verdicts.Judge(null!, 1.0, Bound.Below(2, "ms"));
-        var noBound = () => Verdicts.Judge(AllRan, 1.0, null!);
+        var noBound = () => Verdicts.Judge(_allRan, 1.0, null!);
 
         noJobs.Should().ThrowExactly<ArgumentNullException>().WithParameterName("jobs");
         noBound.Should().ThrowExactly<ArgumentNullException>().WithParameterName("bound");

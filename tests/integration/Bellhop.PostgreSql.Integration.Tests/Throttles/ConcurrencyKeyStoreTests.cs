@@ -13,20 +13,20 @@ namespace Bellhop.PostgreSql.Tests.Throttles;
 /// </summary>
 public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
 {
-    private const string Key = "tenant:7";
+    private const string _key = "tenant:7";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public static TheoryData<string> HolderEndings => new("succeeded", "failed with a retry", "dead-lettered", "released", "cancelled", "lease recovered");
 
     private static JobClaim Claim(string node = "node-a", int? longRunningLimit = null, params string[] queues) =>
-        new(node, queues.Length == 0 ? ["default"] : queues, ["PlainJob"], Lease, longRunningLimit);
+        new(node, queues.Length == 0 ? ["default"] : queues, ["PlainJob"], _lease, longRunningLimit);
 
-    private static NewJob Keyed(string? key = Key, int priority = 0, string queue = "default", bool longRunning = false) =>
+    private static NewJob Keyed(string? key = _key, int priority = 0, string queue = "default", bool longRunning = false) =>
         new("PlainJob", "{}", queue, priority, concurrencyKey: key, isLongRunning: longRunning);
 
     private static async Task<JobId> CreateAsync(PostgreSqlJobStore store, NewJob job) => (await store.CreateJobAsync(job, "client", Ct)).JobId;
@@ -57,7 +57,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
 
         (await store.MarkJobSucceededAsync(first, holder.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
         var next = (await store.ClaimJobAsync(Claim("node-b"), Ct))!;
-        (next.Job.Id, next.Job.Attempt, next.Job.ConcurrencyKey).Should().Be((blocked, 1, Key), "its attempt counts the claim only, not the wait");
+        (next.Job.Id, next.Job.Attempt, next.Job.ConcurrencyKey).Should().Be((blocked, 1, _key), "its attempt counts the claim only, not the wait");
     }
 
     [Fact]
@@ -68,7 +68,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         await using var other = await db.CreateMigratedStoreAsync();
-        (await store.SetConcurrencyKeyMaxAsync(Key, 3, Ct)).Should().BeTrue();
+        (await store.SetConcurrencyKeyMaxAsync(_key, 3, Ct)).Should().BeTrue();
         for (var i = 0; i < 3; i++)
         {
             await CreateAsync(store, Keyed(queue: "first"));
@@ -107,10 +107,10 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
                 (await store.MarkJobSucceededAsync(held, holder.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
                 break;
             case "failed with a retry":
-                (await store.MarkJobFailedAsync(held, holder.LeaseToken, "node-a", Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+                (await store.MarkJobFailedAsync(held, holder.LeaseToken, "node-a", _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
                 break;
             case "dead-lettered":
-                (await store.MarkJobFailedAsync(held, holder.LeaseToken, "node-a", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+                (await store.MarkJobFailedAsync(held, holder.LeaseToken, "node-a", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
                 break;
             case "released":
                 (await store.ReleaseJobAsync(held, holder.LeaseToken, "node-a", Ct)).Should().BeTrue();
@@ -138,7 +138,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await store.SetConcurrencyKeyMaxAsync(Key, 3, Ct);
+        await store.SetConcurrencyKeyMaxAsync(_key, 3, Ct);
         for (var i = 0; i < 6; i++)
         {
             await CreateAsync(store, Keyed());
@@ -150,13 +150,13 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
             holders.Add((await store.ClaimJobAsync(Claim(i % 2 == 0 ? "node-a" : "node-b"), Ct))!);
         }
 
-        (await store.SetConcurrencyKeyMaxAsync(Key, 1, Ct)).Should().BeTrue();
+        (await store.SetConcurrencyKeyMaxAsync(_key, 1, Ct)).Should().BeTrue();
 
         foreach (var holder in holders)
         {
             var job = (await store.GetJobAsync(holder.Job.Id, Ct))!;
             (job.State, job.LeaseOwner, job.Attempt).Should().Be((JobState.Processing, holder.Job.LeaseOwner, 1), "a lowered Max stops no running job");
-            (await store.RenewLeaseAsync(holder.Job.Id, holder.LeaseToken, Lease, Ct)).Should().NotBeNull("the holder keeps its lease");
+            (await store.RenewLeaseAsync(holder.Job.Id, holder.LeaseToken, _lease, Ct)).Should().NotBeNull("the holder keeps its lease");
         }
 
         for (var ended = 0; ended < 3; ended++)
@@ -169,7 +169,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
         (await store.ClaimJobAsync(Claim(), Ct)).Should().NotBeNull("none holds the key now");
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("the new Max is 1");
 
-        (await store.SetConcurrencyKeyMaxAsync(Key, 2, Ct)).Should().BeTrue();
+        (await store.SetConcurrencyKeyMaxAsync(_key, 2, Ct)).Should().BeTrue();
         (await store.ClaimJobAsync(Claim("node-b"), Ct)).Should().NotBeNull("the next claim after the raise is judged by the new Max");
         (await store.ClaimJobAsync(Claim("node-b"), Ct)).Should().BeNull();
     }
@@ -237,16 +237,16 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         await store.SetRateLimitAsync("api", new Throttling.RateLimit(1, TimeSpan.FromDays(30), Throttling.RateLimitWindow.Fixed), Ct);
-        var holder = (await store.ClaimJobByIdAsync(await CreateAsync(store, Keyed()), "node-a", Lease, Ct)).Claimed!;
-        var inline = await CreateAsync(store, new NewJob("PlainJob", "{}", "default", concurrencyKey: Key, rateLimitKey: "api", isLongRunning: true));
+        var holder = (await store.ClaimJobByIdAsync(await CreateAsync(store, Keyed()), "node-a", _lease, Ct)).Claimed!;
+        var inline = await CreateAsync(store, new NewJob("PlainJob", "{}", "default", concurrencyKey: _key, rateLimitKey: "api", isLongRunning: true));
         var rated = await CreateAsync(store, new NewJob("PlainJob", "{}", "default", rateLimitKey: "api"));
 
-        (await store.ClaimJobByIdAsync(rated, "node-b", Lease, Ct)).Claimed!.Job.Id.Should().Be(rated, "the first start of api");
+        (await store.ClaimJobByIdAsync(rated, "node-b", _lease, Ct)).Claimed!.Job.Id.Should().Be(rated, "the first start of api");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.throttle_starts")).Should().Be(1, "a claim by id records a start");
-        (await store.ClaimJobByIdAsync(inline, "node-a", Lease, Ct)).Outcome.Should().Be(
+        (await store.ClaimJobByIdAsync(inline, "node-a", _lease, Ct)).Outcome.Should().Be(
             JobClaimByIdOutcome.ConcurrencyKeyHeld, "its key and its rate both hold it back, and the key is judged first");
         (await store.MarkJobSucceededAsync(holder.Job.Id, holder.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
-        (await store.ClaimJobByIdAsync(inline, "node-a", Lease, Ct)).Outcome.Should().Be(
+        (await store.ClaimJobByIdAsync(inline, "node-a", _lease, Ct)).Outcome.Should().Be(
             JobClaimByIdOutcome.RateLimitReached, "the claim by id took api's one start in the window");
         (await store.GetJobAsync(inline, Ct))!.State.Should().Be(JobState.Enqueued, "a refused job is left as it is");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.throttle_starts")).Should().Be(1, "a refusal records no start");
@@ -255,7 +255,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
         var other = await CreateAsync(store, Keyed(key: null, longRunning: true));
         (await store.ClaimJobAsync(Claim("node-a", 1), Ct))!.Job.Id.Should().Be(longRunning, "api's rate holds back the job before it");
         (await store.ClaimJobAsync(Claim("node-a", 1), Ct)).Should().BeNull("node-a's one LongRunning slot is taken");
-        (await store.ClaimJobByIdAsync(other, "node-a", Lease, Ct)).Claimed!.Job.Id.Should().Be(
+        (await store.ClaimJobByIdAsync(other, "node-a", _lease, Ct)).Claimed!.Job.Id.Should().Be(
             other, "the LongRunning limit is a worker's, and a claim by id is no worker's");
     }
 
@@ -269,7 +269,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var nodeA = await db.CreateMigratedStoreAsync();
         await using var nodeB = db.CreateStore();
-        await nodeA.SetConcurrencyKeyMaxAsync(Key, 1, Ct);
+        await nodeA.SetConcurrencyKeyMaxAsync(_key, 1, Ct);
         var j1 = await CreateAsync(nodeA, Keyed(priority: 1));
         var j2 = await CreateAsync(nodeA, Keyed());
 
@@ -330,7 +330,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
             await CreateAsync(store, Keyed());
             var blocked = await CreateAsync(store, Keyed());
             await CreateAsync(store, Keyed(key: null));
-            (await store.ClaimJobAsync(Claim(), Ct))!.Job.ConcurrencyKey.Should().Be(Key);
+            (await store.ClaimJobAsync(Claim(), Ct))!.Job.ConcurrencyKey.Should().Be(_key);
             (await store.ClaimJobAsync(Claim(), Ct))!.Job.ConcurrencyKey.Should().BeNull("the other job with the key waits for it");
             (await store.CancelJobAsync(blocked, "operator", Ct))!.Changed.Should().BeTrue();
         }

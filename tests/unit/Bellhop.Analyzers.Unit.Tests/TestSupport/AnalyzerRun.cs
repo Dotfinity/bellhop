@@ -12,7 +12,7 @@ namespace Bellhop.Analyzers.Tests.TestSupport;
 /// </summary>
 public static class AnalyzerRun
 {
-    private static readonly Lazy<ImmutableArray<MetadataReference>> References = new(LoadReferences);
+    private static readonly Lazy<ImmutableArray<MetadataReference>> _references = new(LoadReferences);
 
     public static ImmutableArray<DiagnosticAnalyzer> AllAnalyzers { get; } =
         [new JobNameAnalyzer(), new JobHandlerAnalyzer(), new PayloadAnalyzer(), new RecurringScheduleAnalyzer()];
@@ -56,8 +56,8 @@ public static class AnalyzerRun
         var trees = sources.Select((source, index) => CSharpSyntaxTree.ParseText(source, parse, path: $"Source{index}.cs", cancellationToken: TestContext.Current.CancellationToken));
         var compilation = CSharpCompilation.Create(
             assemblyName,
-            [CSharpSyntaxTree.ParseText(GlobalUsings, parse, path: "GlobalUsings.cs"), .. trees],
-            [.. References.Value, .. references.Select(r => r.ToMetadataReference())],
+            [CSharpSyntaxTree.ParseText(_globalUsings, parse, path: "GlobalUsings.cs"), .. trees],
+            [.. _references.Value, .. references.Select(r => r.ToMetadataReference())],
             new CSharpCompilationOptions(kind, nullableContextOptions: NullableContextOptions.Enable));
 
         var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
@@ -69,7 +69,7 @@ public static class AnalyzerRun
     public static string Text(Diagnostic diagnostic) =>
         diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan);
 
-    private const string GlobalUsings = """
+    private const string _globalUsings = """
         global using System;
         global using System.Collections.Generic;
         global using System.Threading;

@@ -20,8 +20,8 @@ namespace Bellhop.Redis.Tests.Storage;
 /// </remarks>
 public sealed class StaleNodeTests(RedisServer server) : RedisTest(server)
 {
-    private const string Lost = "node-lost";
-    private const string Remover = "node-remover";
+    private const string _lost = "node-lost";
+    private const string _remover = "node-remover";
 
     [Fact]
     [Trait("Req", "REQ-515")]
@@ -32,24 +32,24 @@ public sealed class StaleNodeTests(RedisServer server) : RedisTest(server)
     {
         var store = Scope.CreateStore(staleNodeAge: TimeSpan.FromMinutes(5));
         var job = (await store.CreateJobAsync(new NewJob("OnlyOnLost", "{}", "default"), "client", Ct)).JobId;
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Lost, ["OnlyOnLost"], new Dictionary<string, string> { ["nightly"] = "hash-1" }), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(_lost, ["OnlyOnLost"], new Dictionary<string, string> { ["nightly"] = "hash-1" }), Ct);
 
         Scope.PassTime(TimeSpan.FromMinutes(4));
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Remover, []), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(_remover, []), Ct);
 
-        (await RegisteredAsync(store)).Should().BeEquivalentTo([Lost, Remover], "four minutes is within the configured five, though over the default 60 seconds");
+        (await RegisteredAsync(store)).Should().BeEquivalentTo([_lost, _remover], "four minutes is within the configured five, though over the default 60 seconds");
         (await MarkUnroutableAsync(store)).Should().BeEmpty("the node with the job's handler still runs");
 
         Scope.PassTime(TimeSpan.FromMinutes(2));
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Remover, []), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(_remover, []), Ct);
 
-        (await RegisteredAsync(store)).Should().Equal([Remover], "the remover's heartbeat removed the node six minutes after its last");
+        (await RegisteredAsync(store)).Should().Equal([_remover], "the remover's heartbeat removed the node six minutes after its last");
         (await store.GetNodesAsync(Ct)).Should().ContainSingle().Which.Should().Match<NodeRecord>(
-            n => n.Node == Remover && n.RecurringJobs.Count == 0, "the removed node's recurring jobs are no running node's");
+            n => n.Node == _remover && n.RecurringJobs.Count == 0, "the removed node's recurring jobs are no running node's");
         (await MarkUnroutableAsync(store)).Select(j => (j.Id, j.State)).Should().Equal((job, JobState.Unroutable));
 
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Lost, ["OnlyOnLost"]), Ct);
-        (await RegisteredAsync(store)).Should().BeEquivalentTo([Lost, Remover], "a removed node registers again with its next heartbeat");
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(_lost, ["OnlyOnLost"]), Ct);
+        (await RegisteredAsync(store)).Should().BeEquivalentTo([_lost, _remover], "a removed node registers again with its next heartbeat");
     }
 
     [Theory]
@@ -61,13 +61,13 @@ public sealed class StaleNodeTests(RedisServer server) : RedisTest(server)
     {
         var bellhop = leaseSeconds is { } lease ? new BellhopOptions { LeaseDuration = TimeSpan.FromSeconds(lease) } : null;
         var store = Scope.CreateStore(bellhop: bellhop);
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Lost, []), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(_lost, []), Ct);
         var age = TimeSpan.FromSeconds(ageSeconds);
-        var end = RedisText.Time((long)(await Server.AdminDatabase.SortedSetScoreAsync(store.Keys.Nodes, Lost))!.Value) + age;
+        var end = RedisText.Time((long)(await Server.AdminDatabase.SortedSetScoreAsync(store.Keys.Nodes, _lost))!.Value) + age;
 
         // A second inside the age, then a second past it, so both sides of its end are checked whenever the calls are quick.
         Scope.PassTime(age - TimeSpan.FromSeconds(1));
-        var removal = await BracketAsync(store, () => store.RecordHeartbeatAsync(new NodeHeartbeat(Remover, []), Ct));
+        var removal = await BracketAsync(store, () => store.RecordHeartbeatAsync(new NodeHeartbeat(_remover, []), Ct));
         KeptUntil(await RegisteredAsync(store), end, removal, "a heartbeat removes the nodes past the age, and only those");
         IReadOnlyList<NodeRecord> nodes = [];
         var read = await BracketAsync(store, async () => nodes = await store.GetNodesAsync(Ct));
@@ -76,7 +76,7 @@ public sealed class StaleNodeTests(RedisServer server) : RedisTest(server)
         Scope.PassTime(TimeSpan.FromSeconds(2));
         read = await BracketAsync(store, async () => nodes = await store.GetNodesAsync(Ct));
         KeptUntil(nodes.Select(n => n.Node), end, read, "a read leaves out a node past the age before any heartbeat removes it");
-        removal = await BracketAsync(store, () => store.RecordHeartbeatAsync(new NodeHeartbeat(Remover, []), Ct));
+        removal = await BracketAsync(store, () => store.RecordHeartbeatAsync(new NodeHeartbeat(_remover, []), Ct));
         KeptUntil(await RegisteredAsync(store), end, removal, "a heartbeat removes the nodes past the age");
     }
 
@@ -93,18 +93,18 @@ public sealed class StaleNodeTests(RedisServer server) : RedisTest(server)
     }
 
     /// <summary>
-    /// <see cref="Lost"/> is among <paramref name="nodes"/> when the call came no later than <paramref name="end"/>, and not
+    /// <see cref="_lost"/> is among <paramref name="nodes"/> when the call came no later than <paramref name="end"/>, and not
     /// when it came after; either may hold when the call's bracket spans <paramref name="end"/>.
     /// </summary>
     private static void KeptUntil(IEnumerable<string> nodes, DateTimeOffset end, (DateTimeOffset Before, DateTimeOffset After) call, string because)
     {
         if (call.After <= end)
         {
-            nodes.Should().Contain(Lost, because);
+            nodes.Should().Contain(_lost, because);
         }
         else if (call.Before > end)
         {
-            nodes.Should().NotContain(Lost, because);
+            nodes.Should().NotContain(_lost, because);
         }
     }
 
@@ -115,11 +115,11 @@ public sealed class StaleNodeTests(RedisServer server) : RedisTest(server)
         var store = Scope.CreateStore();
         for (var i = 0; i < 15; i++)
         {
-            await store.RecordHeartbeatAsync(new NodeHeartbeat(Lost, []), Ct);
+            await store.RecordHeartbeatAsync(new NodeHeartbeat(_lost, []), Ct);
             Scope.PassTime(TimeSpan.FromSeconds(20));
-            await store.RecordHeartbeatAsync(new NodeHeartbeat(Remover, []), Ct);
+            await store.RecordHeartbeatAsync(new NodeHeartbeat(_remover, []), Ct);
 
-            (await RegisteredAsync(store)).Should().Contain(Lost, $"after {(i + 1) * 20} seconds of heartbeats 20 seconds apart");
+            (await RegisteredAsync(store)).Should().Contain(_lost, $"after {(i + 1) * 20} seconds of heartbeats 20 seconds apart");
         }
     }
 
@@ -130,12 +130,12 @@ public sealed class StaleNodeTests(RedisServer server) : RedisTest(server)
     {
         var store = Scope.CreateStore();
         var ahead = Scope.CreateStore(clock: new FakeTimeProvider(DateTimeOffset.UtcNow.AddDays(1)));
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Lost, []), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(_lost, []), Ct);
 
-        await ahead.RecordHeartbeatAsync(new NodeHeartbeat(Remover, []), Ct);
+        await ahead.RecordHeartbeatAsync(new NodeHeartbeat(_remover, []), Ct);
 
-        (await RegisteredAsync(store)).Should().BeEquivalentTo([Lost, Remover], "the age is measured on the server's clock");
-        (await ahead.GetNodesAsync(Ct)).Select(n => n.Node).Should().BeEquivalentTo([Lost, Remover]);
+        (await RegisteredAsync(store)).Should().BeEquivalentTo([_lost, _remover], "the age is measured on the server's clock");
+        (await ahead.GetNodesAsync(Ct)).Select(n => n.Node).Should().BeEquivalentTo([_lost, _remover]);
     }
 
     [Theory]
@@ -162,7 +162,7 @@ public sealed class StaleNodeTests(RedisServer server) : RedisTest(server)
         [.. (await Server.AdminDatabase.SortedSetRangeByRankAsync(store.Keys.Nodes)).Select(n => (string)n!)];
 
     private static Task<IReadOnlyList<JobInfo>> MarkUnroutableAsync(RedisJobStore store) =>
-        store.MarkUnroutableJobsAsync(TimeSpan.FromMinutes(1), TimeSpan.FromHours(1), 100, Remover, Ct);
+        store.MarkUnroutableJobsAsync(TimeSpan.FromMinutes(1), TimeSpan.FromHours(1), 100, _remover, Ct);
 
     private static IEnumerable<Exception> Chain(Exception? exception)
     {

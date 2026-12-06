@@ -24,16 +24,16 @@ namespace Bellhop.Dashboard.Tests.Browser;
 public sealed class LaunchPageBrowserTests(BrowserFixture browser)
 {
     /// <summary>Where the host serves the report job's editor module.</summary>
-    private const string EditorPath = "/editors/send-report.js";
+    private const string _editorPath = "/editors/send-report.js";
 
     /// <summary>A module path the host serves nothing at.</summary>
-    private const string MissingEditorPath = "/editors/missing.js";
+    private const string _missingEditorPath = "/editors/missing.js";
 
     /// <summary>
     /// The report job's editor: an email input whose every change gives the page a whole payload, and marks on its
     /// element that say it was mounted and for which job type.
     /// </summary>
-    private const string EditorModule =
+    private const string _editorModule =
         """
         export default function mount(element, context) {
           const label = document.createElement("label");
@@ -50,7 +50,7 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
         }
         """;
 
-    private static readonly BrowserNewContextOptions Berlin = new() { TimezoneId = "Europe/Berlin" };
+    private static readonly BrowserNewContextOptions _berlin = new() { TimezoneId = "Europe/Berlin" };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -59,7 +59,7 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
     public async Task TheConformanceRecordsForm_ShowsEachFieldWithItsLabelKindAndRequiredMark_AndACollectionGrowsAndShrinks()
     {
         await using var host = await StartAsync();
-        await using var context = await browser.NewContextAsync(Berlin);
+        await using var context = await browser.NewContextAsync(_berlin);
         var page = await OpenAsync(context, host, LaunchForm.StoredName);
         var form = page.GetByTestId("launch-form");
 
@@ -128,7 +128,7 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
         var host = await StartAsync();
         try
         {
-            await using var context = await browser.NewContextAsync(Berlin);
+            await using var context = await browser.NewContextAsync(_berlin);
             var console = new ConcurrentQueue<string>();
             var page = await OpenAsync(context, host, LaunchForm.StoredName);
             page.Console += (_, message) => console.Enqueue(message.Text);
@@ -210,7 +210,7 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
         var host = await StartAsync(register: b => b.AddJob<ZonedReport, NoopHandler<ZonedReport>>());
         try
         {
-            await using var context = await browser.NewContextAsync(Berlin);
+            await using var context = await browser.NewContextAsync(_berlin);
             var page = await OpenAsync(context, host, ZonedReport.Name);
             var form = page.GetByTestId("launch-form");
 
@@ -247,7 +247,7 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
             new NewLaunch { Kind = LaunchKind.RunNow, JobName = "send-welcome-email", JobId = welcome, LaunchedBy = "olga", LaunchedAt = host.Clock.GetUtcNow() },
             keep: 1000,
             Ct);
-        await using var context = await browser.NewContextAsync(Berlin);
+        await using var context = await browser.NewContextAsync(_berlin);
         var page = await OpenAsync(context, host, SendReport.Name);
         var rows = page.GetByTestId("launches-table").Locator("tbody tr");
         await Expect(rows).ToHaveCountAsync(1, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
@@ -300,7 +300,7 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
     public async Task ThePagesOwnChecks_AndTheServersErrors_AreShownAtTheirFields_AndNothingIsLaunched()
     {
         await using var host = await StartAsync();
-        await using var context = await browser.NewContextAsync(Berlin);
+        await using var context = await browser.NewContextAsync(_berlin);
         var page = await OpenAsync(context, host, SendReport.Name);
         var posts = 0;
         page.Request += (_, request) =>
@@ -366,7 +366,7 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
     {
         var readOnly = without == "a read-only dashboard";
         await using var host = await StartAsync(readOnly ? d => d.ReadOnly() : null);
-        await using var context = await browser.NewContextAsync(Berlin);
+        await using var context = await browser.NewContextAsync(_berlin);
         if (!readOnly)
         {
             // The open Development host gives every request operate, so the session's access is answered as a viewer's;
@@ -415,8 +415,8 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
     [Trait("Req", "REQ-324")]
     public async Task ACustomEditorServedByTheHost_IsMountedInPlaceOfTheForm_AndItsValueIsLaunched_WhileOtherTypesKeepTheGeneratedForm()
     {
-        await using var host = await StartAsync(d => d.AddLaunchEditor<SendReport>(EditorPath));
-        await using var context = await browser.NewContextAsync(Berlin);
+        await using var host = await StartAsync(d => d.AddLaunchEditor<SendReport>(_editorPath));
+        await using var context = await browser.NewContextAsync(_berlin);
         var page = await OpenAsync(context, host, LaunchForm.StoredName);
         var form = page.GetByTestId("launch-form");
         await Expect(Field(form, "title")).ToBeVisibleAsync();
@@ -426,7 +426,7 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
 
         var editor = page.GetByTestId("launch-editor");
         await Expect(editor).ToHaveAttributeAsync("data-mounted", SendReport.Name, DashboardPages.Attribute);
-        (await editor.GetAttributeAsync("data-editor")).Should().StartWith(EditorPath);
+        (await editor.GetAttributeAsync("data-editor")).Should().StartWith(_editorPath);
         await Expect(form.Locator("[data-field]")).ToHaveCountAsync(0);
         await page.GetByLabel("Send the report to").FillAsync("editor@example.com");
         await page.GetByTestId("launch-submit").ClickAsync();
@@ -442,8 +442,8 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
     [Trait("Req", "REQ-324")]
     public async Task AnEditorWhoseModuleCannotBeLoaded_IsReported_AndTheGeneratedFormIsShown_AndLaunches()
     {
-        await using var host = await StartAsync(d => d.AddLaunchEditor<SendReport>(MissingEditorPath));
-        await using var context = await browser.NewContextAsync(Berlin);
+        await using var host = await StartAsync(d => d.AddLaunchEditor<SendReport>(_missingEditorPath));
+        await using var context = await browser.NewContextAsync(_berlin);
         var page = await OpenAsync(context, host, SendReport.Name);
 
         await Expect(page.GetByTestId("editor-error")).ToBeVisibleAsync(DashboardPages.Visible);
@@ -459,17 +459,17 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
 
     /// <summary>
     /// An open Development host with the conformance record and the report job registered besides the welcome job, a
-    /// serializer writing camel case, and the editor module served at <see cref="EditorPath"/>; with what
+    /// serializer writing camel case, and the editor module served at <see cref="_editorPath"/>; with what
     /// <paramref name="register"/> adds to Bellhop.
     /// </summary>
     private static Task<BrowserHost> StartAsync(Action<BellhopDashboardConventionBuilder>? dashboard = null, Action<BellhopBuilder>? register = null) =>
         BrowserHost.StartAsync(
             front: app => app.Use(async (context, next) =>
             {
-                if (context.Request.Path == EditorPath)
+                if (context.Request.Path == _editorPath)
                 {
                     context.Response.ContentType = "text/javascript; charset=utf-8";
-                    await context.Response.WriteAsync(EditorModule, context.RequestAborted);
+                    await context.Response.WriteAsync(_editorModule, context.RequestAborted);
                     return;
                 }
 

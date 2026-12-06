@@ -15,7 +15,7 @@ namespace Bellhop.SqlServer.Tests.TestSupport;
 /// </summary>
 public static partial class CompatibilitySnapshot
 {
-    private const string Columns =
+    private const string _columns =
         """
         SELECT t.name, c.name, ty.name, c.max_length, c.precision, c.scale, c.is_nullable, dc.definition,
                c.is_identity, CAST(ic.seed_value AS nvarchar(40)), CAST(ic.increment_value AS nvarchar(40)),
@@ -29,7 +29,7 @@ public static partial class CompatibilitySnapshot
         WHERE t.schema_id = SCHEMA_ID(@schema)
         """;
 
-    private const string Indexes =
+    private const string _indexes =
         """
         SELECT t.name, i.name, i.is_unique, i.type_desc, i.is_primary_key, i.is_unique_constraint, i.filter_definition, i.ignore_dup_key,
                (SELECT STRING_AGG(CONCAT(COL_NAME(ic.object_id, ic.column_id), CASE WHEN ic.is_descending_key = 1 THEN N' DESC' ELSE N'' END), N', ')
@@ -43,14 +43,14 @@ public static partial class CompatibilitySnapshot
         WHERE t.schema_id = SCHEMA_ID(@schema) AND i.type > 0
         """;
 
-    private const string Checks =
+    private const string _checks =
         """
         SELECT t.name, ck.name, COL_NAME(ck.parent_object_id, ck.parent_column_id), ck.definition, ck.is_disabled, ck.is_not_trusted
         FROM sys.check_constraints ck JOIN sys.tables t ON t.object_id = ck.parent_object_id
         WHERE t.schema_id = SCHEMA_ID(@schema)
         """;
 
-    private const string ForeignKeys =
+    private const string _foreignKeys =
         """
         SELECT t.name, fk.name, OBJECT_NAME(fk.referenced_object_id), fk.delete_referential_action_desc, fk.update_referential_action_desc,
                (SELECT STRING_AGG(COL_NAME(fkc.parent_object_id, fkc.parent_column_id), N', ') WITHIN GROUP (ORDER BY fkc.constraint_column_id)
@@ -62,7 +62,7 @@ public static partial class CompatibilitySnapshot
         WHERE t.schema_id = SCHEMA_ID(@schema)
         """;
 
-    private const string Sequences =
+    private const string _sequences =
         """
         SELECT s.name, TYPE_NAME(s.user_type_id), CAST(s.start_value AS nvarchar(40)), CAST(s.increment AS nvarchar(40)),
                CAST(s.minimum_value AS nvarchar(40)), CAST(s.maximum_value AS nvarchar(40)), s.is_cycling
@@ -70,14 +70,14 @@ public static partial class CompatibilitySnapshot
         WHERE s.schema_id = SCHEMA_ID(@schema)
         """;
 
-    private const string Modules =
+    private const string _modules =
         """
         SELECT o.type, o.name, OBJECT_NAME(o.parent_object_id), m.definition
         FROM sys.objects o JOIN sys.sql_modules m ON m.object_id = o.object_id
         WHERE o.schema_id = SCHEMA_ID(@schema)
         """;
 
-    private const string Types =
+    private const string _types =
         """
         SELECT t.name, TYPE_NAME(t.system_type_id), t.max_length, t.precision, t.scale, t.is_table_type
         FROM sys.types t
@@ -92,7 +92,7 @@ public static partial class CompatibilitySnapshot
 
         lines.AddRange((await RowsAsync(connection, "SELECT t.name FROM sys.tables t WHERE t.schema_id = SCHEMA_ID(@schema)", schema, ct)).Select(r => $"table {r[0]}"));
 
-        foreach (var c in await RowsAsync(connection, Columns, schema, ct))
+        foreach (var c in await RowsAsync(connection, _columns, schema, ct))
         {
             var other = new List<string>();
             if (c[8] == "1")
@@ -125,7 +125,7 @@ public static partial class CompatibilitySnapshot
                 $"{(c[7].Length == 0 ? "no default" : "default " + Clean(c[7]))}{(other.Count == 0 ? "" : " | " + string.Join(", ", other))}");
         }
 
-        foreach (var i in await RowsAsync(connection, Indexes, schema, ct))
+        foreach (var i in await RowsAsync(connection, _indexes, schema, ct))
         {
             var rest = i[3].ToLowerInvariant()
                 + (i[4] == "1" ? " primary key" : "")
@@ -136,20 +136,20 @@ public static partial class CompatibilitySnapshot
             lines.Add($"index {i[0]}.{i[1]} | {(i[2] == "1" ? "unique" : "non-unique")} | {i[8]} | {rest}");
         }
 
-        foreach (var k in await RowsAsync(connection, Checks, schema, ct))
+        foreach (var k in await RowsAsync(connection, _checks, schema, ct))
         {
             lines.Add($"constraint {k[0]}.{k[1]} | {k[2]} | CHECK {Clean(k[3])}{Flags(k[4], k[5])}");
         }
 
-        foreach (var f in await RowsAsync(connection, ForeignKeys, schema, ct))
+        foreach (var f in await RowsAsync(connection, _foreignKeys, schema, ct))
         {
             lines.Add($"constraint {f[0]}.{f[1]} | {f[5]} | FOREIGN KEY ({f[5]}) REFERENCES {f[2]} ({f[6]}) ON DELETE {f[3]} ON UPDATE {f[4]}{Flags(f[7], f[8])}");
         }
 
-        lines.AddRange((await RowsAsync(connection, Sequences, schema, ct))
+        lines.AddRange((await RowsAsync(connection, _sequences, schema, ct))
             .Select(s => $"sequence {s[0]} | {s[1]} start {s[2]} increment {s[3]} min {s[4]} max {s[5]} cycle {s[6]}"));
 
-        foreach (var m in await RowsAsync(connection, Modules, schema, ct))
+        foreach (var m in await RowsAsync(connection, _modules, schema, ct))
         {
             var (kind, name) = m[0].Trim() switch
             {
@@ -161,7 +161,7 @@ public static partial class CompatibilitySnapshot
             lines.Add($"{kind} {name} | {Clean(m[3])}");
         }
 
-        lines.AddRange((await RowsAsync(connection, Types, schema, ct))
+        lines.AddRange((await RowsAsync(connection, _types, schema, ct))
             .Select(t => $"type {t[0]} | {(t[5] == "1" ? "table type" : TypeName(t[1], t[2], t[3], t[4]))}"));
 
         await using var exists = new SqlCommand("SELECT CASE WHEN OBJECT_ID(QUOTENAME(@schema) + N'.store_state', N'U') IS NULL THEN 0 ELSE 1 END", connection);

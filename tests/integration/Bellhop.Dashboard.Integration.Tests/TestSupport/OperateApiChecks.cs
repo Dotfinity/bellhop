@@ -25,10 +25,10 @@ internal static class OperateApiChecks
     public static readonly string[] Actions =
         ["recurring/trigger", "recurring/pause", "recurring/resume", "recurring/edit", "dead-letters/requeue", "queues/pause", "queues/resume"];
 
-    private const string Node = "checks-node";
-    private const string Tag = "team:billing";
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private const string _node = "checks-node";
+    private const string _tag = "team:billing";
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -107,23 +107,23 @@ internal static class OperateApiChecks
         {
             var name = "outcome-" + Camel(kind.ToString());
             await api.Manager.AddAsync(name, "0 3 * * *", new SendWelcomeEmail("o@example.com"), ct: Ct);
-            var first = await api.Store.CreateOccurrenceAsync(Occurrence(name), Node, Ct);
+            var first = await api.Store.CreateOccurrenceAsync(Occurrence(name), _node, Ct);
             var id = first.Job!.Id;
             switch (kind)
             {
                 case RecurringJobOutcomeKind.Succeeded:
-                    var claimed = (await api.Store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
-                    (await api.Store.MarkJobSucceededAsync(id, claimed.LeaseToken, Node, null, Ct)).Should().NotBeNull();
+                    var claimed = (await api.Store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
+                    (await api.Store.MarkJobSucceededAsync(id, claimed.LeaseToken, _node, null, Ct)).Should().NotBeNull();
                     break;
                 case RecurringJobOutcomeKind.DeadLettered:
-                    var run = (await api.Store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
-                    (await api.Store.MarkJobFailedAsync(id, run.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+                    var run = (await api.Store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
+                    (await api.Store.MarkJobFailedAsync(id, run.LeaseToken, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
                     break;
                 case RecurringJobOutcomeKind.Cancelled:
-                    (await api.Store.CancelJobAsync(id, Node, Ct))!.Changed.Should().BeTrue();
+                    (await api.Store.CancelJobAsync(id, _node, Ct))!.Changed.Should().BeTrue();
                     break;
                 default:
-                    (await api.Store.CreateOccurrenceAsync(Occurrence(name), Node, Ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Skipped);
+                    (await api.Store.CreateOccurrenceAsync(Occurrence(name), _node, Ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Skipped);
                     break;
             }
         }
@@ -438,15 +438,15 @@ internal static class OperateApiChecks
         await api.TickAsync();
         var c = await DeadLetterAsync(api, "invoice", "mail");
         var d = await DeadLetterAsync(api, "invoice", "default");
-        await api.Store.AddAsync(a, IJobIndex.TagIndex, Tag, Ct);
-        await api.Store.AddAsync(c, IJobIndex.TagIndex, Tag, Ct);
+        await api.Store.AddAsync(a, IJobIndex.TagIndex, _tag, Ct);
+        await api.Store.AddAsync(c, IJobIndex.TagIndex, _tag, Ct);
 
         // Jobs in other states that every criterion matches but their state.
         var others = new List<JobId>();
         foreach (var state in new[] { JobState.Enqueued, JobState.Failed, JobState.Succeeded, JobState.Cancelled })
         {
             var id = await api.Jobs.CreateAsync(state, name: "report", queue: "mail");
-            await api.Store.AddAsync(id, IJobIndex.TagIndex, Tag, Ct);
+            await api.Store.AddAsync(id, IJobIndex.TagIndex, _tag, Ct);
             others.Add(id);
         }
 
@@ -457,7 +457,7 @@ internal static class OperateApiChecks
         {
             "name" => (Body(("name", "report")), new[] { a, b }),
             "queue" => (Body(("queue", "mail")), [a, c]),
-            "tag" => (Body(("tag", Tag)), [a, c]),
+            "tag" => (Body(("tag", _tag)), [a, c]),
             "from" => (Body(("deadLetteredFrom", Iso(cAt))), [c, d]),
             "before" => (Body(("deadLetteredBefore", Iso(cAt))), [a, b]),
             "range" => (Body(("deadLetteredFrom", Iso(cAt)), ("deadLetteredBefore", Iso(dAt + TimeSpan.FromMicroseconds(1)))), [c, d]),
@@ -493,7 +493,7 @@ internal static class OperateApiChecks
     {
         var held = await DeadLetterAsync(api, "report", "default", uniqueKey: "order-42");
         var free = await DeadLetterAsync(api, "report", "default");
-        var holder = (await api.Store.CreateJobAsync(new NewJob("report", "{}", "default", uniqueKey: "order-42"), Node, Ct)).JobId;
+        var holder = (await api.Store.CreateJobAsync(new NewJob("report", "{}", "default", uniqueKey: "order-42"), _node, Ct)).JobId;
 
         var result = await api.ActAsync("dead-letters/requeue", Body(("name", "report")));
 
@@ -546,7 +546,7 @@ internal static class OperateApiChecks
         queues.Where(q => depths.ContainsKey(q.Name)).Should().OnlyContain(q => q.Queue.GetProperty("depth").GetInt64() == depths[q.Name], "the queue-depth gauge's number");
 
         // Read from the store on every request, so a page that reads again sees the change at once (REQ-315).
-        var claimed = (await api.Store.ClaimJobByIdAsync((await api.Jobs.CreateAsync(JobState.Enqueued, queue: "beta")), "checks-node", Lease, Ct)).Claimed;
+        var claimed = (await api.Store.ClaimJobByIdAsync((await api.Jobs.CreateAsync(JobState.Enqueued, queue: "beta")), "checks-node", _lease, Ct)).Claimed;
         claimed.Should().NotBeNull();
         await api.Jobs.CreateAsync(JobState.Enqueued, queue: "alpha");
         (await api.QueuesAsync()).Select(q => q.Queue.GetProperty("depth").GetInt64()).Should().Equal([4L, 1L, 0L], "one more enqueued, one claimed");
@@ -581,14 +581,14 @@ internal static class OperateApiChecks
     public static async Task EveryAction_ForAViewer_AndOnAReadOnlyDashboard_Is403_AndChangesNothingAsync(OperateApi api)
     {
         var bodies = await SeedEveryActionAsync(api);
-        var snapshot = await StoreSnapshot.TakeAsync(api.Store, (IJobIndex.TagIndex, Tag));
+        var snapshot = await StoreSnapshot.TakeAsync(api.Store, (IJobIndex.TagIndex, _tag));
 
         foreach (var (action, body) in bodies)
         {
             await api.RefusedAsync(action, body, HttpStatusCode.Forbidden, OperateApi.Viewer);
-            await snapshot.ShouldBeUnchangedAsync(api.Store, $"a viewer's {action} changes nothing (INV-301)", (IJobIndex.TagIndex, Tag));
+            await snapshot.ShouldBeUnchangedAsync(api.Store, $"a viewer's {action} changes nothing (INV-301)", (IJobIndex.TagIndex, _tag));
             (await api.RefusedAsync(action, body, HttpStatusCode.Forbidden, OperateApi.Operator, OperateApi.ReadOnlyPath)).Should().Contain("read-only");
-            await snapshot.ShouldBeUnchangedAsync(api.Store, $"a read-only dashboard's {action} changes nothing (INV-302)", (IJobIndex.TagIndex, Tag));
+            await snapshot.ShouldBeUnchangedAsync(api.Store, $"a read-only dashboard's {action} changes nothing (INV-302)", (IJobIndex.TagIndex, _tag));
         }
 
         // The same bodies are served for the operator, so the refusals above are the permission's, not the bodies'.
@@ -606,7 +606,7 @@ internal static class OperateApiChecks
     {
         await api.Manager.AddAsync("guarded", "0 * * * *", new SendWelcomeEmail("guarded@example.com"), ct: Ct);
         var letter = await DeadLetterAsync(api, "report", "default");
-        await api.Store.AddAsync(letter, IJobIndex.TagIndex, Tag, Ct);
+        await api.Store.AddAsync(letter, IJobIndex.TagIndex, _tag, Ct);
         await api.Jobs.CreateAsync(queue: "guarded-queue");
         return
         [
@@ -614,7 +614,7 @@ internal static class OperateApiChecks
             ("recurring/pause", Body(("name", "guarded"))),
             ("recurring/resume", Body(("name", "guarded"))),
             ("recurring/edit", Body(("name", "guarded"), ("schedule", "0 4 * * *"), ("timeMode", "utc"))),
-            ("dead-letters/requeue", Body(("tag", Tag))),
+            ("dead-letters/requeue", Body(("tag", _tag))),
             ("queues/pause", Body(("queue", "guarded-queue"))),
             ("queues/resume", Body(("queue", "guarded-queue"))),
         ];
@@ -633,11 +633,11 @@ internal static class OperateApiChecks
     /// <inheritdoc cref="DeadLetterAsync(OperateApi, string, string, string?)"/>
     public static async Task<JobId> DeadLetterAsync(IJobStore store, string name, string queue, string? uniqueKey = null, string payload = "{}")
     {
-        var id = (await store.CreateJobAsync(new NewJob(name, payload, queue, maxAttempts: 1, uniqueKey: uniqueKey), Node, Ct)).JobId;
-        var claimed = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
+        var id = (await store.CreateJobAsync(new NewJob(name, payload, queue, maxAttempts: 1, uniqueKey: uniqueKey), _node, Ct)).JobId;
+        var claimed = (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
         claimed.Should().NotBeNull("the job is enqueued");
-        (await store.CancelJobAsync(id, Node, Ct))!.Job.CancellationRequested.Should().BeTrue();
-        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await store.CancelJobAsync(id, _node, Ct))!.Job.CancellationRequested.Should().BeTrue();
+        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         var job = (await store.GetJobAsync(id, Ct))!;
         (job.State, job.Attempt, job.CancellationRequested).Should().Be((JobState.DeadLettered, 1, true));
         return id;

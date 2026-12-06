@@ -9,7 +9,7 @@ namespace Bellhop.Redis.Storage;
 // The reset record: the reset a worker detected, kept in the store until an operator acknowledges it.
 internal sealed partial class RedisJobStore
 {
-    private static readonly ImmutableArray<RedisValue> ResetFields = ["state", "reset", "acknowledged-at"];
+    private static readonly ImmutableArray<RedisValue> _resetFields = ["state", "reset", "acknowledged-at"];
 
     /// <inheritdoc/>
     /// <remarks>The namespace's reset record, which a worker's script writes in the same step as it replaces the marker.</remarks>
@@ -17,7 +17,7 @@ internal sealed partial class RedisJobStore
     {
         ct.ThrowIfCancellationRequested();
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var fields = await database.HashGetAsync(_keys.Reset, [.. ResetFields]).ConfigureAwait(false);
+        var fields = await database.HashGetAsync(_keys.Reset, [.. _resetFields]).ConfigureAwait(false);
         return fields[1].IsNull
             ? null
             : StoreResetOf(RedisText.ParseInteger((string)fields[1]!), fields[0] == "acknowledged", fields[2].IsNull ? null : RedisText.ParseInteger((string)fields[2]!));

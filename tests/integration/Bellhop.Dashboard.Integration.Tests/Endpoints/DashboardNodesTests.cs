@@ -17,10 +17,10 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class DashboardNodesTests
 {
-    private const string NodesPath = TestApp.Path + "/api/nodes";
-    private const string StreamPath = NodesPath + "/events";
+    private const string _nodesPath = TestApp.Path + "/api/nodes";
+    private const string _streamPath = _nodesPath + "/events";
 
-    private static readonly DateTimeOffset Now = OverviewApp.Start;
+    private static readonly DateTimeOffset _now = OverviewApp.Start;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -31,13 +31,13 @@ public sealed class DashboardNodesTests
         await using var app = await OverviewApp.StartAsync(b => b.AddClient());
         await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-a", []), Ct);
         await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-b", []), Ct);
-        var latestA = Sample("worker-a", Now.AddSeconds(-15), cpu: 0.25, workingSet: 100_000_000, gcHeap: 40_000_000, queue: 7, inFlight: 3, concurrency: 4, utilisation: 0.75);
-        var latestB = Sample("worker-b", Now.AddSeconds(-5), cpu: 0.5, workingSet: 300_000_000, gcHeap: 90_000_000, queue: 0, inFlight: 1, concurrency: 16, utilisation: 0.0625);
+        var latestA = Sample("worker-a", _now.AddSeconds(-15), cpu: 0.25, workingSet: 100_000_000, gcHeap: 40_000_000, queue: 7, inFlight: 3, concurrency: 4, utilisation: 0.75);
+        var latestB = Sample("worker-b", _now.AddSeconds(-5), cpu: 0.5, workingSet: 300_000_000, gcHeap: 90_000_000, queue: 0, inFlight: 1, concurrency: 16, utilisation: 0.0625);
         await WriteAsync(
             app,
-            Sample("worker-a", Now.AddSeconds(-30), cpu: 0.9, workingSet: 1, gcHeap: 1, queue: 99, inFlight: 4, concurrency: 4, utilisation: 1),
+            Sample("worker-a", _now.AddSeconds(-30), cpu: 0.9, workingSet: 1, gcHeap: 1, queue: 99, inFlight: 4, concurrency: 4, utilisation: 1),
             latestA,
-            Sample("worker-b", Now.AddMinutes(-1), cpu: 0.1, workingSet: 2, gcHeap: 2, queue: 50, inFlight: 16, concurrency: 16, utilisation: 1),
+            Sample("worker-b", _now.AddMinutes(-1), cpu: 0.1, workingSet: 2, gcHeap: 2, queue: 50, inFlight: 16, concurrency: 16, utilisation: 1),
             latestB);
 
         var list = await GetAsync(app);
@@ -48,7 +48,7 @@ public sealed class DashboardNodesTests
             var node = Node(list, id);
             node.GetProperty("worker").GetBoolean().Should().BeTrue();
             var heartbeat = node.GetProperty("heartbeat");
-            (heartbeat.GetProperty("lastAt").GetDateTimeOffset(), heartbeat.GetProperty("state").GetString()).Should().Be((Now, "alive"));
+            (heartbeat.GetProperty("lastAt").GetDateTimeOffset(), heartbeat.GetProperty("state").GetString()).Should().Be((_now, "alive"));
             ShouldShow(node.GetProperty("latest"), latest);
         }
     }
@@ -62,7 +62,7 @@ public sealed class DashboardNodesTests
 
         // A sample a minute, from 30 hours ago to now; in each five-minute step the figures are 0 to 4, a mean of 2.
         var samples = Enumerable.Range(0, (30 * 60) + 1)
-            .Select(minute => Now.AddMinutes(minute - (30 * 60)))
+            .Select(minute => _now.AddMinutes(minute - (30 * 60)))
             .Select(at => Sample("worker-a", at, cpu: at.Minute % 5 / 10.0, workingSet: 1000 * (at.Minute % 5), gcHeap: 100 * (at.Minute % 5), queue: at.Minute % 5, inFlight: at.Minute % 5, concurrency: 4, utilisation: at.Minute % 5 / 4.0))
             .ToArray();
         await WriteAsync(app, samples);
@@ -71,9 +71,9 @@ public sealed class DashboardNodesTests
 
         var history = node.GetProperty("history").EnumerateArray().ToList();
         var times = history.Select(p => p.GetProperty("at").GetDateTimeOffset()).ToList();
-        times.Should().BeInAscendingOrder().And.OnlyContain(at => at >= Now.AddHours(-24) && at <= Now, "the chart covers the 24 hours before now and nothing older");
+        times.Should().BeInAscendingOrder().And.OnlyContain(at => at >= _now.AddHours(-24) && at <= _now, "the chart covers the 24 hours before now and nothing older");
         times.Should().HaveCount((24 * 12) + 1, "a point per five-minute step, and the step that began now");
-        (times[0], times[^1]).Should().Be((Now.AddHours(-24).AddMinutes(4), Now), "each point is placed at its step's last sample");
+        (times[0], times[^1]).Should().Be((_now.AddHours(-24).AddMinutes(4), _now), "each point is placed at its step's last sample");
         foreach (var point in history.SkipLast(1))
         {
             point.GetProperty("cpu").GetDouble().Should().BeApproximately(0.2, 1e-9);
@@ -93,7 +93,7 @@ public sealed class DashboardNodesTests
     public async Task ANodeWithoutTheWorker_IsListedFromItsSamples_WithNoHeartbeat_ConcurrencyOrUtilisation()
     {
         await using var app = await OverviewApp.StartAsync(b => b.AddClient());
-        var latest = Sample("client-1", Now.AddSeconds(-15), cpu: 0.125, workingSet: 50_000_000, gcHeap: 10_000_000, queue: 2, inFlight: 0, concurrency: null, utilisation: null);
+        var latest = Sample("client-1", _now.AddSeconds(-15), cpu: 0.125, workingSet: 50_000_000, gcHeap: 10_000_000, queue: 2, inFlight: 0, concurrency: null, utilisation: null);
         await WriteAsync(app, latest);
 
         var node = Node(await GetAsync(app), "client-1");
@@ -123,8 +123,8 @@ public sealed class DashboardNodesTests
 
         States(before).Should().Equal(("alive-node", "alive"), ("lost-node", "alive"), ("stopped-node", "stopped"));
         States(after).Should().Equal(("alive-node", "alive"), ("lost-node", "lost"), ("stopped-node", "stopped"));
-        Node(after, "lost-node").GetProperty("heartbeat").GetProperty("lastAt").GetDateTimeOffset().Should().Be(Now);
-        Node(after, "stopped-node").GetProperty("heartbeat").GetProperty("lastAt").GetDateTimeOffset().Should().Be(Now);
+        Node(after, "lost-node").GetProperty("heartbeat").GetProperty("lastAt").GetDateTimeOffset().Should().Be(_now);
+        Node(after, "stopped-node").GetProperty("heartbeat").GetProperty("lastAt").GetDateTimeOffset().Should().Be(_now);
     }
 
     [Fact]
@@ -135,7 +135,7 @@ public sealed class DashboardNodesTests
         await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("stopped-node", []), Ct);
         await app.Memory.RecordNodeStoppedAsync("stopped-node", Ct);
         await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("sampling-worker", []), Ct);
-        await WriteAsync(app, Sample("client-node", Now, cpu: 0.1, workingSet: 1, gcHeap: 1, queue: 0, inFlight: 0, concurrency: null, utilisation: null));
+        await WriteAsync(app, Sample("client-node", _now, cpu: 0.1, workingSet: 1, gcHeap: 1, queue: 0, inFlight: 0, concurrency: null, utilisation: null));
 
         // A day on, the worker still samples itself but sends no heartbeat in the window; the others are silent.
         app.Clock.Advance(NodesJson.History);
@@ -182,12 +182,12 @@ public sealed class DashboardNodesTests
         foreach (var id in ids)
         {
             await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat(id, []), Ct);
-            await WriteAsync(app, Sample(id, Now, cpu: 0.5, workingSet: 1, gcHeap: 1, queue: 0, inFlight: 1, concurrency: 2, utilisation: 0.5));
+            await WriteAsync(app, Sample(id, _now, cpu: 0.5, workingSet: 1, gcHeap: 1, queue: 0, inFlight: 1, concurrency: 2, utilisation: 0.5));
         }
 
         // A node without the worker, seen by its samples alone, among them; and a worker silent for longer than a day.
         ids.Insert(1, "worker-000-client");
-        await WriteAsync(app, Sample(ids[1], Now, cpu: 0.5, workingSet: 1, gcHeap: 1, queue: 0, inFlight: 0, concurrency: null, utilisation: null));
+        await WriteAsync(app, Sample(ids[1], _now, cpu: 0.5, workingSet: 1, gcHeap: 1, queue: 0, inFlight: 0, concurrency: null, utilisation: null));
         app.Clock.Advance(TimeSpan.FromHours(1));
         await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-000-gone", []), Ct);
         app.Clock.Advance(NodesJson.History + TimeSpan.FromMinutes(1));
@@ -211,7 +211,7 @@ public sealed class DashboardNodesTests
         string? after = null;
         do
         {
-            var list = await Json.ReadAsync(await app.App.GetAsync(after is null ? NodesPath : $"{NodesPath}?after={Uri.EscapeDataString(after)}"));
+            var list = await Json.ReadAsync(await app.App.GetAsync(after is null ? _nodesPath : $"{_nodesPath}?after={Uri.EscapeDataString(after)}"));
             var page = Ids(list);
             pages.Add([.. page.Where(id => id != own)]);
             page.Should().OnlyContain(id => Node(list, id!).GetProperty("latest").ValueKind == JsonValueKind.Object, "each listed node's samples are read");
@@ -227,9 +227,9 @@ public sealed class DashboardNodesTests
 
         pages.Should().HaveCount(2, "a page holds {0} nodes and the last the rest", DashboardNodes.PageSize);
         pages.SelectMany(p => p).Should().Equal(ids, "no page holds a node silent for longer than a day, and none is short of one");
-        var (status, _) = await StatusAsync(app, NodesPath + "?after=%20lead");
+        var (status, _) = await StatusAsync(app, _nodesPath + "?after=%20lead");
         status.Should().Be(HttpStatusCode.BadRequest);
-        (status, _) = await StatusAsync(app, StreamPath + "?after=a&after=b");
+        (status, _) = await StatusAsync(app, _streamPath + "?after=a&after=b");
         status.Should().Be(HttpStatusCode.BadRequest);
     }
 
@@ -246,7 +246,7 @@ public sealed class DashboardNodesTests
         }
 
         var own = app.App.App.Services.GetRequiredService<NodeIdentity>().Id;
-        await using var stream = await app.App.OpenStreamAsync(StreamPath + "?after=worker-a");
+        await using var stream = await app.App.OpenStreamAsync(_streamPath + "?after=worker-a");
         var first = await stream.NextEventAsync("nodes");
 
         Ids(first).Where(id => id != own).Should().Equal("worker-b");
@@ -258,16 +258,16 @@ public sealed class DashboardNodesTests
     [Trait("Req", "REQ-315")]
     public async Task AChangeOfInFlightJobs_IsSentOnTheStream_OneNodeSampleIntervalAfterTheLastEvent()
     {
-        var clock = new WaitRecordingClock(Now);
+        var clock = new WaitRecordingClock(_now);
         await using var app = await OverviewApp.StartAsync(b => b.AddClient(), clock: clock);
         await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-a", []), Ct);
-        await WriteAsync(app, Sample("worker-a", Now, cpu: 0.25, workingSet: 1000, gcHeap: 100, queue: 0, inFlight: 1, concurrency: 4, utilisation: 0.25));
+        await WriteAsync(app, Sample("worker-a", _now, cpu: 0.25, workingSet: 1000, gcHeap: 100, queue: 0, inFlight: 1, concurrency: 4, utilisation: 0.25));
         var interval = app.Options.NodeSampleInterval;
 
         // A second on, so the stream's waits start at a time none of the node's own waits did.
         clock.Advance(TimeSpan.FromSeconds(1));
         var opened = clock.GetUtcNow();
-        await using var stream = await app.App.OpenStreamAsync(StreamPath);
+        await using var stream = await app.App.OpenStreamAsync(_streamPath);
         var first = await stream.NextEventAsync("nodes");
         Node(first, "worker-a").GetProperty("latest").GetProperty("inFlight").GetInt32().Should().Be(1);
 
@@ -295,14 +295,14 @@ public sealed class DashboardNodesTests
     public async Task WithANodeSampleIntervalLongerThanTheKeepAlive_TheStream_ReadsTheStoreOncePerInterval()
     {
         var interval = TimeSpan.FromMinutes(1);
-        var clock = new WaitRecordingClock(Now);
+        var clock = new WaitRecordingClock(_now);
         await using var app = await OverviewApp.StartAsync(b => b.AddClient(), o => o.NodeSampleInterval = interval, clock: clock);
         await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-a", []), Ct);
 
         // A second on, so the stream's waits start at a time none of the node's own waits did.
         clock.Advance(TimeSpan.FromSeconds(1));
         var opened = clock.GetUtcNow();
-        await using var stream = await app.App.OpenStreamAsync(StreamPath);
+        await using var stream = await app.App.OpenStreamAsync(_streamPath);
         await stream.NextEventAsync("nodes");
         var reads = app.Store.SampleReads;
         var next = stream.NextEventAsync("nodes");
@@ -339,13 +339,13 @@ public sealed class DashboardNodesTests
             environment: "Production");
         var viewer = new Principal("vic", "view");
 
-        (await app.App.GetAsync(NodesPath, viewer)).StatusCode.Should().Be(HttpStatusCode.OK);
-        await using (var stream = await app.App.OpenStreamAsync(StreamPath, viewer))
+        (await app.App.GetAsync(_nodesPath, viewer)).StatusCode.Should().Be(HttpStatusCode.OK);
+        await using (var stream = await app.App.OpenStreamAsync(_streamPath, viewer))
         {
             await stream.NextEventAsync("nodes");
         }
 
-        foreach (var path in new[] { NodesPath, StreamPath })
+        foreach (var path in new[] { _nodesPath, _streamPath })
         {
             using var refused = await app.App.GetAsync(path, new Principal("nobody"));
             refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, "{0} needs view", path);
@@ -383,7 +383,7 @@ public sealed class DashboardNodesTests
         return (response.StatusCode, await response.Content.ReadAsStringAsync(Ct));
     }
 
-    private static async Task<JsonElement> GetAsync(OverviewApp app) => await Json.ReadAsync(await app.App.GetAsync(NodesPath));
+    private static async Task<JsonElement> GetAsync(OverviewApp app) => await Json.ReadAsync(await app.App.GetAsync(_nodesPath));
 
     private static JsonElement Node(JsonElement list, string id) =>
         list.GetProperty("nodes").EnumerateArray().Should().ContainSingle(n => n.GetProperty("node").GetString() == id, "node {0} is listed", id).Subject;

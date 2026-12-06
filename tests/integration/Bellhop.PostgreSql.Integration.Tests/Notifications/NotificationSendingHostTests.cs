@@ -14,10 +14,10 @@ namespace Bellhop.PostgreSql.Tests.Notifications;
 /// </summary>
 public sealed class NotificationSendingHostTests(PostgresServer server)
 {
-    private const string Rule = "dead-letters";
+    private const string _rule = "dead-letters";
 
-    private static readonly TimeSpan Poll = NotificationSender.PollInterval;
-    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan _poll = NotificationSender.PollInterval;
+    private static readonly TimeSpan _interval = TimeSpan.FromSeconds(20);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -42,11 +42,11 @@ public sealed class NotificationSendingHostTests(PostgresServer server)
         {
             var lease = (await store.GetNotificationLeaseAsync(Ct))!;
             lease.Node.Should().Be(a1.Id, "a1 started first");
-            var delivery = (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = Rule, Subject = "job-1" }, Ct))!;
+            var delivery = (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = _rule, Subject = "job-1" }, Ct))!;
 
             await PollUntilAsync(a1, store, delivery.Id, d => d is { Attempts: 1, LastError: not null }, "a1's first attempt was rejected");
             await a1.DisposeAsync();
-            await Eventually.Async(() => store.GetNotificationLeaseAsync(Ct).Result?.Node == a2.Id, "a2 took the lease", () => a2.Clock.Advance(Interval));
+            await Eventually.Async(() => store.GetNotificationLeaseAsync(Ct).Result?.Node == a2.Id, "a2 took the lease", () => a2.Clock.Advance(_interval));
 
             await PollTwiceAsync(a2);
             calls.Should().ContainSingle("a2 waits out the backoff a1's attempt set");
@@ -102,7 +102,7 @@ public sealed class NotificationSendingHostTests(PostgresServer server)
         try
         {
             var lease = (await store.GetNotificationLeaseAsync(Ct))!;
-            var delivery = (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = Rule, Subject = "job-1" }, Ct))!;
+            var delivery = (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = _rule, Subject = "job-1" }, Ct))!;
             await PollAsync(a1);
             await Eventually.Async(() => writing.Task.IsCompleted, "a1 sent the delivery and is writing its outcome");
 
@@ -115,7 +115,7 @@ public sealed class NotificationSendingHostTests(PostgresServer server)
 
             // The crashed node's lease is ended as its expiry would end it, LeaseDuration later.
             (await store.ReleaseNotificationLeaseAsync(lease.Token, Ct)).Should().BeTrue("the crashed node could not release its lease");
-            await Eventually.Async(() => store.GetNotificationLeaseAsync(Ct).Result?.Node == a2.Id, "a2 took the lease", () => a2.Clock.Advance(Interval));
+            await Eventually.Async(() => store.GetNotificationLeaseAsync(Ct).Result?.Node == a2.Id, "a2 took the lease", () => a2.Clock.Advance(_interval));
             await PollTwiceAsync(a2);
             calls.Should().ContainSingle("a2 waits out the backoff a1's claim set");
 
@@ -146,11 +146,11 @@ public sealed class NotificationSendingHostTests(PostgresServer server)
                     o.NotificationMaxAttempts = 3;
                 })
                 .AddAlerts(a => a
-                    .AddRule(new NotificationRule { Name = Rule, Trigger = NotificationTrigger.DeadLettered, Channel = "hook" })
+                    .AddRule(new NotificationRule { Name = _rule, Trigger = NotificationTrigger.DeadLettered, Channel = "hook" })
                     .AddChannel(new NotificationChannel { Name = "hook", Type = NotificationChannelType.Webhook, Url = webhook.Url("/hooks/pg") })),
             recordTimers: true);
         await node.Host.StartAsync(Ct);
-        await Eventually.Async(() => node.Timers!.StartsOf(Interval).Count >= 1, "the node's first notification check was done");
+        await Eventually.Async(() => node.Timers!.StartsOf(_interval).Count >= 1, "the node's first notification check was done");
         return node;
     }
 
@@ -178,7 +178,7 @@ public sealed class NotificationSendingHostTests(PostgresServer server)
     private static Task PollAsync(JobNode node)
     {
         var reads = node.Store.DueDeliveryReads;
-        return Eventually.Async(() => node.Store.DueDeliveryReads > reads, "the node read the due deliveries", () => node.Clock.Advance(Poll));
+        return Eventually.Async(() => node.Store.DueDeliveryReads > reads, "the node read the due deliveries", () => node.Clock.Advance(_poll));
     }
 
     private static Task DueAsync(TestDatabase db, long id) =>

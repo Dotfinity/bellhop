@@ -27,7 +27,7 @@ internal static class LaunchStoreChecks
     /// <summary>The moves of the random run, each of which it must make often enough to test it.</summary>
     public static readonly IReadOnlyList<string> Moves = ["record kept all", "record removed", "list all", "list limited"];
 
-    private static readonly DateTimeOffset At = ConformanceTime.Start;
+    private static readonly DateTimeOffset _at = ConformanceTime.Start;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -40,16 +40,16 @@ internal static class LaunchStoreChecks
             JobId = jobId,
             RecurringJobName = recurringJobName,
             LaunchedBy = launchedBy!,
-            LaunchedAt = at ?? At,
+            LaunchedAt = at ?? _at,
         };
 
     /// <summary>A launch that ran <paramref name="job"/> now.</summary>
     public static NewLaunch RunNow(JobId job, int second = 0, string launchedBy = Launcher, string jobName = JobName) =>
-        Launch(LaunchKind.RunNow, job, jobName: jobName, launchedBy: launchedBy, at: At.AddSeconds(second));
+        Launch(LaunchKind.RunNow, job, jobName: jobName, launchedBy: launchedBy, at: _at.AddSeconds(second));
 
     /// <summary>A launch that added the recurring job <paramref name="name"/>.</summary>
     public static NewLaunch Recurring(string name, int second = 0, string launchedBy = Launcher, string jobName = JobName) =>
-        Launch(LaunchKind.Recurring, recurringJobName: name, jobName: jobName, launchedBy: launchedBy, at: At.AddSeconds(second));
+        Launch(LaunchKind.Recurring, recurringJobName: name, jobName: jobName, launchedBy: launchedBy, at: _at.AddSeconds(second));
 
     /// <summary>Creates a job the store gives an id of its own form, for the launches that name one.</summary>
     public static async Task<JobId> CreateJobAsync(IJobStore store) =>
@@ -62,7 +62,7 @@ internal static class LaunchStoreChecks
 
         // Times off every resolution a store may have, in offsets other than UTC: each reads back as the same instant.
         // Names with colons, case and characters outside the BMP, and the longest launcher, read back exactly.
-        var launchedAt = At.AddTicks(1_234_567).ToOffset(TimeSpan.FromHours(2));
+        var launchedAt = _at.AddTicks(1_234_567).ToOffset(TimeSpan.FromHours(2));
         var longest = string.Concat(Enumerable.Repeat("Grüße 😀 ", NewLaunch.MaxLaunchedByLength / 10)).PadRight(NewLaunch.MaxLaunchedByLength, 'é');
         NewLaunch[] launches =
         [

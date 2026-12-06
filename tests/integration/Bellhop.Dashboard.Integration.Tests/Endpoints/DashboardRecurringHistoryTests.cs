@@ -18,13 +18,13 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class DashboardRecurringHistoryTests
 {
-    private const string Name = "history-job";
-    private const string Node = "history-node";
+    private const string _name = "history-job";
+    private const string _node = "history-node";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromHours(1);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "the report failed", "at Report.Run()");
+    private static readonly TimeSpan _lease = TimeSpan.FromHours(1);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "the report failed", "at Report.Run()");
 
-    private static readonly string[] OccurrenceProperties =
+    private static readonly string[] _occurrenceProperties =
         ["id", "state", "scheduledFor", "jobId", "skipReason", "jobState", "outcome", "startedAt", "endedAt", "durationSeconds"];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -49,7 +49,7 @@ public sealed class DashboardRecurringHistoryTests
 
         // Three made by the scheduler on the store's clock: one that ran, one whose job is still running when the
         // third is due, which the overlap policy Skip skips.
-        await api.Manager.AddAsync(Name, "* * * * *", new SendWelcomeEmail("history@example.com"), ct: Ct);
+        await api.Manager.AddAsync(_name, "* * * * *", new SendWelcomeEmail("history@example.com"), ct: Ct);
         var worker = await api.StartWorkerAsync(claims: false);
         var ran = await ScheduledAsync(api, worker);
         ran.State.Should().Be(RecurringOccurrenceState.Started);
@@ -62,12 +62,12 @@ public sealed class DashboardRecurringHistoryTests
         (overlapped.State, overlapped.SkipReason).Should().Be((RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Overlap));
         expected[overlapped.Id] = Expected.Skipped("overlap");
         api.Clock.Advance(TimeSpan.FromSeconds(1));
-        (await api.Store.MarkJobSucceededAsync(running.JobId!, runningClaim.LeaseToken, Node, null, Ct)).Should().NotBeNull();
+        (await api.Store.MarkJobSucceededAsync(running.JobId!, runningClaim.LeaseToken, _node, null, Ct)).Should().NotBeNull();
         expected[running.Id] = Expected.Finished("succeeded", (await api.Store.GetUtcNowAsync(Ct) - runningFrom).TotalSeconds);
 
         // Two made by the trigger action: one starts, the second finds its job unfinished.
-        var triggered = (await api.ActAsync("recurring/trigger", OperateApiChecks.Body(("name", Name)))).GetProperty("occurrence");
-        var refused = (await api.ActAsync("recurring/trigger", OperateApiChecks.Body(("name", Name)))).GetProperty("occurrence");
+        var triggered = (await api.ActAsync("recurring/trigger", OperateApiChecks.Body(("name", _name)))).GetProperty("occurrence");
+        var refused = (await api.ActAsync("recurring/trigger", OperateApiChecks.Body(("name", _name)))).GetProperty("occurrence");
         (triggered.GetProperty("state").GetString(), refused.GetProperty("skipReason").GetString()).Should().Be(("started", "overlap"));
         expected[refused.GetProperty("id").GetInt64()] = Expected.Skipped("overlap");
         expected[triggered.GetProperty("id").GetInt64()] = Expected.Finished(
@@ -80,28 +80,28 @@ public sealed class DashboardRecurringHistoryTests
         var (retried, retriedJob) = await StartedAsync(api, OverlapPolicy.Allow, maxAttempts: 2);
         var first = await ClaimAsync(api, retriedJob);
         api.Clock.Advance(TimeSpan.FromSeconds(2));
-        (await api.Store.MarkJobFailedAsync(retriedJob, first.LeaseToken, Node, Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await api.Store.MarkJobFailedAsync(retriedJob, first.LeaseToken, _node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         api.Clock.Advance(TimeSpan.FromSeconds(30));
-        (await api.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), Node, Ct)).Promoted.Should().Contain(retriedJob, "its retry is due");
+        (await api.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), _node, Ct)).Promoted.Should().Contain(retriedJob, "its retry is due");
         var second = await ClaimAsync(api, retriedJob);
         api.Clock.Advance(TimeSpan.FromSeconds(5));
-        (await api.Store.MarkJobFailedAsync(retriedJob, second.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await api.Store.MarkJobFailedAsync(retriedJob, second.LeaseToken, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         expected[retried] = Expected.Finished("deadLettered", 5);
 
         var (cancelledRunning, cancelledRunningJob) = await StartedAsync(api, OverlapPolicy.Allow);
         var cancelClaim = await ClaimAsync(api, cancelledRunningJob);
-        (await api.Store.CancelJobAsync(cancelledRunningJob, Node, Ct))!.Job.CancellationRequested.Should().BeTrue();
+        (await api.Store.CancelJobAsync(cancelledRunningJob, _node, Ct))!.Job.CancellationRequested.Should().BeTrue();
         api.Clock.Advance(TimeSpan.FromSeconds(3));
-        (await api.Store.MarkJobCancelledAsync(cancelledRunningJob, cancelClaim.LeaseToken, Node, null, null, Ct)).Should().NotBeNull();
+        (await api.Store.MarkJobCancelledAsync(cancelledRunningJob, cancelClaim.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
         expected[cancelledRunning] = Expected.Finished("cancelled", 3);
 
         var (cancelledWaiting, cancelledWaitingJob) = await StartedAsync(api, OverlapPolicy.Allow);
-        (await api.Store.CancelJobAsync(cancelledWaitingJob, Node, Ct))!.Changed.Should().BeTrue();
+        (await api.Store.CancelJobAsync(cancelledWaitingJob, _node, Ct))!.Changed.Should().BeTrue();
         expected[cancelledWaiting] = new Expected("cancelled", null, "cancelled", null, Started: false, Ended: false);
 
         var (removed, removedJob) = await StartedAsync(api, OverlapPolicy.Allow);
         await SucceedAsync(api, removedJob, TimeSpan.FromSeconds(4));
-        (await api.Store.DeleteJobAsync(removedJob, Node, Ct)).Should().NotBeNull();
+        (await api.Store.DeleteJobAsync(removedJob, _node, Ct)).Should().NotBeNull();
         expected[removed] = new Expected("jobRemoved", null, null, null, Started: false, Ended: false);
 
         var (processing, processingJob) = await StartedAsync(api, OverlapPolicy.Allow);
@@ -115,34 +115,34 @@ public sealed class DashboardRecurringHistoryTests
         expected[await DecidedAsync(api, OverlapPolicy.Skip, RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Overlap)] = Expected.Skipped("overlap");
 
         var paused = await DecidedAsync(api, OverlapPolicy.Queue, RecurringOccurrenceState.Waiting);
-        (await api.ChangedAsync("recurring/pause", OperateApiChecks.Body(("name", Name)))).Should().BeTrue();
-        (await api.ChangedAsync("recurring/resume", OperateApiChecks.Body(("name", Name)))).Should().BeTrue();
+        (await api.ChangedAsync("recurring/pause", OperateApiChecks.Body(("name", _name)))).Should().BeTrue();
+        (await api.ChangedAsync("recurring/resume", OperateApiChecks.Body(("name", _name)))).Should().BeTrue();
         expected[paused] = Expected.Skipped("paused");
 
         var orphaned = await DecidedAsync(api, OverlapPolicy.Queue, RecurringOccurrenceState.Waiting);
         expected[await DecidedAsync(api, OverlapPolicy.Queue, RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.QueueFull)] = Expected.Skipped("queueFull");
-        var active = await OperateApiChecks.StoredAsync(api, Name);
+        var active = await OperateApiChecks.StoredAsync(api, _name);
         (await api.Store.ReplaceRecurringAsync(active, active with { State = RecurringJobState.Orphaned, StateBeforeOrphan = RecurringJobState.Active }, Ct)).Should().BeTrue();
-        var orphan = await OperateApiChecks.StoredAsync(api, Name);
+        var orphan = await OperateApiChecks.StoredAsync(api, _name);
         (await api.Store.ReplaceRecurringAsync(orphan, orphan with { State = RecurringJobState.Active, StateBeforeOrphan = null }, Ct)).Should().BeTrue();
         expected[orphaned] = Expected.Skipped("orphaned");
 
         var removedWhileWaiting = await DecidedAsync(api, OverlapPolicy.Queue, RecurringOccurrenceState.Waiting);
-        (await api.Manager.RemoveAsync(Name, Ct)).Should().BeTrue();
-        await api.Manager.AddAsync(Name, "* * * * *", new SendWelcomeEmail("history@example.com"), ct: Ct);
+        (await api.Manager.RemoveAsync(_name, Ct)).Should().BeTrue();
+        await api.Manager.AddAsync(_name, "* * * * *", new SendWelcomeEmail("history@example.com"), ct: Ct);
         expected[removedWhileWaiting] = Expected.Skipped("removed");
 
         expected[await DecidedAsync(api, OverlapPolicy.Queue, RecurringOccurrenceState.Waiting)] =
             new Expected("waiting", null, null, null, Started: false, Ended: false);
 
-        var all = await api.Store.GetOccurrencesAsync(Name, Ct);
+        var all = await api.Store.GetOccurrencesAsync(_name, Ct);
         all.Should().HaveCount(60);
         expected.Keys.Should().BeEquivalentTo(all.Select(o => o.Id), "the test knows what each occurrence came to");
 
-        var history = await api.ReadAsync("recurring/history?name=" + Uri.EscapeDataString(Name));
+        var history = await api.ReadAsync("recurring/history?name=" + Uri.EscapeDataString(_name));
 
         history.EnumerateObject().Select(p => p.Name).Should().Equal(["name", "occurrences"]);
-        history.GetProperty("name").GetString().Should().Be(Name);
+        history.GetProperty("name").GetString().Should().Be(_name);
         var rows = history.GetProperty("occurrences").EnumerateArray().ToList();
         rows.Select(r => r.GetProperty("id").GetInt64()).Should().Equal(
             all.Select(o => o.Id).Reverse().Take(DashboardRecurring.HistoryCount), "the 50 newest, newest first");
@@ -169,10 +169,10 @@ public sealed class DashboardRecurringHistoryTests
         var neighbour = new List<long>();
         for (var i = 0; i < 7; i++)
         {
-            seven.Add((await api.Store.CreateOccurrenceAsync(Occurrence("seven", OverlapPolicy.Allow), Node, Ct)).Occurrence.Id);
+            seven.Add((await api.Store.CreateOccurrenceAsync(Occurrence("seven", OverlapPolicy.Allow), _node, Ct)).Occurrence.Id);
             if (i % 2 == 0)
             {
-                neighbour.Add((await api.Store.CreateOccurrenceAsync(Occurrence("seven-neighbour", OverlapPolicy.Allow), Node, Ct)).Occurrence.Id);
+                neighbour.Add((await api.Store.CreateOccurrenceAsync(Occurrence("seven-neighbour", OverlapPolicy.Allow), _node, Ct)).Occurrence.Id);
             }
 
             await api.TickAsync();
@@ -266,9 +266,9 @@ public sealed class DashboardRecurringHistoryTests
     public async Task AViewer_AndAReadOnlyDashboard_MayReadTheHistory_AndAnAnonymousCallerMayNot()
     {
         await using var api = await MemoryOperateApi.StartAsync();
-        await api.Manager.AddAsync(Name, "0 * * * *", new SendWelcomeEmail("read@example.com"), ct: Ct);
-        await api.Store.CreateOccurrenceAsync(Occurrence(Name, OverlapPolicy.Skip), Node, Ct);
-        var relative = "recurring/history?name=" + Name;
+        await api.Manager.AddAsync(_name, "0 * * * *", new SendWelcomeEmail("read@example.com"), ct: Ct);
+        await api.Store.CreateOccurrenceAsync(Occurrence(_name, OverlapPolicy.Skip), _node, Ct);
+        var relative = "recurring/history?name=" + _name;
 
         var viewer = await GetAsync(api, relative, OperateApi.Viewer);
         var readOnly = await GetAsync(api, relative, OperateApi.Viewer, OperateApi.ReadOnlyPath);
@@ -296,7 +296,7 @@ public sealed class DashboardRecurringHistoryTests
     private static async Task ShouldShowAsync(OperateApi api, JsonElement row, RecurringOccurrence occurrence, Expected expected)
     {
         var id = occurrence.Id;
-        row.EnumerateObject().Select(p => p.Name).Should().Equal(OccurrenceProperties, "occurrence {0} carries these and nothing else", id);
+        row.EnumerateObject().Select(p => p.Name).Should().Equal(_occurrenceProperties, "occurrence {0} carries these and nothing else", id);
         row.GetProperty("state").GetString().Should().Be(Camel(occurrence.State.ToString()), "occurrence {0}", id);
         Time(row.GetProperty("scheduledFor")).Should().Be(occurrence.ScheduledFor, "occurrence {0}", id);
         Text(row.GetProperty("jobId")).Should().Be(occurrence.JobId?.Value, "occurrence {0}", id);
@@ -331,13 +331,13 @@ public sealed class DashboardRecurringHistoryTests
     /// <summary>Moves the store's clock just past the job's next run and lets the worker's scheduler run; the occurrence it made.</summary>
     private static async Task<RecurringOccurrence> ScheduledAsync(MemoryOperateApi api, JobNode worker)
     {
-        var due = (await OperateApiChecks.StoredAsync(api, Name)).NextRunAt!.Value;
+        var due = (await OperateApiChecks.StoredAsync(api, _name)).NextRunAt!.Value;
         api.Clock.Advance(due - await api.Store.GetUtcNowAsync(Ct) + TimeSpan.FromSeconds(1));
-        var before = (await api.Store.GetOccurrencesAsync(Name, Ct)).Count;
+        var before = (await api.Store.GetOccurrencesAsync(_name, Ct)).Count;
 
         await worker.RunTriggersAsync();
 
-        var all = await api.Store.GetOccurrencesAsync(Name, Ct);
+        var all = await api.Store.GetOccurrencesAsync(_name, Ct);
         all.Should().HaveCount(before + 1, "the scheduler created the occurrence due, on time");
         all[^1].ScheduledFor.Should().Be(due);
         return all[^1];
@@ -349,7 +349,7 @@ public sealed class DashboardRecurringHistoryTests
     /// <summary>An occurrence written to the store that starts; its id and its job.</summary>
     private static async Task<(long Id, JobId Job)> StartedAsync(OperateApi api, OverlapPolicy policy, int maxAttempts = 1)
     {
-        var decision = await api.Store.CreateOccurrenceAsync(Occurrence(Name, policy, maxAttempts), Node, Ct);
+        var decision = await api.Store.CreateOccurrenceAsync(Occurrence(_name, policy, maxAttempts), _node, Ct);
         decision.Occurrence.State.Should().Be(RecurringOccurrenceState.Started, "nothing is in its way ({0})", policy);
         return (decision.Occurrence.Id, decision.Job!.Id);
     }
@@ -358,20 +358,20 @@ public sealed class DashboardRecurringHistoryTests
     private static async Task<long> DecidedAsync(
         OperateApi api, OverlapPolicy policy, RecurringOccurrenceState state, RecurringOccurrenceSkipReason? reason = null)
     {
-        var occurrence = (await api.Store.CreateOccurrenceAsync(Occurrence(Name, policy), Node, Ct)).Occurrence;
+        var occurrence = (await api.Store.CreateOccurrenceAsync(Occurrence(_name, policy), _node, Ct)).Occurrence;
         (occurrence.State, occurrence.SkipReason).Should().Be((state, reason), "the unfinished jobs are in its way ({0})", policy);
         return occurrence.Id;
     }
 
     private static async Task<ClaimedJob> ClaimAsync(OperateApi api, JobId id) =>
-        (await api.Store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed ?? throw new InvalidOperationException($"Job {id} could not be claimed.");
+        (await api.Store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed ?? throw new InvalidOperationException($"Job {id} could not be claimed.");
 
     /// <summary>Claims the job, lets the store's clock run for <paramref name="runFor"/> and marks it succeeded; the run time in seconds.</summary>
     private static async Task<double> SucceedAsync(MemoryOperateApi api, JobId id, TimeSpan runFor)
     {
         var claim = await ClaimAsync(api, id);
         api.Clock.Advance(runFor);
-        (await api.Store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, Ct)).Should().NotBeNull();
+        (await api.Store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, Ct)).Should().NotBeNull();
         return runFor.TotalSeconds;
     }
 

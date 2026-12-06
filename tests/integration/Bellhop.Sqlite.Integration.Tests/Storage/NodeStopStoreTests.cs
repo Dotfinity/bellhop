@@ -9,7 +9,7 @@ namespace Bellhop.Sqlite.Tests.Storage;
 /// </summary>
 public sealed class NodeStopStoreTests
 {
-    private static readonly DateTimeOffset Start = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _start = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -19,7 +19,7 @@ public sealed class NodeStopStoreTests
     public async Task AStop_MarksOnlyThatNodeWithTheStoresTime_AndItsNextHeartbeatClearsTheMark()
     {
         await using var db = SqliteTestDatabase.Create();
-        var clock = new FakeTimeProvider(Start);
+        var clock = new FakeTimeProvider(_start);
         var store = db.CreateStore(clock: clock);
         await store.MigrateAsync(Ct);
         await store.RecordHeartbeatAsync(new NodeHeartbeat("node-a", ["PlainJob"]), Ct);
@@ -34,11 +34,11 @@ public sealed class NodeStopStoreTests
         var restarted = await store.GetNodesAsync(Ct);
 
         stopped.Select(n => (n.Node, n.LastHeartbeatAt, n.StoppedAt)).Should().Equal(
-            ("node-a", Start, (DateTimeOffset?)Start.AddSeconds(5)),
-            ("node-b", Start, (DateTimeOffset?)null));
+            ("node-a", _start, (DateTimeOffset?)_start.AddSeconds(5)),
+            ("node-b", _start, (DateTimeOffset?)null));
         restarted.Select(n => (n.Node, n.LastHeartbeatAt, n.StoppedAt)).Should().Equal(
-            ("node-a", Start.AddSeconds(10), (DateTimeOffset?)null),
-            ("node-b", Start, (DateTimeOffset?)null));
+            ("node-a", _start.AddSeconds(10), (DateTimeOffset?)null),
+            ("node-b", _start, (DateTimeOffset?)null));
     }
 
     [Fact]
@@ -47,7 +47,7 @@ public sealed class NodeStopStoreTests
     public async Task AStopOfANodeWithNoRecord_StoresNothing()
     {
         await using var db = SqliteTestDatabase.Create();
-        var store = db.CreateStore(clock: new FakeTimeProvider(Start));
+        var store = db.CreateStore(clock: new FakeTimeProvider(_start));
         await store.MigrateAsync(Ct);
 
         await store.RecordNodeStoppedAsync("node-a", Ct);

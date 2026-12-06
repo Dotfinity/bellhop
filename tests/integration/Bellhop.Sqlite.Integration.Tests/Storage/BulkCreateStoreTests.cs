@@ -11,16 +11,16 @@ namespace Bellhop.Sqlite.Tests.Storage;
 /// </summary>
 public sealed class BulkCreateStoreTests
 {
-    private const int Count = 250;
+    private const int _count = 250;
 
     // Every row of the jobs, their history and their index, in one line each.
-    private const string Rows = """
+    private const string _rows = """
         SELECT 'job ' || id || ' ' || coalesce(unique_key, '-') FROM "bellhop_jobs"
         UNION ALL SELECT 'transition ' || id || ' ' || job_id FROM "bellhop_job_transitions"
         UNION ALL SELECT 'index ' || job_id || ' ' || value FROM "bellhop_job_index"
         """;
 
-    private static readonly int[] HeldPositions = [0, 117, 118, Count - 1];
+    private static readonly int[] _heldPositions = [0, 117, 118, _count - 1];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -33,17 +33,17 @@ public sealed class BulkCreateStoreTests
         var store = db.CreateStore();
         await store.MigrateAsync(Ct);
         var holders = new Dictionary<int, JobId>();
-        foreach (var position in HeldPositions)
+        foreach (var position in _heldPositions)
         {
             holders[position] = (await store.CreateJobAsync(Job(position, "holder"), "client", Ct)).JobId;
         }
 
-        var jobs = Enumerable.Range(0, Count).Select(i => Job(i, "bulk")).ToArray();
+        var jobs = Enumerable.Range(0, _count).Select(i => Job(i, "bulk")).ToArray();
         var creations = await store.CreateJobsAsync(jobs, "client", Ct);
 
-        creations.Should().HaveCount(Count);
+        creations.Should().HaveCount(_count);
         var created = new List<JobId>();
-        for (var i = 0; i < Count; i++)
+        for (var i = 0; i < _count; i++)
         {
             if (holders.TryGetValue(i, out var holder))
             {
@@ -58,7 +58,7 @@ public sealed class BulkCreateStoreTests
 
         created.Select(Number).Should().BeInAscendingOrder("the jobs are stored in the call's order");
         (await db.ReadAsync("SELECT count(*) FROM \"bellhop_jobs\"")).Should().Equal(
-            [Count.ToString(CultureInfo.InvariantCulture)], "the holders and the call's other positions; the held positions stored nothing");
+            [_count.ToString(CultureInfo.InvariantCulture)], "the holders and the call's other positions; the held positions stored nothing");
     }
 
     // The store inserts the call's jobs before it reads the holders of the keys the index refused: an Error job's held
@@ -73,7 +73,7 @@ public sealed class BulkCreateStoreTests
         await store.MigrateAsync(Ct);
         var holder = (await store.CreateJobAsync(Job(3, "holder"), "client", Ct)).JobId;
         var before = await db.SnapshotAsync();
-        var rows = await db.ReadAsync(Rows);
+        var rows = await db.ReadAsync(_rows);
         var strict = new NewJob("PlainJob", "{\"To\":\"strict\",\"Count\":3}", "default", uniqueKey: "key-3", duplicatePolicy: DuplicatePolicy.Error);
 
         var refused = await FluentActions.Awaiting(() => store.CreateJobsAsync([Job(0, "bulk"), Job(1, "bulk"), strict, Job(4, "bulk")], "client", Ct))
@@ -81,7 +81,7 @@ public sealed class BulkCreateStoreTests
 
         refused.Which.UniqueKey.Should().Be("key-3");
         refused.Which.ExistingJobId.Should().Be(holder, "the exception names the key's holder");
-        (await db.ReadAsync(Rows)).Should().Equal(rows, "no job, transition or index entry of the call was kept");
+        (await db.ReadAsync(_rows)).Should().Equal(rows, "no job, transition or index entry of the call was kept");
         (await db.SnapshotAsync()).Should().Equal(before, "the enqueue order counter is as it was");
         (await store.CreateJobsAsync([Job(0, "again")], "client", Ct)).Should().ContainSingle()
             .Which.Outcome.Should().Be(JobCreationOutcome.Created, "the keys of the refused call's other jobs are free");
@@ -92,7 +92,7 @@ public sealed class BulkCreateStoreTests
         "PlainJob",
         string.Create(CultureInfo.InvariantCulture, $"{{\"To\":\"{by}-{position}\",\"Count\":{position}}}"),
         "default",
-        uniqueKey: position % 3 == 1 && !HeldPositions.Contains(position) ? null : string.Create(CultureInfo.InvariantCulture, $"key-{position}"));
+        uniqueKey: position % 3 == 1 && !_heldPositions.Contains(position) ? null : string.Create(CultureInfo.InvariantCulture, $"key-{position}"));
 
     private static long Number(JobId id) => long.Parse(id.ToString(), CultureInfo.InvariantCulture);
 }

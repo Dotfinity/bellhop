@@ -13,7 +13,7 @@ namespace Bellhop.Sqlite.Tests.Storage;
 /// </summary>
 public sealed class ManyNamesQueryTests
 {
-    private static readonly DateTimeOffset Start = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _start = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -26,7 +26,7 @@ public sealed class ManyNamesQueryTests
     public async Task AQueryWithManyNames_ListsTheJobsOfThoseNames_NewestFirst_ByEveryCriterionThatCanDriveTheWalk(int nameCount)
     {
         await using var db = SqliteTestDatabase.Create();
-        var store = db.CreateStore(clock: new FakeTimeProvider(Start));
+        var store = db.CreateStore(clock: new FakeTimeProvider(_start));
         await store.MigrateAsync(Ct);
         var created = new List<(JobId Id, string Name, string Queue)>();
         for (var i = 0; i < 30; i++)
@@ -54,7 +54,7 @@ public sealed class ManyNamesQueryTests
             ("names alone", new JobQuery(names: names), wanted),
             ("names and a queue", new JobQuery(names: names, queue: "even"), wanted.Where(static j => j.Queue == "even").ToList()),
             ("names and a state", new JobQuery(state: JobState.Enqueued, names: names), wanted),
-            ("names and a creation range", new JobQuery(names: names, createdFrom: Start - hour, createdBefore: Start + hour), wanted),
+            ("names and a creation range", new JobQuery(names: names, createdFrom: _start - hour, createdBefore: _start + hour), wanted),
         })
         {
             var listed = new List<JobId>();

@@ -13,7 +13,7 @@ namespace Bellhop.Docs.Tests.Concepts;
 /// </summary>
 public sealed class HourlyRollupTests
 {
-    private static readonly DateTimeOffset Start = new(2026, 11, 20, 9, 30, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _start = new(2026, 11, 20, 9, 30, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -24,7 +24,7 @@ public sealed class HourlyRollupTests
     [Trait("Req", "NFR-25")]
     public async Task TheRollup_IsStoredWithRunAllAndQueue_EachUpToTwentyFour()
     {
-        await using var harness = await StartAsync(new FakeTimeProvider(Start));
+        await using var harness = await StartAsync(new FakeTimeProvider(_start));
 
         var stored = (await harness.Services.GetRequiredService<IRecurringJobManager>().ListAsync(Ct))
             .Should().ContainSingle(r => r.Name == "hourly-rollup").Subject;
@@ -39,7 +39,7 @@ public sealed class HourlyRollupTests
     [Trait("Req", "NFR-25")]
     public async Task AfterFiveHoursWithNoTrigger_TheRollupRunsOnceForEachMissedHour()
     {
-        var clock = new FakeTimeProvider(Start);
+        var clock = new FakeTimeProvider(_start);
         await using var harness = await StartAsync(clock);
 
         // Nothing triggers while the clock jumps from 09:30 past five whole hours to 14:30, as when every node was down.

@@ -21,12 +21,12 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// </summary>
 public sealed class DashboardNamespaceTests
 {
-    private const string Path = "/jobs";
-    private const string JobName = "send-welcome-email";
+    private const string _path = "/jobs";
+    private const string _jobName = "send-welcome-email";
 
-    private static readonly JobId NeverCreated = new("0000000000000999999");
+    private static readonly JobId _neverCreated = new("0000000000000999999");
 
-    private static readonly Principal Operator = OperateApi.Operator;
+    private static readonly Principal _operator = OperateApi.Operator;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -44,7 +44,7 @@ public sealed class DashboardNamespaceTests
             (await JobsApiChecks.LoggedJobAsync(apps.B)).Id,
         };
 
-        var unknown = await Apps.GetAsync(apps.AppA, $"jobs/{NeverCreated.Value}");
+        var unknown = await Apps.GetAsync(apps.AppA, $"jobs/{_neverCreated.Value}");
         unknown.Status.Should().Be(HttpStatusCode.NotFound);
         foreach (var id in bOnly)
         {
@@ -52,7 +52,7 @@ public sealed class DashboardNamespaceTests
             (await Apps.GetAsync(apps.AppB, $"jobs/{id.Value}")).Status.Should().Be(HttpStatusCode.OK, "B's dashboard shows B's job {0}", id);
         }
 
-        (await Apps.GetAsync(apps.AppB, $"jobs/{aJob.Value}")).Should().Be(await Apps.GetAsync(apps.AppB, $"jobs/{NeverCreated.Value}"), "and the other way round");
+        (await Apps.GetAsync(apps.AppB, $"jobs/{aJob.Value}")).Should().Be(await Apps.GetAsync(apps.AppB, $"jobs/{_neverCreated.Value}"), "and the other way round");
         (await Apps.ReadAsync(apps.AppA, $"jobs/{aJob.Value}")).GetRawText().Should().Contain("a1@example.com");
         (await Apps.ReadAsync(apps.AppB, $"jobs/{bOnly[^1].Value}")).GetProperty("progress").GetProperty("message").GetString()
             .Should().Be("sent 1 of 2 parts", "B's dashboard shows the log and progress of B's job that A's does not tell of");
@@ -72,18 +72,18 @@ public sealed class DashboardNamespaceTests
             (await JobsApiChecks.LoggedJobAsync(apps.B)).Id,
         };
 
-        var unknown = await Apps.GetAsync(apps.AppA, $"jobs/{NeverCreated.Value}");
+        var unknown = await Apps.GetAsync(apps.AppA, $"jobs/{_neverCreated.Value}");
         unknown.Status.Should().Be(HttpStatusCode.NotFound);
-        (await Apps.GetAsync(apps.AppA, $"jobs/{NeverCreated.Value}/events")).Should().Be(unknown, "an id never created has no stream");
+        (await Apps.GetAsync(apps.AppA, $"jobs/{_neverCreated.Value}/events")).Should().Be(unknown, "an id never created has no stream");
         foreach (var id in bOnly)
         {
             (await Apps.GetAsync(apps.AppA, $"jobs/{id.Value}/events")).Should().Be(unknown, "job {0} exists only in B's namespace, and A's stream must not tell", id);
-            using var bs = await apps.AppB.SendAsync(HttpMethod.Get, $"{Path}/api/jobs/{id.Value}/events", Operator);
+            using var bs = await apps.AppB.SendAsync(HttpMethod.Get, $"{_path}/api/jobs/{id.Value}/events", _operator);
             (bs.StatusCode, bs.Content.Headers.ContentType?.MediaType).Should().Be((HttpStatusCode.OK, EventStream.ContentType), "B's dashboard streams B's job {0}", id);
         }
 
-        (await Apps.GetAsync(apps.AppB, $"jobs/{aJob.Value}/events")).Should().Be(await Apps.GetAsync(apps.AppB, $"jobs/{NeverCreated.Value}"), "and the other way round");
-        await using var aStream = await apps.AppA.OpenJobStreamAsync(aJob, Operator);
+        (await Apps.GetAsync(apps.AppB, $"jobs/{aJob.Value}/events")).Should().Be(await Apps.GetAsync(apps.AppB, $"jobs/{_neverCreated.Value}"), "and the other way round");
+        await using var aStream = await apps.AppA.OpenJobStreamAsync(aJob, _operator);
         (await aStream.NextEventAsync("job")).GetRawText().Should().Contain("a1@example.com", "A's dashboard streams A's job");
     }
 
@@ -102,13 +102,13 @@ public sealed class DashboardNamespaceTests
         var a = new ObservedStore(root.ForNamespace("orders"));
         await using var app = TestApp.Create(
             "Production",
-            map => map.MapBellhopDashboard(Path).RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
+            map => map.MapBellhopDashboard(_path).RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
             bellhop => bellhop.UseStore(a).Configure(o => o.Namespace = "orders").AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>(),
             recordingStore: false);
         await app.StartAsync();
 
         // A raw write: a job created with B's job id as its parent, and one a store double gives B's batch id.
-        var childOfBs = (await ((IJobStore)a).CreateJobAsync(new NewJob(JobName, "{\"Email\":\"a1@example.com\"}", "default", parentId: bJob), "client", Ct)).JobId;
+        var childOfBs = (await ((IJobStore)a).CreateJobAsync(new NewJob(_jobName, "{\"Email\":\"a1@example.com\"}", "default", parentId: bJob), "client", Ct)).JobId;
         var inBsBatch = await Apps.CreateAsync(a, "a2@example.com");
         a.ChangeJob = job => job.Id != inBsBatch ? job : new JobInfo
         {
@@ -118,7 +118,7 @@ public sealed class DashboardNamespaceTests
         foreach (var (id, property, value) in new[] { (childOfBs, "parent", bJob.Value), (inBsBatch, "batch", bBatch) })
         {
             var detail = await Apps.GetAsync(app, $"jobs/{id.Value}");
-            await using var stream = await app.OpenJobStreamAsync(id, Operator);
+            await using var stream = await app.OpenJobStreamAsync(id, _operator);
             var job = await stream.NextEventAsync("job");
 
             detail.Status.Should().Be(HttpStatusCode.OK, detail.Body);
@@ -142,17 +142,17 @@ public sealed class DashboardNamespaceTests
         var aJob = await Apps.CreateAsync(apps.A, "a1@example.com", queue: "a-queue");
         var bParent = await Apps.CreateAsync(apps.B, "b1@example.com");
         var bChild = (await apps.B.CreateContinuationAsync(
-            new NewJob(JobName, "{\"Email\":\"b2@example.com\"}", "default", parentId: bParent), ContinuationCondition.OnSuccess, "client", Ct))!.JobId;
+            new NewJob(_jobName, "{\"Email\":\"b2@example.com\"}", "default", parentId: bParent), ContinuationCondition.OnSuccess, "client", Ct))!.JobId;
         var bJobs = new[] { bParent, bChild, await Apps.DeadLetteredAsync(apps.B, "b3@example.com"), await Apps.SucceededAsync(apps.B, "b4@example.com") };
-        await apps.A.RecordHeartbeatAsync(new NodeHeartbeat("node-a", [JobName]), Ct);
-        await apps.B.RecordHeartbeatAsync(new NodeHeartbeat("node-b", [JobName]), Ct);
+        await apps.A.RecordHeartbeatAsync(new NodeHeartbeat("node-a", [_jobName]), Ct);
+        await apps.B.RecordHeartbeatAsync(new NodeHeartbeat("node-b", [_jobName]), Ct);
 
         JobsApi.Ids(await Apps.ReadAsync(apps.AppA, "jobs")).Should().Equal(aJob.Value);
         JobsApi.Ids(await Apps.ReadAsync(apps.AppA, "jobs?state=deadLettered")).Should().BeEmpty();
         JobsApi.Ids(await Apps.ReadAsync(apps.AppA, "jobs?queue=default")).Should().BeEmpty("B's jobs in the queue of that name are B's");
-        JobsApi.Ids(await Apps.ReadAsync(apps.AppA, $"jobs?name={JobName}")).Should().Equal(aJob.Value);
+        JobsApi.Ids(await Apps.ReadAsync(apps.AppA, $"jobs?name={_jobName}")).Should().Equal(aJob.Value);
         (await Apps.GetAsync(apps.AppA, $"jobs?parent={bParent.Value}")).Should().Be(
-            await Apps.GetAsync(apps.AppA, $"jobs?parent={NeverCreated.Value}"), "B's parent is as unknown to A as one never created");
+            await Apps.GetAsync(apps.AppA, $"jobs?parent={_neverCreated.Value}"), "B's parent is as unknown to A as one never created");
         JobsApi.Ids(await Apps.ReadAsync(apps.AppB, $"jobs?parent={bParent.Value}")).Should().Equal(bChild.Value);
         JobsApi.Ids(await Apps.ReadAsync(apps.AppA, $"jobs?after={bJobs[^1].Value}")).Should().Equal([aJob.Value], "a page after B's id lists A's older job alone");
         JobsApi.Ids(await Apps.ReadAsync(apps.AppB, "jobs")).Should().BeEquivalentTo(bJobs.Select(id => id.Value));
@@ -216,7 +216,7 @@ public sealed class DashboardNamespaceTests
         var aDead = await Apps.DeadLetteredAsync(apps.A, "a1@example.com");
         var bWaiting = await Apps.CreateAsync(apps.B, "b2@example.com");
 
-        var requeued = await Apps.ActAsync(apps.AppA, "dead-letters/requeue", $"{{\"name\":\"{JobName}\"}}");
+        var requeued = await Apps.ActAsync(apps.AppA, "dead-letters/requeue", $"{{\"name\":\"{_jobName}\"}}");
         requeued.GetProperty("requeued").GetInt32().Should().Be(1, "A requeues A's one dead letter");
         (await apps.A.GetJobAsync(aDead, Ct))!.State.Should().Be(JobState.Enqueued);
         (await apps.B.GetJobAsync(bDead, Ct))!.State.Should().Be(JobState.DeadLettered, "B's dead letter of that name is B's");
@@ -230,7 +230,7 @@ public sealed class DashboardNamespaceTests
         (await Apps.ActAsync(apps.AppB, "queues/resume", "{\"queue\":\"default\"}")).GetProperty("changed").GetBoolean().Should().BeTrue();
         Queues(await Apps.ReadAsync(apps.AppA, "queues")).Should().Equal([("default", 1L, false)], "B's resume is A's too");
 
-        (await Apps.ActAsync(apps.AppB, "dead-letters/requeue", $"{{\"name\":\"{JobName}\"}}")).GetProperty("requeued").GetInt32().Should().Be(1);
+        (await Apps.ActAsync(apps.AppB, "dead-letters/requeue", $"{{\"name\":\"{_jobName}\"}}")).GetProperty("requeued").GetInt32().Should().Be(1);
         (await apps.B.GetJobAsync(bDead, Ct))!.State.Should().Be(JobState.Enqueued);
     }
 
@@ -270,7 +270,7 @@ public sealed class DashboardNamespaceTests
         payload.Should().NotContain(SecretScan.CanaryHeaderValue).And.Contain("***").And.Contain("shown");
         list.Body.Should().NotContain(SecretScan.CanaryHeaderValue);
         JobsApi.Ids(await Apps.ReadAsync(apps.AppA, "jobs")).Should().Equal(id.Value);
-        (await Apps.GetAsync(apps.AppB, $"jobs/{id.Value}")).Should().Be(await Apps.GetAsync(apps.AppB, $"jobs/{NeverCreated.Value}"));
+        (await Apps.GetAsync(apps.AppB, $"jobs/{id.Value}")).Should().Be(await Apps.GetAsync(apps.AppB, $"jobs/{_neverCreated.Value}"));
     }
 
     private static List<(string Name, long Depth, bool Paused)> Queues(JsonElement list) =>
@@ -282,7 +282,7 @@ public sealed class DashboardNamespaceTests
     private static List<string> Nodes(JsonElement overview) =>
         [.. overview.GetProperty("nodes").EnumerateArray().Select(n => n.GetProperty("node").GetString()!)];
 
-    /// <summary>The two applications, their dashboards at <see cref="Path"/>, and the stores of their namespaces.</summary>
+    /// <summary>The two applications, their dashboards at <see cref="_path"/>, and the stores of their namespaces.</summary>
     private sealed class Apps : IAsyncDisposable
     {
         private Apps(InMemoryJobStore root, TestApp appA, TestApp appB)
@@ -314,7 +314,7 @@ public sealed class DashboardNamespaceTests
         public static IRecurringJobManager ManagerOf(TestApp app) => app.App.Services.GetRequiredService<IRecurringJobManager>();
 
         public static async Task<JobId> CreateAsync(IJobStore store, string email, string queue = "default") =>
-            (await store.CreateJobAsync(new NewJob(JobName, $"{{\"Email\":\"{email}\"}}", queue), "client", Ct)).JobId;
+            (await store.CreateJobAsync(new NewJob(_jobName, $"{{\"Email\":\"{email}\"}}", queue), "client", Ct)).JobId;
 
         public static async Task<JobId> DeadLetteredAsync(IJobStore store, string email)
         {
@@ -336,14 +336,14 @@ public sealed class DashboardNamespaceTests
         /// <summary><c>GET {Path}/api/{relative}</c> as the operator, read whole.</summary>
         public static async Task<Answer> GetAsync(TestApp app, string relative)
         {
-            using var response = await app.SendAsync(HttpMethod.Get, $"{Path}/api/{relative}", Operator);
+            using var response = await app.SendAsync(HttpMethod.Get, $"{_path}/api/{relative}", _operator);
             return new Answer(response.StatusCode, response.Content.Headers.ContentType?.ToString(), await response.Content.ReadAsStringAsync(Ct));
         }
 
         /// <summary><c>POST {Path}/api/{relative}</c> with the JSON body, as the operator, read whole.</summary>
         public static async Task<Answer> PostAsync(TestApp app, string relative, string body)
         {
-            using var response = await app.SendAsync(HttpMethod.Post, $"{Path}/api/{relative}", Operator, body: body);
+            using var response = await app.SendAsync(HttpMethod.Post, $"{_path}/api/{relative}", _operator, body: body);
             return new Answer(response.StatusCode, response.Content.Headers.ContentType?.ToString(), await response.Content.ReadAsStringAsync(Ct));
         }
 
@@ -366,7 +366,7 @@ public sealed class DashboardNamespaceTests
 
         private static TestApp Create(InMemoryJobStore root, string ns) => TestApp.Create(
             "Production",
-            app => app.MapBellhopDashboard(Path).RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
+            app => app.MapBellhopDashboard(_path).RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
             b => b.UseStore(root).Configure(o => o.Namespace = ns).AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>(),
             recordingStore: false);
     }

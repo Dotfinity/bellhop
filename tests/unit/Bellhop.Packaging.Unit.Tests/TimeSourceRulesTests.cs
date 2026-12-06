@@ -9,11 +9,11 @@ namespace Bellhop.Packaging.Tests;
 /// </summary>
 public sealed class TimeSourceRulesTests
 {
-    private const BindingFlags Public = BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
+    private const BindingFlags _public = BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
 
-    private static readonly string BannedSymbolsPath = Path.Combine(Repository.Root, "src", "BannedSymbols.txt");
+    private static readonly string _bannedSymbolsPath = Path.Combine(Repository.Root, "src", "BannedSymbols.txt");
 
-    private static readonly Assembly[] Runtime =
+    private static readonly Assembly[] _runtime =
     [
         typeof(object).Assembly,
         typeof(System.Diagnostics.Stopwatch).Assembly,
@@ -24,11 +24,11 @@ public sealed class TimeSourceRulesTests
         typeof(System.Collections.Concurrent.BlockingCollection<>).Assembly,
     ];
 
-    private static readonly Type[] TimeoutTypes = [typeof(TimeSpan), typeof(int), typeof(uint), typeof(long)];
+    private static readonly Type[] _timeoutTypes = [typeof(TimeSpan), typeof(int), typeof(uint), typeof(long)];
 
-    private static readonly string[] TimeoutNames = ["timeout", "delay", "dueTime", "period"];
+    private static readonly string[] _timeoutNames = ["timeout", "delay", "dueTime", "period"];
 
-    private static readonly string[] WaitNamespaces = ["System.Threading", "System.Threading.Tasks", "System.Collections.Concurrent"];
+    private static readonly string[] _waitNamespaces = ["System.Threading", "System.Threading.Tasks", "System.Collections.Concurrent"];
 
     [Fact]
     [Trait("Req", "TECH-12")]
@@ -77,10 +77,10 @@ public sealed class TimeSourceRulesTests
         // ITimer is what TimeProvider.CreateTimer returns, so its Change follows the provider.
         string[] followTheProvider = ["M:System.Threading.ITimer.Change(System.TimeSpan,System.TimeSpan)"];
 
-        var timedWaits = Runtime.Distinct()
+        var timedWaits = _runtime.Distinct()
             .SelectMany(a => a.GetExportedTypes())
-            .Where(t => WaitNamespaces.Contains(t.Namespace) && !bannedTypes.Contains(TypeName(t)))
-            .SelectMany(t => t.GetMembers(Public | BindingFlags.DeclaredOnly).OfType<MethodBase>())
+            .Where(t => _waitNamespaces.Contains(t.Namespace) && !bannedTypes.Contains(TypeName(t)))
+            .SelectMany(t => t.GetMembers(_public | BindingFlags.DeclaredOnly).OfType<MethodBase>())
             .Where(IsTimedWait)
             .Select(MemberId)
             .Except(followTheProvider)
@@ -139,7 +139,7 @@ public sealed class TimeSourceRulesTests
     public void DocumentationId_OfARealApi_Resolves(string id) => Resolves(id).Should().BeTrue();
 
     private static List<string> BannedIds() =>
-        File.ReadAllLines(BannedSymbolsPath)
+        File.ReadAllLines(_bannedSymbolsPath)
             .Select(line => line.Split(';')[0].Trim())
             .Where(id => id.Length > 0 && !id.StartsWith("//", StringComparison.Ordinal))
             .ToList();
@@ -150,19 +150,19 @@ public sealed class TimeSourceRulesTests
         var open = id.IndexOf('(', StringComparison.Ordinal);
         var name = open < 0 ? id[2..] : id[2..open];
         var typeName = id[0] == 'T' ? name : name[..name.LastIndexOf('.')];
-        var type = Runtime.Select(a => a.GetType(typeName)).FirstOrDefault(t => t is not null);
+        var type = _runtime.Select(a => a.GetType(typeName)).FirstOrDefault(t => t is not null);
         return type is not null
             && (id[0] == 'T'
                 ? MemberId(type) == id
-                : type.GetMembers(Public | BindingFlags.DeclaredOnly).Any(m => MemberId(m) == id));
+                : type.GetMembers(_public | BindingFlags.DeclaredOnly).Any(m => MemberId(m) == id));
     }
 
     private static bool IsTimedWait(MethodBase method)
     {
         var parameters = method.GetParameters();
         return !parameters.Any(p => p.ParameterType == typeof(TimeProvider))
-            && parameters.Any(p => TimeoutTypes.Contains(p.ParameterType) && p.Name is { } name
-                && TimeoutNames.Any(n => name.Contains(n, StringComparison.OrdinalIgnoreCase)));
+            && parameters.Any(p => _timeoutTypes.Contains(p.ParameterType) && p.Name is { } name
+                && _timeoutNames.Any(n => name.Contains(n, StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>The C# documentation id, as BannedSymbols.txt writes it.</summary>

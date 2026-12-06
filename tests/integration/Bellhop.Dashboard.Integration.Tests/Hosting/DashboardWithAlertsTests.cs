@@ -12,7 +12,7 @@ namespace Bellhop.Dashboard.Tests.Hosting;
 /// </summary>
 public sealed class DashboardWithAlertsTests
 {
-    private static readonly Dictionary<string, string?> Rule = new()
+    private static readonly Dictionary<string, string?> _rule = new()
     {
         ["Bellhop:Notifications:Rules:dead-letters:Trigger"] = "DeadLettered",
         ["Bellhop:Notifications:Rules:dead-letters:Channel"] = "ops",
@@ -64,7 +64,7 @@ public sealed class DashboardWithAlertsTests
                 }
             },
             recordingStore: false,
-            configuration: Rule);
+            configuration: _rule);
 
         await app.StartAsync();
 

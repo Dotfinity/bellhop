@@ -20,7 +20,7 @@ namespace Bellhop.Redis.Tests.TestSupport;
 internal static partial class JobClones
 {
     /// <summary>Copies the templates round after round, each as many times a round as its count spreads it over the rounds.</summary>
-    private const string Script = """
+    private const string _script = """
         local base = ARGV[1]
         local rounds = tonumber(ARGV[2])
         local first = tonumber(ARGV[3])
@@ -85,7 +85,7 @@ internal static partial class JobClones
         """;
 
     // The end of the name of a job's set of children.
-    private const string Children = ":children";
+    private const string _children = ":children";
 
     /// <summary>A template's keys and every collection that lists it, as the copies need them.</summary>
     public sealed record Template(
@@ -118,9 +118,9 @@ internal static partial class JobClones
         {
             var own = jobs + "job:" + id;
             // A job's set of children lists other jobs: the copies of a child enter their parent's, and a copy has none of its own.
-            var suffixes = keys.Where(k => (k.Key == own || k.Key.StartsWith(own + ":", StringComparison.Ordinal)) && !k.Key.EndsWith(Children, StringComparison.Ordinal))
+            var suffixes = keys.Where(k => (k.Key == own || k.Key.StartsWith(own + ":", StringComparison.Ordinal)) && !k.Key.EndsWith(_children, StringComparison.Ordinal))
                 .Select(k => k.Key[own.Length..]).ToList();
-            var others = keys.Where(k => !k.Key.StartsWith(jobs + "job:", StringComparison.Ordinal) || k.Key.EndsWith(Children, StringComparison.Ordinal)).ToList();
+            var others = keys.Where(k => !k.Key.StartsWith(jobs + "job:", StringComparison.Ordinal) || k.Key.EndsWith(_children, StringComparison.Ordinal)).ToList();
             var scores = others.Where(k => k.Type == RedisType.SortedSet).Select(k => (k.Key, Score: admin.SortedSetScoreAsync(k.Key, id))).ToList();
             var positions = others.Where(k => k.Type == RedisType.List).Select(k => (k.Key, At: admin.ExecuteAsync("LPOS", k.Key, id))).ToList();
             var members = others.Where(k => k.Type == RedisType.Set).Select(k => (k.Key, In: admin.SetContainsAsync(k.Key, id))).ToList();
@@ -200,7 +200,7 @@ internal static partial class JobClones
                 Add(arguments, template.Sets);
             }
 
-            written = (long)await admin.ScriptEvaluateAsync(Script, [], [.. arguments]);
+            written = (long)await admin.ScriptEvaluateAsync(_script, [], [.. arguments]);
         }
 
         return written;

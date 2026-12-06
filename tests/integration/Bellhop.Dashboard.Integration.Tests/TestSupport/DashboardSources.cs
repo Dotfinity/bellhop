@@ -3,7 +3,7 @@ namespace Bellhop.Dashboard.Tests.TestSupport;
 /// <summary>The dashboard's sources in the repository, found from the test assembly by walking up to Bellhop.slnx.</summary>
 internal static class DashboardSources
 {
-    private static readonly Lazy<string> RepositoryRoot = new(() =>
+    private static readonly Lazy<string> _repositoryRoot = new(() =>
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
@@ -17,10 +17,10 @@ internal static class DashboardSources
     });
 
     /// <summary>THIRD-PARTY-NOTICES.txt at the repository's root, which the package ships.</summary>
-    public static string Notices => Path.Combine(RepositoryRoot.Value, ThirdPartyNotices.FileName);
+    public static string Notices => Path.Combine(_repositoryRoot.Value, ThirdPartyNotices.FileName);
 
     /// <summary>src/Bellhop.Dashboard.</summary>
-    public static string Project => Path.Combine(RepositoryRoot.Value, "src", "Bellhop.Dashboard");
+    public static string Project => Path.Combine(_repositoryRoot.Value, "src", "Bellhop.Dashboard");
 
     /// <summary>src/Bellhop.Dashboard/ui, the front end's sources.</summary>
     public static string Ui => Path.Combine(Project, "ui");

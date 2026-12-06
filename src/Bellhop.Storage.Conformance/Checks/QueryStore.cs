@@ -16,7 +16,7 @@ internal abstract class QueryStore : IAsyncDisposable
 
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     public abstract IJobStore Store { get; }
 
@@ -72,9 +72,9 @@ internal abstract class QueryStore : IAsyncDisposable
                     JobState.Processing => true,
                     JobState.Succeeded => await Store.MarkJobSucceededAsync(id, claimed.LeaseToken, Node, parameters, Ct) is not null,
                     JobState.Failed => await Store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, Node, Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, parameters, Ct) is not null,
+                        id, claimed.LeaseToken, Node, _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, parameters, Ct) is not null,
                     JobState.DeadLettered => await Store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, parameters, Ct) is not null,
+                        id, claimed.LeaseToken, Node, _failure, null, JobTransitionReason.AttemptsExhausted, parameters, Ct) is not null,
                     _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
                 };
                 ended.Should().BeTrue();

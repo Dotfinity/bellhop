@@ -17,11 +17,11 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const string Node = "node-1";
+    private const string _node = "node-1";
 
-    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
-    private static readonly long IntervalMicroseconds = RedisText.Microseconds(Interval);
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _interval = TimeSpan.FromSeconds(1);
+    private static readonly long _intervalMicroseconds = RedisText.Microseconds(_interval);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     private readonly CapturingLoggerProvider _logs = new();
 
@@ -63,7 +63,7 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
         }
 
         var seen = (await Scope.GenerationAsync()).Marker!.Value;
-        await UntilServerTimeAsync(seen + IntervalMicroseconds);
+        await UntilServerTimeAsync(seen + _intervalMicroseconds);
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var lines = await CallRecording.RecordAsync(Scope, async () => await Task.WhenAll(stores.Select(s => Task.Run(async () =>
@@ -90,7 +90,7 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
         var store = Worker(factory);
         await ClaimAsync(store);
         var seen = await Scope.GenerationAsync();
-        await UntilServerTimeAsync(seen.Marker!.Value + IntervalMicroseconds);
+        await UntilServerTimeAsync(seen.Marker!.Value + _intervalMicroseconds);
         await Server.AdminDatabase.HashSetAsync(Scope.GenerationKey(), "reconciling", seen.Marker!.Value);
 
         var lines = await CallRecording.RecordAsync(Scope, () => store.ClaimJobAsync(Claim(), Ct));
@@ -114,7 +114,7 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
         await ClaimAsync(store);
         var reset = await Scope.GenerationAsync();
         store.Reseeded(store.ReseedPassStarting());
-        await UntilServerTimeAsync(reset.Marker!.Value + (IntervalMicroseconds * 3 / 2));
+        await UntilServerTimeAsync(reset.Marker!.Value + (_intervalMicroseconds * 3 / 2));
 
         var call = await ClaimAsync(store);
 
@@ -128,15 +128,15 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
     [Trait("Req", "REQ-40")]
     public async Task AStoreWithoutTheWorker_NeverAdvancesTheMarker()
     {
-        var client = Scope.CreateStore(recurringReconcileInterval: Interval);
+        var client = Scope.CreateStore(recurringReconcileInterval: _interval);
         var jobs = (await client.CreateJobsAsync([new NewJob("PlainJob", "{}", "default"), new NewJob("PlainJob", "{}", "default")], "client", Ct))
             .Select(c => c.JobId).ToList();
-        (await client.ClaimJobByIdAsync(jobs[0], Node, Lease, Ct)).Claimed.Should().NotBeNull();
+        (await client.ClaimJobByIdAsync(jobs[0], _node, _lease, Ct)).Claimed.Should().NotBeNull();
         var seen = await Scope.GenerationAsync();
         client.Generation.LastSeen.Should().Be(seen.Marker);
-        await UntilServerTimeAsync(seen.Marker!.Value + (IntervalMicroseconds * 3 / 2));
+        await UntilServerTimeAsync(seen.Marker!.Value + (_intervalMicroseconds * 3 / 2));
 
-        var lines = await CallRecording.RecordAsync(Scope, () => client.ClaimJobAsync(new JobClaim(Node, ["default"], ["PlainJob"], Lease), Ct));
+        var lines = await CallRecording.RecordAsync(Scope, () => client.ClaimJobAsync(new JobClaim(_node, ["default"], ["PlainJob"], _lease), Ct));
 
         CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().Equal("claim-job");
         (await Scope.GenerationAsync()).Should().Be(seen);
@@ -151,7 +151,7 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
         var store = Worker(factory);
         await ClaimAsync(store);
         var seen = (await Scope.GenerationAsync()).Marker!.Value;
-        await UntilServerTimeAsync(seen + IntervalMicroseconds);
+        await UntilServerTimeAsync(seen + _intervalMicroseconds);
         await Scope.RemoveGenerationAsync();
 
         var lines = await CallRecording.RecordAsync(Scope, () => store.ClaimJobAsync(Claim(), Ct));
@@ -191,12 +191,12 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
 
     private RedisJobStore Worker(ILoggerFactory factory, TimeSpan? interval = null)
     {
-        var store = Scope.CreateStore(loggerFactory: factory, recurringReconcileInterval: interval ?? Interval);
+        var store = Scope.CreateStore(loggerFactory: factory, recurringReconcileInterval: interval ?? _interval);
         store.WorkerStarting();
         return store;
     }
 
-    private static JobClaim Claim() => new(Node, ["idle"], ["PlainJob"], Lease);
+    private static JobClaim Claim() => new(_node, ["idle"], ["PlainJob"], _lease);
 
     /// <summary>One idle claim, which runs one generation script: its call time and mode.</summary>
     private async Task<(long Time, string Mode)> ClaimAsync(RedisJobStore store)

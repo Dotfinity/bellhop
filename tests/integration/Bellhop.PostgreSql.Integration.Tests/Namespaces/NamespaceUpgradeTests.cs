@@ -13,7 +13,7 @@ namespace Bellhop.PostgreSql.Tests.Namespaces;
 /// </summary>
 public sealed class NamespaceUpgradeTests(PostgresServer server)
 {
-    private static readonly string[] TablesWithADefault =
+    private static readonly string[] _tablesWithADefault =
         ["batches", "job_index", "jobs", "recurring_jobs", "recurring_misses", "recurring_occurrences", "recurring_outcomes"];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -33,7 +33,7 @@ public sealed class NamespaceUpgradeTests(PostgresServer server)
 
         var columns = await NamespaceColumnsAsync(db);
         columns.Should().BeEquivalentTo(
-            TablesWithADefault.Select(t => (t, "text", false, (string?)"'default'::text", (string?)"C"))
+            _tablesWithADefault.Select(t => (t, "text", false, (string?)"'default'::text", (string?)"C"))
                 .Append(("nodes", "text", true, null, "C"))
                 .Append(("api_keys", "text", false, null, "C"))
                 .Append(("node_samples", "text", false, null, "C"))

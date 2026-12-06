@@ -10,7 +10,7 @@ namespace Bellhop.Sqlite.Tests.Schema;
 /// </summary>
 public sealed class MigrationLockTests
 {
-    private const int MigrationLockWaiting = 4200;
+    private const int _migrationLockWaiting = 4200;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -117,5 +117,5 @@ public sealed class MigrationLockTests
     }
 
     private static List<LogEntry> Waits(CapturingLoggerProvider logs) =>
-        [.. logs.Entries.Where(e => e.EventId.Id == MigrationLockWaiting)];
+        [.. logs.Entries.Where(e => e.EventId.Id == _migrationLockWaiting)];
 }

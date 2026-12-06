@@ -12,11 +12,11 @@ namespace Bellhop.Redis.Tests.Keys;
 /// </summary>
 public sealed class LayoutCompatibilityTests(RedisServer server) : RedisTest(server)
 {
-    private const string Node = "node-a";
-    private const string AddedLater = "added-later";
+    private const string _node = "node-a";
+    private const string _addedLater = "added-later";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     [Fact]
     [Trait("Req", "NFR-18")]
@@ -26,18 +26,18 @@ public sealed class LayoutCompatibilityTests(RedisServer server) : RedisTest(ser
         var store = Scope.CreateStore();
         (await store.MigrateAsync(Ct)).Should().ContainSingle();
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        await Server.AdminDatabase.HashSetAsync(store.Keys.Job(id), AddedLater, "kept");
+        await Server.AdminDatabase.HashSetAsync(store.Keys.Job(id), _addedLater, "kept");
         var kept = new List<string?>();
 
-        var first = (await store.ClaimJobAsync(new JobClaim(Node, ["default"], ["PlainJob"], Lease), Ct))!;
+        var first = (await store.ClaimJobAsync(new JobClaim(_node, ["default"], ["PlainJob"], _lease), Ct))!;
         first.Job.Id.Should().Be(id);
         kept.Add(await FieldAsync(store, id));
-        (await store.MarkJobSucceededWithResultAsync(id, first.LeaseToken, Node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededWithResultAsync(id, first.LeaseToken, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
         kept.Add(await FieldAsync(store, id));
         (await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         kept.Add(await FieldAsync(store, id));
-        var second = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
-        (await store.MarkJobFailedAsync(id, second.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        var second = (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
+        (await store.MarkJobFailedAsync(id, second.LeaseToken, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         kept.Add(await FieldAsync(store, id));
 
         kept.Should().Equal(["kept", "kept", "kept", "kept"], "claim, success, requeue and dead-lettering keep a field they do not know");
@@ -48,5 +48,5 @@ public sealed class LayoutCompatibilityTests(RedisServer server) : RedisTest(ser
         (await store.MigrateAsync(Ct)).Should().BeEmpty();
     }
 
-    private async Task<string?> FieldAsync(RedisJobStore store, JobId id) => await Server.AdminDatabase.HashGetAsync(store.Keys.Job(id), AddedLater);
+    private async Task<string?> FieldAsync(RedisJobStore store, JobId id) => await Server.AdminDatabase.HashGetAsync(store.Keys.Job(id), _addedLater);
 }

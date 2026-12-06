@@ -13,11 +13,11 @@ namespace Bellhop.Acceptance.Tests.Setup;
 /// </summary>
 public sealed partial class MinimalSetupTests(DemoApps apps)
 {
-    private const string Welcome = "send-welcome-email";
-    private const string FollowUp = "SendFollowUpEmail";
-    private const string Nightly = "nightly-cleanup";
+    private const string _welcome = "send-welcome-email";
+    private const string _followUp = "SendFollowUpEmail";
+    private const string _nightly = "nightly-cleanup";
 
-    private static readonly TimeZoneInfo Sofia = TimeZoneInfo.FindSystemTimeZoneById("Europe/Sofia");
+    private static readonly TimeZoneInfo _sofia = TimeZoneInfo.FindSystemTimeZoneById("Europe/Sofia");
 
     private static CancellationToken Ct => AcceptanceRun.Ct;
 
@@ -46,26 +46,26 @@ public sealed partial class MinimalSetupTests(DemoApps apps)
         // Fire and forget: the welcome email goes out at once.
         var jobs = await Poll.UntilAsync(
             cluster.Rows.JobsAsync,
-            rows => rows.Any(j => j is { Name: Welcome, State: JobState.Succeeded }) && rows.Any(j => j.Name == FollowUp),
+            rows => rows.Any(j => j is { Name: _welcome, State: JobState.Succeeded }) && rows.Any(j => j.Name == _followUp),
             "the welcome email has run and the follow-up is stored");
         await web.WaitForLogAsync(l => l.Message == $"Sending the welcome email to user {user}.", "sends the welcome email");
 
         // Delayed: stored three days out by the store's clock.
-        var followUp = jobs.Single(j => j.Name == FollowUp);
+        var followUp = jobs.Single(j => j.Name == _followUp);
         followUp.State.Should().Be(JobState.Scheduled);
         (followUp.ScheduledAt!.Value - followUp.CreatedAt).Should().BeCloseTo(TimeSpan.FromDays(3), TimeSpan.FromSeconds(1));
 
         // Recurring: stored from the code for the next 03:00 in Sofia.
-        var nightly = (await cluster.Rows.RecurringAsync()).Should().ContainSingle(r => r.Name == Nightly).Subject;
+        var nightly = (await cluster.Rows.RecurringAsync()).Should().ContainSingle(r => r.Name == _nightly).Subject;
         var next = nightly.NextRunAt!.Value;
         // 04:00 on the spring day, when 03:00 does not exist in Sofia.
-        TimeZoneInfo.ConvertTime(next, Sofia).Hour.Should().BeOneOf(3, 4);
-        TimeZoneInfo.ConvertTime(next, Sofia).TimeOfDay.Minutes.Should().Be(0);
+        TimeZoneInfo.ConvertTime(next, _sofia).Hour.Should().BeOneOf(3, 4);
+        TimeZoneInfo.ConvertTime(next, _sofia).TimeOfDay.Minutes.Should().Be(0);
         (next - followUp.CreatedAt).Should().BeGreaterThan(TimeSpan.Zero).And.BeLessThanOrEqualTo(TimeSpan.FromDays(1));
 
         await cluster.Postgres.SetClockOffsetAsync(next - TimeSpan.FromSeconds(15) - DateTimeOffset.UtcNow);
         var occurrences = await Poll.UntilAsync(
-            () => cluster.Rows.OccurrencesAsync(Nightly),
+            () => cluster.Rows.OccurrencesAsync(_nightly),
             rows => rows.Any(o => o.ScheduledFor == next && o.JobId is not null),
             $"the recurring job has started its occurrence for {next:O}",
             TimeSpan.FromSeconds(60));

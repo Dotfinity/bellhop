@@ -14,7 +14,7 @@ namespace Bellhop.PostgreSql.Tests.Recurring;
 /// </summary>
 public sealed class RecurringWriteStoreTests(PostgresServer server)
 {
-    private const string Node = "node-a";
+    private const string _node = "node-a";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -55,17 +55,17 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         var read = await AddAsync(store, Hourly("nightly-sync", new DateTimeOffset(2026, 11, 13, 10, 0, 0, TimeSpan.Zero)));
         var now = await store.GetUtcNowAsync(Ct);
 
-        (await store.WriteRecurringJobAsync(new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }, now), Node, Ct))
+        (await store.WriteRecurringJobAsync(new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }, now), _node, Ct))
             .Should().BeNull("the database's clock has already reached the time the write had to land before");
-        (await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, now), Node, Ct)).Should().BeNull();
+        (await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, now), _node, Ct)).Should().BeNull();
         (await store.GetRecurringJobsAsync(Ct)).Single().Should().Be(read);
 
-        var landed = await store.WriteRecurringJobAsync(new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }, now.AddHours(1)), Node, Ct);
+        var landed = await store.WriteRecurringJobAsync(new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }, now.AddHours(1)), _node, Ct);
 
         landed!.Written.Should().Be((await store.GetRecurringJobsAsync(Ct)).Single());
         (landed.Written!.State, landed.Written.Version > read.Version, landed.Occurrences.Count, landed.Miss).Should().Be(
             (RecurringJobState.Paused, true, 0, (RecurringMiss?)null));
-        (await store.WriteRecurringJobAsync(new RecurringJobWrite(landed.Written, null), Node, Ct))!.Written.Should().BeNull();
+        (await store.WriteRecurringJobAsync(new RecurringJobWrite(landed.Written, null), _node, Ct))!.Written.Should().BeNull();
         (await store.GetRecurringJobsAsync(Ct)).Should().BeEmpty();
     }
 
@@ -87,7 +87,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
 
         var result = await frozen.WriteRecurringJobAsync(
             RecurringJobWrite.Trigger(read, first.AddHours(3), first.AddHours(3), [Occurrence(read, first.AddHours(1)), Occurrence(read, first.AddHours(2))], missed),
-            Node,
+            _node,
             Ct);
 
         result.Should().NotBeNull();
@@ -97,7 +97,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         result.Occurrences.Select(d => (d.Occurrence.ScheduledFor, d.Occurrence.State, d.Occurrence.SkipReason)).Should().Equal(
             (first.AddHours(1), RecurringOccurrenceState.Started, (RecurringOccurrenceSkipReason?)null),
             (first.AddHours(2), RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Overlap));
-        (await store.GetJobHistoryAsync(result.Occurrences[0].Job!.Id, Ct))!.Single().Node.Should().Be(Node);
+        (await store.GetJobHistoryAsync(result.Occurrences[0].Job!.Id, Ct))!.Single().Node.Should().Be(_node);
         (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().Equal(result.Occurrences.Select(d => d.Occurrence));
 
         var miss = result.Miss!;
@@ -119,7 +119,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         var read = await AddAsync(store, Hourly("nightly-cleanup", due));
 
         var result = await store.WriteRecurringJobAsync(
-            RecurringJobWrite.Trigger(read, due.AddHours(1), due.AddHours(1), [Occurrence(read, due)], missed: null), Node, Ct);
+            RecurringJobWrite.Trigger(read, due.AddHours(1), due.AddHours(1), [Occurrence(read, due)], missed: null), _node, Ct);
 
         (result!.Miss, result.Occurrences.Single().Occurrence.State).Should().Be(((RecurringMiss?)null, RecurringOccurrenceState.Started));
         (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().BeEmpty();
@@ -235,13 +235,13 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         var trigger = RecurringJobWrite.Trigger(read, due.AddHours(1), due.AddHours(1), [Occurrence(read, due)], missed: null);
         await store.SetMaintenanceAsync(true, Ct);
 
-        (await store.WriteRecurringJobAsync(trigger, Node, Ct)).Should().BeNull();
+        (await store.WriteRecurringJobAsync(trigger, _node, Ct)).Should().BeNull();
 
         (await store.GetRecurringJobsAsync(Ct)).Single().Should().Be(read, "nextRunAt stays while maintenance is on");
         (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty();
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);
         await store.SetMaintenanceAsync(false, Ct);
-        (await store.WriteRecurringJobAsync(trigger, Node, Ct)).Should().NotBeNull();
+        (await store.WriteRecurringJobAsync(trigger, _node, Ct)).Should().NotBeNull();
     }
 
     [Fact]
@@ -266,7 +266,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         }
 
         var write = Task.Run(() => store.WriteRecurringJobAsync(
-            RecurringJobWrite.Trigger(read, due.AddHours(1), due.AddHours(1), [Occurrence(read, due)], missed: null), Node, Ct), Ct);
+            RecurringJobWrite.Trigger(read, due.AddHours(1), due.AddHours(1), [Occurrence(read, due)], missed: null), _node, Ct), Ct);
         await Polling.UntilAsync(
             async () => await db.ScalarAsync<long>(
                 "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") > 0,
@@ -291,7 +291,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         var missed = new MissedInstants(due, due, 1, 1, RecurringMissDropReason.Paused);
 
         var result = await store.WriteRecurringJobAsync(
-            new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }, due.AddHours(1), missed), Node, Ct);
+            new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }, due.AddHours(1), missed), _node, Ct);
 
         (await store.GetRecurringJobsAsync(Ct)).Single().State.Should().Be(RecurringJobState.Paused);
         (result!.Miss!.DroppedBy, result.Miss.Occurrences).Should().BeEquivalentTo(((RecurringMissDropReason?)RecurringMissDropReason.Paused, Array.Empty<RecurringOccurrence>()));
@@ -311,7 +311,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
 
         // A node whose clock runs ahead of the database judged the 10-minutes-later instant due.
         (await store.WriteRecurringJobAsync(
-            RecurringJobWrite.Trigger(read, ahead.AddHours(1), ahead.AddHours(1), [Occurrence(read, ahead)], missed: null), Node, Ct)).Should().BeNull();
+            RecurringJobWrite.Trigger(read, ahead.AddHours(1), ahead.AddHours(1), [Occurrence(read, ahead)], missed: null), _node, Ct)).Should().BeNull();
 
         (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty("the instant is not due by the database's clock");
         (await store.GetRecurringJobsAsync(Ct)).Single().Should().Be(read);
@@ -335,9 +335,9 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         var missed = new MissedInstants(due, due, 1, 1, RecurringMissDropReason.Paused);
         (await store.ReplaceRecurringAsync(read, read with { NextRunAt = due.AddHours(1) }, Ct)).Should().BeTrue();
 
-        var pause = await store.WriteRecurringJobAsync(new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }, due.AddHours(1), missed), Node, Ct);
+        var pause = await store.WriteRecurringJobAsync(new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }, due.AddHours(1), missed), _node, Ct);
         var trigger = await store.WriteRecurringJobAsync(
-            RecurringJobWrite.Trigger(read, due.AddHours(1), due.AddHours(1), [Occurrence(read, due)], missed: null), Node, Ct);
+            RecurringJobWrite.Trigger(read, due.AddHours(1), due.AddHours(1), [Occurrence(read, due)], missed: null), _node, Ct);
 
         (pause, trigger).Should().Be(((RecurringJobWriteResult?)null, (RecurringJobWriteResult?)null));
         (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().BeEmpty();
@@ -362,7 +362,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         var read = (await occurrences.RecurringAsync("tenant-7-export"))!;
         var missed = new MissedInstants(due, due, 1, 1, RecurringMissDropReason.Removed);
 
-        var result = await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, due.AddHours(1), missed), Node, Ct);
+        var result = await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, due.AddHours(1), missed), _node, Ct);
 
         (result!.Written, result.Miss!.DroppedBy).Should().Be(((RecurringJobRecord?)null, (RecurringMissDropReason?)RecurringMissDropReason.Removed));
         (await store.GetOccurrencesAsync("tenant-7-export", Ct))[^1].SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
@@ -382,7 +382,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
             var read = await AddAsync(store, Hourly(name, due));
             (await store.WriteRecurringJobAsync(
                 new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }, missed: new MissedInstants(due, due, 1, 1, RecurringMissDropReason.Paused)),
-                Node,
+                _node,
                 Ct)).Should().NotBeNull();
         }
 
@@ -405,7 +405,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         for (var i = 0; i < 4; i++)
         {
             var read = await AddAsync(store, Hourly($"job-{i}", due));
-            (await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, missed: new MissedInstants(due, due, 1, 1, RecurringMissDropReason.Removed)), Node, Ct))
+            (await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, missed: new MissedInstants(due, due, 1, 1, RecurringMissDropReason.Removed)), _node, Ct))
                 .Should().NotBeNull();
         }
 
@@ -430,7 +430,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         for (var i = 0; i < 20; i++)
         {
             var read = await AddAsync(store, Hourly($"job-{i}", due));
-            await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, missed: new MissedInstants(due, due, 1, 1, RecurringMissDropReason.Removed)), Node, Ct);
+            await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, missed: new MissedInstants(due, due, 1, 1, RecurringMissDropReason.Removed)), _node, Ct);
         }
 
         await db.ExecuteAsync("UPDATE bellhop.recurring_misses SET recorded_at = recorded_at - interval '31 days'");
@@ -533,7 +533,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         var write = trigger
             ? RecurringJobWrite.Trigger(read, due.AddHours(1), landsBefore, [Occurrence(read, due)], missed: null)
             : new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }, landsBefore);
-        var writing = Task.Run(() => store.WriteRecurringJobAsync(write, Node, Ct), Ct);
+        var writing = Task.Run(() => store.WriteRecurringJobAsync(write, _node, Ct), Ct);
         await Polling.UntilAsync(
             async () => await db.ScalarAsync<long>(
                 "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") > 0,
@@ -561,12 +561,12 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        await FluentActions.Awaiting(() => store.WriteRecurringJobAsync(null!, Node, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.WriteRecurringJobAsync(null!, _node, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.WriteRecurringJobAsync(write, null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.WriteRecurringJobAsync(write, " ", Ct)).Should().ThrowAsync<ArgumentException>();
-        await FluentActions.Awaiting(() => store.WriteRecurringJobAsync(new RecurringJobWrite(read, read with { Schedule = " " }), Node, Ct))
+        await FluentActions.Awaiting(() => store.WriteRecurringJobAsync(new RecurringJobWrite(read, read with { Schedule = " " }), _node, Ct))
             .Should().ThrowAsync<ArgumentException>();
-        await FluentActions.Awaiting(() => store.WriteRecurringJobAsync(write, Node, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.WriteRecurringJobAsync(write, _node, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetDueRecurringJobsAsync(0, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.GetDueRecurringJobsAsync(1, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetRecurringMissesAsync(-1, 1, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();

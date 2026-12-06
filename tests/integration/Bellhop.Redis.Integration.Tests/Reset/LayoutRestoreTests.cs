@@ -15,10 +15,10 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class LayoutRestoreTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const string Node = "node-1";
-    private const string Queue = "mail";
+    private const string _node = "node-1";
+    private const string _queue = "mail";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     private readonly CapturingLoggerProvider _logs = new();
     private ILoggerFactory? _factory;
@@ -40,12 +40,12 @@ public sealed class LayoutRestoreTests(RedisServer server) : RedisTest(server), 
         var store = Scope.CreateStore(hooked, loggerFactory: Factory);
         store.WorkerStarting();
         storeKey = store.Keys.Store;
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, _node, _lease, Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
         Volatile.Write(ref failing, true);
 
-        var renewed = await store.RenewLeaseAsync(job, token, Lease, Ct);
+        var renewed = await store.RenewLeaseAsync(job, token, _lease, Ct);
 
         renewed.Should().NotBeNull("the renewal whose reply started the reconciliation stands on its own reply");
         store.Readiness.State.Should().Be(RedisStoreState.Reconciling);
@@ -55,15 +55,15 @@ public sealed class LayoutRestoreTests(RedisServer server) : RedisTest(server), 
         failed.Exception.Should().BeOfType<RedisConnectionException>();
 
         Volatile.Write(ref failing, false);
-        var heartbeat = await CallRecording.RecordAsync(Scope, () => store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct));
+        var heartbeat = await CallRecording.RecordAsync(Scope, () => store.RecordHeartbeatAsync(new NodeHeartbeat(_node, ["PlainJob"]), Ct));
 
         CallRecording.ScriptCalls(CallRecording.Sent(heartbeat)).Should().ContainSingle(s => s == "restore-layout");
         ((int)await Server.AdminDatabase.HashGetAsync(store.Keys.Store, "layout")).Should().Be(LayoutMigrations.ExpectedVersion);
 
         var later = await CallRecording.RecordAsync(Scope, async () =>
         {
-            await store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct);
-            await store.ClaimJobAsync(new JobClaim(Node, ["idle"], ["PlainJob"], Lease), Ct);
+            await store.RecordHeartbeatAsync(new NodeHeartbeat(_node, ["PlainJob"]), Ct);
+            await store.ClaimJobAsync(new JobClaim(_node, ["idle"], ["PlainJob"], _lease), Ct);
         });
 
         CallRecording.ScriptCalls(CallRecording.Sent(later)).Should().NotContain("restore-layout", "the reconciliation's restore succeeded");

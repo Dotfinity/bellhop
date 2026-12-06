@@ -15,8 +15,8 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _fiveMinutes = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -29,7 +29,7 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
         JobState.Scheduled, JobState.Enqueued, JobState.Failed, JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled,
         JobState.Unroutable, JobState.Awaiting);
 
-    private static JobClaim Claim(string node = "node-a", string queue = "default", string name = "PlainJob") => new(node, [queue], [name], Lease);
+    private static JobClaim Claim(string node = "node-a", string queue = "default", string name = "PlainJob") => new(node, [queue], [name], _lease);
 
     private static NewJob Plain(int maxAttempts = 5) => new("PlainJob", "{}", "default", maxAttempts: maxAttempts);
 
@@ -433,7 +433,7 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
             case JobState.Unroutable:
                 var unroutable = (await store.CreateJobAsync(new NewJob("NobodyHandlesThis", "{}", "default"), "client", Ct)).JobId;
                 await db.ExecuteAsync("UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 hour'");
-                (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "sweeper", Ct)).Should().ContainSingle();
+                (await store.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "sweeper", Ct)).Should().ContainSingle();
                 return unroutable;
             case JobState.Awaiting:
                 var awaiting = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;

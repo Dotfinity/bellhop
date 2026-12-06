@@ -24,7 +24,7 @@ internal static class RecurringTriggerChecks
 
     public const string Client = "client";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(10);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -272,7 +272,7 @@ internal static class RecurringTriggerChecks
 
     private static async Task SucceedAsync(IJobStore store, JobId id)
     {
-        var claim = (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed;
+        var claim = (await store.ClaimJobByIdAsync(id, "runner", _lease, Ct)).Claimed;
         claim.Should().NotBeNull("job {0} is enqueued", id);
         (await store.MarkJobSucceededAsync(id, claim!.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
     }

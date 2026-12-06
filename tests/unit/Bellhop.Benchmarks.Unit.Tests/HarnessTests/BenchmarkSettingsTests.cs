@@ -4,11 +4,11 @@ namespace Bellhop.Benchmarks.Tests.HarnessTests;
 
 public sealed class BenchmarkSettingsTests
 {
-    private const string Canary = "canary-74";
-    private const string PostgresConnection = "Host=bench-db;Username=bench;Password=" + Canary;
-    private const string RedisConnection = "bench-redis:6379,password=" + Canary;
+    private const string _canary = "canary-74";
+    private const string _postgresConnection = "Host=bench-db;Username=bench;Password=" + _canary;
+    private const string _redisConnection = "bench-redis:6379,password=" + _canary;
 
-    private static readonly string CurrentDirectory = Path.Combine(Path.GetTempPath(), "bellhop-bench-cwd");
+    private static readonly string _currentDirectory = Path.Combine(Path.GetTempPath(), "bellhop-bench-cwd");
 
     public static TheoryData<string> DescriptiveVariableNames => [.. BenchmarkSettings.DescriptiveVariables];
 
@@ -49,7 +49,7 @@ public sealed class BenchmarkSettingsTests
         var settings = Read([]);
 
         settings.Mode.Should().Be(BenchmarkMode.Off);
-        settings.ResultsDirectory.Should().Be(Path.Combine(CurrentDirectory, BenchmarkSettings.DefaultResultsDirectory));
+        settings.ResultsDirectory.Should().Be(Path.Combine(_currentDirectory, BenchmarkSettings.DefaultResultsDirectory));
         settings.Descriptive.Should().BeEmpty();
     }
 
@@ -79,7 +79,7 @@ public sealed class BenchmarkSettingsTests
     {
         var settings = Read(new() { [BenchmarkSettings.ResultsVariable] = value });
 
-        settings.ResultsDirectory.Should().Be(Path.Combine(CurrentDirectory, BenchmarkSettings.DefaultResultsDirectory));
+        settings.ResultsDirectory.Should().Be(Path.Combine(_currentDirectory, BenchmarkSettings.DefaultResultsDirectory));
     }
 
     [Fact]
@@ -113,8 +113,8 @@ public sealed class BenchmarkSettingsTests
             ["RUNNER_ENVIRONMENT"] = "github-hosted",
             ["HOME"] = "/home/runner",
             [BenchmarkSettings.ModeVariable] = "short",
-            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
-            [BenchmarkSettings.RedisVariable] = RedisConnection,
+            [BenchmarkSettings.PostgresVariable] = _postgresConnection,
+            [BenchmarkSettings.RedisVariable] = _redisConnection,
             [BenchmarkSettings.ResultsVariable] = "out",
         });
 
@@ -142,12 +142,12 @@ public sealed class BenchmarkSettingsTests
     {
         var settings = Read(new()
         {
-            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
-            [BenchmarkSettings.RedisVariable] = RedisConnection,
+            [BenchmarkSettings.PostgresVariable] = _postgresConnection,
+            [BenchmarkSettings.RedisVariable] = _redisConnection,
         });
 
-        settings.RequirePostgres().Should().Be(PostgresConnection);
-        settings.RequireRedis().Should().Be(RedisConnection);
+        settings.RequirePostgres().Should().Be(_postgresConnection);
+        settings.RequireRedis().Should().Be(_redisConnection);
     }
 
     [Theory]
@@ -160,13 +160,13 @@ public sealed class BenchmarkSettingsTests
         var settings = Read(new()
         {
             [BenchmarkSettings.PostgresVariable] = value,
-            [BenchmarkSettings.RedisVariable] = RedisConnection,
+            [BenchmarkSettings.RedisVariable] = _redisConnection,
         });
 
         var act = settings.RequirePostgres;
 
         var message = act.Should().ThrowExactly<InvalidOperationException>().Which.Message;
-        message.Should().Contain(BenchmarkSettings.PostgresVariable).And.NotContain(Canary).And.NotContain(RedisConnection);
+        message.Should().Contain(BenchmarkSettings.PostgresVariable).And.NotContain(_canary).And.NotContain(_redisConnection);
     }
 
     [Theory]
@@ -178,14 +178,14 @@ public sealed class BenchmarkSettingsTests
     {
         var settings = Read(new()
         {
-            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
+            [BenchmarkSettings.PostgresVariable] = _postgresConnection,
             [BenchmarkSettings.RedisVariable] = value,
         });
 
         var act = settings.RequireRedis;
 
         var message = act.Should().ThrowExactly<InvalidOperationException>().Which.Message;
-        message.Should().Contain(BenchmarkSettings.RedisVariable).And.NotContain(Canary).And.NotContain(PostgresConnection);
+        message.Should().Contain(BenchmarkSettings.RedisVariable).And.NotContain(_canary).And.NotContain(_postgresConnection);
     }
 
     [Fact]
@@ -194,28 +194,28 @@ public sealed class BenchmarkSettingsTests
     {
         var settings = Read(new()
         {
-            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
-            [BenchmarkSettings.RedisVariable] = RedisConnection,
+            [BenchmarkSettings.PostgresVariable] = _postgresConnection,
+            [BenchmarkSettings.RedisVariable] = _redisConnection,
         });
 
 #pragma warning disable MA0150 // The check holds for whatever ToString the settings have.
-        settings.ToString().Should().NotContain(Canary);
+        settings.ToString().Should().NotContain(_canary);
 #pragma warning restore MA0150
     }
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [InlineData("Failed to connect with " + PostgresConnection + ".", "Failed to connect with ***.")]
-    [InlineData("Failed to connect with " + RedisConnection + ".", "Failed to connect with ***.")]
-    [InlineData("password authentication failed: " + Canary, "password authentication failed: ***")]
-    [InlineData("Username=bench;Host=bench-db;Password=" + Canary, "Username=bench;Host=bench-db;Password=***")]
-    [InlineData(Canary + " and " + Canary, "*** and ***")]
+    [InlineData("Failed to connect with " + _postgresConnection + ".", "Failed to connect with ***.")]
+    [InlineData("Failed to connect with " + _redisConnection + ".", "Failed to connect with ***.")]
+    [InlineData("password authentication failed: " + _canary, "password authentication failed: ***")]
+    [InlineData("Username=bench;Host=bench-db;Password=" + _canary, "Username=bench;Host=bench-db;Password=***")]
+    [InlineData(_canary + " and " + _canary, "*** and ***")]
     public void Redact_ConnectionStringOrPasswordInTheText_IsReplaced(string text, string expected)
     {
         var settings = Read(new()
         {
-            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
-            [BenchmarkSettings.RedisVariable] = RedisConnection,
+            [BenchmarkSettings.PostgresVariable] = _postgresConnection,
+            [BenchmarkSettings.RedisVariable] = _redisConnection,
         });
 
         settings.Redact(text).Should().Be(expected);
@@ -240,8 +240,8 @@ public sealed class BenchmarkSettingsTests
     {
         var settings = Read(new()
         {
-            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
-            [BenchmarkSettings.RedisVariable] = RedisConnection,
+            [BenchmarkSettings.PostgresVariable] = _postgresConnection,
+            [BenchmarkSettings.RedisVariable] = _redisConnection,
         });
 
         settings.Redact("Timed out after 60 s.").Should().Be("Timed out after 60 s.");
@@ -254,14 +254,14 @@ public sealed class BenchmarkSettingsTests
     {
         var settings = Read([]);
 
-        settings.Redact("Password=" + Canary).Should().Be("Password=" + Canary);
+        settings.Redact("Password=" + _canary).Should().Be("Password=" + _canary);
     }
 
     [Fact]
     [Trait("Req", "TECH-123")]
     public void Redact_UnparseableConnectionString_IsStillReplacedWhole()
     {
-        const string unparseable = "Host=bench-db;Not A Keyword=1;Password=" + Canary;
+        const string unparseable = "Host=bench-db;Not A Keyword=1;Password=" + _canary;
         var settings = Read(new() { [BenchmarkSettings.PostgresVariable] = unparseable });
 
         settings.Redact("Bad connection string: " + unparseable).Should().Be("Bad connection string: ***");
@@ -280,7 +280,7 @@ public sealed class BenchmarkSettingsTests
     [Trait("Req", "TECH-123")]
     public void Read_NullArguments_AreRejected()
     {
-        var noVariables = () => BenchmarkSettings.Read(null!, CurrentDirectory);
+        var noVariables = () => BenchmarkSettings.Read(null!, _currentDirectory);
         var noDirectory = () => BenchmarkSettings.Read(_ => null, null!);
 
         noVariables.Should().ThrowExactly<ArgumentNullException>().WithParameterName("variable");
@@ -288,5 +288,5 @@ public sealed class BenchmarkSettingsTests
     }
 
     private static BenchmarkSettings Read(Dictionary<string, string?> variables) =>
-        BenchmarkSettings.Read(name => variables.GetValueOrDefault(name), CurrentDirectory);
+        BenchmarkSettings.Read(name => variables.GetValueOrDefault(name), _currentDirectory);
 }

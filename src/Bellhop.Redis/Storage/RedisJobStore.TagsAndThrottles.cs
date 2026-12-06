@@ -11,11 +11,11 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     // How many entries of a tag's set one step reads, each with its job's state.
-    private const int TagCountStep = 100;
+    private const int _tagCountStep = 100;
 
-    private static readonly RedisValue SucceededState = RedisText.Integer((int)JobState.Succeeded);
+    private static readonly RedisValue _succeededState = RedisText.Integer((int)JobState.Succeeded);
 
-    private static readonly RedisValue DeadLetteredState = RedisText.Integer((int)JobState.DeadLettered);
+    private static readonly RedisValue _deadLetteredState = RedisText.Integer((int)JobState.DeadLettered);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -152,7 +152,7 @@ internal sealed partial class RedisJobStore
 
     /// <summary>
     /// How many of the jobs a tag's set lists are Succeeded and how many DeadLettered, read in steps of
-    /// <see cref="TagCountStep"/> entries from the lowest score up. Entries that share a score, which only ids the store
+    /// <see cref="_tagCountStep"/> entries from the lowest score up. Entries that share a score, which only ids the store
     /// never gave can, are passed over by their number within the score, so each entry is read once while the set holds
     /// still.
     /// </summary>
@@ -166,16 +166,16 @@ internal sealed partial class RedisJobStore
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var entries = await RangeByScoreAsync(database, set, min, skip, TagCountStep).ConfigureAwait(false);
+            var entries = await RangeByScoreAsync(database, set, min, skip, _tagCountStep).ConfigureAwait(false);
             var states = entries.Select(e => database.HashGetAsync(_keys.Job(e.Member), RedisJobFields.State)).ToList();
             foreach (var state in states)
             {
                 var value = await state.ConfigureAwait(false);
-                succeeded += value == SucceededState ? 1 : 0;
-                deadLettered += value == DeadLetteredState ? 1 : 0;
+                succeeded += value == _succeededState ? 1 : 0;
+                deadLettered += value == _deadLetteredState ? 1 : 0;
             }
 
-            if (entries.Count < TagCountStep)
+            if (entries.Count < _tagCountStep)
             {
                 return (succeeded, deadLettered);
             }

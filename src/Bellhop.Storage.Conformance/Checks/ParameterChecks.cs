@@ -14,9 +14,9 @@ internal static class ParameterChecks
 
     public const string Name = "PlainJob";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(10);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -51,10 +51,10 @@ internal static class ParameterChecks
         (await store.GetJobAsync(bulk[0], Ct))!.Parameters.Should().BeEquivalentTo(Given, "a bulk create stores each job's parameters");
         (await store.GetJobAsync(bulk[1], Ct))!.Parameters.Should().BeEmpty("a job created without parameters has none");
 
-        var claim = await store.ClaimJobAsync(new JobClaim("worker", [Queue], [Name], Lease), Ct);
+        var claim = await store.ClaimJobAsync(new JobClaim("worker", [Queue], [Name], _lease), Ct);
         claim!.Job.Id.Should().Be(claimed, "it entered the queue first");
         claim.Job.Parameters.Should().BeEquivalentTo(Given, "a claimed job carries its parameters");
-        (await store.ClaimJobByIdAsync(claimedById, "inline", Lease, Ct)).Claimed!.Job.Parameters
+        (await store.ClaimJobByIdAsync(claimedById, "inline", _lease, Ct)).Claimed!.Job.Parameters
             .Should().BeEquivalentTo(Given, "a job claimed by id carries its parameters");
     }
 
@@ -78,7 +78,7 @@ internal static class ParameterChecks
         {
             await conformance.PassTimeAsync(TimeSpan.FromSeconds(1), Ct);
             (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().HaveCount(3, "each retry is due once time passes");
-            var next = await store.ClaimJobByIdAsync(replaced, "runner", Lease, Ct);
+            var next = await store.ClaimJobByIdAsync(replaced, "runner", _lease, Ct);
             next.Claimed!.Job.Parameters.Should().BeEquivalentTo(Left, "the retry's claim carries the parameters the failed attempt left");
         }
     }
@@ -92,7 +92,7 @@ internal static class ParameterChecks
 
         requeue!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         (await store.GetJobAsync(id, Ct))!.Parameters.Should().BeEquivalentTo(Left, "a requeue keeps the parameters");
-        (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed!.Job.Parameters.Should().BeEquivalentTo(Left);
+        (await store.ClaimJobByIdAsync(id, "runner", _lease, Ct)).Claimed!.Job.Parameters.Should().BeEquivalentTo(Left);
     }
 
     /// <summary>Every outcome refuses parameters whose key or value no store can keep.</summary>
@@ -110,13 +110,13 @@ internal static class ParameterChecks
             new() { ["tenant"] = "\"ac" + (char)0xD800 + "me\"" },
         ];
         var id = (await store.CreateJobAsync(Job(Given), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed!.LeaseToken;
+        var token = (await store.ClaimJobByIdAsync(id, "runner", _lease, Ct)).Claimed!.LeaseToken;
         (await store.CancelJobAsync(id, "operator", Ct))!.Job.CancellationRequested.Should().BeTrue();
 
         foreach (var parameters in unkeepable)
         {
             await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(id, token, "runner", parameters, Ct)).Should().ThrowAsync<ArgumentException>();
-            await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", Failure, null, JobTransitionReason.PermanentFailure, parameters, Ct))
+            await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", _failure, null, JobTransitionReason.PermanentFailure, parameters, Ct))
                 .Should().ThrowAsync<ArgumentException>();
             await FluentActions.Awaiting(() => store.MarkJobCancelledAsync(id, token, "runner", null, parameters, Ct)).Should().ThrowAsync<ArgumentException>();
         }
@@ -126,12 +126,12 @@ internal static class ParameterChecks
     private static async Task<JobId> EndAsync(IJobStore store, string outcome, IReadOnlyDictionary<string, string>? given)
     {
         var id = (await store.CreateJobAsync(Job(Given), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed!.LeaseToken;
+        var token = (await store.ClaimJobByIdAsync(id, "runner", _lease, Ct)).Claimed!.LeaseToken;
         object? ended = outcome switch
         {
             "succeeded" => await store.MarkJobSucceededAsync(id, token, "runner", given, Ct),
-            "retried" => await store.MarkJobFailedAsync(id, token, "runner", Failure, TimeSpan.Zero, JobTransitionReason.Failed, given, Ct),
-            "dead-lettered" => await store.MarkJobFailedAsync(id, token, "runner", Failure, null, JobTransitionReason.AttemptsExhausted, given, Ct),
+            "retried" => await store.MarkJobFailedAsync(id, token, "runner", _failure, TimeSpan.Zero, JobTransitionReason.Failed, given, Ct),
+            "dead-lettered" => await store.MarkJobFailedAsync(id, token, "runner", _failure, null, JobTransitionReason.AttemptsExhausted, given, Ct),
             "cancelled" => await CancelAsync(store, id, token, given),
             _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Not an outcome of a run."),
         };

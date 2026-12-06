@@ -9,9 +9,9 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 /// </summary>
 public sealed class DashboardIdleLoadTests(PostgresServer server)
 {
-    private const int PollIntervalsInTheWindow = 15;
+    private const int _pollIntervalsInTheWindow = 15;
 
-    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan _pollInterval = TimeSpan.FromMilliseconds(200);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -31,13 +31,13 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
         var unmappedRole = await StatementStatistics.CreateLoginRoleAsync(db, "dash");
         try
         {
-            await using var mapped = await DashboardHost.StartAsync(StatementStatistics.ConnectionStringOf(db, mappedRole), bellhop: b => b.AddClient(), pollInterval: PollInterval);
-            await using var unmapped = await DashboardHost.StartAsync(StatementStatistics.ConnectionStringOf(db, unmappedRole), mapped: false, bellhop: b => b.AddClient(), pollInterval: PollInterval);
+            await using var mapped = await DashboardHost.StartAsync(StatementStatistics.ConnectionStringOf(db, mappedRole), bellhop: b => b.AddClient(), pollInterval: _pollInterval);
+            await using var unmapped = await DashboardHost.StartAsync(StatementStatistics.ConnectionStringOf(db, unmappedRole), mapped: false, bellhop: b => b.AddClient(), pollInterval: _pollInterval);
             await StatementStatistics.ResetAsync(db, mappedRole);
             var evictions = await StatementStatistics.ResetAsync(db, unmappedRole);
 
             // Nobody views the dashboard: the window is a measurement on the real clock, as the store's is.
-            await Task.Delay(PollInterval * PollIntervalsInTheWindow, Ct);
+            await Task.Delay(_pollInterval * _pollIntervalsInTheWindow, Ct);
             var idle = await DashboardQueriesAsync(db, mappedRole, evictions);
             var baseline = await DashboardQueriesAsync(db, unmappedRole, evictions);
 
@@ -53,14 +53,14 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
             await stream.DisposeAsync();
             await Polling.UntilAsync(() => Task.FromResult(mapped.InFlight == 0), "the server sees the stream closed");
             await StatementStatistics.ResetAsync(db, mappedRole);
-            await Task.Delay(PollInterval * PollIntervalsInTheWindow, Ct);
+            await Task.Delay(_pollInterval * _pollIntervalsInTheWindow, Ct);
 
             (await DashboardQueriesAsync(db, mappedRole, evictions)).Counts.Should().Be(0, "every stream is closed again");
 
             // The jobs list reads the store for its request, and nothing reads it after.
             (await mapped.Client.GetAsync(DashboardHost.Path + "/api/jobs", Ct)).EnsureSuccessStatusCode();
             await Polling.UntilAsync(async () => (await DashboardQueriesAsync(db, mappedRole, evictions)).Jobs == 1, "the list's statement is counted");
-            await Task.Delay(PollInterval * PollIntervalsInTheWindow, Ct);
+            await Task.Delay(_pollInterval * _pollIntervalsInTheWindow, Ct);
 
             (await DashboardQueriesAsync(db, mappedRole, evictions)).Should().Be((0, 0, 1), "nothing reads the store after the request");
         }

@@ -71,7 +71,7 @@ internal static class RecordingChecks
         "KEYS", "ZRANGEBYLEX", "SELECT", "WAIT", "WAITAOF", "MSET", "MSETNX", "PSUBSCRIBE",
     };
 
-    private static readonly HashSet<string> FirstKeyCommands = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> _firstKeyCommands = new(StringComparer.Ordinal)
     {
         "SET", "GET", "INCR", "DECR", "EXPIRE", "PTTL",
         "HSET", "HGET", "HMGET", "HGETALL", "HINCRBY", "HDEL",
@@ -81,10 +81,10 @@ internal static class RecordingChecks
     };
 
     // A script call names the unique keys it may write in its KEYS; the commands it runs on them are checked one by one.
-    private static readonly HashSet<string> UniqueKeyCommands = new(StringComparer.Ordinal) { "SET", "GET", "DEL", "PTTL", "EXPIRE", "EVAL", "EVALSHA" };
+    private static readonly HashSet<string> _uniqueKeyCommands = new(StringComparer.Ordinal) { "SET", "GET", "DEL", "PTTL", "EXPIRE", "EVAL", "EVALSHA" };
 
     // A bulk create's script call is megabytes long: a violation quotes its start.
-    private const int QuotedLineLength = 2_000;
+    private const int _quotedLineLength = 2_000;
 
     /// <summary>
     /// Names each line's client by its connection. An address's lines belong to one connection up to a line that starts
@@ -255,7 +255,7 @@ internal static class RecordingChecks
             }
 
             void Fail(string rule) => violations.Add(
-                $"{rule} [{name}] {(line.Text.Length > QuotedLineLength ? line.Text[..QuotedLineLength] + " ..." : line.Text)}");
+                $"{rule} [{name}] {(line.Text.Length > _quotedLineLength ? line.Text[.._quotedLineLength] + " ..." : line.Text)}");
 
             if (line.Database != 0)
             {
@@ -319,7 +319,7 @@ internal static class RecordingChecks
         var arguments = line.Arguments;
         return line.Command switch
         {
-            _ when FirstKeyCommands.Contains(line.Command) && arguments.Count > 1 => [arguments[1]],
+            _ when _firstKeyCommands.Contains(line.Command) && arguments.Count > 1 => [arguments[1]],
             "LMOVE" or "BLMOVE" => [.. arguments.Skip(1).Take(2)],
             "DEL" => [.. arguments.Skip(1)],
             "EVAL" or "EVALSHA" => DeclaredKeys(line) ?? [],
@@ -585,7 +585,7 @@ internal static class RecordingChecks
                 fail($"TECH-68: the key {key} does not start with the store's prefix \"{prefix}\".");
             }
 
-            if (unique.IsMatch(key) && !UniqueKeyCommands.Contains(line.Command))
+            if (unique.IsMatch(key) && !_uniqueKeyCommands.Contains(line.Command))
             {
                 fail($"TECH-56: the unique key {key} is written by {line.Command}; unique keys are written only with SET NX PX.");
             }

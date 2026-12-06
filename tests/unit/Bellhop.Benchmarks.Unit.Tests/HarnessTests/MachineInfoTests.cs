@@ -4,9 +4,9 @@ namespace Bellhop.Benchmarks.Tests.HarnessTests;
 
 public sealed class MachineInfoTests
 {
-    private const long GiB = SampleResults.GiB;
+    private const long _giB = SampleResults.GiB;
 
-    private const string TypicalCpuInfo = """
+    private const string _typicalCpuInfo = """
         processor	: 0
         vendor_id	: AuthenticAMD
         cpu family	: 25
@@ -21,13 +21,13 @@ public sealed class MachineInfoTests
         model name	: AMD EPYC 9V74 80-Core Processor
         """;
 
-    private const string TypicalMemInfo = """
+    private const string _typicalMemInfo = """
         MemTotal:       16365432 kB
         MemFree:         9876543 kB
         MemAvailable:   12345678 kB
         """;
 
-    private const string ArmCpuInfo = """
+    private const string _armCpuInfo = """
         processor	: 0
         BogoMIPS	: 50.00
         Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32
@@ -37,15 +37,15 @@ public sealed class MachineInfoTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [InlineData("github-hosted", 2, 7 * GiB, true)]
-    [InlineData("github-hosted", 2, 8 * GiB, true)]
-    [InlineData("github-hosted", 2, (8 * GiB) + 1, false)]
-    [InlineData("github-hosted", 4, 7 * GiB, false)]
-    [InlineData("github-hosted", 1, 7 * GiB, false)]
-    [InlineData("self-hosted", 2, 7 * GiB, false)]
-    [InlineData("GitHub-Hosted", 2, 7 * GiB, false)]
-    [InlineData("", 2, 7 * GiB, false)]
-    [InlineData(null, 2, 7 * GiB, false)]
+    [InlineData("github-hosted", 2, 7 * _giB, true)]
+    [InlineData("github-hosted", 2, 8 * _giB, true)]
+    [InlineData("github-hosted", 2, (8 * _giB) + 1, false)]
+    [InlineData("github-hosted", 4, 7 * _giB, false)]
+    [InlineData("github-hosted", 1, 7 * _giB, false)]
+    [InlineData("self-hosted", 2, 7 * _giB, false)]
+    [InlineData("GitHub-Hosted", 2, 7 * _giB, false)]
+    [InlineData("", 2, 7 * _giB, false)]
+    [InlineData(null, 2, 7 * _giB, false)]
     public void IsReferenceMachine_HoldsOnlyForAGithubHostedRunnerWith2ProcessorsAndAtMost8GiB(
         string? runnerEnvironment, int processorCount, long memoryLimitBytes, bool expected)
     {
@@ -63,10 +63,10 @@ public sealed class MachineInfoTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [InlineData(6 * GiB, 8 * GiB, true)]
-    [InlineData(6 * GiB, (8 * GiB) + 1, false)]
-    [InlineData(6 * GiB, 10 * GiB, false)]
-    [InlineData(9 * GiB, 8 * GiB, true)]
+    [InlineData(6 * _giB, 8 * _giB, true)]
+    [InlineData(6 * _giB, (8 * _giB) + 1, false)]
+    [InlineData(6 * _giB, 10 * _giB, false)]
+    [InlineData(9 * _giB, 8 * _giB, true)]
     public void ReferenceMachine_IsJudgedOnTheMemoryLimitNotTheGcsShare(long availableMemoryBytes, long memoryLimitBytes, bool expected)
     {
         // A 10 GiB container leaves the GC 7.5 GiB by default, which alone would pass for a reference runner.
@@ -77,9 +77,9 @@ public sealed class MachineInfoTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [InlineData("8589934592", 8 * GiB)]
-    [InlineData("8589934592\n", 8 * GiB)]
-    [InlineData("  8589934592  ", 8 * GiB)]
+    [InlineData("8589934592", 8 * _giB)]
+    [InlineData("8589934592\n", 8 * _giB)]
+    [InlineData("  8589934592  ", 8 * _giB)]
     [InlineData("1", 1L)]
     [InlineData("4611686018427387903", (1L << 62) - 1)]
     public void CgroupMemoryLimit_PositiveWholeNumber_IsTheLimitInBytes(string text, long expected)
@@ -124,15 +124,15 @@ public sealed class MachineInfoTests
     [Trait("Req", "TECH-123")]
     public void PhysicalMemoryFromMemInfo_KilobytesLine_IsTheTotalInBytes()
     {
-        MachineInfo.PhysicalMemoryFromMemInfo(Lines(TypicalMemInfo)).Should().Be(16_365_432L * 1024);
+        MachineInfo.PhysicalMemoryFromMemInfo(Lines(_typicalMemInfo)).Should().Be(16_365_432L * 1024);
     }
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [InlineData("MemTotal:       8388608 kB", 8 * GiB)]
-    [InlineData("MemTotal:8388608 kB", 8 * GiB)]
-    [InlineData("MemTotal:       8388608   kB", 8 * GiB)]
-    [InlineData("MemTotal:       8589934592", 8 * GiB)]
+    [InlineData("MemTotal:       8388608 kB", 8 * _giB)]
+    [InlineData("MemTotal:8388608 kB", 8 * _giB)]
+    [InlineData("MemTotal:       8388608   kB", 8 * _giB)]
+    [InlineData("MemTotal:       8589934592", 8 * _giB)]
     public void PhysicalMemoryFromMemInfo_MemTotalWithOrWithoutTheUnit_IsTheTotalInBytes(string line, long expected)
     {
         MachineInfo.PhysicalMemoryFromMemInfo(["MemFree:         1024 kB", line]).Should().Be(expected);
@@ -169,12 +169,12 @@ public sealed class MachineInfoTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [InlineData(8 * GiB, 16 * GiB, 8 * GiB, "cgroup v2 memory.max")]
-    [InlineData(8 * GiB, 8 * GiB, 8 * GiB, "cgroup v2 memory.max")]
-    [InlineData(16 * GiB, 8 * GiB, 8 * GiB, "physical memory, below the cgroup v2 memory.max limit")]
+    [InlineData(8 * _giB, 16 * _giB, 8 * _giB, "cgroup v2 memory.max")]
+    [InlineData(8 * _giB, 8 * _giB, 8 * _giB, "cgroup v2 memory.max")]
+    [InlineData(16 * _giB, 8 * _giB, 8 * _giB, "physical memory, below the cgroup v2 memory.max limit")]
     public void ChooseMemoryLimit_CgroupLimitSet_IsTheLowerOfItAndPhysicalMemory(long cgroupLimit, long physical, long expectedBytes, string expectedSource)
     {
-        MachineInfo.ChooseMemoryLimit(cgroupLimit, "cgroup v2 memory.max", physical, gcAvailable: 3 * GiB)
+        MachineInfo.ChooseMemoryLimit(cgroupLimit, "cgroup v2 memory.max", physical, gcAvailable: 3 * _giB)
             .Should().Be((expectedBytes, expectedSource));
     }
 
@@ -182,31 +182,31 @@ public sealed class MachineInfoTests
     [Trait("Req", "TECH-123")]
     public void ChooseMemoryLimit_CgroupLimitButNoPhysicalMemory_IsTheCgroupLimit()
     {
-        MachineInfo.ChooseMemoryLimit(8 * GiB, "cgroup v1 memory.limit_in_bytes", physicalMemory: null, gcAvailable: 3 * GiB)
-            .Should().Be((8 * GiB, "cgroup v1 memory.limit_in_bytes"));
+        MachineInfo.ChooseMemoryLimit(8 * _giB, "cgroup v1 memory.limit_in_bytes", physicalMemory: null, gcAvailable: 3 * _giB)
+            .Should().Be((8 * _giB, "cgroup v1 memory.limit_in_bytes"));
     }
 
     [Fact]
     [Trait("Req", "TECH-123")]
     public void ChooseMemoryLimit_NoCgroupLimit_IsPhysicalMemory()
     {
-        MachineInfo.ChooseMemoryLimit(cgroupLimit: null, "cgroup v2 memory.max", 16 * GiB, gcAvailable: 3 * GiB)
-            .Should().Be((16 * GiB, "physical memory"));
+        MachineInfo.ChooseMemoryLimit(cgroupLimit: null, "cgroup v2 memory.max", 16 * _giB, gcAvailable: 3 * _giB)
+            .Should().Be((16 * _giB, "physical memory"));
     }
 
     [Fact]
     [Trait("Req", "TECH-123")]
     public void ChooseMemoryLimit_NeitherRead_IsTheGcsAvailableMemory()
     {
-        MachineInfo.ChooseMemoryLimit(cgroupLimit: null, string.Empty, physicalMemory: null, gcAvailable: 3 * GiB)
-            .Should().Be((3 * GiB, "the GC's available memory"));
+        MachineInfo.ChooseMemoryLimit(cgroupLimit: null, string.Empty, physicalMemory: null, gcAvailable: 3 * _giB)
+            .Should().Be((3 * _giB, "the GC's available memory"));
     }
 
     [Fact]
     [Trait("Req", "TECH-123")]
     public void ChooseMemoryLimit_NoCgroupSource_IsRejected()
     {
-        var act = () => MachineInfo.ChooseMemoryLimit(null, null!, null, 3 * GiB);
+        var act = () => MachineInfo.ChooseMemoryLimit(null, null!, null, 3 * _giB);
 
         act.Should().ThrowExactly<ArgumentNullException>().WithParameterName("cgroupSource");
     }
@@ -215,14 +215,14 @@ public sealed class MachineInfoTests
     [Trait("Req", "TECH-123")]
     public void CpuModelFromCpuInfo_TypicalText_GivesTheFirstModelNameAndSkipsTheModelNumber()
     {
-        MachineInfo.CpuModelFromCpuInfo(Lines(TypicalCpuInfo)).Should().Be("AMD EPYC 7763 64-Core Processor");
+        MachineInfo.CpuModelFromCpuInfo(Lines(_typicalCpuInfo)).Should().Be("AMD EPYC 7763 64-Core Processor");
     }
 
     [Fact]
     [Trait("Req", "TECH-123")]
     public void CpuModelFromCpuInfo_NoModelNameLine_IsNull()
     {
-        MachineInfo.CpuModelFromCpuInfo(Lines(ArmCpuInfo)).Should().BeNull();
+        MachineInfo.CpuModelFromCpuInfo(Lines(_armCpuInfo)).Should().BeNull();
     }
 
     [Fact]

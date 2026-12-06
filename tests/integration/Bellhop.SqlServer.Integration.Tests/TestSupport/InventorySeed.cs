@@ -37,7 +37,7 @@ internal static class InventorySeed
 
     // The tables whose indexes a half's rows would be written into one row at a time: they are disabled for the insert
     // and built after it from the sorted rows, which is several times faster.
-    private const string DisableIndexes = """
+    private const string _disableIndexes = """
         DECLARE @sql nvarchar(max) = N'';
         SELECT @sql += CONCAT(N'ALTER INDEX ', QUOTENAME(i.name), N' ON bellhop.', QUOTENAME(t.name), N' DISABLE;', NCHAR(10))
         FROM sys.indexes AS i JOIN sys.tables AS t ON t.object_id = i.object_id
@@ -47,7 +47,7 @@ internal static class InventorySeed
 
     // After the first half the tables were filled in key order, so only the disabled indexes are built; after the second,
     // whose rows went between the first's, every index of every table is rebuilt, so pages are as full at both sizes.
-    private const string BuildIndexes = """
+    private const string _buildIndexes = """
         DECLARE @sql nvarchar(max) = N'';
         IF @half = 0
             SELECT @sql += CONCAT(N'ALTER INDEX ', QUOTENAME(i.name), N' ON bellhop.', QUOTENAME(t.name), N' REBUILD;', NCHAR(10))
@@ -63,15 +63,15 @@ internal static class InventorySeed
         """;
 
     // The seed gives identities their values, which moves each identity past them; the sequence of claim order is moved here.
-    private const string Sequences = """
+    private const string _sequences = """
         DECLARE @next bigint = (SELECT COALESCE(MAX(enqueue_order), 0) + 1 FROM bellhop.jobs);
         DECLARE @sql nvarchar(max) = CONCAT(N'ALTER SEQUENCE bellhop.enqueue_order RESTART WITH ', @next, N';');
         EXEC (@sql);
         """;
 
-    private static readonly string[] Statements =
+    private static readonly string[] _statements =
     [
-        DisableIndexes,
+        _disableIndexes,
         """
         CREATE TABLE #seed (id bigint NOT NULL PRIMARY KEY, ns nvarchar(32) NOT NULL, state int NOT NULL, batch bigint NULL,
             name nvarchar(200) NOT NULL, queue nvarchar(200) NOT NULL, hx bigint NOT NULL, hy bigint NOT NULL, created_at datetime2(7) NOT NULL,
@@ -330,8 +330,8 @@ internal static class InventorySeed
         SELECT CONCAT(N'rule-', x), 0, N'ops', NULL, NULL, NULL, NULL, 0, 0, 0
         FROM (VALUES (0), (1), (2), (3), (4)) AS v(x) WHERE @half = 0
         """,
-        BuildIndexes,
-        Sequences,
+        _buildIndexes,
+        _sequences,
     ];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -340,7 +340,7 @@ internal static class InventorySeed
     public static async Task SeedAsync(TestDatabase db, DateTimeOffset anchor, int half)
     {
         await using var connection = await db.OpenAsync();
-        foreach (var statement in Statements)
+        foreach (var statement in _statements)
         {
             // A statement of the seed can take tens of seconds on a loaded machine. One with parameters runs in a scope of
             // its own (sp_executesql), so the statement that creates the seed's temporary table has none: the table is the

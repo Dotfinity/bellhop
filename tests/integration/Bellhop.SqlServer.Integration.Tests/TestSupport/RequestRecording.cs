@@ -14,10 +14,10 @@ namespace Bellhop.SqlServer.Tests.TestSupport;
 /// <remarks>The session is the server's, so it needs ALTER ANY EVENT SESSION; disposing drops it.</remarks>
 internal sealed class RequestRecording : IAsyncDisposable
 {
-    private const string Marker = "SELECT N'bellhop-request-recording-marker'";
-    private const string ResetConnection = "exec sp_reset_connection";
+    private const string _marker = "SELECT N'bellhop-request-recording-marker'";
+    private const string _resetConnection = "exec sp_reset_connection";
 
-    private static readonly string[] Events =
+    private static readonly string[] _events =
     [
         "sql_batch_completed", "rpc_completed", "begin_tran_completed", "commit_tran_completed",
         "rollback_tran_completed", "save_tran_completed", "promote_tran_completed",
@@ -45,7 +45,7 @@ internal sealed class RequestRecording : IAsyncDisposable
         var name = $"bellhop_requests_{Guid.NewGuid():N}";
         var events = string.Join(
             ",\n",
-            Events.Select(e => $"ADD EVENT sqlserver.{e} (WHERE sqlserver.client_app_name = N'{application.Replace("'", "''", StringComparison.Ordinal)}')"));
+            _events.Select(e => $"ADD EVENT sqlserver.{e} (WHERE sqlserver.client_app_name = N'{application.Replace("'", "''", StringComparison.Ordinal)}')"));
         var recording = new RequestRecording(adminConnectionString, connectionString, name);
         await recording.AdminAsync(
             $"""
@@ -73,16 +73,16 @@ internal sealed class RequestRecording : IAsyncDisposable
         await using (var connection = new SqlConnection(_connectionString))
         {
             await connection.OpenAsync(Ct);
-            await using var marker = new SqlCommand(Marker, connection);
+            await using var marker = new SqlCommand(_marker, connection);
             await marker.ExecuteNonQueryAsync(Ct);
         }
 
         IReadOnlyList<(string Event, string Statement)> requests = [];
         await Polling.UntilAsync(
-            async () => (requests = await ReadRecordedAsync()).Any(r => r.Statement == Marker),
+            async () => (requests = await ReadRecordedAsync()).Any(r => r.Statement == _marker),
             "the marker batch has been recorded",
             TimeSpan.FromSeconds(30));
-        return [.. requests.TakeWhile(r => r.Statement != Marker).Where(r => r.Statement != ResetConnection)];
+        return [.. requests.TakeWhile(r => r.Statement != _marker).Where(r => r.Statement != _resetConnection)];
     }
 
     public async ValueTask DisposeAsync() =>

@@ -15,12 +15,12 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class ApiKeyPropertyTests
 {
-    private const int Runs = 8;
-    private const int Steps = 40;
+    private const int _runs = 8;
+    private const int _steps = 40;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public static TheoryData<int> Seeds => [.. Enumerable.Range(0, Runs)];
+    public static TheoryData<int> Seeds => [.. Enumerable.Range(0, _runs)];
 
     [Theory]
     [MemberData(nameof(Seeds))]
@@ -48,7 +48,7 @@ public sealed class ApiKeyPropertyTests
             model.Add(new ModelKey(name, await app.SeedKeyAsync(name, scope, expiresAt), scope, "seed", app.Clock.GetUtcNow(), expiresAt));
         }
 
-        for (var step = 0; step < Steps; step++)
+        for (var step = 0; step < _steps; step++)
         {
             var now = app.Clock.GetUtcNow();
             var action = random.Next(10);

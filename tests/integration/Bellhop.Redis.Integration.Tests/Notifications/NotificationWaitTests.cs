@@ -17,10 +17,10 @@ namespace Bellhop.Redis.Tests.Notifications;
 public sealed class NotificationWaitTests(RedisServer server) : RedisTest(server)
 {
     // Only bounds a wait on what is due at once, so a broken build fails instead of hanging.
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(15);
 
     // How long a wait that must not end is watched; news on Redis arrives in milliseconds.
-    private static readonly TimeSpan Watched = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan _watched = TimeSpan.FromMilliseconds(300);
 
     [Fact]
     [Trait("Req", "REQ-516")]
@@ -29,17 +29,17 @@ public sealed class NotificationWaitTests(RedisServer server) : RedisTest(server
         var inner = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
         var writer = Wrap(inner);
         var waiter = Wrap(inner);
-        await waiter.WaitForWorkAsync(Ct).WaitAsync(Within, Ct);
+        await waiter.WaitForWorkAsync(Ct).WaitAsync(_within, Ct);
 
         for (var round = 0; round < 3; round++)
         {
             var wait = waiter.WaitForWorkAsync(Ct);
-            await Task.Delay(Watched, Ct);
+            await Task.Delay(_watched, Ct);
             wait.IsCompleted.Should().BeFalse("nothing was written in round {0} yet, and the in-memory store pushes nothing", round);
 
             await writer.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "node-a", Ct);
 
-            await wait.WaitAsync(Within, Ct);
+            await wait.WaitAsync(_within, Ct);
         }
     }
 
@@ -49,7 +49,7 @@ public sealed class NotificationWaitTests(RedisServer server) : RedisTest(server
     {
         var store = Wrap(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)), "orders");
 
-        var lines = await CallRecording.RecordAsync(Scope, () => store.WaitForWorkAsync(Ct).WaitAsync(Within, Ct));
+        var lines = await CallRecording.RecordAsync(Scope, () => store.WaitForWorkAsync(Ct).WaitAsync(_within, Ct));
 
         lines.Where(l => l.Line.Command == "SUBSCRIBE").SelectMany(l => l.Line.Arguments.Skip(1))
             .Where(c => c != RecordingChecks.ConfigurationChannel)
@@ -66,15 +66,15 @@ public sealed class NotificationWaitTests(RedisServer server) : RedisTest(server
         var news = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var (inner, script) = ScriptedStore.Over(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)));
         var store = Wrap(inner);
-        await store.WaitForWorkAsync(Ct).WaitAsync(Within, Ct);
+        await store.WaitForWorkAsync(Ct).WaitAsync(_within, Ct);
         script.WaitForWork = ct => news.Task.WaitAsync(ct);
 
         var wait = store.WaitForWorkAsync(Ct);
-        await Task.Delay(Watched, Ct);
+        await Task.Delay(_watched, Ct);
         wait.IsCompleted.Should().BeFalse("neither Redis nor the wrapped store has news");
         news.SetResult();
 
-        await wait.WaitAsync(Within, Ct);
+        await wait.WaitAsync(_within, Ct);
     }
 
     [Fact]
@@ -84,17 +84,17 @@ public sealed class NotificationWaitTests(RedisServer server) : RedisTest(server
         var inner = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
         var writer = Wrap(inner);
         var waiter = Wrap(inner);
-        await waiter.WaitForWorkAsync(Ct).WaitAsync(Within, Ct);
+        await waiter.WaitForWorkAsync(Ct).WaitAsync(_within, Ct);
         var before = (await Scope.AllRecordedAsync()).Count;
 
         await writer.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "node-a", Ct);
         await Polling.UntilAsync(
-            async () => (await Scope.AllRecordedAsync()).Skip(before).Any(l => l.Line.Command == "PUBLISH"), "the write published", Within);
-        await Task.Delay(Watched, Ct);
+            async () => (await Scope.AllRecordedAsync()).Skip(before).Any(l => l.Line.Command == "PUBLISH"), "the write published", _within);
+        await Task.Delay(_watched, Ct);
 
         await waiter.WaitForWorkAsync(Ct).WaitAsync(TimeSpan.FromSeconds(1), Ct);
         var next = waiter.WaitForWorkAsync(Ct);
-        await Task.Delay(Watched, Ct);
+        await Task.Delay(_watched, Ct);
         next.IsCompleted.Should().BeFalse("the news ended one wait; nothing new arrived since");
     }
 
@@ -119,7 +119,7 @@ public sealed class NotificationWaitTests(RedisServer server) : RedisTest(server
         var innerWaitEnded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var (inner, script) = ScriptedStore.Over(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)));
         var store = Wrap(inner);
-        await store.WaitForWorkAsync(Ct).WaitAsync(Within, Ct);
+        await store.WaitForWorkAsync(Ct).WaitAsync(_within, Ct);
         script.WaitForWork = async ct =>
         {
             try
@@ -136,8 +136,8 @@ public sealed class NotificationWaitTests(RedisServer server) : RedisTest(server
         var wait = store.WaitForWorkAsync(stop.Token);
         await stop.CancelAsync();
 
-        await FluentActions.Awaiting(() => wait.WaitAsync(Within, Ct)).Should().ThrowAsync<OperationCanceledException>();
-        (await innerWaitEnded.Task.WaitAsync(Within, Ct)).Should().BeTrue("the wrapped store's wait was cancelled, not left running");
+        await FluentActions.Awaiting(() => wait.WaitAsync(_within, Ct)).Should().ThrowAsync<OperationCanceledException>();
+        (await innerWaitEnded.Task.WaitAsync(_within, Ct)).Should().BeTrue("the wrapped store's wait was cancelled, not left running");
     }
 
     [Theory]
@@ -148,11 +148,11 @@ public sealed class NotificationWaitTests(RedisServer server) : RedisTest(server
     {
         var (inner, script) = ScriptedStore.Over(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)));
         var store = Wrap(inner);
-        await store.WaitForWorkAsync(Ct).WaitAsync(Within, Ct);
+        await store.WaitForWorkAsync(Ct).WaitAsync(_within, Ct);
         var failure = new InvalidOperationException("The wrapped store's wait failed.");
         script.WaitForWork = throwsAtOnce ? _ => throw failure : _ => Task.FromException(failure);
 
-        var thrown = await FluentActions.Awaiting(() => store.WaitForWorkAsync(Ct).WaitAsync(Within, Ct)).Should().ThrowAsync<InvalidOperationException>();
+        var thrown = await FluentActions.Awaiting(() => store.WaitForWorkAsync(Ct).WaitAsync(_within, Ct)).Should().ThrowAsync<InvalidOperationException>();
 
         thrown.Which.Should().BeSameAs(failure);
     }
@@ -175,12 +175,12 @@ public sealed class NotificationWaitTests(RedisServer server) : RedisTest(server
         script.WaitForWork = ct => news.Task.WaitAsync(ct);
 
         var wait = store.WaitForWorkAsync(Ct);
-        await Polling.UntilAsync(() => Task.FromResult(logs.Entries.Any(e => e.EventId.Name == "WakeupsNotSubscribed")), "the subscription failed", Within);
-        await Task.Delay(Watched, Ct);
+        await Polling.UntilAsync(() => Task.FromResult(logs.Entries.Any(e => e.EventId.Name == "WakeupsNotSubscribed")), "the subscription failed", _within);
+        await Task.Delay(_watched, Ct);
         wait.IsCompleted.Should().BeFalse("no subscription means no news from Redis, which is no reason to claim");
         news.SetResult();
 
-        await wait.WaitAsync(Within, Ct);
+        await wait.WaitAsync(_within, Ct);
         logs.Entries.Should().NotContain(e => e.Exception != null && e.Exception.ToString().Contains(SecretScan.CanaryPassword, StringComparison.Ordinal));
     }
 

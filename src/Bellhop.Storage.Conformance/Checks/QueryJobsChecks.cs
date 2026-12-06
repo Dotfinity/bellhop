@@ -12,14 +12,14 @@ internal static class QueryJobsChecks
 {
     public const string TraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
-    private static readonly JobQuery Any = new();
-    private static readonly TimeSpan Microsecond = TimeSpan.FromMicroseconds(1);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
-    private static readonly Comparer<JobId> Ordinal = Comparer<JobId>.Create((x, y) => string.CompareOrdinal(x.Value, y.Value));
+    private static readonly JobQuery _any = new();
+    private static readonly TimeSpan _microsecond = TimeSpan.FromMicroseconds(1);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly Comparer<JobId> _ordinal = Comparer<JobId>.Create((x, y) => string.CompareOrdinal(x.Value, y.Value));
 
-    private static readonly ImmutableArray<string> Names = ["PlainJob", "send-email", "Send-Email", "send-email-v2"];
-    private static readonly ImmutableArray<string> Queues = ["default", "mail", "Mail"];
-    private static readonly ImmutableArray<string> Values = ["vip", "VIP", " ", "vip "];
+    private static readonly ImmutableArray<string> _names = ["PlainJob", "send-email", "Send-Email", "send-email-v2"];
+    private static readonly ImmutableArray<string> _queues = ["default", "mail", "Mail"];
+    private static readonly ImmutableArray<string> _values = ["vip", "VIP", " ", "vip "];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -31,9 +31,9 @@ internal static class QueryJobsChecks
             ids.Add(await s.CreateAsync(createdAt: ConformanceTime.Start.AddMinutes(i)));
         }
 
-        var page = await s.Store.QueryJobsAsync(Any, new JobIndexPage(JobIndexPage.MaxSize), Ct);
+        var page = await s.Store.QueryJobsAsync(_any, new JobIndexPage(JobIndexPage.MaxSize), Ct);
 
-        ids.Should().BeInAscendingOrder(Ordinal, "the store gives ids in the order the jobs were created");
+        ids.Should().BeInAscendingOrder(_ordinal, "the store gives ids in the order the jobs were created");
         page.Select(j => j.Id).Should().Equal(Enumerable.Reverse(ids));
     }
 
@@ -60,7 +60,7 @@ internal static class QueryJobsChecks
         (await ReadAsync(s, null)).Should().Equal(kept);
 
         static async Task<IReadOnlyList<JobId>> ReadAsync(QueryStore s, JobId? after) =>
-            (await s.Store.QueryJobsAsync(Any, new JobIndexPage(JobIndexPage.MaxSize, after), Ct)).Select(j => j.Id).ToList();
+            (await s.Store.QueryJobsAsync(_any, new JobIndexPage(JobIndexPage.MaxSize, after), Ct)).Select(j => j.Id).ToList();
     }
 
     public static async Task PagesOfEverySize_ReturnEachJobOnce_InOrderAsync(QueryStore s)
@@ -75,7 +75,7 @@ internal static class QueryJobsChecks
         var even = all.Where((_, i) => i % 2 == 0).ToList();
         for (var size = 1; size <= all.Count + 1; size++)
         {
-            (await ReadAllPagesAsync(s.Store, Any, size)).Select(j => j.Id).Should().Equal(all, "pages of {0}", size);
+            (await ReadAllPagesAsync(s.Store, _any, size)).Select(j => j.Id).Should().Equal(all, "pages of {0}", size);
             (await ReadAllPagesAsync(s.Store, new JobQuery(queue: "even"), size)).Select(j => j.Id).Should().Equal(even, "pages of {0}", size);
         }
     }
@@ -188,9 +188,9 @@ internal static class QueryJobsChecks
     {
         var from = ConformanceTime.Start.AddHours(1);
         var before = from.AddHours(1);
-        var justBeforeFrom = await s.CreateAsync(createdAt: from - Microsecond);
+        var justBeforeFrom = await s.CreateAsync(createdAt: from - _microsecond);
         var atFrom = await s.CreateAsync(createdAt: from);
-        var justBeforeEnd = await s.CreateAsync(createdAt: before - Microsecond);
+        var justBeforeEnd = await s.CreateAsync(createdAt: before - _microsecond);
         var atEnd = await s.CreateAsync(createdAt: before);
 
         (await ReadIdsAsync(s.Store, new JobQuery(createdFrom: from))).Should().Equal([atEnd, justBeforeEnd, atFrom], "the start is inclusive");
@@ -198,7 +198,7 @@ internal static class QueryJobsChecks
         (await ReadIdsAsync(s.Store, new JobQuery(createdFrom: from, createdBefore: before))).Should().Equal(justBeforeEnd, atFrom);
         (await ReadIdsAsync(s.Store, new JobQuery(createdFrom: from.ToOffset(TimeSpan.FromHours(5)), createdBefore: before.ToOffset(TimeSpan.FromHours(-3)))))
             .Should().Equal([justBeforeEnd, atFrom], "the same instants at other offsets");
-        (await ReadIdsAsync(s.Store, new JobQuery(createdFrom: before + Microsecond))).Should().BeEmpty();
+        (await ReadIdsAsync(s.Store, new JobQuery(createdFrom: before + _microsecond))).Should().BeEmpty();
     }
 
     public static async Task EveryCriterionGiven_MustMatchAsync(QueryStore s)
@@ -216,7 +216,7 @@ internal static class QueryJobsChecks
         await MatchingAsync(tag: "other");
         await MatchingAsync(correlationId: "other");
         await MatchingAsync(parentId: match);
-        await MatchingAsync(createdAt: from - Microsecond);
+        await MatchingAsync(createdAt: from - _microsecond);
         await MatchingAsync(createdAt: before);
 
         var query = new JobQuery(JobState.Enqueued, ["PlainJob", "send-email"], "mail", "vip", "order-42", parent, from, before);
@@ -242,7 +242,7 @@ internal static class QueryJobsChecks
 
     public static async Task AQueryMatchingNothing_ReadsAnEmptyPageAsync(QueryStore s)
     {
-        (await ReadIdsAsync(s.Store, Any)).Should().BeEmpty("the store is empty");
+        (await ReadIdsAsync(s.Store, _any)).Should().BeEmpty("the store is empty");
         await s.CreateAsync(name: "PlainJob", queue: "default");
         await s.Store.AddAsync(await s.CreateAsync(JobState.Failed), IJobIndex.TagIndex, "vip", Ct);
 
@@ -270,7 +270,7 @@ internal static class QueryJobsChecks
         await s.CreateAsync(JobState.Unroutable);
         await s.CreateAsync(JobState.Awaiting);
 
-        var page = await s.Store.QueryJobsAsync(Any, new JobIndexPage(JobIndexPage.MaxSize), Ct);
+        var page = await s.Store.QueryJobsAsync(_any, new JobIndexPage(JobIndexPage.MaxSize), Ct);
 
         page.Should().HaveCount(8);
         foreach (var summary in page)
@@ -320,7 +320,7 @@ internal static class QueryJobsChecks
         run = await ClaimAsync(s, retried);
         (await s.Store.SetJobProgressAsync(retried, run.LeaseToken, 0.9, "attempt 1", Ct)).Should().BeTrue();
         (await s.Store.MarkJobFailedAsync(
-            retried, run.LeaseToken, QueryStore.Node, Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+            retried, run.LeaseToken, QueryStore.Node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         await s.PassTimeAsync(TimeSpan.FromSeconds(1));
         (await s.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Contain(retried, "its retry is due once time passes");
         run = await ClaimAsync(s, retried);
@@ -353,7 +353,7 @@ internal static class QueryJobsChecks
         };
         var reads = new (string What, JobQuery Query, JobId[] Matched)[]
         {
-            ("every job", Any, [ranWithout, none, zero, retried, finished, replaced]),
+            ("every job", _any, [ranWithout, none, zero, retried, finished, replaced]),
             ("the processing jobs", new JobQuery(state: JobState.Processing), [zero, retried, replaced]),
             ("the tag", new JobQuery(tag: "vip"), [none, finished, replaced]),
             ("the tag and a state", new JobQuery(tag: "vip", state: JobState.Succeeded), [finished]),
@@ -390,9 +390,9 @@ internal static class QueryJobsChecks
 
         await FluentActions.Awaiting(() => s.Store.QueryJobsAsync(null!, new JobIndexPage(10), Ct))
             .Should().ThrowAsync<ArgumentNullException>().WithParameterName("query");
-        await FluentActions.Awaiting(() => s.Store.QueryJobsAsync(Any, null!, Ct))
+        await FluentActions.Awaiting(() => s.Store.QueryJobsAsync(_any, null!, Ct))
             .Should().ThrowAsync<ArgumentNullException>().WithParameterName("page");
-        await FluentActions.Awaiting(() => s.Store.QueryJobsAsync(Any, new JobIndexPage(10), cancelled.Token))
+        await FluentActions.Awaiting(() => s.Store.QueryJobsAsync(_any, new JobIndexPage(10), cancelled.Token))
             .Should().ThrowAsync<OperationCanceledException>();
     }
 
@@ -409,16 +409,16 @@ internal static class QueryJobsChecks
         for (var i = 0; i < count; i++)
         {
             var parent = created.Count > 0 && random.Chance() ? random.Pick(created) : null;
-            var id = await s.CreateAsync(random.Pick(states), random.Pick(times), random.Pick(Names), random.Pick(Queues), parent);
+            var id = await s.CreateAsync(random.Pick(states), random.Pick(times), random.Pick(_names), random.Pick(_queues), parent);
             created.Add(id);
             for (var tags = random.Next(3); tags > 0; tags--)
             {
-                await s.Store.AddAsync(id, IJobIndex.TagIndex, random.Pick(Values), Ct);
+                await s.Store.AddAsync(id, IJobIndex.TagIndex, random.Pick(_values), Ct);
             }
 
             if (random.Chance())
             {
-                await s.Store.AddAsync(id, IJobIndex.CorrelationIdIndex, random.Pick(Values), Ct);
+                await s.Store.AddAsync(id, IJobIndex.CorrelationIdIndex, random.Pick(_values), Ct);
             }
         }
 
@@ -431,16 +431,16 @@ internal static class QueryJobsChecks
             }
         }
 
-        await s.Store.AddAsync(new JobId("nosuchjob"), IJobIndex.TagIndex, random.Pick(Values), Ct);
-        await s.Store.AddAsync(new JobId("0000000000000099999"), IJobIndex.CorrelationIdIndex, random.Pick(Values), Ct);
+        await s.Store.AddAsync(new JobId("nosuchjob"), IJobIndex.TagIndex, random.Pick(_values), Ct);
+        await s.Store.AddAsync(new JobId("0000000000000099999"), IJobIndex.CorrelationIdIndex, random.Pick(_values), Ct);
 
         var jobs = await s.AllJobsAsync();
-        var cases = new List<(string What, JobQuery Query, Func<JobInfo, bool> Matches)> { ("no criterion", Any, _ => true) };
+        var cases = new List<(string What, JobQuery Query, Func<JobInfo, bool> Matches)> { ("no criterion", _any, _ => true) };
         cases.AddRange(states.Select(state => ($"state {state}", new JobQuery(state: state), (Func<JobInfo, bool>)(j => j.State == state))));
-        var names = Names.Where(_ => random.Chance()).DefaultIfEmpty(random.Pick(Names)).ToList();
+        var names = _names.Where(_ => random.Chance()).DefaultIfEmpty(random.Pick(_names)).ToList();
         cases.Add(($"names {string.Join(",", names)}", new JobQuery(names: names), j => names.Contains(j.Name, StringComparer.Ordinal)));
-        cases.AddRange(Queues.Select(queue => ($"queue {queue}", new JobQuery(queue: queue), (Func<JobInfo, bool>)(j => j.Queue == queue))));
-        foreach (var value in Values)
+        cases.AddRange(_queues.Select(queue => ($"queue {queue}", new JobQuery(queue: queue), (Func<JobInfo, bool>)(j => j.Queue == queue))));
+        foreach (var value in _values)
         {
             var tagged = await FiledAsync(s.Store, IJobIndex.TagIndex, value);
             var correlated = await FiledAsync(s.Store, IJobIndex.CorrelationIdIndex, value);
@@ -461,7 +461,7 @@ internal static class QueryJobsChecks
 
         foreach (var (what, query, matches) in cases)
         {
-            var expected = jobs.Where(matches).Select(j => j.Id).OrderDescending(Ordinal).ToList();
+            var expected = jobs.Where(matches).Select(j => j.Id).OrderDescending(_ordinal).ToList();
             var size = random.Next(1, 6);
 
             var read = await ReadAllPagesAsync(s.Store, query, size);

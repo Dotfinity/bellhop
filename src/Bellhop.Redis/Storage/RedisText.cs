@@ -13,7 +13,7 @@ namespace Bellhop.Redis.Storage;
 /// </remarks>
 internal static class RedisText
 {
-    private const char Missing = '~';
+    private const char _missing = '~';
 
     /// <summary>
     /// A user-supplied part of a key name, encoded as docs/redis-key-layout.md says: <c>%</c>, <c>:</c>, <c>{</c> and
@@ -93,7 +93,7 @@ internal static class RedisText
     {
         if (text is null)
         {
-            packed.Append(Missing);
+            packed.Append(_missing);
             return;
         }
 
@@ -108,7 +108,7 @@ internal static class RedisText
         var position = 0;
         while (position < packed.Length)
         {
-            if (packed[position] == Missing)
+            if (packed[position] == _missing)
             {
                 texts.Add(null);
                 position++;

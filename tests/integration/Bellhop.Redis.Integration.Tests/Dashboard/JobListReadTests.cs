@@ -12,9 +12,9 @@ namespace Bellhop.Redis.Tests.Dashboard;
 /// </summary>
 public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
-    private static readonly string[] PageOfFive = ["BYSCORE", "REV", "LIMIT", "0", "5"];
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly string[] _pageOfFive = ["BYSCORE", "REV", "LIMIT", "0", "5"];
 
     [Fact]
     [Trait("Req", "TECH-66")]
@@ -32,7 +32,7 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
         tagged.Should().HaveCount(5).And.OnlyContain(j => j.Queue == "mail");
         var lines = (await Scope.RecordedAsync()).Skip(before).Where(l => !RecordingChecks.IsConnectionManagement(l)).ToList();
         lines.Select(l => l.Command).Distinct().Should().BeSubsetOf(["ZRANGE", "HMGET", "ZCARD"], "a page reads index sets and job hashes only");
-        lines.Where(l => l.Command == "ZRANGE").Should().OnlyContain(l => l.Arguments.Skip(4).SequenceEqual(PageOfFive));
+        lines.Where(l => l.Command == "ZRANGE").Should().OnlyContain(l => l.Arguments.Skip(4).SequenceEqual(_pageOfFive));
         lines.Count(l => l.Command == "HMGET").Should().BeLessThanOrEqualTo(15, "the first page reads its five jobs, the filtered one at most two pages of the smaller set");
     }
 
@@ -56,7 +56,7 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
 
         for (var i = 0; i < 50; i++)
         {
-            (await store.ClaimJobAsync(new JobClaim("node-a", ["q-1"], ["PlainJob", "OtherJob"], Lease), Ct)).Should().NotBeNull();
+            (await store.ClaimJobAsync(new JobClaim("node-a", ["q-1"], ["PlainJob", "OtherJob"], _lease), Ct)).Should().NotBeNull();
         }
 
         var first = await PageAsync(store, new JobQuery(state: JobState.Enqueued), new JobIndexPage(size));
@@ -146,7 +146,7 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
         var store = Scope.CreateStore();
         var twice = await RunAsync(store, succeed: true);
         (await store.RequeueJobAsync(twice, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
-        var claim = (await store.ClaimJobByIdAsync(twice, "node-a", Lease, Ct)).Claimed!;
+        var claim = (await store.ClaimJobByIdAsync(twice, "node-a", _lease, Ct)).Claimed!;
         (await store.MarkJobSucceededAsync(twice, claim.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
         await RunAsync(store, succeed: false);
         await store.CreateJobAsync(new NewJob("PlainJob", "{}", "mail"), "client", Ct);
@@ -174,7 +174,7 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
         await store.CreateJobsAsync(
             [new NewJob("PlainJob", "{}", "mail"), new NewJob("PlainJob", "{}", "mail", priority: 5), new NewJob("PlainJob", "{}", "reports")], "client", Ct);
         var claimed = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "billing"), "client", Ct)).JobId;
-        (await store.ClaimJobByIdAsync(claimed, "node-a", Lease, Ct)).Claimed.Should().NotBeNull();
+        (await store.ClaimJobByIdAsync(claimed, "node-a", _lease, Ct)).Claimed.Should().NotBeNull();
         (await store.SetQueuePausedAsync("reports", true, Ct)).Should().BeTrue();
 
         (await store.GetQueueDepthsAsync(Ct)).Should().BeEquivalentTo(new Dictionary<string, long> { ["mail"] = 2, ["reports"] = 1 });
@@ -208,10 +208,10 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
     private static async Task<JobId> RunAsync(RedisJobStore store, bool succeed)
     {
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        var claim = (await store.ClaimJobByIdAsync(id, "node-a", Lease, Ct)).Claimed!;
+        var claim = (await store.ClaimJobByIdAsync(id, "node-a", _lease, Ct)).Claimed!;
         var ended = succeed
             ? await store.MarkJobSucceededAsync(id, claim.LeaseToken, "node-a", null, Ct)
-            : await store.MarkJobFailedAsync(id, claim.LeaseToken, "node-a", Failure, TimeSpan.FromHours(10), JobTransitionReason.Failed, null, Ct);
+            : await store.MarkJobFailedAsync(id, claim.LeaseToken, "node-a", _failure, TimeSpan.FromHours(10), JobTransitionReason.Failed, null, Ct);
         ended.Should().NotBeNull();
         return id;
     }

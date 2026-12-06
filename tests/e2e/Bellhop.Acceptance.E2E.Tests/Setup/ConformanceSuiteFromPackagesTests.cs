@@ -22,19 +22,19 @@ namespace Bellhop.Acceptance.Tests.Setup;
 /// </remarks>
 public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
 {
-    private const string Suites = "Bellhop.Storage.Conformance";
-    private const string App = "AcceptanceConformance";
+    private const string _suites = "Bellhop.Storage.Conformance";
+    private const string _app = "AcceptanceConformance";
 
     // The servers the apps' fixtures take, as their own tests do.
-    private const string PostgresVariable = "BELLHOP_CONFORMANCE_POSTGRES";
-    private const string SqlServerVariable = "BELLHOP_SQLSERVER";
-    private const string RedisVariable = "BELLHOP_REDIS";
+    private const string _postgresVariable = "BELLHOP_CONFORMANCE_POSTGRES";
+    private const string _sqlServerVariable = "BELLHOP_SQLSERVER";
+    private const string _redisVariable = "BELLHOP_REDIS";
 
     // The suite's test cases (facts and theory rows) as the repository's runs of it count them, on each store.
-    private const int SuiteCases = 409;
+    private const int _suiteCases = 409;
 
     // Each store's skips, as class.test: the capability checks that do not apply to it.
-    private static readonly Dictionary<string, string[]> Skips = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, string[]> _skips = new(StringComparer.Ordinal)
     {
         ["InMemory"] =
         [
@@ -82,9 +82,9 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
         var records = AcceptanceRun.RecordsDirectory("conformance-suite");
         var app = await apps.GetConformanceAsync();
 
-        (await app.PackageReferencesAsync()).Should().BeEquivalentTo([Suites, "Bellhop.PostgreSql", "xunit.v3"], "a store author's project needs only the suite, its store and xUnit");
+        (await app.PackageReferencesAsync()).Should().BeEquivalentTo([_suites, "Bellhop.PostgreSql", "xunit.v3"], "a store author's project needs only the suite, its store and xUnit");
         var resolved = app.Dependencies().Packages.Where(p => p.Id.StartsWith("Bellhop", StringComparison.Ordinal)).ToList();
-        resolved.Select(p => p.Id).Distinct().Should().BeEquivalentTo(["Bellhop", "Bellhop.PostgreSql", Suites]);
+        resolved.Select(p => p.Id).Distinct().Should().BeEquivalentTo(["Bellhop", "Bellhop.PostgreSql", _suites]);
         resolved.Should().AllSatisfy(p => p.Version.Should().Be(apps.Version, "{0} is the packed one", p.Id));
         await File.WriteAllTextAsync(Path.Combine(records, "packages.txt"), await app.ListPackagesAsync(), Ct);
 
@@ -114,7 +114,7 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
         var records = AcceptanceRun.RecordsDirectory($"conformance-suite-{name.ToLowerInvariant()}{suffix}");
         var shared = store is ScenarioStore.InMemory or ScenarioStore.Postgres;
         var app = shared ? await apps.GetConformanceAsync() : await apps.GetStoreSuiteAsync(store);
-        var ns = shared ? $"{App}.{name}" : StoreSuite.For(store).Namespace;
+        var ns = shared ? $"{_app}.{name}" : StoreSuite.For(store).Namespace;
         await using var server = store switch
         {
             ScenarioStore.Postgres => await UpgradeStore.StartPostgresAsync(),
@@ -148,8 +148,8 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
                 observed.Add($"references {string.Join(", ", references)}");
                 observed.Add($"resolves {string.Join(", ", resolved.Select(p => $"{p.Id} {p.Version}").Distinct())}");
                 await File.WriteAllTextAsync(Path.Combine(records, "packages.txt"), await app.ListPackagesAsync(), Ct);
-                references.Should().BeEquivalentTo([Suites, package, "xunit.v3"]);
-                resolved.Select(p => p.Id).Distinct().Should().BeEquivalentTo(["Bellhop", package, Suites]);
+                references.Should().BeEquivalentTo([_suites, package, "xunit.v3"]);
+                resolved.Select(p => p.Id).Distinct().Should().BeEquivalentTo(["Bellhop", package, _suites]);
                 resolved.Should().AllSatisfy(p => p.Version.Should().Be(apps.Version, "{0} is the packed one", p.Id));
             });
 
@@ -159,14 +159,14 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
                 switch (store)
                 {
                     case ScenarioStore.Postgres:
-                        variables[PostgresVariable] = server!.ConnectionString;
+                        variables[_postgresVariable] = server!.ConnectionString;
                         break;
                     case ScenarioStore.SqlServer:
                         // A login that may create databases, on master, as the SQL Server tests' fixture takes it.
-                        variables[SqlServerVariable] = new SqlConnectionStringBuilder(server!.ConnectionString) { InitialCatalog = "master" }.ConnectionString;
+                        variables[_sqlServerVariable] = new SqlConnectionStringBuilder(server!.ConnectionString) { InitialCatalog = "master" }.ConnectionString;
                         break;
                     case ScenarioStore.Redis:
-                        variables[RedisVariable] = server!.ConnectionString;
+                        variables[_redisVariable] = server!.ConnectionString;
                         break;
                 }
 
@@ -197,8 +197,8 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
     internal static async Task RequireSuitePassesAsync(
         DemoApps apps, BuiltApp app, ClockedPostgres postgres, string records, IReadOnlyDictionary<string, string> variables, IReadOnlyList<string> stores)
     {
-        var environment = new Dictionary<string, string>(variables) { [PostgresVariable] = postgres.ConnectionString() };
-        var namespaces = stores.ToDictionary(s => s, s => $"{App}.{s}");
+        var environment = new Dictionary<string, string>(variables) { [_postgresVariable] = postgres.ConnectionString() };
+        var namespaces = stores.ToDictionary(s => s, s => $"{_app}.{s}");
         var (tests, failure, classes) = await RunSuiteAsync(apps, app, namespaces, environment, [postgres.Password], records);
         RequirePassed(tests, failure, classes, stores);
     }
@@ -215,7 +215,7 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
         string records)
     {
         // A suite added to the package later fails here until the app runs it on every store.
-        var packed = Path.Combine(app.Environment["NUGET_PACKAGES"], Suites.ToLowerInvariant(), apps.Version.ToLowerInvariant(), "lib", "net10.0", $"{Suites}.dll");
+        var packed = Path.Combine(app.Environment["NUGET_PACKAGES"], _suites.ToLowerInvariant(), apps.Version.ToLowerInvariant(), "lib", "net10.0", $"{_suites}.dll");
         var suites = PublicSuites(packed);
         suites.Should().NotBeEmpty();
         var classes = (
@@ -254,8 +254,8 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
         foreach (var store in stores)
         {
             var run = tests.Where(t => t.Store == store).ToList();
-            run.Should().HaveCountGreaterThanOrEqualTo(SuiteCases, "{0} runs every case of the suite that the repository's runs do", store);
-            run.Where(t => t.Result == "Skip").Select(t => t.Name).Should().BeEquivalentTo(Skips[store], "{0} skips only the checks of capabilities it does not have, or has", store);
+            run.Should().HaveCountGreaterThanOrEqualTo(_suiteCases, "{0} runs every case of the suite that the repository's runs do", store);
+            run.Where(t => t.Result == "Skip").Select(t => t.Name).Should().BeEquivalentTo(_skips[store], "{0} skips only the checks of capabilities it does not have, or has", store);
             run.Select(t => t.Class).Distinct().Should().BeEquivalentTo(classes.Where(c => c.Store == store).Select(c => c.Class), "every class of {0} runs tests", store);
         }
     }
@@ -306,7 +306,7 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
             for (var baseType = type.BaseType; baseType.Kind == HandleKind.TypeDefinition;)
             {
                 var definition = metadata.GetTypeDefinition((TypeDefinitionHandle)baseType);
-                if (metadata.GetString(definition.Namespace) == Suites && metadata.GetString(definition.Name) == "StoreConformance")
+                if (metadata.GetString(definition.Namespace) == _suites && metadata.GetString(definition.Name) == "StoreConformance")
                 {
                     suites.Add(metadata.GetString(type.Name));
                     break;
@@ -331,7 +331,7 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
             if (type.BaseType.Kind == HandleKind.TypeReference
                 && metadata.GetTypeReference((TypeReferenceHandle)type.BaseType) is var baseType
                 && metadata.GetString(baseType.Namespace) is var ns
-                && (ns == Suites || ns.StartsWith(Suites + ".", StringComparison.Ordinal)))
+                && (ns == _suites || ns.StartsWith(_suites + ".", StringComparison.Ordinal)))
             {
                 classes.Add((metadata.GetString(type.Namespace), metadata.GetString(type.Name), metadata.GetString(baseType.Name)));
             }

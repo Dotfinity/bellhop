@@ -9,8 +9,8 @@ namespace Bellhop.Acceptance.Tests.Scenarios;
 /// </summary>
 public sealed class SimultaneousNodeStartTests(DemoApps apps)
 {
-    private const string Recurring = "scenario-tick";
-    private const int Instants = 6;
+    private const string _recurring = "scenario-tick";
+    private const int _instants = 6;
 
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(ScenarioStores.Selected), MemberType = typeof(ScenarioStores))]
@@ -42,8 +42,8 @@ public sealed class SimultaneousNodeStartTests(DemoApps apps)
             var created = cluster.Logged(2100);
             var migrations = cluster.Logged(1008, 1029);
             observed.Add($"stored recurring jobs: {string.Join(", ", names)}; 2100 by {Describe(created)}; 2101 by {Describe(cluster.Logged(2101))}; 2107 by {Describe(cluster.Logged(2107))}; migrations {Describe(migrations)}");
-            names.Should().ContainSingle(n => n == Recurring);
-            created.Should().ContainSingle(l => l.Line.State["RecurringJobName"] == Recurring, "one node stores the definition");
+            names.Should().ContainSingle(n => n == _recurring);
+            created.Should().ContainSingle(l => l.Line.State["RecurringJobName"] == _recurring, "one node stores the definition");
             cluster.Logged(2101, 2107, 1002).Should().BeEmpty("no node updates it, fails to reconcile it or fails its start");
             cluster.Nodes.SelectMany(n => n.Logs).Where(l => l.IsBellhop && l.Level is "Error" or "Critical").Should().BeEmpty();
         });
@@ -51,9 +51,9 @@ public sealed class SimultaneousNodeStartTests(DemoApps apps)
         await record.StepAsync(OccurrenceStep, OccurrenceExpected, async observed =>
         {
             var occurrences = await Poll.UntilAsync(
-                () => cluster.Client.GetOccurrencesAsync(Recurring),
-                o => o.Count(x => x.JobId is not null) >= Instants,
-                $"{Instants} occurrences of {Recurring} have their jobs");
+                () => cluster.Client.GetOccurrencesAsync(_recurring),
+                o => o.Count(x => x.JobId is not null) >= _instants,
+                $"{_instants} occurrences of {_recurring} have their jobs");
             var started = occurrences.Where(o => o.JobId is not null).ToList();
             var ticks = cluster.Workers.Select(w => $"{w.Name} {w.ScenarioRuns().Count(r => r.Tag == "tick")}");
             var runs = started.Select(o => cluster.Runs().Count(r => r.Job == o.JobId)).ToList();

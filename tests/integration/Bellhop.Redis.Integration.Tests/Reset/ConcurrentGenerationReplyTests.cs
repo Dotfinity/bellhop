@@ -17,14 +17,14 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class ConcurrentGenerationReplyTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const string Node = "node-1";
-    private const int ClaimsPerKind = 6;
-    private const int Renewals = 6;
-    private const int Heartbeats = 4;
+    private const string _node = "node-1";
+    private const int _claimsPerKind = 6;
+    private const int _renewals = 6;
+    private const int _heartbeats = 4;
 
-    private static readonly TimeSpan LeaseDuration = new BellhopOptions().LeaseDuration;
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(30);
-    private static readonly TimeSpan HoldAtMost = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _leaseDuration = new BellhopOptions().LeaseDuration;
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan _holdAtMost = TimeSpan.FromSeconds(10);
 
     private readonly CapturingLoggerProvider _logs = new();
 
@@ -69,7 +69,7 @@ public sealed class ConcurrentGenerationReplyTests(RedisServer server) : RedisTe
         pass.Should().Be(before + 1, "the calls started one reconciliation");
 
         store.Reseeded(pass);
-        Scope.PassTime(LeaseDuration);
+        Scope.PassTime(_leaseDuration);
         await store.ClaimJobAsync(IdleClaim(), Ct);
 
         store.Readiness.State.Should().Be(RedisStoreState.Ready, "the one pass re-seeded the one start");
@@ -97,7 +97,7 @@ public sealed class ConcurrentGenerationReplyTests(RedisServer server) : RedisTe
             {
                 if (Volatile.Read(ref holding) && keys is [var generation, _] && generation == Scope.GenerationKey())
                 {
-                    await renewalsRan.Task.WaitAsync(HoldAtMost, Ct);
+                    await renewalsRan.Task.WaitAsync(_holdAtMost, Ct);
                 }
             },
             afterReply: async (keys, reply) =>
@@ -105,7 +105,7 @@ public sealed class ConcurrentGenerationReplyTests(RedisServer server) : RedisTe
                 if (Volatile.Read(ref holding) && keys.Length > 0 && leasedJobs.Contains(keys[0]))
                 {
                     var flagged = RedisGenerationRead.From(((RedisResult[])reply!)[0]).Flagged;
-                    if (Interlocked.Increment(ref renewed) == Renewals)
+                    if (Interlocked.Increment(ref renewed) == _renewals)
                     {
                         renewalsRan.SetResult();
                     }
@@ -126,13 +126,13 @@ public sealed class ConcurrentGenerationReplyTests(RedisServer server) : RedisTe
         var reset = await Scope.GenerationAsync();
         var pass = store.ReseedPassStarting();
         store.Reseeded(pass);
-        Scope.PassTime(LeaseDuration);
+        Scope.PassTime(_leaseDuration);
 
         Volatile.Write(ref holding, true);
         await ReleaseTogetherAsync(store, leases);
         Volatile.Write(ref holding, false);
 
-        crossedTheClear.Should().Be(Renewals, "every renewal read the flag before the clear and was taken in after the store became Ready");
+        crossedTheClear.Should().Be(_renewals, "every renewal read the flag before the clear and was taken in after the store became Ready");
         Named("StoreReconciled").Should().ContainSingle().Which.Value("Marker").Should().Be(reset.Marker);
         Named("StoreReconciliationJoined").Should().BeEmpty("a reply that read the flag before the clear does not join the value the clear ended");
         Named("StoreWasReset").Should().ContainSingle("only the reset before the calls");
@@ -145,16 +145,16 @@ public sealed class ConcurrentGenerationReplyTests(RedisServer server) : RedisTe
 
     private ILoggerFactory Factory() => LoggerFactory.Create(b => b.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
 
-    private static JobClaim Claim() => new(Node, ["default"], ["PlainJob"], Lease);
+    private static JobClaim Claim() => new(_node, ["default"], ["PlainJob"], _lease);
 
-    private static JobClaim IdleClaim() => new(Node, ["idle"], ["PlainJob"], Lease);
+    private static JobClaim IdleClaim() => new(_node, ["idle"], ["PlainJob"], _lease);
 
     private List<LogEntry> Named(string name) => [.. _logs.Entries.Where(e => e.EventId.Name == name)];
 
-    /// <summary>Whether <paramref name="condition"/> came to hold within <see cref="HoldAtMost"/>.</summary>
+    /// <summary>Whether <paramref name="condition"/> came to hold within <see cref="_holdAtMost"/>.</summary>
     private static async Task<bool> UntilAsync(Func<bool> condition)
     {
-        var deadline = DateTime.UtcNow + HoldAtMost;
+        var deadline = DateTime.UtcNow + _holdAtMost;
         while (!condition())
         {
             if (DateTime.UtcNow > deadline)
@@ -171,18 +171,18 @@ public sealed class ConcurrentGenerationReplyTests(RedisServer server) : RedisTe
     /// <summary>Claims the jobs the renewals renew, leaving as many enqueued for the claims that run the claim script.</summary>
     private static async Task<List<ClaimedJob>> ClaimJobsAsync(RedisJobStore store)
     {
-        for (var i = 0; i < Renewals + ClaimsPerKind; i++)
+        for (var i = 0; i < _renewals + _claimsPerKind; i++)
         {
             await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
         }
 
         var claimed = new List<ClaimedJob>();
-        for (var i = 0; i < Renewals; i++)
+        for (var i = 0; i < _renewals; i++)
         {
             claimed.Add((await store.ClaimJobAsync(Claim(), Ct))!);
         }
 
-        claimed.Should().AllSatisfy(c => c.Should().NotBeNull()).And.HaveCount(Renewals);
+        claimed.Should().AllSatisfy(c => c.Should().NotBeNull()).And.HaveCount(_renewals);
         store.Readiness.State.Should().Be(RedisStoreState.Ready);
         return claimed;
     }
@@ -203,7 +203,7 @@ public sealed class ConcurrentGenerationReplyTests(RedisServer server) : RedisTe
             },
             Ct));
 
-        for (var i = 0; i < ClaimsPerKind; i++)
+        for (var i = 0; i < _claimsPerKind; i++)
         {
             Add(() => store.ClaimJobAsync(Claim(), Ct));
             Add(() => store.ClaimJobAsync(IdleClaim(), Ct));
@@ -211,12 +211,12 @@ public sealed class ConcurrentGenerationReplyTests(RedisServer server) : RedisTe
 
         foreach (var lease in leases)
         {
-            Add(() => store.RenewLeaseAsync(lease.Job.Id, lease.LeaseToken, Lease, Ct));
+            Add(() => store.RenewLeaseAsync(lease.Job.Id, lease.LeaseToken, _lease, Ct));
         }
 
-        for (var i = 0; i < Heartbeats; i++)
+        for (var i = 0; i < _heartbeats; i++)
         {
-            Add(() => store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct));
+            Add(() => store.RecordHeartbeatAsync(new NodeHeartbeat(_node, ["PlainJob"]), Ct));
         }
 
         gate.SetResult();

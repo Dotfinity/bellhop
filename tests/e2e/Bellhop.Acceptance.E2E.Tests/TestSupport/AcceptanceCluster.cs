@@ -15,7 +15,7 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// </summary>
 internal sealed class AcceptanceCluster : IAsyncDisposable
 {
-    private const string Database = "acceptance";
+    private const string _database = "acceptance";
 
     private readonly DemoApps _apps;
     private readonly List<NodeProcess> _processes = [];
@@ -47,7 +47,7 @@ internal sealed class AcceptanceCluster : IAsyncDisposable
         var postgres = await ClockedPostgres.StartAsync();
         try
         {
-            var connectionString = await postgres.CreateDatabaseAsync(Database);
+            var connectionString = await postgres.CreateDatabaseAsync(_database);
             return new AcceptanceCluster(apps, postgres, connectionString, records);
         }
         catch

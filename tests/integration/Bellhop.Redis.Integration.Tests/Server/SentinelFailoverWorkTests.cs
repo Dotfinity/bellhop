@@ -21,7 +21,7 @@ namespace Bellhop.Redis.Tests.Server;
 public sealed class SentinelFailoverWorkTests(ReplicatedRedisServer servers) : IClassFixture<ReplicatedRedisServer>
 {
     // Short, so a reset the failover makes a worker detect pauses its claims only briefly; long enough for the paced loops.
-    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan _leaseDuration = TimeSpan.FromSeconds(3);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -122,7 +122,7 @@ public sealed class SentinelFailoverWorkTests(ReplicatedRedisServer servers) : I
             },
             new Dictionary<string, string?>
             {
-                ["Bellhop:LeaseDuration"] = LeaseDuration.ToString("c", CultureInfo.InvariantCulture),
+                ["Bellhop:LeaseDuration"] = _leaseDuration.ToString("c", CultureInfo.InvariantCulture),
                 ["Bellhop:DefaultJobTimeout"] = "01:00:00",
             });
 

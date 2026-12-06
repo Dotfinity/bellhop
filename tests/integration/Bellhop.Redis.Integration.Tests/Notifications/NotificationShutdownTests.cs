@@ -15,7 +15,7 @@ namespace Bellhop.Redis.Tests.Notifications;
 /// </summary>
 public sealed class NotificationShutdownTests(DedicatedRedisServer server) : IClassFixture<DedicatedRedisServer>
 {
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -38,14 +38,14 @@ public sealed class NotificationShutdownTests(DedicatedRedisServer server) : ICl
             new RedisNotificationOptions { KeyPrefix = $"bt-{Guid.NewGuid():N}:" },
             StoreNamespace.Default,
             NullLoggerFactory.Instance);
-        await store.WaitForWorkAsync(Ct).WaitAsync(Within, Ct);
+        await store.WaitForWorkAsync(Ct).WaitAsync(_within, Ct);
 
         await server.StopAsync();
         try
         {
-            await Polling.UntilAsync(() => Task.FromResult(!multiplexer.IsConnected), "the client saw the outage", Within);
+            await Polling.UntilAsync(() => Task.FromResult(!multiplexer.IsConnected), "the client saw the outage", _within);
             var disposing = Stopwatch.StartNew();
-            await store.DisposeAsync().AsTask().WaitAsync(Within, Ct);
+            await store.DisposeAsync().AsTask().WaitAsync(_within, Ct);
 
             disposing.Elapsed.Should().BeLessThan(
                 TimeSpan.FromSeconds(2), "taking the subscriptions off a disconnected multiplexer must not wait out the client's timeouts");

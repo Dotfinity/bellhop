@@ -9,14 +9,14 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed partial class ApiKeyTextTests
 {
-    private const int Generated = 2000;
+    private const int _generated = 2000;
 
     [Fact]
     [Trait("Req", "NFR-62")]
     [Trait("Req", "REQ-337")]
     public void KeysGeneratedInALoop_AreAllDistinct_EachThePrefixAnd64LowercaseHexDigits_Of32RandomBytes()
     {
-        var keys = Enumerable.Range(0, Generated).Select(_ => ApiKeyText.Generate()).ToList();
+        var keys = Enumerable.Range(0, _generated).Select(_ => ApiKeyText.Generate()).ToList();
 
         keys.Should().OnlyHaveUniqueItems();
         keys.Should().AllSatisfy(k => KeyForm().IsMatch(k).Should().BeTrue("{0} is bellhop_ and 64 lowercase hex digits", k));

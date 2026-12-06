@@ -5,7 +5,7 @@ namespace Bellhop.Packaging.Tests.Dependencies;
 
 public sealed class DependencyAuditTests
 {
-    private const string Microsoft = "Microsoft";
+    private const string _microsoft = "Microsoft";
 
     [Fact]
     [Trait("Req", "TECH-8")]
@@ -178,7 +178,7 @@ public sealed class DependencyAuditTests
         assets.Replace($"\"{id}/1.0.0\"", $"\"{id}/{version}\"", StringComparison.Ordinal);
 
     private static RuntimeDependencies Read(string assets) =>
-        DependencyAudit.ReadRuntimeDependencies(assets, (_, _) => Microsoft);
+        DependencyAudit.ReadRuntimeDependencies(assets, (_, _) => _microsoft);
 
     private static string Assets(
         string[] direct,

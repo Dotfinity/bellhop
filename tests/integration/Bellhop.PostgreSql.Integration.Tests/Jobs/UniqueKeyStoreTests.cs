@@ -12,7 +12,7 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class UniqueKeyStoreTests(PostgresServer server)
 {
-    private const string Key = "order-42";
+    private const string _key = "order-42";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -22,7 +22,7 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
 
     public static TheoryData<JobState> FinishedStates => PostgresJobs.FinishedStates;
 
-    private static NewJob Keyed(DuplicatePolicy policy = DuplicatePolicy.Ignore, DateTimeOffset? scheduledAt = null, TimeSpan? delay = null, string key = Key) =>
+    private static NewJob Keyed(DuplicatePolicy policy = DuplicatePolicy.Ignore, DateTimeOffset? scheduledAt = null, TimeSpan? delay = null, string key = _key) =>
         new("PlainJob", "{\"To\":\"p2\",\"Count\":2}", "default", scheduledAt: scheduledAt, delay: delay, uniqueKey: key, duplicatePolicy: policy);
 
     [Theory]
@@ -36,14 +36,14 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var holder = await PostgresJobs.InStateAsync(db, store, state, Key);
+        var holder = await PostgresJobs.InStateAsync(db, store, state, _key);
         var before = await store.GetJobAsync(holder, Ct);
         var history = (await store.GetJobHistoryAsync(holder, Ct))!.Count;
 
         var creations = new[]
         {
             await store.CreateJobAsync(Keyed(), "client", Ct),
-            await store.CreateJobAsync(new NewJob("SendWelcomeEmail", "{}", "mail", uniqueKey: Key), "client", Ct),
+            await store.CreateJobAsync(new NewJob("SendWelcomeEmail", "{}", "mail", uniqueKey: _key), "client", Ct),
             await store.CreateJobAsync(Keyed(delay: TimeSpan.FromHours(2)), "client", Ct),
             await store.CreateJobAsync(Keyed(DuplicatePolicy.Error), "client", Ct),
         };
@@ -53,7 +53,7 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(1, "nothing was stored");
         (await store.GetJobAsync(holder, Ct)).Should().BeEquivalentTo(before, "the holder is left as it was");
         (await store.GetJobHistoryAsync(holder, Ct))!.Should().HaveCount(history);
-        (await PostgresJobs.ActiveHoldersAsync(db, Key)).Should().Be(1);
+        (await PostgresJobs.ActiveHoldersAsync(db, _key)).Should().Be(1);
     }
 
     [Theory]
@@ -66,15 +66,15 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var finished = await PostgresJobs.InStateAsync(db, store, state, Key);
+        var finished = await PostgresJobs.InStateAsync(db, store, state, _key);
 
         var creation = await store.CreateJobAsync(Keyed(DuplicatePolicy.Error), "client", Ct);
 
         (creation.Outcome, creation.WasDuplicate).Should().Be((JobCreationOutcome.Created, false), $"a {state} job no longer holds its key");
         creation.JobId.Should().NotBe(finished);
         var created = (await store.GetJobAsync(creation.JobId, Ct))!;
-        (created.State, created.UniqueKey, created.Payload).Should().Be((JobState.Enqueued, Key, "{\"To\":\"p2\",\"Count\":2}"));
-        (await store.GetJobAsync(finished, Ct))!.UniqueKey.Should().Be(Key, "a finished job keeps its key, which it no longer holds");
+        (created.State, created.UniqueKey, created.Payload).Should().Be((JobState.Enqueued, _key, "{\"To\":\"p2\",\"Count\":2}"));
+        (await store.GetJobAsync(finished, Ct))!.UniqueKey.Should().Be(_key, "a finished job keeps its key, which it no longer holds");
         (await store.CreateJobAsync(Keyed(), "client", Ct)).Should().BeEquivalentTo(
             new JobCreation(creation.JobId, JobCreationOutcome.Duplicate), "the new job holds the key now");
     }
@@ -87,13 +87,13 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Enqueued, Key);
+        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Enqueued, _key);
         (await store.DeleteJobAsync(holder, "operator", Ct)).Should().NotBeNull();
 
         var creation = await store.CreateJobAsync(Keyed(), "client", Ct);
 
         creation.Outcome.Should().Be(JobCreationOutcome.Created);
-        (await store.GetJobAsync(creation.JobId, Ct))!.UniqueKey.Should().Be(Key);
+        (await store.GetJobAsync(creation.JobId, Ct))!.UniqueKey.Should().Be(_key);
     }
 
     [Fact]
@@ -147,7 +147,7 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Scheduled, Key);
+        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Scheduled, _key);
         var before = (await store.GetJobAsync(holder, Ct))!;
         var history = (await store.GetJobHistoryAsync(holder, Ct))!;
         var at = (await db.NowAsync()).AddHours(hours);
@@ -170,7 +170,7 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Scheduled, Key);
+        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Scheduled, _key);
         var now = await FrozenNow.InstallAsync(db);
         await using var frozen = now.CreateStore();
 
@@ -189,7 +189,7 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var holder = await PostgresJobs.InStateAsync(db, store, state, Key);
+        var holder = await PostgresJobs.InStateAsync(db, store, state, _key);
         var before = await store.GetJobAsync(holder, Ct);
         var now = await db.NowAsync();
 
@@ -212,7 +212,7 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Scheduled, Key);
+        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Scheduled, _key);
         var before = await store.GetJobAsync(holder, Ct);
 
         var creation = await store.CreateJobAsync(Keyed(DuplicatePolicy.ReplaceSchedule), "client", Ct);
@@ -230,7 +230,7 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Scheduled, Key);
+        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Scheduled, _key);
         var before = await store.GetJobAsync(holder, Ct);
         var delay = positive ? TimeSpan.MaxValue : TimeSpan.MinValue;
 
@@ -252,14 +252,14 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         await using var node = await JobNode.StartAsync(store, clock: await db.NowAsync());
-        var holder = (await node.Client.EnqueueAsync(new PlainJob("p1", 1), new EnqueueOptions { UniqueKey = Key }, Ct)).JobId;
+        var holder = (await node.Client.EnqueueAsync(new PlainJob("p1", 1), new EnqueueOptions { UniqueKey = _key }, Ct)).JobId;
 
         var thrown = (await FluentActions.Awaiting(() => node.Client.EnqueueAsync(
-                new PlainJob("p2", 2), new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.Error }, Ct))
+                new PlainJob("p2", 2), new EnqueueOptions { UniqueKey = _key, DuplicatePolicy = DuplicatePolicy.Error }, Ct))
             .Should().ThrowAsync<DuplicateJobException>()).Which;
 
-        (thrown.JobName, thrown.UniqueKey, thrown.ExistingJobId).Should().Be(("PlainJob", Key, holder));
-        (await node.Client.EnqueueAsync(new PlainJob("p3", 3), new EnqueueOptions { UniqueKey = Key }, Ct))
+        (thrown.JobName, thrown.UniqueKey, thrown.ExistingJobId).Should().Be(("PlainJob", _key, holder));
+        (await node.Client.EnqueueAsync(new PlainJob("p3", 3), new EnqueueOptions { UniqueKey = _key }, Ct))
             .Should().Be(new EnqueueResult(holder, WasDuplicate: true), "Ignore is the default policy");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(1);
         node.Logged("JobCreationFailed").Should().BeEmpty("the store did not fail; the call was refused");
@@ -369,7 +369,7 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         await using var session = await db.OpenAsync();
         await using var inserting = await session.BeginTransactionAsync(Ct);
-        var holder = await PostgresJobs.InsertActiveHolderAsync(session, inserting, Key);
+        var holder = await PostgresJobs.InsertActiveHolderAsync(session, inserting, _key);
 
         var create = Task.Run(() => store.CreateJobAsync(Keyed(), "client", Ct), Ct);
         await Polling.UntilAsync(
@@ -380,7 +380,7 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
         var creation = await create;
 
         (PostgresJobs.Number(creation.JobId), creation.Outcome).Should().Be((holder.ToString(System.Globalization.CultureInfo.InvariantCulture), JobCreationOutcome.Duplicate));
-        (await PostgresJobs.ActiveHoldersAsync(db, Key)).Should().Be(1);
+        (await PostgresJobs.ActiveHoldersAsync(db, _key)).Should().Be(1);
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(1, "the create stored nothing");
     }
 
@@ -413,16 +413,16 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Enqueued, Key);
+        var holder = await PostgresJobs.InStateAsync(db, store, JobState.Enqueued, _key);
         var finished = await PostgresJobs.InStateAsync(db, store, JobState.Succeeded);
-        await db.ExecuteAsync($"UPDATE bellhop.jobs SET unique_key = '{Key}' WHERE id = {PostgresJobs.Number(finished)}");
+        await db.ExecuteAsync($"UPDATE bellhop.jobs SET unique_key = '{_key}' WHERE id = {PostgresJobs.Number(finished)}");
 
         var refused = await FluentActions.Awaiting(() => db.ExecuteAsync(
                 $"UPDATE bellhop.jobs SET state = {(int)JobState.Enqueued} WHERE id = {PostgresJobs.Number(finished)}"))
             .Should().ThrowAsync<PostgresException>();
 
         (refused.Which.SqlState, refused.Which.ConstraintName).Should().Be((PostgresErrorCodes.UniqueViolation, "jobs_unique_key"));
-        (await PostgresJobs.ActiveHoldersAsync(db, Key)).Should().Be(1);
+        (await PostgresJobs.ActiveHoldersAsync(db, _key)).Should().Be(1);
         (await store.GetJobAsync(holder, Ct))!.State.Should().Be(JobState.Enqueued);
     }
 }

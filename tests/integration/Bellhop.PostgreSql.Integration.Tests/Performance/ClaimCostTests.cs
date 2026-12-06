@@ -18,19 +18,19 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 [Collection(Measurements.Name)]
 public sealed class ClaimCostTests(PostgresServer server)
 {
-    private const int SmallBacklog = 2_000;
-    private const int LargeBacklog = 60_000;
+    private const int _smallBacklog = 2_000;
+    private const int _largeBacklog = 60_000;
 
     // Each statement's UPDATE or INSERT adds an entry to every index of jobs or job_transitions that covers the row, and
     // each seek or probe descends an index; between the two backlogs a larger index can gain a level, one buffer more
     // per index it descends. Ten covers that for the indexes a claim and a completion touch, and is far below the
     // growth of a statement that reads the backlog (about 1,450 more for a claim that sorts its first queue).
-    private const long Slack = 10;
+    private const long _slack = 10;
 
-    private static readonly StoreSql Sql = new("bellhop");
-    private static readonly string[] Queues = ["q1", "q2", "q3"];
-    private static readonly string[] Names = ["PlainJob"];
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly StoreSql _sql = new("bellhop");
+    private static readonly string[] _queues = ["q1", "q2", "q3"];
+    private static readonly string[] _names = ["PlainJob"];
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -39,21 +39,21 @@ public sealed class ClaimCostTests(PostgresServer server)
     [Trait("Req", "TECH-37")]
     public async Task ClaimingAndCompletingAJob_With60000JobsEnqueued_ReadsAsManyBuffersAsWith2000()
     {
-        var small = await MeasureAsync(SmallBacklog);
-        var large = await MeasureAsync(LargeBacklog);
+        var small = await MeasureAsync(_smallBacklog);
+        var large = await MeasureAsync(_largeBacklog);
 
         var report = new StringBuilder();
         var grown = new List<string>();
         foreach (var (name, plan) in small)
         {
             var (before, after) = (plan.Buffers, large[name].Buffers);
-            report.AppendLine(CultureInfo.InvariantCulture, $"{name}: {before} buffers at {SmallBacklog}, {after} at {LargeBacklog}");
-            if (after > before + Slack)
+            report.AppendLine(CultureInfo.InvariantCulture, $"{name}: {before} buffers at {_smallBacklog}, {after} at {_largeBacklog}");
+            if (after > before + _slack)
             {
                 grown.Add(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{name} read {before} buffers at {SmallBacklog} enqueued jobs and {after} at {LargeBacklog}.{Environment.NewLine}"
-                    + $"At {SmallBacklog}:{Environment.NewLine}{plan.Describe()}At {LargeBacklog}:{Environment.NewLine}{large[name].Describe()}"));
+                    $"{name} read {before} buffers at {_smallBacklog} enqueued jobs and {after} at {_largeBacklog}.{Environment.NewLine}"
+                    + $"At {_smallBacklog}:{Environment.NewLine}{plan.Describe()}At {_largeBacklog}:{Environment.NewLine}{large[name].Describe()}"));
             }
         }
 
@@ -80,7 +80,7 @@ public sealed class ClaimCostTests(PostgresServer server)
         await using var claiming = await db.OpenAsync();
         await using var transaction = await claiming.BeginTransactionAsync(Ct);
         long? claimed;
-        await using (var claim = new NpgsqlCommand(statement == nameof(StoreSql.ClaimJob) ? Sql.ClaimJob : Sql.ClaimUnthrottledJob, claiming, transaction))
+        await using (var claim = new NpgsqlCommand(statement == nameof(StoreSql.ClaimJob) ? _sql.ClaimJob : _sql.ClaimUnthrottledJob, claiming, transaction))
         {
             ClaimParameters(claim.Parameters);
             claim.Parameters.AddWithValue("namespace", NpgsqlDbType.Text, StoreNamespace.Default);
@@ -108,7 +108,7 @@ public sealed class ClaimCostTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         await SeedAsync(db, backlog);
-        var claim = new JobClaim("node-a", Queues, Names, Lease);
+        var claim = new JobClaim("node-a", _queues, _names, _lease);
         for (var i = 0; i < 20; i++)
         {
             var warm = await store.ClaimJobAsync(claim, Ct);
@@ -120,10 +120,10 @@ public sealed class ClaimCostTests(PostgresServer server)
         await using var connection = await db.OpenAsync();
         foreach (var (name, sql) in new[]
         {
-            (nameof(StoreSql.HasClaimableJob), Sql.HasClaimableJob),
-            (nameof(StoreSql.TakeConcurrencyLimitsIfLimited), Sql.TakeConcurrencyLimitsIfLimited),
-            (nameof(StoreSql.ClaimUnthrottledJob), Sql.ClaimUnthrottledJob),
-            (nameof(StoreSql.ClaimJob), Sql.ClaimJob),
+            (nameof(StoreSql.HasClaimableJob), _sql.HasClaimableJob),
+            (nameof(StoreSql.TakeConcurrencyLimitsIfLimited), _sql.TakeConcurrencyLimitsIfLimited),
+            (nameof(StoreSql.ClaimUnthrottledJob), _sql.ClaimUnthrottledJob),
+            (nameof(StoreSql.ClaimJob), _sql.ClaimJob),
         })
         {
             await using var transaction = await connection.BeginTransactionAsync(Ct);
@@ -144,7 +144,7 @@ public sealed class ClaimCostTests(PostgresServer server)
             // In the order and with the parameters of the store's completion batch.
             plans[nameof(StoreSql.MarkJobSucceeded)] = await QueryPlan.ExplainAsync(
                 connection,
-                Sql.MarkJobSucceeded,
+                _sql.MarkJobSucceeded,
                 "ANALYZE, BUFFERS",
                 p =>
                 {
@@ -158,9 +158,9 @@ public sealed class ClaimCostTests(PostgresServer server)
             UpdatedRows(plans[nameof(StoreSql.MarkJobSucceeded)]).Should().Be(1, "the claimed job is marked succeeded");
             foreach (var (name, sql) in new[]
             {
-                (nameof(StoreSql.ResolveContinuations), Sql.ResolveContinuations),
-                (nameof(StoreSql.LockMemberBatches), Sql.LockMemberBatches),
-                (nameof(StoreSql.MoveMemberBatches), Sql.MoveMemberBatches),
+                (nameof(StoreSql.ResolveContinuations), _sql.ResolveContinuations),
+                (nameof(StoreSql.LockMemberBatches), _sql.LockMemberBatches),
+                (nameof(StoreSql.MoveMemberBatches), _sql.MoveMemberBatches),
             })
             {
                 plans[name] = await QueryPlan.ExplainAsync(
@@ -206,10 +206,10 @@ public sealed class ClaimCostTests(PostgresServer server)
     /// <summary>The parameters the store gives the claim's statements, for a node without a LongRunning limit.</summary>
     private static void ClaimParameters(NpgsqlParameterCollection p)
     {
-        p.AddWithValue("queues", NpgsqlDbType.Array | NpgsqlDbType.Text, Queues);
-        p.AddWithValue("names", NpgsqlDbType.Array | NpgsqlDbType.Text, Names);
+        p.AddWithValue("queues", NpgsqlDbType.Array | NpgsqlDbType.Text, _queues);
+        p.AddWithValue("names", NpgsqlDbType.Array | NpgsqlDbType.Text, _names);
         p.AddWithValue("node", NpgsqlDbType.Text, "node-a");
-        p.AddWithValue("lease", NpgsqlDbType.Interval, Lease);
+        p.AddWithValue("lease", NpgsqlDbType.Interval, _lease);
         p.AddWithValue("limits_key", NpgsqlDbType.Bigint, 1L);
         p.AddWithValue("long_running_limit", NpgsqlDbType.Integer, DBNull.Value);
     }

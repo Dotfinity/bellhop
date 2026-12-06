@@ -14,12 +14,12 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class DashboardBasicAuthOptionsTests
 {
-    private const string Address = "203.0.113.7";
-    private const string OtherAddress = "198.51.100.9";
+    private const string _address = "203.0.113.7";
+    private const string _otherAddress = "198.51.100.9";
 
-    private static readonly DateTimeOffset T0 = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _t0 = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
 
-    private readonly FakeTimeProvider _clock = new(T0);
+    private readonly FakeTimeProvider _clock = new(_t0);
 
     public static TheoryData<int?, int> Limits => new() { { null, 5 }, { 3, 3 } };
 
@@ -71,7 +71,7 @@ public sealed class DashboardBasicAuthOptionsTests
         var locked = await SignInAsync(basicAuth, BasicAuthUser.Alice.Password);
         locked.User.Should().BeNull("the user failed {0} times within the window", limit);
         locked.Refusal.Should().Contain("locked");
-        (await SignInAsync(basicAuth, BasicAuthUser.Alice.Password, OtherAddress)).User.Should().BeNull("the user is locked out from every address");
+        (await SignInAsync(basicAuth, BasicAuthUser.Alice.Password, _otherAddress)).User.Should().BeNull("the user is locked out from every address");
     }
 
     [Theory]
@@ -100,7 +100,7 @@ public sealed class DashboardBasicAuthOptionsTests
 
         var fifth = _clock.GetUtcNow();
 
-        _clock.SetUtcNow(T0 + window - TimeSpan.FromSeconds(1));
+        _clock.SetUtcNow(_t0 + window - TimeSpan.FromSeconds(1));
         (await SignInAsync(basicAuth, BasicAuthUser.Alice.Password)).User.Should().BeNull("less than {0} has passed since the first failure", window);
 
         _clock.SetUtcNow(fifth + window + TimeSpan.FromSeconds(1));
@@ -132,7 +132,7 @@ public sealed class DashboardBasicAuthOptionsTests
         return DashboardBasicAuth.Create(options, "/jobs", _clock, NullLogger.Instance);
     }
 
-    private static async Task<BasicAuthSignIn> SignInAsync(DashboardBasicAuth basicAuth, string password, string address = Address)
+    private static async Task<BasicAuthSignIn> SignInAsync(DashboardBasicAuth basicAuth, string password, string address = _address)
     {
         var context = new DefaultHttpContext();
         context.Connection.RemoteIpAddress = IPAddress.Parse(address);

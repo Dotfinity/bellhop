@@ -18,12 +18,12 @@ namespace Bellhop.Redis.Tests.Notifications;
 /// </summary>
 public sealed class RedisWakePublisherTests : IDisposable
 {
-    private static readonly TimeSpan Within = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _within = TimeSpan.FromSeconds(10);
 
     // How long a PUBLISH that must not come is waited for; one that comes is sent on the thread pool at once.
-    private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan _quiet = TimeSpan.FromMilliseconds(200);
 
-    private static readonly string WakeChannel = NotificationCommands.WakeChannel(RedisKeyPrefix.Default);
+    private static readonly string _wakeChannel = NotificationCommands.WakeChannel(RedisKeyPrefix.Default);
 
     private readonly FakePublishes _redis = new();
     private readonly InMemoryJobStore _inner = new(new FakeTimeProvider(ConformanceTime.Start));
@@ -38,18 +38,18 @@ public sealed class RedisWakePublisherTests : IDisposable
         await using var store = Wrap(new RedisConnection(_redis.Multiplexer));
         _redis.Hold();
         await CreateAsync(store);
-        await UntilAsync(() => _redis.Count(WakeChannel) == 1, "the first write's PUBLISH is in flight");
+        await UntilAsync(() => _redis.Count(_wakeChannel) == 1, "the first write's PUBLISH is in flight");
 
         await Task.WhenAll(Enumerable.Range(0, 50).Select(_ => CreateAsync(store)));
-        await Task.Delay(Quiet, Ct);
-        _redis.Count(WakeChannel).Should().Be(1, "at most one PUBLISH is in flight per channel");
+        await Task.Delay(_quiet, Ct);
+        _redis.Count(_wakeChannel).Should().Be(1, "at most one PUBLISH is in flight per channel");
         _redis.Release();
 
-        await UntilAsync(() => _redis.Count(WakeChannel) == 2, "the writes made meanwhile published once");
-        await Task.Delay(Quiet, Ct);
-        _redis.Count(WakeChannel).Should().Be(2, "one more PUBLISH serves every write made while the first was in flight");
+        await UntilAsync(() => _redis.Count(_wakeChannel) == 2, "the writes made meanwhile published once");
+        await Task.Delay(_quiet, Ct);
+        _redis.Count(_wakeChannel).Should().Be(2, "one more PUBLISH serves every write made while the first was in flight");
         await CreateAsync(store);
-        await UntilAsync(() => _redis.Count(WakeChannel) == 3, "a write made once the channel was idle published");
+        await UntilAsync(() => _redis.Count(_wakeChannel) == 3, "a write made once the channel was idle published");
         (await JobsAsync()).Should().Be(52, "every write reached the store");
     }
 
@@ -62,9 +62,9 @@ public sealed class RedisWakePublisherTests : IDisposable
         for (var round = 1; round <= 20; round++)
         {
             await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => CreateAsync(store), Ct)));
-            var after = _redis.Count(WakeChannel);
+            var after = _redis.Count(_wakeChannel);
             await CreateAsync(store);
-            await UntilAsync(() => _redis.Count(WakeChannel) > after, $"the last write of round {round} was followed by a PUBLISH");
+            await UntilAsync(() => _redis.Count(_wakeChannel) > after, $"the last write of round {round} was followed by a PUBLISH");
         }
     }
 
@@ -75,13 +75,13 @@ public sealed class RedisWakePublisherTests : IDisposable
         await using var store = Wrap(new RedisConnection(_redis.Multiplexer));
         _redis.Hold();
 
-        var id = await CreateAsync(store).WaitAsync(Within, Ct);
-        await CreateAsync(store).WaitAsync(Within, Ct);
+        var id = await CreateAsync(store).WaitAsync(_within, Ct);
+        await CreateAsync(store).WaitAsync(_within, Ct);
 
         (await _inner.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued, "the job is stored whatever becomes of its PUBLISH");
-        await UntilAsync(() => _redis.Count(WakeChannel) == 1, "the first write's PUBLISH is in flight");
-        await Task.Delay(Quiet, Ct);
-        _redis.Count(WakeChannel).Should().Be(1, "the first PUBLISH is still in flight, though both calls returned");
+        await UntilAsync(() => _redis.Count(_wakeChannel) == 1, "the first write's PUBLISH is in flight");
+        await Task.Delay(_quiet, Ct);
+        _redis.Count(_wakeChannel).Should().Be(1, "the first PUBLISH is still in flight, though both calls returned");
         _redis.Release();
     }
 
@@ -92,12 +92,12 @@ public sealed class RedisWakePublisherTests : IDisposable
         using var silent = new SilentServer();
         var store = Wrap(RedisConnection.ForNotifications($"127.0.0.1:{silent.Port},connectTimeout=60000,password={SecretScan.CanaryPassword}"));
 
-        var id = await CreateAsync(store).WaitAsync(Within, Ct);
+        var id = await CreateAsync(store).WaitAsync(_within, Ct);
         await UntilAsync(() => silent.Accepted > 0, "the PUBLISH's connect reached the server, which never answers");
-        await CreateAsync(store).WaitAsync(Within, Ct);
+        await CreateAsync(store).WaitAsync(_within, Ct);
 
         (await _inner.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued);
-        await store.DisposeAsync().AsTask().WaitAsync(Within, Ct);
+        await store.DisposeAsync().AsTask().WaitAsync(_within, Ct);
         _logs.Entries.Should().NotContain(e => e.EventId.Id == 4330, "a PUBLISH stopped by the disposal is no outage");
     }
 
@@ -112,7 +112,7 @@ public sealed class RedisWakePublisherTests : IDisposable
         for (var write = 1; write <= 3; write++)
         {
             await CreateAsync(store);
-            await UntilAsync(() => _redis.Count(WakeChannel) == write, $"write {write} tried its PUBLISH");
+            await UntilAsync(() => _redis.Count(_wakeChannel) == write, $"write {write} tried its PUBLISH");
         }
 
         await UntilAsync(() => Logged(4330).Count == 1, "the outage was logged");
@@ -120,13 +120,13 @@ public sealed class RedisWakePublisherTests : IDisposable
         for (var write = 4; write <= 5; write++)
         {
             await CreateAsync(store);
-            await UntilAsync(() => _redis.Count(WakeChannel) == write, $"write {write} published");
+            await UntilAsync(() => _redis.Count(_wakeChannel) == write, $"write {write} published");
         }
 
         _redis.Fail(failure);
         await CreateAsync(store);
         await UntilAsync(() => Logged(4330).Count == 2, "the second outage was logged");
-        await Task.Delay(Quiet, Ct);
+        await Task.Delay(_quiet, Ct);
 
         Logged(4330).Should().HaveCount(2, "once per outage, not once per failed PUBLISH");
         var outage = Logged(4330)[0];
@@ -158,9 +158,9 @@ public sealed class RedisWakePublisherTests : IDisposable
         var store = Wrap(new RedisConnection(_redis.Multiplexer));
         _redis.Hold();
         await CreateAsync(store);
-        await UntilAsync(() => _redis.Count(WakeChannel) == 1, "the PUBLISH is in flight");
+        await UntilAsync(() => _redis.Count(_wakeChannel) == 1, "the PUBLISH is in flight");
 
-        await store.DisposeAsync().AsTask().WaitAsync(Within, Ct);
+        await store.DisposeAsync().AsTask().WaitAsync(_within, Ct);
 
         Logged(4330).Should().BeEmpty("a PUBLISH stopped by the disposal is no outage");
         _redis.Release();
@@ -176,18 +176,18 @@ public sealed class RedisWakePublisherTests : IDisposable
             new LoggerFactory([logger]));
         _redis.Fail(new InvalidOperationException("The test's client failed."));
         await CreateAsync(store);
-        await logger.Entered.WaitAsync(Within, Ct);
-        _redis.Count(WakeChannel).Should().Be(1, "the failed PUBLISH was tried, and its log line is being written");
+        await logger.Entered.WaitAsync(_within, Ct);
+        _redis.Count(_wakeChannel).Should().Be(1, "the failed PUBLISH was tried, and its log line is being written");
 
         // Made while the failed PUBLISH's log line is still being written, so the lane is busy and takes it as one more.
         _redis.Fail(null);
         await CreateAsync(store);
         logger.Release();
-        await UntilAsync(() => _redis.Count(WakeChannel) == 2, "the write made while the log line threw published once it had thrown");
+        await UntilAsync(() => _redis.Count(_wakeChannel) == 2, "the write made while the log line threw published once it had thrown");
         await CreateAsync(store);
-        await UntilAsync(() => _redis.Count(WakeChannel) == 3, "the recovery's log line threw too, and the next write still published");
+        await UntilAsync(() => _redis.Count(_wakeChannel) == 3, "the recovery's log line threw too, and the next write still published");
 
-        await FluentActions.Awaiting(() => store.DisposeAsync().AsTask().WaitAsync(Within, Ct)).Should().NotThrowAsync();
+        await FluentActions.Awaiting(() => store.DisposeAsync().AsTask().WaitAsync(_within, Ct)).Should().NotThrowAsync();
     }
 
     public void Dispose() => _logs.Dispose();
@@ -202,7 +202,7 @@ public sealed class RedisWakePublisherTests : IDisposable
 
     private List<LogEntry> Logged(int id) => [.. _logs.Entries.Where(e => e.EventId.Id == id)];
 
-    private static Task UntilAsync(Func<bool> condition, string what) => Polling.UntilAsync(() => Task.FromResult(condition()), what, Within);
+    private static Task UntilAsync(Func<bool> condition, string what) => Polling.UntilAsync(() => Task.FromResult(condition()), what, _within);
 
     /// <summary>
     /// Loggers that are enabled at every level and throw on every line, as a broken logging provider does. The first line
@@ -237,7 +237,7 @@ public sealed class RedisWakePublisherTests : IDisposable
             {
                 if (provider._entered.TrySetResult())
                 {
-                    provider._released.Wait(Within);
+                    provider._released.Wait(_within);
                 }
 
                 throw new InvalidOperationException("The test's logger failed.");

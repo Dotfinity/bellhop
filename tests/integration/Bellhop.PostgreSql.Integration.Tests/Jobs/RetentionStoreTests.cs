@@ -13,9 +13,9 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class RetentionStoreTests(PostgresServer server)
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan Week = TimeSpan.FromDays(7);
-    private static readonly TimeSpan Month = TimeSpan.FromDays(30);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _week = TimeSpan.FromDays(7);
+    private static readonly TimeSpan _month = TimeSpan.FromDays(30);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -88,9 +88,9 @@ public sealed class RetentionStoreTests(PostgresServer server)
 
         var oneDay = TimeSpan.FromDays(1);
         var removed = (await store.RemoveExpiredJobsAsync(
-            state == JobState.Succeeded ? oneDay : Week,
-            state == JobState.Cancelled ? oneDay : Week,
-            state == JobState.DeadLettered ? oneDay : Month,
+            state == JobState.Succeeded ? oneDay : _week,
+            state == JobState.Cancelled ? oneDay : _week,
+            state == JobState.DeadLettered ? oneDay : _month,
             100,
             "cleaner",
             Ct)).Jobs;
@@ -110,7 +110,7 @@ public sealed class RetentionStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await FinishedAsync(db, store, JobState.DeadLettered, Month + TimeSpan.FromDays(5));
+        var id = await FinishedAsync(db, store, JobState.DeadLettered, _month + TimeSpan.FromDays(5));
         (await store.RequeueJobAsync(id, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
         (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
@@ -132,19 +132,19 @@ public sealed class RetentionStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         // Removal follows the finished-transitions index, oldest finish first across the states, so the order is by
         // finish time and no longer by id: walking ids made each pass read every job still kept.
-        var succeededEightDaysAgo = await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(1));
-        var cancelledNineDaysAgo = await FinishedAsync(db, store, JobState.Cancelled, Week + TimeSpan.FromDays(2));
-        var succeededTenDaysAgo = await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(3));
-        var deadLetteredThirtyOneDaysAgo = await FinishedAsync(db, store, JobState.DeadLettered, Month + TimeSpan.FromDays(1));
-        var succeededElevenDaysAgo = await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(4));
+        var succeededEightDaysAgo = await FinishedAsync(db, store, JobState.Succeeded, _week + TimeSpan.FromDays(1));
+        var cancelledNineDaysAgo = await FinishedAsync(db, store, JobState.Cancelled, _week + TimeSpan.FromDays(2));
+        var succeededTenDaysAgo = await FinishedAsync(db, store, JobState.Succeeded, _week + TimeSpan.FromDays(3));
+        var deadLetteredThirtyOneDaysAgo = await FinishedAsync(db, store, JobState.DeadLettered, _month + TimeSpan.FromDays(1));
+        var succeededElevenDaysAgo = await FinishedAsync(db, store, JobState.Succeeded, _week + TimeSpan.FromDays(4));
 
-        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id)
+        (await store.RemoveExpiredJobsAsync(_week, _week, _month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id)
             .Should().BeEquivalentTo([deadLetteredThirtyOneDaysAgo, succeededElevenDaysAgo]);
-        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id)
+        (await store.RemoveExpiredJobsAsync(_week, _week, _month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id)
             .Should().BeEquivalentTo([succeededTenDaysAgo, cancelledNineDaysAgo]);
-        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id)
+        (await store.RemoveExpiredJobsAsync(_week, _week, _month, 2, "cleaner", Ct)).Jobs.Select(j => j.Id)
             .Should().Equal(succeededEightDaysAgo);
-        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, "cleaner", Ct)).Jobs.Should().BeEmpty();
+        (await store.RemoveExpiredJobsAsync(_week, _week, _month, 2, "cleaner", Ct)).Jobs.Should().BeEmpty();
     }
 
     [Fact]
@@ -154,8 +154,8 @@ public sealed class RetentionStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var held = await FinishedAsync(db, store, JobState.DeadLettered, Month + TimeSpan.FromDays(1));
-        var free = await FinishedAsync(db, store, JobState.DeadLettered, Month + TimeSpan.FromDays(1));
+        var held = await FinishedAsync(db, store, JobState.DeadLettered, _month + TimeSpan.FromDays(1));
+        var free = await FinishedAsync(db, store, JobState.DeadLettered, _month + TimeSpan.FromDays(1));
         await using var other = await db.OpenAsync();
         await using var change = await other.BeginTransactionAsync(Ct);
         await ExecuteAsync(other, FormattableString.Invariant($"SELECT id FROM bellhop.jobs WHERE id = {Number(held)} FOR UPDATE"));
@@ -183,18 +183,18 @@ public sealed class RetentionStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var expired = await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(1));
+        var expired = await FinishedAsync(db, store, JobState.Succeeded, _week + TimeSpan.FromDays(1));
         var finishedAgain = await FinishedAsync(db, store, JobState.Succeeded, TimeSpan.FromMinutes(1));
-        var requeued = await FinishedAsync(db, store, JobState.DeadLettered, Month + TimeSpan.FromDays(1));
+        var requeued = await FinishedAsync(db, store, JobState.DeadLettered, _month + TimeSpan.FromDays(1));
         (await store.RequeueJobAsync(requeued, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         await db.ExecuteAsync("UPDATE bellhop.jobs SET created_at = created_at - interval '60 days'");
         var sql = new StoreSql("bellhop");
 
         await using var connection = await db.OpenAsync();
         await using var command = new NpgsqlCommand(sql.RemoveExpiredJobs, connection);
-        command.Parameters.AddWithValue("succeeded_retention", Week);
-        command.Parameters.AddWithValue("cancelled_retention", Week);
-        command.Parameters.AddWithValue("dead_lettered_retention", Month);
+        command.Parameters.AddWithValue("succeeded_retention", _week);
+        command.Parameters.AddWithValue("cancelled_retention", _week);
+        command.Parameters.AddWithValue("dead_lettered_retention", _month);
         command.Parameters.AddWithValue("namespace", "default");
         command.Parameters.AddWithValue("ids", new[] { expired, finishedAgain, requeued }.Select(id => long.Parse(id.Value, CultureInfo.InvariantCulture)).ToArray());
         var removed = new List<long>();
@@ -240,7 +240,7 @@ public sealed class RetentionStoreTests(PostgresServer server)
             {
                 start.Wait(Ct);
                 var mine = new List<JobId>();
-                while (await caller.RemoveExpiredJobsAsync(Week, Week, Month, 4, "cleaner", Ct) is { Jobs: { Count: > 0 } batch })
+                while (await caller.RemoveExpiredJobsAsync(_week, _week, _month, 4, "cleaner", Ct) is { Jobs: { Count: > 0 } batch })
                 {
                     mine.AddRange(batch.Select(j => j.Id));
                 }
@@ -264,24 +264,24 @@ public sealed class RetentionStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await FinishedAsync(db, store, JobState.Succeeded, Month);
+        var id = await FinishedAsync(db, store, JobState.Succeeded, _month);
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(TimeSpan.Zero, Week, Month, 1, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, -Week, Month, 1, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, TimeSpan.Zero, 1, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, Month, 0, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, Month, 1, "cleaner", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(TimeSpan.Zero, _week, _month, 1, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(_week, -_week, _month, 1, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(_week, _week, TimeSpan.Zero, 1, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(_week, _week, _month, 0, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(_week, _week, _month, 1, "cleaner", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         (await store.GetJobAsync(id, Ct)).Should().NotBeNull("a refused or cancelled call removes nothing");
     }
 
-    private static async Task<IReadOnlyList<JobInfo>> RemoveAsync(PostgreSqlJobStore store) => (await store.RemoveExpiredJobsAsync(Week, Week, Month, 100, "cleaner", Ct)).Jobs;
+    private static async Task<IReadOnlyList<JobInfo>> RemoveAsync(PostgreSqlJobStore store) => (await store.RemoveExpiredJobsAsync(_week, _week, _month, 100, "cleaner", Ct)).Jobs;
 
-    private static TimeSpan RetentionOf(JobState state) => state == JobState.DeadLettered ? Month : Week;
+    private static TimeSpan RetentionOf(JobState state) => state == JobState.DeadLettered ? _month : _week;
 
-    private static JobClaim Claim(string queue = "default", string name = "PlainJob") => new("node-a", [queue], [name], Lease);
+    private static JobClaim Claim(string queue = "default", string name = "PlainJob") => new("node-a", [queue], [name], _lease);
 
     private static JobFailure Failure() =>
         new("System.InvalidOperationException", "it failed", "System.InvalidOperationException: it failed\n   at Somewhere()");

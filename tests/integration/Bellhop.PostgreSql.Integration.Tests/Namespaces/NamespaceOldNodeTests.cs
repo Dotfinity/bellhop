@@ -15,7 +15,7 @@ namespace Bellhop.PostgreSql.Tests.Namespaces;
 /// </summary>
 public sealed class NamespaceOldNodeTests(PostgresServer server)
 {
-    private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _fiveMinutes = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -140,9 +140,9 @@ public sealed class NamespaceOldNodeTests(PostgresServer server)
         var ofA = (await a.CreateJobAsync(new NewJob("report", "{}", "default"), "client", Ct)).JobId;
         await db.ExecuteAsync("UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 hour'");
 
-        (await root.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "default-sweeper", Ct))
+        (await root.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "default-sweeper", Ct))
             .Should().BeEmpty("the live node of the release before lists the name, and counts for the default namespace");
-        (await a.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a-sweeper", Ct)).Select(j => j.Id)
+        (await a.MarkUnroutableJobsAsync(_fiveMinutes, _fiveMinutes, 10, "a-sweeper", Ct)).Select(j => j.Id)
             .Should().Equal([ofA], "neither the node of the release before nor b's node routes a's jobs");
         (await root.GetJobAsync(ofDefault, Ct))!.State.Should().Be(JobState.Enqueued);
 

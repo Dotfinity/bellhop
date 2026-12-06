@@ -26,14 +26,14 @@ namespace Bellhop.Dashboard.Tests.Launches;
 /// </summary>
 public sealed class DashboardLaunchTests
 {
-    private static readonly Principal Operator = OperateApi.Operator;
+    private static readonly Principal _operator = OperateApi.Operator;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static string LaunchFormName => LaunchForm.StoredName;
 
     /// <summary>A theory value for a member the payload leaves out.</summary>
-    private const string Missing = "(missing)";
+    private const string _missing = "(missing)";
 
     // ---- What is offered ----
 
@@ -288,7 +288,7 @@ public sealed class DashboardLaunchTests
         foreach (var (app, principal, detail) in new[]
         {
             (viewed, OperateApi.Viewer, "This request has view permission; this needs operate."),
-            (readOnly, Operator, MappedDashboard.ReadOnlyRefusal),
+            (readOnly, _operator, MappedDashboard.ReadOnlyRefusal),
             (open, Principal.Anonymous, "This request has view permission; this needs operate."),
         })
         {
@@ -428,7 +428,7 @@ public sealed class DashboardLaunchTests
         {
             Content = new StringContent(Now(LaunchFormName, LaunchForm.ValidJson), Encoding.UTF8, "application/json"),
         };
-        Operator.Apply(request);
+        _operator.Apply(request);
         var sending = app.App.Client.SendAsync(request, Ct);
         await Eventually.Async(() => app.Store.HeldLaunchRecords == 1, "the job is created and its launch is being recorded");
 
@@ -506,7 +506,7 @@ public sealed class DashboardLaunchTests
     public async Task Olga_LaunchesSendReportWithRunNow_AndOneJobIsEnqueuedWithHerNameAndTheValues_ListedInRecentLaunches()
     {
         await using var app = await StartAsync();
-        (await GetAsync(app, "/api/launch", Operator)).Body.GetProperty("jobTypes").EnumerateArray()
+        (await GetAsync(app, "/api/launch", _operator)).Body.GetProperty("jobTypes").EnumerateArray()
             .Select(t => t.GetProperty("name").GetString()).Should().Contain(SendReport.Name, "SendReport is a registered job type");
 
         var (status, answer) = await LaunchAsync(app, ReportLaunch(LaunchRequest.Now, Report("olga@example.com", "Weekly sales", 2)));
@@ -536,7 +536,7 @@ public sealed class DashboardLaunchTests
             var data = new TheoryData<string, string>();
             foreach (var mode in new[] { LaunchRequest.Now, LaunchRequest.Schedule, LaunchRequest.Recurring })
             {
-                foreach (var email in new[] { Missing, "null", "\"\"", "\"   \"" })
+                foreach (var email in new[] { _missing, "null", "\"\"", "\"   \"" })
                 {
                     data.Add(mode, email);
                 }
@@ -556,7 +556,7 @@ public sealed class DashboardLaunchTests
         await using var app = await StartAsync();
         var before = await StoreSnapshot.TakeAsync(app.Memory);
         var payload = new JsonObject { ["title"] = "Weekly sales", ["copies"] = 2 };
-        if (email != Missing)
+        if (email != _missing)
         {
             payload["email"] = JsonNode.Parse(email);
         }
@@ -585,7 +585,7 @@ public sealed class DashboardLaunchTests
         var key = await CreateKeyAsync(guarded, "deploy-bot", "operate");
         var launchers = new (string Name, OverviewApp Node, Principal? Principal, string? Key)[]
         {
-            ("olga", guarded, Operator, null),
+            ("olga", guarded, _operator, null),
             ("apikey:deploy-bot", guarded, null, key),
             ("anonymous", open, Principal.Anonymous, null),
         };
@@ -649,13 +649,13 @@ public sealed class DashboardLaunchTests
             {
                 ("a viewer", node, valid, OperateApi.Viewer, null, HttpStatusCode.Forbidden),
                 ("a view key", node, valid, null, viewKey, HttpStatusCode.Forbidden),
-                ("an operator on a read-only dashboard", readOnly, valid, Operator, null, HttpStatusCode.Forbidden),
+                ("an operator on a read-only dashboard", readOnly, valid, _operator, null, HttpStatusCode.Forbidden),
                 ("an operate key on a read-only dashboard", readOnly, valid, null, operateKey, HttpStatusCode.Forbidden),
                 ("an anonymous request outside Development", anonymous, valid, Principal.Anonymous, null, HttpStatusCode.Forbidden),
                 ("an anonymous request to a guarded dashboard", node, valid, Principal.Anonymous, null, HttpStatusCode.Unauthorized),
-                ("values that break the rules", node, ReportLaunch(mode, Report("not an email", "x", 11)), Operator, null, HttpStatusCode.BadRequest),
-                ("an HTTP job with credentials", node, ForMode(mode, credentials, HttpRequestJob.JobName), Operator, null, HttpStatusCode.BadRequest),
-                ("a job type not registered", node, ReportLaunch(mode, Report("ops@example.com", "Refused", 1), jobName: "NotRegistered"), Operator, null, HttpStatusCode.BadRequest),
+                ("values that break the rules", node, ReportLaunch(mode, Report("not an email", "x", 11)), _operator, null, HttpStatusCode.BadRequest),
+                ("an HTTP job with credentials", node, ForMode(mode, credentials, HttpRequestJob.JobName), _operator, null, HttpStatusCode.BadRequest),
+                ("a job type not registered", node, ReportLaunch(mode, Report("ops@example.com", "Refused", 1), jobName: "NotRegistered"), _operator, null, HttpStatusCode.BadRequest),
             };
 
             foreach (var (what, target, body, principal, key, refusal) in attempts)
@@ -773,7 +773,7 @@ public sealed class DashboardLaunchTests
 
     private static Task<(HttpStatusCode Status, JsonElement Body)> LaunchAsync(
         OverviewApp app, string body, Principal? principal = null, string? key = null) =>
-        PostAsync(app, "/api/launch", body, key is null ? principal ?? Operator : principal, key);
+        PostAsync(app, "/api/launch", body, key is null ? principal ?? _operator : principal, key);
 
     private static async Task<(HttpStatusCode Status, JsonElement Body)> PostAsync(
         OverviewApp app, string relative, string body, Principal? principal, string? key = null)
@@ -878,7 +878,7 @@ public sealed class DashboardLaunchTests
     /// <summary>Creates an API key as the operator and returns it.</summary>
     private static async Task<string> CreateKeyAsync(OverviewApp app, string name, string scope)
     {
-        var (status, created) = await PostAsync(app, "/api/keys/create", ApiKeyApp.CreateBody(name, scope), Operator);
+        var (status, created) = await PostAsync(app, "/api/keys/create", ApiKeyApp.CreateBody(name, scope), _operator);
         status.Should().Be(HttpStatusCode.OK, created.ToString());
         return created.GetProperty("key").GetString()!;
     }

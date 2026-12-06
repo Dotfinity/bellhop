@@ -27,10 +27,10 @@ namespace Bellhop.Dashboard.Tests.Views;
 [Collection(typeof(ActivityListeners))]
 public sealed class SensitivePayloadPropertyTests
 {
-    private const int Cases = 25;
+    private const int _cases = 25;
 
     // Characters a JSON writer escapes, and letters outside ASCII, so masking by the stored text is put to the test.
-    private const string Alphabet = "abcdefghijkmnoprstuvwxy0123456789 -_.\"\\<>&'+%/" + "\u00e9\u00fc\u4e2d";
+    private const string _alphabet = "abcdefghijkmnoprstuvwxy0123456789 -_.\"\\<>&'+%/" + "\u00e9\u00fc\u4e2d";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -64,7 +64,7 @@ public sealed class SensitivePayloadPropertyTests
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
         await DashboardAccessTests.StoreSampleRecurringJobAsync(store);
 
-        await RandomCases.ForAllAsync(Cases, async random =>
+        await RandomCases.ForAllAsync(_cases, async random =>
         {
             var jobs = new List<(JobId Id, ShapeJob Job, List<string> Secrets, List<string> Visible)>();
             for (var i = random.Next(1, 4); i > 0; i--)
@@ -128,7 +128,7 @@ public sealed class SensitivePayloadPropertyTests
             var text = new StringBuilder("zq");
             for (var i = 0; i < length; i++)
             {
-                text.Append(Alphabet[random.Next(Alphabet.Length)]);
+                text.Append(_alphabet[random.Next(_alphabet.Length)]);
             }
 
             secrets.Add(text.ToString());

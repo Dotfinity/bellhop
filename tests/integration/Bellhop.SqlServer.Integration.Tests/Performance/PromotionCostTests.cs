@@ -16,16 +16,16 @@ namespace Bellhop.SqlServer.Tests.Performance;
 /// </summary>
 public sealed class PromotionCostTests(SqlServerServer server)
 {
-    private const int SmallBacklog = 2_000;
-    private const int LargeBacklog = 60_000;
-    private const int Calls = 20;
+    private const int _smallBacklog = 2_000;
+    private const int _largeBacklog = 60_000;
+    private const int _calls = 20;
 
     // Each seek descends its B-tree, and between the two backlogs the indexes of due times can gain a level: one read more
     // per descent. No statement of a pass descends more than a few trees, so 5 reads a call per statement covers it, far
     // below what a read of b's entries adds (a lookup of the jobs table for each of tens of thousands of them).
-    private const double Slack = 5;
+    private const double _slack = 5;
 
-    private static readonly TimeSpan LookAhead = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _lookAhead = TimeSpan.FromSeconds(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -35,12 +35,12 @@ public sealed class PromotionCostTests(SqlServerServer server)
     [Trait("Req", "TECH-40")]
     public async Task APromotionPass_NextToAnotherNamespaces60000FutureJobs_DoesAsManyLogicalReadsAsNextTo2000()
     {
-        var small = await MeasureAsync(SmallBacklog);
-        var large = await MeasureAsync(LargeBacklog);
+        var small = await MeasureAsync(_smallBacklog);
+        var large = await MeasureAsync(_largeBacklog);
 
         var report = new StringBuilder()
-            .AppendLine(CultureInfo.InvariantCulture, $"At {SmallBacklog}:").Append(Describe(small))
-            .AppendLine(CultureInfo.InvariantCulture, $"At {LargeBacklog}:").Append(Describe(large))
+            .AppendLine(CultureInfo.InvariantCulture, $"At {_smallBacklog}:").Append(Describe(small))
+            .AppendLine(CultureInfo.InvariantCulture, $"At {_largeBacklog}:").Append(Describe(large))
             .ToString();
         TestContext.Current.TestOutputHelper?.WriteLine(report);
 
@@ -50,7 +50,7 @@ public sealed class PromotionCostTests(SqlServerServer server)
         small.Keys.Should().Contain(s => s.Contains("j.scheduled_at > @now", StringComparison.Ordinal), "the next scheduled job's read is measured:{0}{1}", Environment.NewLine, report)
             .And.Contain(s => s.Contains("j.retry_at > @now", StringComparison.Ordinal), "the next retry's read is measured:{0}{1}", Environment.NewLine, report);
         var grown = small.Keys
-            .Where(s => large[s].Reads / (double)large[s].Executions > (small[s].Reads / (double)small[s].Executions) + Slack)
+            .Where(s => large[s].Reads / (double)large[s].Executions > (small[s].Reads / (double)small[s].Executions) + _slack)
             .ToList();
         grown.Should().BeEmpty("a pass of a reads no entry of b's whatever b holds:{0}{1}", Environment.NewLine, report);
     }
@@ -58,7 +58,7 @@ public sealed class PromotionCostTests(SqlServerServer server)
     /// <summary>
     /// Seeds a database with <paramref name="backlog"/> jobs of namespace b, one in ten waiting for a retry, the rest
     /// scheduled, all due an hour or more ahead, and none of namespace a; checks through the store that b sees them and a
-    /// none, promotes a few times in a, clears the database's plan cache, then promotes <see cref="Calls"/> times more. Each
+    /// none, promotes a few times in a, clears the database's plan cache, then promotes <see cref="_calls"/> times more. Each
     /// statement the store ran at least once a pass since the clear, with its executions and logical reads.
     /// </summary>
     private async Task<IReadOnlyDictionary<string, (long Executions, long Reads)>> MeasureAsync(int backlog)
@@ -85,7 +85,7 @@ public sealed class PromotionCostTests(SqlServerServer server)
         await using var a = db.CreateStore(namespaceName: "a");
         await PromoteAsync(a, 5);
         await db.ExecuteAsync("ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE");
-        await PromoteAsync(a, Calls);
+        await PromoteAsync(a, _calls);
 
         // Only statements run once a pass or more: a one-off, such as an automatic update of statistics, is no cost per pass.
         await using var connection = await db.OpenAsync();
@@ -102,7 +102,7 @@ public sealed class PromotionCostTests(SqlServerServer server)
             ORDER BY qs.total_logical_reads DESC
             """,
             connection);
-        command.Parameters.AddWithValue("@calls", Calls);
+        command.Parameters.AddWithValue("@calls", _calls);
         var statements = new Dictionary<string, (long Executions, long Reads)>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(Ct);
         while (await reader.ReadAsync(Ct))
@@ -119,7 +119,7 @@ public sealed class PromotionCostTests(SqlServerServer server)
     {
         for (var i = 0; i < count; i++)
         {
-            var promotion = await store.PromoteDueJobsAsync(1000, LookAhead, "node-a", Ct);
+            var promotion = await store.PromoteDueJobsAsync(1000, _lookAhead, "node-a", Ct);
             (promotion.Promoted.Count, promotion.NextDueIn).Should().Be((0, (TimeSpan?)null), "a has no job");
         }
     }

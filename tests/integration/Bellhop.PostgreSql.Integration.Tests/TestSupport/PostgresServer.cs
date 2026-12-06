@@ -23,7 +23,7 @@ public sealed class PostgresServer : IAsyncLifetime
     public const string DefaultImage = "postgres:18-alpine";
 
     // Not "bellhop": the default search path starts with the user's name, which would hide SQL that leaves out the schema.
-    private const string User = "tester";
+    private const string _user = "tester";
 
     private string? _container;
     private NpgsqlDataSource? _admin;
@@ -91,7 +91,7 @@ public sealed class PostgresServer : IAsyncLifetime
                 "run", "--detach", "--rm",
                 "--label", "bellhop-tests=postgres",
                 "--publish", "127.0.0.1::5432",
-                "--env", $"POSTGRES_USER={User}",
+                "--env", $"POSTGRES_USER={_user}",
                 "--env", $"POSTGRES_PASSWORD={SecretScan.CanaryPassword}",
                 "--tmpfs", "/var/lib/postgresql",
                 image,
@@ -118,7 +118,7 @@ public sealed class PostgresServer : IAsyncLifetime
             Host = "127.0.0.1",
             Port = int.Parse(port[(port.LastIndexOf(':') + 1)..], CultureInfo.InvariantCulture),
             Database = "postgres",
-            Username = User,
+            Username = _user,
             Password = SecretScan.CanaryPassword,
         }.ConnectionString;
     }

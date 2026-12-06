@@ -20,14 +20,14 @@ internal sealed class MeasuredNodeProcess : IAsyncDisposable
     /// <summary>The owner's reference machine has 2 vCPUs, so the runtime sizes its thread pool and GC as it would there.</summary>
     public const int ReferenceProcessorCount = 2;
 
-    private const string ProcessorCountVariable = "DOTNET_PROCESSOR_COUNT";
+    private const string _processorCountVariable = "DOTNET_PROCESSOR_COUNT";
 
     // Configuration the test process inherited would otherwise reach the node's host, or change its runtime.
-    private static readonly string[] InheritedPrefixes = ["Bellhop__", "Logging__", "DOTNET_", "ASPNETCORE_"];
+    private static readonly string[] _inheritedPrefixes = ["Bellhop__", "Logging__", "DOTNET_", "ASPNETCORE_"];
 
-    private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _startTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _answerTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _stopTimeout = TimeSpan.FromSeconds(60);
 
     private readonly Process _process;
     private readonly Channel<string> _lines = System.Threading.Channels.Channel.CreateUnbounded<string>();
@@ -75,13 +75,13 @@ internal sealed class MeasuredNodeProcess : IAsyncDisposable
             start.ArgumentList.Add(argument);
         }
 
-        foreach (var inherited in start.Environment.Keys.Where(k => InheritedPrefixes.Any(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase))).ToList())
+        foreach (var inherited in start.Environment.Keys.Where(k => _inheritedPrefixes.Any(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase))).ToList())
         {
             start.Environment.Remove(inherited);
         }
 
         start.Environment[ConnectionVariable] = connectionString;
-        start.Environment[ProcessorCountVariable] = ReferenceProcessorCount.ToString(CultureInfo.InvariantCulture);
+        start.Environment[_processorCountVariable] = ReferenceProcessorCount.ToString(CultureInfo.InvariantCulture);
 
         var process = new Process { StartInfo = start };
         var node = new MeasuredNodeProcess(process);
@@ -101,7 +101,7 @@ internal sealed class MeasuredNodeProcess : IAsyncDisposable
         {
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            await node.AnswerAsync("ready", StartTimeout);
+            await node.AnswerAsync("ready", _startTimeout);
         }
         catch
         {
@@ -136,7 +136,7 @@ internal sealed class MeasuredNodeProcess : IAsyncDisposable
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        timeout.CancelAfter(StopTimeout);
+        timeout.CancelAfter(_stopTimeout);
         int exitCode;
         try
         {
@@ -211,7 +211,7 @@ internal sealed class MeasuredNodeProcess : IAsyncDisposable
     {
         await _process.StandardInput.WriteLineAsync(command);
         await _process.StandardInput.FlushAsync(Ct);
-        return await AnswerAsync(command, AnswerTimeout);
+        return await AnswerAsync(command, _answerTimeout);
     }
 
     /// <summary>The value of the next line that answers <paramref name="command"/>; any other line, such as a late answer, is skipped.</summary>

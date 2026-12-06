@@ -11,9 +11,9 @@ namespace Bellhop.Testing.Tests.Inline;
 /// </summary>
 public sealed class InlineProperties
 {
-    private const int Cases = 40;
+    private const int _cases = 40;
 
-    private static readonly DateTimeOffset Start = new(2026, 11, 20, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _start = new(2026, 11, 20, 9, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -22,7 +22,7 @@ public sealed class InlineProperties
     [Trait("Req", "INV-131")]
     public async Task EveryHandler_RunsExactlyOncePerEnqueue_BeforeItsCallReturns_AndOnlyThrowingHandlersMakeTheCallThrow()
     {
-        for (var seed = 1; seed <= Cases; seed++)
+        for (var seed = 1; seed <= _cases; seed++)
         {
             var random = new Random(seed);
             var script = new Script();
@@ -70,7 +70,7 @@ public sealed class InlineProperties
     [Trait("Req", "INV-131")]
     public async Task NoScheduledJob_RunsBeforeItsScheduledAtHasPassedOnTheFakeClock_AndEachRunsOnceAfterward()
     {
-        for (var seed = 1; seed <= Cases; seed++)
+        for (var seed = 1; seed <= _cases; seed++)
         {
             var random = new Random(seed);
             var script = new Script();
@@ -85,10 +85,10 @@ public sealed class InlineProperties
                 }
 
                 var delay = TimeSpan.FromSeconds(random.Next(1, 7200));
-                due[key] = Start + delay;
+                due[key] = _start + delay;
                 if (random.Next(2) == 0)
                 {
-                    await harness.Client.ScheduleAsync(new ScriptedJob(key), Start + delay, ct: Ct);
+                    await harness.Client.ScheduleAsync(new ScriptedJob(key), _start + delay, ct: Ct);
                 }
                 else
                 {
@@ -148,7 +148,7 @@ public sealed class InlineProperties
                     services.AddSingleton<IRetryPolicy>(new FixedRetryPolicy(allows: policy == 1));
                 }
             },
-            new FakeTimeProvider(Start),
+            new FakeTimeProvider(_start),
             Ct);
     }
 

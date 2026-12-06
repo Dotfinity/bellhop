@@ -11,13 +11,13 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class AuthContractTests
 {
-    private const string Folder = "tests/integration/Bellhop.Dashboard.Integration.Tests";
+    private const string _folder = "tests/integration/Bellhop.Dashboard.Integration.Tests";
 
     // The folder the tests had before they were split by kind, where a baseline from before the split keeps them.
-    private const string FolderBeforeKinds = "tests/Bellhop.Dashboard.Tests";
-    private const string RootNamespace = "Bellhop.Dashboard.Tests";
+    private const string _folderBeforeKinds = "tests/Bellhop.Dashboard.Tests";
+    private const string _rootNamespace = "Bellhop.Dashboard.Tests";
 
-    private static readonly Type[] Contract =
+    private static readonly Type[] _contract =
     [
         typeof(DashboardAccessTests),
         typeof(DashboardGrantTests),
@@ -56,7 +56,7 @@ public sealed class AuthContractTests
         var violations = new List<string>();
         var read = 0;
 
-        foreach (var type in Contract)
+        foreach (var type in _contract)
         {
             if (!atBaseline.TryGetValue(type, out var path))
             {
@@ -69,7 +69,7 @@ public sealed class AuthContractTests
             violations.AddRange(AuthContract.Violations(type.Name, before, AuthContract.TestsOf(type)));
         }
 
-        read.Should().BeGreaterThan(Contract.Length, "the baseline's contract classes hold tests");
+        read.Should().BeGreaterThan(_contract.Length, "the baseline's contract classes hold tests");
         string.Join(Environment.NewLine, violations).Should().BeEmpty(
             "the dashboard's auth behaviour may not lose a test or a row within a major version of {0} ({1})", baseline.Reference, baseline.Version);
     }
@@ -78,7 +78,7 @@ public sealed class AuthContractTests
     [Trait("Req", "NFR-20")]
     public void ReadingTheSource_FindsTheTestsAndRowsTheCompiledClassesHave()
     {
-        foreach (var type in Contract)
+        foreach (var type in _contract)
         {
             var source = File.ReadAllText(Path.Combine(ReleaseBaseline.RepositoryRoot, SourcePath(type)));
 
@@ -190,23 +190,23 @@ public sealed class AuthContractTests
 
     // A test class's source, in the folder its namespace names.
     private static string SourcePath(Type type) =>
-        $"{Folder}{type.Namespace![RootNamespace.Length..].Replace('.', '/')}/{type.Name}.cs";
+        $"{_folder}{type.Namespace![_rootNamespace.Length..].Replace('.', '/')}/{type.Name}.cs";
 
     // Where each contract class's source is at the baseline, found by its file name in the folder or any of the build's
     // feature folders, under the project's folder now or before the split, so a class that changed folder since the
     // baseline (as all did when the tests got folders) is still compared. A class the baseline does not have is left out.
     private static Dictionary<Type, string> PathsAtBaseline(ReleaseBaseline baseline)
     {
-        var features = Directory.GetDirectories(Path.Combine(ReleaseBaseline.RepositoryRoot, Folder))
+        var features = Directory.GetDirectories(Path.Combine(ReleaseBaseline.RepositoryRoot, _folder))
             .Select(directory => $"/{Path.GetFileName(directory)}")
             .Append("")
             .ToList();
-        var listed = new[] { Folder, FolderBeforeKinds }
+        var listed = new[] { _folder, _folderBeforeKinds }
             .SelectMany(folder => features.Select(feature => folder + feature))
             .SelectMany(baseline.ListFiles)
             .ToList();
         var paths = new Dictionary<Type, string>();
-        foreach (var type in Contract)
+        foreach (var type in _contract)
         {
             if (listed.FirstOrDefault(path => path.EndsWith($"/{type.Name}.cs", StringComparison.Ordinal)) is { } path)
             {

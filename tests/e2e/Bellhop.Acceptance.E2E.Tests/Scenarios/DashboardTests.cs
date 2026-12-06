@@ -20,7 +20,7 @@ namespace Bellhop.Acceptance.Tests.Scenarios;
 public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser)
 {
     // A reset pauses claims for one lease, and a worker detects it at its next heartbeat, on a machine that may be loaded.
-    private static readonly TimeSpan RecoveryTimeout = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan _recoveryTimeout = TimeSpan.FromSeconds(120);
 
     [Theory(SkipTestWithoutData = true)]
     [MemberData(nameof(ScenarioStores.Selected), MemberType = typeof(ScenarioStores))]
@@ -278,7 +278,7 @@ public sealed partial class DashboardTests(DemoApps apps, BrowserFixture browser
                     async () => (await ScenarioDashboardRun.SendAsync(admin, HttpMethod.Get, "api/store/reset")).Body,
                     r => r.Contains("\"acknowledged\":false", StringComparison.Ordinal),
                     "the store records the reset",
-                    RecoveryTimeout);
+                    _recoveryTimeout);
                 var page = await DashboardBrowser.OpenAsync(context, run.Dashboard.ToString());
                 var banner = page.GetByTestId("store-reset-banner");
                 await Expect(banner).ToBeVisibleAsync(DashboardBrowser.Visible);

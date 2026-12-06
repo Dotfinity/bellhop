@@ -10,7 +10,7 @@ namespace Bellhop.Redis.Storage;
 internal sealed partial class RedisJobStore
 {
     // Kind, launch time, job id, recurring job name, job name and launcher, packed after the id and a colon.
-    private const int LaunchRecordParts = 6;
+    private const int _launchRecordParts = 6;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -71,7 +71,7 @@ internal sealed partial class RedisJobStore
         }
 
         // Any kind is read, one of a newer version too: the stores of a deployment may hold what a newer node recorded.
-        if (parts.Count != LaunchRecordParts
+        if (parts.Count != _launchRecordParts
             || !int.TryParse(parts[0], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var kind)
             || parts[1] is null
             || parts[4] is null

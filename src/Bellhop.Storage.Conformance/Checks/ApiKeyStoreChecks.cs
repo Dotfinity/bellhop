@@ -36,10 +36,10 @@ internal static class ApiKeyStoreChecks
     ];
 
     /// <summary>The dashboards the random run creates keys on.</summary>
-    private static readonly ImmutableArray<string> Dashboards = ["/", "/jobs", "/ops:eu"];
+    private static readonly ImmutableArray<string> _dashboards = ["/", "/jobs", "/ops:eu"];
 
     /// <summary>When a check's keys are created unless it says otherwise.</summary>
-    private static readonly DateTimeOffset At = ConformanceTime.Start;
+    private static readonly DateTimeOffset _at = ConformanceTime.Start;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -60,7 +60,7 @@ internal static class ApiKeyStoreChecks
             KeyHash = hash ?? Hash(name),
             CreatedBy = createdBy,
             Dashboard = dashboard,
-            CreatedAt = createdAt ?? At,
+            CreatedAt = createdAt ?? _at,
             ExpiresAt = expiresAt,
         };
 
@@ -68,14 +68,14 @@ internal static class ApiKeyStoreChecks
     {
         // Times off every resolution a store may have, in offsets other than UTC: each reads back as the same instant.
         // Dashboards with colons, percent signs, case, edge white space and a character outside the BMP read back exactly.
-        var createdAt = At.AddTicks(1_234_567).ToOffset(TimeSpan.FromHours(2));
+        var createdAt = _at.AddTicks(1_234_567).ToOffset(TimeSpan.FromHours(2));
         NewApiKey[] keys =
         [
             Key("billing-export", scope: ApiKeyScope.Operate, createdAt: createdAt, expiresAt: createdAt.AddDays(90).AddTicks(7).ToOffset(TimeSpan.FromHours(-5)),
                 dashboard: "/ops:eu/50%25 ü"),
             Key("0", createdBy: "  Grace Hopper 😀  ", createdAt: createdAt, dashboard: " /Jobs  "),
             Key(new string('k', NewApiKey.MaxNameLength - 5) + "-._09", scope: ApiKeyScope.Operate, createdBy: new string('c', NewApiKey.MaxCreatedByLength),
-                expiresAt: At.AddSeconds(1), dashboard: "/" + new string('d', NewApiKey.MaxDashboardLength - 3) + "😀"),
+                expiresAt: _at.AddSeconds(1), dashboard: "/" + new string('d', NewApiKey.MaxDashboardLength - 3) + "😀"),
             Key("root", dashboard: "/"),
         ];
 
@@ -103,12 +103,12 @@ internal static class ApiKeyStoreChecks
         var created = new[]
         {
             Key("z"),
-            Key("ab", expiresAt: At.AddHours(1)),
-            Key("a_b", scope: ApiKeyScope.Operate, expiresAt: At.AddHours(1)),
+            Key("ab", expiresAt: _at.AddHours(1)),
+            Key("a_b", scope: ApiKeyScope.Operate, expiresAt: _at.AddHours(1)),
             Key("b"),
-            Key("a0", expiresAt: At.AddHours(1)),
-            Key("a.b", scope: ApiKeyScope.Operate, expiresAt: At.AddHours(2)),
-            Key("a-b", expiresAt: At.AddHours(1)),
+            Key("a0", expiresAt: _at.AddHours(1)),
+            Key("a.b", scope: ApiKeyScope.Operate, expiresAt: _at.AddHours(2)),
+            Key("a-b", expiresAt: _at.AddHours(1)),
         };
         var expected = new Dictionary<string, ApiKeyInfo>(StringComparer.Ordinal);
         foreach (var key in created)
@@ -123,7 +123,7 @@ internal static class ApiKeyStoreChecks
             expected[name] = Stored(created.Single(k => k.Name == name), ApiKeyState.Revoked);
         }
 
-        (await store.ExpireApiKeysAsync(At.AddHours(1), Ct)).Should().Be(3, "ab, a0 and a-b are active and expire then");
+        (await store.ExpireApiKeysAsync(_at.AddHours(1), Ct)).Should().Be(3, "ab, a0 and a-b are active and expire then");
         foreach (var name in new[] { "ab", "a0", "a-b" })
         {
             expected[name] = Stored(created.Single(k => k.Name == name), ApiKeyState.Expired);
@@ -136,19 +136,19 @@ internal static class ApiKeyStoreChecks
 
     public static async Task ASecondCreateWithAHeldNameOrHash_AnswersFalse_AndChangesNothing_WhateverTheHoldersStateAsync(IJobStore store, TimeSpan resolution)
     {
-        var active = Key("active", expiresAt: At.AddDays(1));
-        var revoked = Key("revoked", scope: ApiKeyScope.Operate, expiresAt: At.AddDays(1));
-        var expired = Key("expired", expiresAt: At.AddHours(1));
+        var active = Key("active", expiresAt: _at.AddDays(1));
+        var revoked = Key("revoked", scope: ApiKeyScope.Operate, expiresAt: _at.AddDays(1));
+        var expired = Key("expired", expiresAt: _at.AddHours(1));
         foreach (var key in new[] { active, revoked, expired })
         {
             (await store.CreateApiKeyAsync(key, Ct)).Should().BeTrue(key.Name);
         }
 
         (await store.RevokeApiKeyAsync(revoked.Name, Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
-        (await store.ExpireApiKeysAsync(At.AddHours(1), Ct)).Should().Be(1, "only the key named expired is active and expires then");
+        (await store.ExpireApiKeysAsync(_at.AddHours(1), Ct)).Should().Be(1, "only the key named expired is active and expires then");
         ApiKeyInfo[] expected = [Stored(active), Stored(expired, ApiKeyState.Expired), Stored(revoked, ApiKeyState.Revoked)];
 
-        var later = At.AddDays(2);
+        var later = _at.AddDays(2);
         foreach (var holder in new[] { active, revoked, expired })
         {
             var attempts = new (string What, NewApiKey Key)[]
@@ -174,7 +174,7 @@ internal static class ApiKeyStoreChecks
 
     public static async Task InvalidArguments_AreRefusedWithTheDocumentedException_WithoutQuotingThem_AndNothingIsStoredAsync(IJobStore store, TimeSpan resolution)
     {
-        var valid = Key("valid", expiresAt: At.AddDays(1));
+        var valid = Key("valid", expiresAt: _at.AddDays(1));
         (await store.CreateApiKeyAsync(valid, Ct)).Should().BeTrue();
 
         foreach (var (kind, key, thrown, quoted) in InvalidKeys())
@@ -208,7 +208,7 @@ internal static class ApiKeyStoreChecks
         await FluentActions.Awaiting(() => store.FindApiKeyAsync(valid.KeyHash, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetApiKeysAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.RevokeApiKeyAsync(valid.Name, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.ExpireApiKeysAsync(At.AddDays(2), cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.ExpireApiKeysAsync(_at.AddDays(2), cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         ShouldMatchAll(await store.GetApiKeysAsync(Ct), [Stored(valid)], resolution, "the one valid key, after every refused or cancelled call");
         (await store.FindApiKeyAsync(fresh.KeyHash, Ct)).Should().BeNull("a cancelled create stores nothing");
@@ -220,9 +220,9 @@ internal static class ApiKeyStoreChecks
         NewApiKey[] keys =
         [
             Key("never", scope: ApiKeyScope.Operate),
-            Key("later", expiresAt: At.AddDays(30)),
-            Key("due", scope: ApiKeyScope.Operate, expiresAt: At.AddHours(1)),
-            Key("lapsed", createdAt: At.AddDays(-2), expiresAt: At.AddDays(-1)),
+            Key("later", expiresAt: _at.AddDays(30)),
+            Key("due", scope: ApiKeyScope.Operate, expiresAt: _at.AddHours(1)),
+            Key("lapsed", createdAt: _at.AddDays(-2), expiresAt: _at.AddDays(-1)),
         ];
         var expected = new Dictionary<string, ApiKeyInfo>(StringComparer.Ordinal);
         foreach (var key in keys)
@@ -247,26 +247,26 @@ internal static class ApiKeyStoreChecks
         await RevokeAsync("missing", ApiKeyRevocationOutcome.NotFound, "no key has the name");
         await RevokeAsync("lapsed", ApiKeyRevocationOutcome.Revoked, "an active key is revoked whatever its expiry");
 
-        (await store.ExpireApiKeysAsync(At.AddHours(1), Ct)).Should().Be(1, "of the active keys only due has expired then; lapsed and later are revoked");
+        (await store.ExpireApiKeysAsync(_at.AddHours(1), Ct)).Should().Be(1, "of the active keys only due has expired then; lapsed and later are revoked");
         expected["due"] = Stored(keys.Single(k => k.Name == "due"), ApiKeyState.Expired);
         await RevokeAsync("due", ApiKeyRevocationOutcome.NotActive, "an expired key is not active, and stays expired");
 
-        (await store.ExpireApiKeysAsync(At.AddYears(100), Ct)).Should().Be(0, "a revoked key is never marked expired, and never has no expiry to pass");
+        (await store.ExpireApiKeysAsync(_at.AddYears(100), Ct)).Should().Be(0, "a revoked key is never marked expired, and never has no expiry to pass");
         ShouldMatchAll(await store.GetApiKeysAsync(Ct), [.. expected.Values], resolution, "the keys once every expiry has passed");
         await RevokeAsync("never", ApiKeyRevocationOutcome.Revoked, "an active key that never expires is revoked");
     }
 
     public static async Task Expire_MarksExactlyTheActiveKeysExpiredByThen_NeverOneThatNeverExpiresOrIsRevoked_AndCountsThemAsync(IJobStore store, TimeSpan resolution)
     {
-        var expiry = At.AddHours(2);
+        var expiry = _at.AddHours(2);
         NewApiKey[] keys =
         [
-            Key("past", expiresAt: At.AddHours(1)),
+            Key("past", expiresAt: _at.AddHours(1)),
             Key("exact", scope: ApiKeyScope.Operate, expiresAt: expiry),
             Key("after", expiresAt: expiry + resolution),
-            Key("later", expiresAt: At.AddDays(1)),
+            Key("later", expiresAt: _at.AddDays(1)),
             Key("never", scope: ApiKeyScope.Operate),
-            Key("revoked", expiresAt: At.AddHours(1)),
+            Key("revoked", expiresAt: _at.AddHours(1)),
         ];
         var expected = new Dictionary<string, ApiKeyInfo>(StringComparer.Ordinal);
         foreach (var key in keys)
@@ -286,7 +286,7 @@ internal static class ApiKeyStoreChecks
             ShouldMatchAll(await store.GetApiKeysAsync(Ct), [.. expected.Values], resolution, $"the keys after: {because}");
         }
 
-        await ExpireAsync(At, 0, "no key has expired at its creation");
+        await ExpireAsync(_at, 0, "no key has expired at its creation");
         (await store.RevokeApiKeyAsync("revoked", Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
         expected["revoked"] = Stored(keys.Single(k => k.Name == "revoked"), ApiKeyState.Revoked);
 
@@ -294,8 +294,8 @@ internal static class ApiKeyStoreChecks
         await ExpireAsync(expiry.ToOffset(TimeSpan.FromHours(3)), 2, "past has expired, and exact expires at that very instant; the revoked key is not marked", "past", "exact");
         await ExpireAsync(expiry, 0, "a second run with the same time finds no active key expired since");
         await ExpireAsync(expiry + resolution, 1, "one resolution step later, after has expired too", "after");
-        await ExpireAsync(At.AddYears(100), 1, "later expires too, while never never does and revoked stays revoked", "later");
-        await ExpireAsync(At.AddYears(100), 0, "every key that can expire is marked already");
+        await ExpireAsync(_at.AddYears(100), 1, "later expires too, while never never does and revoked stays revoked", "later");
+        await ExpireAsync(_at.AddYears(100), 0, "every key that can expire is marked already");
     }
 
     public static async Task CreatesAtOnceWithOneNameOrOneHash_StoreExactlyOneKeyAsync(IReadOnlyList<IJobStore> nodes, int callers, int rounds)
@@ -333,7 +333,7 @@ internal static class ApiKeyStoreChecks
         var store = nodes[0];
         for (var round = 0; round < rounds; round++)
         {
-            var key = Key($"revoked-{round}", expiresAt: At.AddDays(1));
+            var key = Key($"revoked-{round}", expiresAt: _at.AddDays(1));
             (await store.CreateApiKeyAsync(key, Ct)).Should().BeTrue();
 
             var answers = await RaceGate.RunAsync(callers, c => nodes[c % nodes.Count].RevokeApiKeyAsync(key.Name, Ct));
@@ -348,12 +348,12 @@ internal static class ApiKeyStoreChecks
     public static async Task RevokesRacingAnExpire_LeaveTheKeyRevokedOrExpired_AsExactlyOneCallAnsweredAsync(IReadOnlyList<IJobStore> nodes, int callers, int rounds)
     {
         var store = nodes[0];
-        var now = At.AddHours(2);
+        var now = _at.AddHours(2);
         var ends = new Dictionary<ApiKeyState, int>();
         for (var round = 0; round < rounds; round++)
         {
             // Every earlier round's key is revoked or expired already, so a mark counts only this round's.
-            var key = Key($"lapsing-{round}", expiresAt: At.AddHours(1));
+            var key = Key($"lapsing-{round}", expiresAt: _at.AddHours(1));
             (await store.CreateApiKeyAsync(key, Ct)).Should().BeTrue();
 
             var answers = await RaceGate.RunAsync(
@@ -381,17 +381,17 @@ internal static class ApiKeyStoreChecks
 
     public static async Task AKeyOfA_IsNotFoundListedRevocableOrExpiredFromB_AndBMayHoldItsNameAndHashAsync(IJobStore a, IJobStore b, TimeSpan resolution)
     {
-        var ofA = Key("deploy", scope: ApiKeyScope.Operate, expiresAt: At.AddHours(1));
+        var ofA = Key("deploy", scope: ApiKeyScope.Operate, expiresAt: _at.AddHours(1));
         (await a.CreateApiKeyAsync(ofA, Ct)).Should().BeTrue();
 
         (await b.FindApiKeyAsync(ofA.KeyHash, Ct)).Should().BeNull("B holds no key of A");
         (await b.GetApiKeysAsync(Ct)).Should().BeEmpty("B lists no key of A");
         (await b.RevokeApiKeyAsync(ofA.Name, Ct)).Should().Be(ApiKeyRevocationOutcome.NotFound, "B has no key with A's key's name");
-        (await b.ExpireApiKeysAsync(At.AddHours(2), Ct)).Should().Be(0, "B's marking finds no key of A");
+        (await b.ExpireApiKeysAsync(_at.AddHours(2), Ct)).Should().Be(0, "B's marking finds no key of A");
         ShouldMatchAll(await a.GetApiKeysAsync(Ct), [Stored(ofA)], resolution, "A's key, untouched by B");
 
-        var sameName = Key(ofA.Name, Hash("deploy of b"), expiresAt: At.AddHours(1), createdBy: "operator:b");
-        var sameHash = Key("other", ofA.KeyHash, expiresAt: At.AddDays(1), createdBy: "operator:b");
+        var sameName = Key(ofA.Name, Hash("deploy of b"), expiresAt: _at.AddHours(1), createdBy: "operator:b");
+        var sameHash = Key("other", ofA.KeyHash, expiresAt: _at.AddDays(1), createdBy: "operator:b");
         (await b.CreateApiKeyAsync(sameName, Ct)).Should().BeTrue("names are held per namespace");
         (await b.CreateApiKeyAsync(sameHash, Ct)).Should().BeTrue("hashes are held per namespace");
         (await a.FindApiKeyAsync(sameName.KeyHash, Ct)).Should().BeNull("A holds no key of B");
@@ -399,7 +399,7 @@ internal static class ApiKeyStoreChecks
         ShouldMatch(await a.FindApiKeyAsync(ofA.KeyHash, Ct), Stored(ofA), resolution, "A's key, found in A by the hash B's key also has");
         ShouldMatch(await b.FindApiKeyAsync(ofA.KeyHash, Ct), Stored(sameHash), resolution, "B's key, found in B by the hash A's key also has");
 
-        (await a.ExpireApiKeysAsync(At.AddHours(2), Ct)).Should().Be(1, "A's marking marks A's key alone");
+        (await a.ExpireApiKeysAsync(_at.AddHours(2), Ct)).Should().Be(1, "A's marking marks A's key alone");
         ShouldMatchAll(await b.GetApiKeysAsync(Ct), [Stored(sameName), Stored(sameHash)], resolution, "B's keys, after A's marking");
         (await b.RevokeApiKeyAsync(ofA.Name, Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked, "B's own key of that name is active");
         ShouldMatchAll(await a.GetApiKeysAsync(Ct), [Stored(ofA, ApiKeyState.Expired)], resolution, "A's key, after B revoked its own of that name");
@@ -417,7 +417,7 @@ internal static class ApiKeyStoreChecks
         string[] revocable = [.. names, "never-created"];
         var hashes = Enumerable.Range(0, 8).Select(i => Hash($"random key {i}")).ToArray();
         var model = new Dictionary<string, ApiKeyInfo>(StringComparer.Ordinal);
-        var now = At;
+        var now = _at;
 
         void Saw(string move) => seen[move] = seen.TryGetValue(move, out var count) ? count + 1 : 1;
 
@@ -434,7 +434,7 @@ internal static class ApiKeyStoreChecks
                         now,
                         random.Chance() ? null : now.AddMinutes(random.Next(1, 360)),
                         $"operator-{random.Next(3)}",
-                        random.Pick(Dashboards));
+                        random.Pick(_dashboards));
                     var free = !model.ContainsKey(key.Name) && !model.Values.Any(k => k.KeyHash == key.KeyHash);
                     (await store.CreateApiKeyAsync(key, Ct)).Should().Be(free, "step {0}: a create of {1} is stored exactly when neither its name nor its hash is held", step, key.Name);
                     if (free)
@@ -580,7 +580,7 @@ internal static class ApiKeyStoreChecks
             KeyHash = hash ?? Hash(kind),
             CreatedBy = createdBy ?? Creator,
             Dashboard = dashboard ?? Dashboard,
-            CreatedAt = At,
+            CreatedAt = _at,
             ExpiresAt = expiresAt,
         };
 
@@ -588,16 +588,16 @@ internal static class ApiKeyStoreChecks
         return
         [
             ("no key", null, typeof(ArgumentNullException), null),
-            ("a null name", new NewApiKey { Name = null!, Scope = ApiKeyScope.View, KeyHash = Hash("a null name"), CreatedBy = Creator, Dashboard = Dashboard, CreatedAt = At }, typeof(ArgumentNullException), null),
-            ("a null key hash", new NewApiKey { Name = "refused", Scope = ApiKeyScope.View, KeyHash = null!, CreatedBy = Creator, Dashboard = Dashboard, CreatedAt = At }, typeof(ArgumentNullException), null),
-            ("a null creator", new NewApiKey { Name = "refused", Scope = ApiKeyScope.View, KeyHash = Hash("a null creator"), CreatedBy = null!, Dashboard = Dashboard, CreatedAt = At }, typeof(ArgumentNullException), null),
-            ("a null dashboard", new NewApiKey { Name = "refused", Scope = ApiKeyScope.View, KeyHash = Hash("a null dashboard"), CreatedBy = Creator, Dashboard = null!, CreatedAt = At }, typeof(ArgumentNullException), null),
+            ("a null name", new NewApiKey { Name = null!, Scope = ApiKeyScope.View, KeyHash = Hash("a null name"), CreatedBy = Creator, Dashboard = Dashboard, CreatedAt = _at }, typeof(ArgumentNullException), null),
+            ("a null key hash", new NewApiKey { Name = "refused", Scope = ApiKeyScope.View, KeyHash = null!, CreatedBy = Creator, Dashboard = Dashboard, CreatedAt = _at }, typeof(ArgumentNullException), null),
+            ("a null creator", new NewApiKey { Name = "refused", Scope = ApiKeyScope.View, KeyHash = Hash("a null creator"), CreatedBy = null!, Dashboard = Dashboard, CreatedAt = _at }, typeof(ArgumentNullException), null),
+            ("a null dashboard", new NewApiKey { Name = "refused", Scope = ApiKeyScope.View, KeyHash = Hash("a null dashboard"), CreatedBy = Creator, Dashboard = null!, CreatedAt = _at }, typeof(ArgumentNullException), null),
             .. InvalidNames().Where(n => n.Name is not null).Select(n => ($"a name of {n.Kind}", (NewApiKey?)With(n.Kind, name: n.Name), typeof(ArgumentException), (string?)Marker)),
             .. hashes.Select(h => (h.Kind, (NewApiKey?)With(h.Kind, hash: h.Hash), typeof(ArgumentException), (string?)(h.Hash.Length > 16 ? h.Hash[..16] : null))),
             ("scope 2", With("scope 2", scope: (ApiKeyScope)2), typeof(ArgumentOutOfRangeException), null),
             ("scope -1", With("scope -1", scope: (ApiKeyScope)(-1)), typeof(ArgumentOutOfRangeException), null),
-            ("an expiry at the creation", With("an expiry at the creation", expiresAt: At), typeof(ArgumentException), null),
-            ("an expiry before the creation", With("an expiry before the creation", expiresAt: At.AddTicks(-1)), typeof(ArgumentException), null),
+            ("an expiry at the creation", With("an expiry at the creation", expiresAt: _at), typeof(ArgumentException), null),
+            ("an expiry before the creation", With("an expiry before the creation", expiresAt: _at.AddTicks(-1)), typeof(ArgumentException), null),
             ("an empty creator", With("an empty creator", createdBy: string.Empty), typeof(ArgumentException), null),
             ("a creator too long", With("a creator too long", createdBy: Marker + new string('c', NewApiKey.MaxCreatedByLength + 1 - Marker.Length)), typeof(ArgumentException), Marker),
             ("a creator with a NUL character", With("a creator with a NUL character", createdBy: Marker + (char)0 + "x"), typeof(ArgumentException), Marker),

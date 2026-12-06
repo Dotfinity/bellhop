@@ -14,7 +14,7 @@ public sealed class IdleCpuTests(PostgresServer server)
 {
     public const string MeasureVariable = "BELLHOP_MEASURE_IDLE_CPU";
 
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _pollInterval = TimeSpan.FromSeconds(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -74,13 +74,13 @@ public sealed class IdleCpuTests(PostgresServer server)
             var exitCode = await node.StopAsync();
 
             var share = cpu / elapsed;
-            var polls = elapsed / PollInterval;
+            var polls = elapsed / _pollInterval;
             var output = TestContext.Current.TestOutputHelper;
             output?.WriteLine(FormattableString.Invariant(
                 $"CPU {share * 100:F3}% of one core: {cpu.TotalMilliseconds:F0} ms in {elapsed.TotalSeconds:F1} s."));
             output?.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"Statements per PollInterval of {PollInterval.TotalSeconds:F0} s: {statements.Sum(s => s.Calls) / polls:F2} in all, " +
+                $"Statements per PollInterval of {_pollInterval.TotalSeconds:F0} s: {statements.Sum(s => s.Calls) / polls:F2} in all, " +
                 $"{statements.Where(s => StatementStatistics.IsPoll(s.Query)).Sum(s => s.Calls) / polls:F2} polls for work; " +
                 $"server execution time {statements.Sum(s => s.TotalMilliseconds) / elapsed.TotalSeconds:F3} ms per second."));
             foreach (var (query, calls, total) in statements.OrderByDescending(s => s.Calls))

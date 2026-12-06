@@ -19,11 +19,11 @@ namespace Bellhop.Redis.Tests.Reset;
 /// </summary>
 public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server), IDisposable
 {
-    private const string Node = "node-1";
+    private const string _node = "node-1";
 
-    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(1);
-    private static readonly long LeaseMicroseconds = RedisText.Microseconds(LeaseDuration);
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _leaseDuration = TimeSpan.FromSeconds(1);
+    private static readonly long _leaseMicroseconds = RedisText.Microseconds(_leaseDuration);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     private readonly CapturingLoggerProvider _logs = new();
 
@@ -77,7 +77,7 @@ public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server),
         var joined = _logs.Entries.Where(e => e.EventId.Name == "StoreReconciliationJoined").Should().ContainSingle().Which;
         store.Readiness.State.Should().Be(RedisStoreState.Reconciling);
         store.Reseeded(stale);
-        await UntilServerTimeAsync(rejoinedAt + LeaseMicroseconds);
+        await UntilServerTimeAsync(rejoinedAt + _leaseMicroseconds);
         await IdleClaimAsync(store);
         var notReseeded = store.Readiness.State;
         store.Reseeded(store.ReseedPassStarting());
@@ -86,7 +86,7 @@ public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server),
         joined.Value("Marker").Should().Be(reset.Marker);
         notReseeded.Should().Be(RedisStoreState.Reconciling, "the pass stamped before the rejoin re-seeded nothing of it");
         (await Scope.GenerationAsync()).Should().Be(reset with { Reconciling = null });
-        clearedAt.Should().BeGreaterThanOrEqualTo(rejoinedAt + LeaseMicroseconds, "the wait counts from the rejoin");
+        clearedAt.Should().BeGreaterThanOrEqualTo(rejoinedAt + _leaseMicroseconds, "the wait counts from the rejoin");
         _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().ContainSingle("the rejoin reports nothing");
         _logs.Entries.Where(e => e.EventId.Name == "ServerDetected").Should().HaveCount(2);
         ServerWarnings().Count.Should().Be(2 * warnings, "the server's warnings are logged once per connection and not when the store leaves Reconciling");
@@ -113,7 +113,7 @@ public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server),
         var clearedAt = await ClearedAtAsync(other);
 
         (await Scope.GenerationAsync()).Should().Be(reset with { Reconciling = null });
-        clearedAt.Should().BeGreaterThanOrEqualTo(joinedAt + LeaseMicroseconds, "it waited its own LeaseDuration from its join");
+        clearedAt.Should().BeGreaterThanOrEqualTo(joinedAt + _leaseMicroseconds, "it waited its own LeaseDuration from its join");
         _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().ContainSingle();
         _logs.Entries.Where(e => e.EventId.Name == "StoreReconciliationJoined").Should().ContainSingle();
     }
@@ -125,15 +125,15 @@ public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server),
     {
         using var factory = Factory();
         var (store, _) = Worker(factory);
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(_node, ["PlainJob"]), Ct);
         await IdleClaimAsync(store);
         await Scope.FlushAsync();
         await IdleClaimAsync(store);
         store.Readiness.State.Should().Be(RedisStoreState.Reconciling);
 
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(_node, ["PlainJob"]), Ct);
 
-        (await store.GetNodesAsync(Ct)).Should().ContainSingle().Which.Node.Should().Be(Node);
+        (await store.GetNodesAsync(Ct)).Should().ContainSingle().Which.Node.Should().Be(_node);
         (await Server.AdminDatabase.SetMembersAsync(store.Keys.Namespaces)).Select(m => (string)m!).Should().Equal(StoreNamespace.Default);
     }
 
@@ -149,26 +149,26 @@ public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server),
                 : Task.CompletedTask);
         var store = Scope.Own(new RedisJobStore(
             new RedisConnection(hooked), Scope.Options(), new FakeTimeProvider(), factory, StoreNamespace.Default,
-            new BellhopOptions { LeaseDuration = LeaseDuration }, Scope.TimeOffset));
+            new BellhopOptions { LeaseDuration = _leaseDuration }, Scope.TimeOffset));
         store.WorkerStarting();
         await IdleClaimAsync(store);
         await Scope.RemoveGenerationAsync();
         await IdleClaimAsync(store);
         store.Reseeded(store.ReseedPassStarting());
-        Scope.PassTime(LeaseDuration);
+        Scope.PassTime(_leaseDuration);
         Volatile.Write(ref failing, true);
 
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(_node, ["PlainJob"]), Ct);
 
         var failed = _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "GenerationDutyFailed").Which;
         (failed.EventId.Id, failed.Level).Should().Be((4319, LogLevel.Warning));
         failed.Value("Namespace").Should().Be(StoreNamespace.Default);
         failed.Exception.Should().BeOfType<RedisConnectionException>();
-        (await store.GetNodesAsync(Ct)).Should().ContainSingle().Which.Node.Should().Be(Node, "the heartbeat was recorded before the duty");
+        (await store.GetNodesAsync(Ct)).Should().ContainSingle().Which.Node.Should().Be(_node, "the heartbeat was recorded before the duty");
         store.Readiness.State.Should().Be(RedisStoreState.Reconciling, "the clear did not run");
 
         Volatile.Write(ref failing, false);
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(_node, ["PlainJob"]), Ct);
 
         store.Readiness.State.Should().Be(RedisStoreState.Ready);
         _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "StoreReconciled");
@@ -185,13 +185,13 @@ public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server),
         var connectionString = Scope.ConnectionString();
         var store = Scope.Own(new RedisJobStore(
             new RedisConnection(connectionString), Scope.Options(), new FakeTimeProvider(), factory, StoreNamespace.Default,
-            new BellhopOptions { LeaseDuration = LeaseDuration }, Scope.TimeOffset));
+            new BellhopOptions { LeaseDuration = _leaseDuration }, Scope.TimeOffset));
         store.WorkerStarting();
         return (store, Reconnections.ClientName(connectionString));
     }
 
     private static Task IdleClaimAsync(RedisJobStore store) =>
-        store.ClaimJobAsync(new JobClaim(Node, ["idle"], ["PlainJob"], Lease), TestContext.Current.CancellationToken);
+        store.ClaimJobAsync(new JobClaim(_node, ["idle"], ["PlainJob"], _lease), TestContext.Current.CancellationToken);
 
     /// <summary>One idle claim: the call time and mode of each generation script it ran, from the server's recording.</summary>
     private async Task<List<(long Time, string Mode)>> GenerationCallsAsync(RedisJobStore store)

@@ -17,10 +17,10 @@ public sealed class BenchNode : IAsyncDisposable
     /// <summary>How long a node has to run its probe job before the measure gives up on it.</summary>
     public static readonly TimeSpan ProbeWait = TimeSpan.FromSeconds(60);
 
-    private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _stopWait = TimeSpan.FromSeconds(30);
 
     // A reading delayed on its way back blurs the offset by half its round trip; the quickest of a few is the sharpest.
-    private const int ClockReadings = 5;
+    private const int _clockReadings = 5;
 
     private readonly IHost _host;
     private bool _stopped;
@@ -83,8 +83,8 @@ public sealed class BenchNode : IAsyncDisposable
     {
         var time = BenchmarkRun.Time;
         var store = Services.GetRequiredService<IJobStore>();
-        var samples = new List<ClockSample>(ClockReadings);
-        for (var i = 0; i < ClockReadings; i++)
+        var samples = new List<ClockSample>(_clockReadings);
+        for (var i = 0; i < _clockReadings; i++)
         {
             var before = time.GetUtcNow();
             var storeNow = await store.GetUtcNowAsync(ct);
@@ -129,7 +129,7 @@ public sealed class BenchNode : IAsyncDisposable
             {
                 // A measure that failed before its stop still stops the node, so no loop outlives it; bounded, as the
                 // test's own token may already be cancelled.
-                using var stopping = new CancellationTokenSource(StopWait, BenchmarkRun.Time);
+                using var stopping = new CancellationTokenSource(_stopWait, BenchmarkRun.Time);
                 try
                 {
                     await StopAsync(stopping.Token);

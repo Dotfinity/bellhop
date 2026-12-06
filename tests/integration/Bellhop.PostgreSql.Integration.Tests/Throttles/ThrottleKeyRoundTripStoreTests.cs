@@ -12,9 +12,9 @@ namespace Bellhop.PostgreSql.Tests.Throttles;
 /// </summary>
 public sealed class ThrottleKeyRoundTripStoreTests(PostgresServer server)
 {
-    private static readonly TimeSpan Lease = TimeSpan.FromHours(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromHours(1);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -54,7 +54,7 @@ public sealed class ThrottleKeyRoundTripStoreTests(PostgresServer server)
         var id = await CreateAsync(db, store, occurrences, path, throttled);
 
         var stored = (await store.GetJobAsync(id, Ct))!;
-        var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", [stored.Queue], ["PlainJob"], Lease), Ct))!;
+        var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", [stored.Queue], ["PlainJob"], _lease), Ct))!;
 
         claimed.Job.Id.Should().Be(id, $"the {path} job is the only one enqueued in its queue");
         foreach (var job in new[] { stored, claimed.Job, (await store.GetJobAsync(id, Ct))! })
@@ -101,8 +101,8 @@ public sealed class ThrottleKeyRoundTripStoreTests(PostgresServer server)
                 return await StartLaterAsync(db, store, occurrences, throttled);
             default:
                 var dead = (await store.CreateJobAsync(Job(throttled, maxAttempts: 1), "client", Ct)).JobId;
-                var run = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct))!;
-                await store.MarkJobFailedAsync(dead, run.LeaseToken, "node-a", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                var run = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct))!;
+                await store.MarkJobFailedAsync(dead, run.LeaseToken, "node-a", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
                 (await store.RequeueJobAsync(dead, "operator", JobState.DeadLettered, Ct))!.Should().NotBeNull();
                 return dead;
         }
@@ -129,7 +129,7 @@ public sealed class ThrottleKeyRoundTripStoreTests(PostgresServer server)
 
     private static async Task SucceedAsync(PostgreSqlJobStore store, string queue)
     {
-        var run = (await store.ClaimJobAsync(new JobClaim("node-a", [queue], ["PlainJob"], Lease), Ct))!;
+        var run = (await store.ClaimJobAsync(new JobClaim("node-a", [queue], ["PlainJob"], _lease), Ct))!;
         (await store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
     }
 }

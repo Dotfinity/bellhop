@@ -6,7 +6,7 @@ namespace Bellhop.Packaging.Tests.Schema;
 /// </summary>
 public sealed class SchemaCompatibilityTests
 {
-    private static readonly string[] Baseline =
+    private static readonly string[] _baseline =
     [
         "table jobs",
         "column jobs.id | bigint | not null | no default | identity always",
@@ -29,7 +29,7 @@ public sealed class SchemaCompatibilityTests
     [Trait("Req", "NFR-20")]
     [Trait("Req", "TECH-127")]
     public void TheSameSchema_IsCompatible() =>
-        SchemaCompatibility.Violations(Baseline, Baseline).Should().BeEmpty();
+        SchemaCompatibility.Violations(_baseline, _baseline).Should().BeEmpty();
 
     [Theory]
     [Trait("Req", "NFR-20")]
@@ -60,7 +60,7 @@ public sealed class SchemaCompatibilityTests
     [InlineData("a default given to a column without one", "column jobs.parent_id | text | null | no default", "column jobs.parent_id | text | null | default ''::text")]
     [InlineData("a higher schema version", "version 3", "version 4")]
     public void TheBuild_AddingOrWidening_IsCompatible(string what, string replaced, string replacement) =>
-        SchemaCompatibility.Violations(Baseline, Build(replaced, replacement)).Should().BeEmpty("{0} only adds or widens", what);
+        SchemaCompatibility.Violations(_baseline, Build(replaced, replacement)).Should().BeEmpty("{0} only adds or widens", what);
 
     [Theory]
     [Trait("Req", "NFR-20")]
@@ -105,7 +105,7 @@ public sealed class SchemaCompatibilityTests
     [InlineData("", "constraint jobs.jobs_table_check |  | CHECK ((1 = 1))", "adds constraint jobs.jobs_table_check")]
     [InlineData("version 3", "version 2", "lowers the schema version from 3 to 2")]
     public void TheBuild_DroppingNarrowingOrChanging_IsReported_ByName(string replaced, string replacement, string expected) =>
-        SchemaCompatibility.Violations(Baseline, Build(replaced, replacement)).Should().ContainSingle()
+        SchemaCompatibility.Violations(_baseline, Build(replaced, replacement)).Should().ContainSingle()
             .Which.Should().Contain(expected);
 
     [Fact]
@@ -113,9 +113,9 @@ public sealed class SchemaCompatibilityTests
     [Trait("Req", "TECH-127")]
     public void ADroppedTable_IsOneViolation_NotOneForEachOfItsParts()
     {
-        var build = Baseline.Where(l => l == "version 3" || l.StartsWith("sequence ", StringComparison.Ordinal));
+        var build = _baseline.Where(l => l == "version 3" || l.StartsWith("sequence ", StringComparison.Ordinal));
 
-        SchemaCompatibility.Violations(Baseline, build).Should().Equal("drops table jobs");
+        SchemaCompatibility.Violations(_baseline, build).Should().Equal("drops table jobs");
     }
 
     [Fact]
@@ -127,7 +127,7 @@ public sealed class SchemaCompatibilityTests
             .Select(l => l.Replace("character varying(200)", "character varying(20)", StringComparison.Ordinal))
             .Where(l => !l.StartsWith("index jobs.jobs_enqueued ", StringComparison.Ordinal));
 
-        SchemaCompatibility.Violations(Baseline, build).Should().HaveCount(3)
+        SchemaCompatibility.Violations(_baseline, build).Should().HaveCount(3)
             .And.Contain(v => v.Contains("column jobs.parent_id", StringComparison.Ordinal))
             .And.Contain(v => v.Contains("column jobs.name", StringComparison.Ordinal))
             .And.Contain(v => v.Contains("index jobs.jobs_enqueued", StringComparison.Ordinal));
@@ -181,10 +181,10 @@ public sealed class SchemaCompatibilityTests
         var added = replacement.Length == 0 ? [] : replacement.Split('\n');
         if (replaced.Length == 0)
         {
-            return [.. Baseline, .. added];
+            return [.. _baseline, .. added];
         }
 
-        Baseline.Should().Contain(replaced, "the case replaces a line of the baseline");
-        return Baseline.SelectMany(l => l == replaced ? added : [l]);
+        _baseline.Should().Contain(replaced, "the case replaces a line of the baseline");
+        return _baseline.SelectMany(l => l == replaced ? added : [l]);
     }
 }

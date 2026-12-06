@@ -16,7 +16,7 @@ namespace Bellhop.Dashboard.Tests.Views;
 /// </summary>
 public sealed class DashboardHttpJobUserInfoTests
 {
-    private const string Secret = "sekret-d45h";
+    private const string _secret = "sekret-d45h";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -27,7 +27,7 @@ public sealed class DashboardHttpJobUserInfoTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), b => b.UseStore(store).AddClient(), recordingStore: false);
         await app.StartAsync();
-        var stored = $$$"""{"url": "https://ops:{{{Secret}}}@api.example.com/hooks?id=7", "headers": {"X-Trace": "shown"}}""";
+        var stored = $$$"""{"url": "https://ops:{{{_secret}}}@api.example.com/hooks?id=7", "headers": {"X-Trace": "shown"}}""";
         var id = (await ((IJobStore)store).CreateJobAsync(new NewJob(HttpRequestJob.JobName, stored, "default"), "writer", Ct)).JobId;
 
         using var detail = await app.GetAsync($"{TestApp.Path}/api/jobs/{Uri.EscapeDataString(id.Value)}");
@@ -47,7 +47,7 @@ public sealed class DashboardHttpJobUserInfoTests
         paths.Should().Contain($"{TestApp.Path}/api/jobs/{id.Value}/events");
         foreach (var path in paths)
         {
-            (await app.ShownAsync(path)).Should().NotContain(Secret, path);
+            (await app.ShownAsync(path)).Should().NotContain(_secret, path);
         }
     }
 }

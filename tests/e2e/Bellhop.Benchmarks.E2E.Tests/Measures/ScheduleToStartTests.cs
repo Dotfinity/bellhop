@@ -14,20 +14,20 @@ public sealed class ScheduleToStartTests
 {
     // Each job is scheduled this long before it is due, from a loop that keeps pace with the due instants, so few jobs
     // are stored at once and every one is stored as scheduled rather than enqueued.
-    private static readonly TimeSpan ScheduleAhead = TimeSpan.FromSeconds(1.5);
-    private static readonly TimeSpan FirstDueAfter = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan _scheduleAhead = TimeSpan.FromSeconds(1.5);
+    private static readonly TimeSpan _firstDueAfter = TimeSpan.FromSeconds(2);
 
-    private static readonly Variant WithNotify = new(
+    private static readonly Variant _withNotify = new(
         new MeasureName("NFR-6-postgres-notify", "NFR-6", "Schedule-to-start lag, PostgreSQL with LISTEN/NOTIFY"),
         "PostgreSQL, UsePostgres with LISTEN/NOTIFY",
         "LISTEN/NOTIFY");
 
-    private static readonly Variant WithPolling = new(
+    private static readonly Variant _withPolling = new(
         new MeasureName("NFR-6-postgres-poll", "NFR-6", "Schedule-to-start lag, PostgreSQL without notifications"),
         "PostgreSQL through UseStore, its wait for work never ending and PushNotifications not reported",
         "none");
 
-    private static readonly Variant WithPubSub = new(
+    private static readonly Variant _withPubSub = new(
         new MeasureName("NFR-6-redis-pubsub", "NFR-6", "Schedule-to-start lag, Redis with pub/sub wake-ups"),
         "Redis, UseRedis with pub/sub wake-ups",
         "Redis pub/sub");
@@ -38,7 +38,7 @@ public sealed class ScheduleToStartTests
     public async Task DueJobOnPostgresWithNotifications_StartsWithin100MsAtTheMedian()
     {
         var run = BenchmarkRun.Begin();
-        await run.RunAsync(WithNotify.Name, () => PostgresWithNotificationsAsync(run, BenchmarkRun.Ct));
+        await run.RunAsync(_withNotify.Name, () => PostgresWithNotificationsAsync(run, BenchmarkRun.Ct));
     }
 
     [Fact]
@@ -47,7 +47,7 @@ public sealed class ScheduleToStartTests
     public async Task DueJobOnPostgresWithoutNotifications_StartsWithinPollIntervalAtTheMedian()
     {
         var run = BenchmarkRun.Begin();
-        await run.RunAsync(WithPolling.Name, () => PostgresWithoutNotificationsAsync(run, BenchmarkRun.Ct));
+        await run.RunAsync(_withPolling.Name, () => PostgresWithoutNotificationsAsync(run, BenchmarkRun.Ct));
     }
 
     [Fact]
@@ -56,7 +56,7 @@ public sealed class ScheduleToStartTests
     public async Task DueJobOnRedisWithPubSub_StartsWithin100MsAtTheMedian()
     {
         var run = BenchmarkRun.Begin();
-        await run.RunAsync(WithPubSub.Name, () => RedisWithPubSubAsync(run, BenchmarkRun.Ct));
+        await run.RunAsync(_withPubSub.Name, () => RedisWithPubSubAsync(run, BenchmarkRun.Ct));
     }
 
     private static async Task<MeasureResult> PostgresWithNotificationsAsync(BenchmarkRun run, CancellationToken ct)
@@ -71,7 +71,7 @@ public sealed class ScheduleToStartTests
             ct);
         await node.ProbeAsync(recorder, BenchNode.ProbeWait, ct);
 
-        return await MeasureAsync(run, node, recorder, WithNotify, Bound.Below(100, "ms"), server, ct);
+        return await MeasureAsync(run, node, recorder, _withNotify, Bound.Below(100, "ms"), server, ct);
     }
 
     private static async Task<MeasureResult> PostgresWithoutNotificationsAsync(BenchmarkRun run, CancellationToken ct)
@@ -94,7 +94,7 @@ public sealed class ScheduleToStartTests
             ct);
         await node.ProbeAsync(recorder, BenchNode.ProbeWait, ct);
 
-        return await MeasureAsync(run, node, recorder, WithPolling, Bound.Below(node.Options.PollInterval.TotalMilliseconds, "ms"), server, ct);
+        return await MeasureAsync(run, node, recorder, _withPolling, Bound.Below(node.Options.PollInterval.TotalMilliseconds, "ms"), server, ct);
     }
 
     private static async Task<MeasureResult> RedisWithPubSubAsync(BenchmarkRun run, CancellationToken ct)
@@ -112,7 +112,7 @@ public sealed class ScheduleToStartTests
         // marker, so the probe may wait that long before it can run.
         await node.ProbeAsync(recorder, BenchNode.ProbeWait + node.Options.LeaseDuration, ct);
 
-        return await MeasureAsync(run, node, recorder, WithPubSub, Bound.Below(100, "ms"), server, ct);
+        return await MeasureAsync(run, node, recorder, _withPubSub, Bound.Below(100, "ms"), server, ct);
     }
 
     private static async Task<MeasureResult> MeasureAsync(
@@ -122,7 +122,7 @@ public sealed class ScheduleToStartTests
         var sizes = run.Sizes;
         var count = sizes.ScheduleJobs;
         var start = time.GetUtcNow();
-        var due = Enumerable.Range(0, count).Select(i => start + FirstDueAfter + (i * sizes.ScheduleSpacing)).ToArray();
+        var due = Enumerable.Range(0, count).Select(i => start + _firstDueAfter + (i * sizes.ScheduleSpacing)).ToArray();
 
         var leads = await ScheduleAllAsync(node.Client, due, ct);
         await recorder.WaitForExecutedAsync(0, count, Until(due[^1]) + sizes.OutstandingWait, ct);
@@ -162,7 +162,7 @@ public sealed class ScheduleToStartTests
             {
                 ["notifications"] = variant.Notifications,
                 ["dueSpacingMs"] = sizes.ScheduleSpacing.TotalMilliseconds,
-                ["scheduledAheadMs"] = ScheduleAhead.TotalMilliseconds,
+                ["scheduledAheadMs"] = _scheduleAhead.TotalMilliseconds,
                 ["minimumScheduleLeadMs"] = minimumLead is { } lead ? lead.TotalMilliseconds : "none",
                 ["storeClockAheadMs"] = storeClock.Offset.TotalMilliseconds,
                 ["storeClockRoundTripMs"] = storeClock.RoundTrip.TotalMilliseconds,
@@ -173,7 +173,7 @@ public sealed class ScheduleToStartTests
     }
 
     /// <summary>
-    /// Schedules job i for <paramref name="due"/>[i], each <see cref="ScheduleAhead"/> before it is due; returns each
+    /// Schedules job i for <paramref name="due"/>[i], each <see cref="_scheduleAhead"/> before it is due; returns each
     /// job's time left between its schedule call's return and its due instant.
     /// </summary>
     private static async Task<TimeSpan[]> ScheduleAllAsync(IJobClient client, DateTimeOffset[] due, CancellationToken ct)
@@ -182,7 +182,7 @@ public sealed class ScheduleToStartTests
         var leads = new TimeSpan[due.Length];
         for (var i = 0; i < due.Length; i++)
         {
-            await Task.Delay(Until(due[i] - ScheduleAhead), time, ct);
+            await Task.Delay(Until(due[i] - _scheduleAhead), time, ct);
             await client.ScheduleAsync(new BenchJob(i), due[i], ct: ct);
             leads[i] = due[i] - time.GetUtcNow();
         }

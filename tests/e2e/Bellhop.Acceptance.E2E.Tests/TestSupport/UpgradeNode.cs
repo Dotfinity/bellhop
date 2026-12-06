@@ -10,7 +10,7 @@ internal static class UpgradeNode
     /// <summary>The run log line's event id; every handler logs one as its run starts.</summary>
     public const int RanEvent = 1;
 
-    private const string Category = "AcceptanceUpgrade.";
+    private const string _category = "AcceptanceUpgrade.";
 
     /// <summary>The id of the job an <c>enqueue</c>, <c>schedule-in</c> or <c>continue</c> command created.</summary>
     public static async Task<string> CreateJobAsync(this NodeProcess node, string command)
@@ -68,7 +68,7 @@ internal static class UpgradeNode
     /// <summary>Every handler run the node logged so far: the job, its attempt and the tag its handler read from the payload.</summary>
     public static IReadOnlyList<(string Job, int Attempt, string Tag)> Runs(this NodeProcess node) =>
         [.. node.Logs
-            .Where(l => l.EventId == RanEvent && l.Category.StartsWith(Category, StringComparison.Ordinal))
+            .Where(l => l.EventId == RanEvent && l.Category.StartsWith(_category, StringComparison.Ordinal))
             .Select(l => (l.State["JobId"], int.Parse(l.State["Attempt"], System.Globalization.CultureInfo.InvariantCulture), l.State["Tag"]))];
 
     private static async Task<string> AnswerAsync(NodeProcess node, string command, string prefix)

@@ -15,7 +15,7 @@ namespace Bellhop.Docs.Tests.Concepts;
 /// </summary>
 public sealed class RecurringConfigurationTests
 {
-    private const string Section = "## Recurring jobs in configuration";
+    private const string _section = "## Recurring jobs in configuration";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,7 +25,7 @@ public sealed class RecurringConfigurationTests
     public async Task TheConfigurationOnThePage_DeclaresTheNightlyReport_WithOriginConfiguration_AndItsSettings()
     {
         var page = Repository.Read("docs/concepts.md");
-        var json = DocSnippets.ReadBlocks(page[page.IndexOf(Section, StringComparison.Ordinal)..])
+        var json = DocSnippets.ReadBlocks(page[page.IndexOf(_section, StringComparison.Ordinal)..])
             .First(block => block.Language == "json").Text;
         var configuration = new ConfigurationBuilder().AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json))).Build();
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 21, 12, 0, 0, TimeSpan.Zero));

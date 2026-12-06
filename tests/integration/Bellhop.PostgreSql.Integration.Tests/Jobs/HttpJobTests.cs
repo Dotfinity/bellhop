@@ -13,7 +13,7 @@ namespace Bellhop.PostgreSql.Tests.Jobs;
 /// </summary>
 public sealed class HttpJobTests(PostgresServer server)
 {
-    private static readonly EnqueueOptions TwoAttempts = new() { Timeout = TimeSpan.FromDays(30), MaxAttempts = 2, RetryDelays = [TimeSpan.FromHours(1)] };
+    private static readonly EnqueueOptions _twoAttempts = new() { Timeout = TimeSpan.FromDays(30), MaxAttempts = 2, RetryDelays = [TimeSpan.FromHours(1)] };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -39,7 +39,7 @@ public sealed class HttpJobTests(PostgresServer server)
         await using var storeScope = store;
         await using var nodeScope = node;
 
-        var id = await node.RunAsync(For(local, "/ping", predicate: new HttpSuccessPredicate { Path = "$.status", EqualTo = "ok" }), JobState.Succeeded, TwoAttempts);
+        var id = await node.RunAsync(For(local, "/ping", predicate: new HttpSuccessPredicate { Path = "$.status", EqualTo = "ok" }), JobState.Succeeded, _twoAttempts);
 
         var result = (await node.Client.GetResultAsync<HttpJobResponse>(id, Ct))!;
         (result.StatusCode, result.Body, result.Headers["X-Served-By"]).Should().Be((200, """{"status": "ok"}""", "local"));
@@ -57,7 +57,7 @@ public sealed class HttpJobTests(PostgresServer server)
         await using var storeScope = store;
         await using var nodeScope = node;
 
-        var id = await node.RunAsync(For(local, "/start", accepted: [302]), JobState.Succeeded, TwoAttempts);
+        var id = await node.RunAsync(For(local, "/start", accepted: [302]), JobState.Succeeded, _twoAttempts);
 
         (await node.Client.GetResultAsync<HttpJobResponse>(id, Ct))!.StatusCode.Should().Be(302);
         local.Requests.Should().ContainSingle();
@@ -74,7 +74,7 @@ public sealed class HttpJobTests(PostgresServer server)
         await using var storeScope = store;
         await using var nodeScope = node;
 
-        var id = await node.RunAsync(For(local, accepted: [200, 204]), JobState.Failed, TwoAttempts);
+        var id = await node.RunAsync(For(local, accepted: [200, 204]), JobState.Failed, _twoAttempts);
 
         node.Job(id).RetryAt.Should().NotBeNull();
         node.LastTransition(id).Failure!.ExceptionType.Should().Be(typeof(HttpRequestJobException).FullName);
@@ -100,7 +100,7 @@ public sealed class HttpJobTests(PostgresServer server)
         await using var storeScope = store;
         await using var nodeScope = node;
 
-        var id = await node.RunAsync(For(local, predicate: new HttpSuccessPredicate { Path = "$.status", EqualTo = "ok" }), JobState.Failed, TwoAttempts);
+        var id = await node.RunAsync(For(local, predicate: new HttpSuccessPredicate { Path = "$.status", EqualTo = "ok" }), JobState.Failed, _twoAttempts);
 
         (node.FailedResponse(id)!.StatusCode, node.FailedResponse(id)!.Body).Should().Be((200, body));
     }
@@ -123,7 +123,7 @@ public sealed class HttpJobTests(PostgresServer server)
         using var closed = ClosedPort.Reserve();
         var url = failure == "refused connection" ? new Uri($"http://127.0.0.1:{closed.Port}/") : tls.Url(scheme: "https");
 
-        var id = await node.RunAsync(new HttpRequestJob { Url = url, Timeout = TimeSpan.FromDays(1) }, JobState.Failed, TwoAttempts);
+        var id = await node.RunAsync(new HttpRequestJob { Url = url, Timeout = TimeSpan.FromDays(1) }, JobState.Failed, _twoAttempts);
 
         node.LastTransition(id).Failure!.ExceptionType.Should().Be(typeof(HttpRequestException).FullName);
         node.FailedResponse(id).Should().BeNull();
@@ -139,7 +139,7 @@ public sealed class HttpJobTests(PostgresServer server)
         await using var storeScope = store;
         await using var nodeScope = node;
 
-        var id = await node.EnqueueAsync(new HttpRequestJob { Url = local.Url("/never"), Timeout = TimeSpan.FromSeconds(10) }, TwoAttempts);
+        var id = await node.EnqueueAsync(new HttpRequestJob { Url = local.Url("/never"), Timeout = TimeSpan.FromSeconds(10) }, _twoAttempts);
         await node.RunUntilAsync(id, JobState.Processing);
 
         // The clock stands still until the request has arrived, so its timeout cannot pass on the way.
@@ -161,7 +161,7 @@ public sealed class HttpJobTests(PostgresServer server)
         await using var storeScope = store;
         await using var nodeScope = node;
 
-        var id = await node.RunAsync(For(local), JobState.DeadLettered, TwoAttempts);
+        var id = await node.RunAsync(For(local), JobState.DeadLettered, _twoAttempts);
 
         var last = node.LastTransition(id);
         (node.Job(id).Attempt, last.Reason, last.Failure!.ExceptionType).Should().Be((1, JobTransitionReason.PermanentFailure, typeof(OutboundRequestRefusedException).FullName!));

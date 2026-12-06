@@ -20,7 +20,7 @@ namespace Bellhop.Dashboard.Tests.Views;
 /// </summary>
 public sealed class DashboardHttpJobTests
 {
-    private const string Canary = SecretScan.CanaryHeaderValue;
+    private const string _canary = SecretScan.CanaryHeaderValue;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -32,7 +32,7 @@ public sealed class DashboardHttpJobTests
         var store = new InMemoryJobStore(TimeProvider.System);
         var transport = new RecordingHttpHandler
         {
-            Respond = (_, _) => RecordingHttpHandler.Answer(HttpStatusCode.ServiceUnavailable, "busy", ("X-Session", Canary), ("Set-Cookie", $"sid={Canary}")),
+            Respond = (_, _) => RecordingHttpHandler.Answer(HttpStatusCode.ServiceUnavailable, "busy", ("X-Session", _canary), ("Set-Cookie", $"sid={_canary}")),
         };
         await using var app = TestApp.Create(
             "Development",
@@ -51,7 +51,7 @@ public sealed class DashboardHttpJobTests
         var job = new HttpRequestJob
         {
             Url = new Uri("https://api.example.com/hooks"),
-            Headers = new Dictionary<string, string> { ["X-Api-Key"] = Canary, ["X-Trace"] = "visible-trace" },
+            Headers = new Dictionary<string, string> { ["X-Api-Key"] = _canary, ["X-Trace"] = "visible-trace" },
             SensitiveHeaders = ["X-Api-Key", "x-session"],
         };
 
@@ -59,7 +59,7 @@ public sealed class DashboardHttpJobTests
             job, new EnqueueOptions { MaxAttempts = 3, RetryDelays = [TimeSpan.Zero] }, Ct)).JobId;
         await Eventually.Async(() => store.GetJobAsync(id, CancellationToken.None).GetAwaiter().GetResult()!.State == JobState.DeadLettered, "the job is dead-lettered");
 
-        transport.Requests.Should().HaveCount(3).And.OnlyContain(r => r.Header("X-Api-Key") == Canary);
+        transport.Requests.Should().HaveCount(3).And.OnlyContain(r => r.Header("X-Api-Key") == _canary);
         await DashboardAccessTests.StoreSampleRecurringJobAsync(store);
         var paths = DashboardAccessTests.Classify(app.DashboardEndpoints(), new Dictionary<string, string> { [DashboardJobs.IdParameter] = id.Value })
             .Where(e => e.Method == HttpMethod.Get)
@@ -72,7 +72,7 @@ public sealed class DashboardHttpJobTests
         paths.Should().Contain([$"{TestApp.Path}/api/jobs/{id.Value}", $"{TestApp.Path}/api/jobs/{id.Value}/events"]);
         foreach (var path in paths)
         {
-            (await app.ShownAsync(path)).Should().NotContain(Canary, path);
+            (await app.ShownAsync(path)).Should().NotContain(_canary, path);
         }
 
         var detail = await DetailAsync(app, id);
@@ -83,7 +83,7 @@ public sealed class DashboardHttpJobTests
         using var response503 = JsonDocument.Parse(kept.GetProperty("value").GetString()!);
         response503.RootElement.GetProperty("headers").GetProperty("X-Session").GetString().Should().Be("***");
         response503.RootElement.GetProperty("headers").GetProperty("Set-Cookie").GetString().Should().Be("***");
-        app.Logs.Entries.Should().NotContain(e => e.Message.Contains(Canary, StringComparison.Ordinal), "nor does any log line");
+        app.Logs.Entries.Should().NotContain(e => e.Message.Contains(_canary, StringComparison.Ordinal), "nor does any log line");
     }
 
     public static TheoryData<string, bool> StoredPayloads => new()
@@ -108,13 +108,13 @@ public sealed class DashboardHttpJobTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), b => b.UseStore(store).AddClient(), recordingStore: false);
         await app.StartAsync();
-        var id = (await ((IJobStore)store).CreateJobAsync(new NewJob(HttpRequestJob.JobName, stored.Replace("CANARY", Canary, StringComparison.Ordinal), "default"), "writer", Ct)).JobId;
+        var id = (await ((IJobStore)store).CreateJobAsync(new NewJob(HttpRequestJob.JobName, stored.Replace("CANARY", _canary, StringComparison.Ordinal), "default"), "writer", Ct)).JobId;
 
         var payload = (await DetailAsync(app, id)).GetProperty("payload").GetString()!;
         using var list = await app.GetAsync($"{TestApp.Path}/api/jobs");
 
-        payload.Should().NotContain(Canary);
-        (await list.Content.ReadAsStringAsync(Ct)).Should().NotContain(Canary);
+        payload.Should().NotContain(_canary);
+        (await list.Content.ReadAsStringAsync(Ct)).Should().NotContain(_canary);
         if (readable)
         {
             payload.Should().Contain("***").And.Contain("shown", "the unmarked header's value still shows");

@@ -20,7 +20,7 @@ namespace Bellhop.Redis.Reset;
 /// </remarks>
 internal sealed class ResolutionPlan
 {
-    private static readonly ImmutableArray<RedisValue> NodeFields =
+    private static readonly ImmutableArray<RedisValue> _nodeFields =
     [
         RedisJobFields.State, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Condition, RedisJobFields.UniqueKey,
         RedisJobFields.ConcurrencyKey, RedisJobFields.RateLimitKey,
@@ -110,7 +110,7 @@ internal sealed class ResolutionPlan
 
         while (level.Count > 0)
         {
-            var reads = level.Select(id => (Id: id, Fields: _database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(NodeFields)), Children: _database.SortedSetRangeByRankAsync(_keys.Continuations(id))))
+            var reads = level.Select(id => (Id: id, Fields: _database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(_nodeFields)), Children: _database.SortedSetRangeByRankAsync(_keys.Continuations(id))))
                 .ToList();
             await Task.WhenAll(reads.SelectMany(r => new Task[] { r.Fields, r.Children })).ConfigureAwait(false);
             var next = new List<string>();

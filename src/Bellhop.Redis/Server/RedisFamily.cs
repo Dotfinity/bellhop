@@ -16,18 +16,18 @@ internal sealed record RedisFamily(string Name, string ServerName, string? Scrip
     public string VersionField => ServerName + "_version";
 
     /// <summary>Redis itself, whose <c>redis_version</c> every compatible server also reports.</summary>
-    public static RedisFamily Redis { get; } = new("Redis", "redis", null, AppendOnlyAdvice);
+    public static RedisFamily Redis { get; } = new("Redis", "redis", null, _appendOnlyAdvice);
 
     /// <summary>The families other than Redis, each found by its own version field or its server name.</summary>
     public static ImmutableArray<RedisFamily> Compatible { get; } =
     [
-        new("Valkey", "valkey", null, AppendOnlyAdvice),
+        new("Valkey", "valkey", null, _appendOnlyAdvice),
         new("Garnet", "garnet", "start Garnet with --lua", "start Garnet with --aof and --aof-commit-wait"),
         new("Dragonfly", "dragonfly", null, null),
         new("Kvrocks", "kvrocks", null, null),
-        new("KeyDB", "keydb", null, AppendOnlyAdvice),
-        new("Redict", "redict", null, AppendOnlyAdvice),
+        new("KeyDB", "keydb", null, _appendOnlyAdvice),
+        new("Redict", "redict", null, _appendOnlyAdvice),
     ];
 
-    private const string AppendOnlyAdvice = "set appendonly yes, with appendfsync always to lose no acknowledged write";
+    private const string _appendOnlyAdvice = "set appendonly yes, with appendfsync always to lose no acknowledged write";
 }

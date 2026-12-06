@@ -22,12 +22,12 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
 {
     // A few commands more are the edges of a read, or a duty that fell due during it; a read that grows with the store
     // sends hundreds more.
-    private const double Slack = 50;
-    private const int PageSize = 51;
+    private const double _slack = 50;
+    private const int _pageSize = 51;
 
     // A filter's index of more jobs than this is a common one, which a created time before, checked on each job's hash,
     // walks through for a page: the gap InventoryCases.NoCreatedIndex names.
-    private const long CommonIndex = 10_000;
+    private const long _commonIndex = 10_000;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -73,7 +73,7 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
     /// A page of the jobs list for every combination of its filters, through the store as the list reads it: it is read
     /// from the index set of the filter with the fewest jobs, a page of entries at a time with ZRANGE ... BYSCORE ...
     /// LIMIT, and reads about that filter's jobs at most, never every job; a parent's children are one such index. The
-    /// combinations with a created time before and no indexed filter of fewer than <see cref="CommonIndex"/> jobs are
+    /// combinations with a created time before and no indexed filter of fewer than <see cref="_commonIndex"/> jobs are
     /// left out, as <see cref="InventoryCases.NoCreatedIndex"/> says.
     /// </summary>
     [Fact]
@@ -90,7 +90,7 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
         foreach (var combination in Combinations())
         {
             var fewest = await FewestAsync(combination);
-            if (combination.ChecksEachJob && fewest > CommonIndex)
+            if (combination.ChecksEachJob && fewest > _commonIndex)
             {
                 skipped++;
                 continue;
@@ -98,25 +98,25 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
 
             measured++;
             var commands = await inventory.MeasureAsync(async () =>
-                (await inventory.Store.QueryJobsAsync(combination.Query, new JobIndexPage(PageSize, combination.After), Ct)).Count.Should().BeLessThanOrEqualTo(PageSize));
+                (await inventory.Store.QueryJobsAsync(combination.Query, new JobIndexPage(_pageSize, combination.After), Ct)).Count.Should().BeLessThanOrEqualTo(_pageSize));
             var bound = Bound(fewest);
             report.AppendLine(CultureInfo.InvariantCulture, $"{combination}: {commands.Entries} entries, {commands.Commands} commands, fewest {fewest}");
             var problems = Problems(commands, cleanup: false);
             var ranges = commands.Lines.Where(l => !l.IsLua && l.Command == "ZRANGE").ToList();
-            if (problems.Count > 0 || commands.Entries > bound || ranges.Any(l => !l.Arguments.Contains("BYSCORE") || InventoryCommands.RangeCount(l) is not <= PageSize))
+            if (problems.Count > 0 || commands.Entries > bound || ranges.Any(l => !l.Arguments.Contains("BYSCORE") || InventoryCommands.RangeCount(l) is not <= _pageSize))
             {
-                failures.Add($"{combination} read {commands.Entries} entries, more than {bound}, or a range not BYSCORE ... LIMIT {PageSize}, or [{string.Join(", ", problems)}]:{Environment.NewLine}{commands.Describe()}");
+                failures.Add($"{combination} read {commands.Entries} entries, more than {bound}, or a range not BYSCORE ... LIMIT {_pageSize}, or [{string.Join(", ", problems)}]:{Environment.NewLine}{commands.Describe()}");
             }
         }
 
-        TestContext.Current.TestOutputHelper?.WriteLine($"{measured} combinations measured, {skipped} with a time before and no indexed filter of fewer than {CommonIndex} jobs left out{Environment.NewLine}{report}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"{measured} combinations measured, {skipped} with a time before and no indexed filter of fewer than {_commonIndex} jobs left out{Environment.NewLine}{report}");
         string.Join(Environment.NewLine, failures).Should().BeEmpty("each page is read from the index of its fewest jobs, a page of entries at a time");
     }
 
     /// <summary>
     /// A page of the dead letters a requeue reads, for every combination of its filters: read from the smallest of the
     /// DeadLettered index and the sets of its names, queue and tag, a page of entries at a time, never every job. The
-    /// combinations with a created time before and no filter of fewer than <see cref="CommonIndex"/> jobs are left out, as
+    /// combinations with a created time before and no filter of fewer than <see cref="_commonIndex"/> jobs are left out, as
     /// <see cref="InventoryCases.NoCreatedIndex"/> says.
     /// </summary>
     [Fact]
@@ -143,14 +143,14 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
                             foreach (var after in new[] { null, inventory.Middle })
                             {
                                 var fewest = Math.Min(deadLettered, await FewestAsync(new JobQuery(null, names, queue, tag)));
-                                if (before is not null && fewest > CommonIndex)
+                                if (before is not null && fewest > _commonIndex)
                                 {
                                     continue;
                                 }
 
                                 var label = FormattableString.Invariant($"tag {tag}, names {Text(names)}, queue {queue}, from {from:O}, before {before:O}, after {after?.Value}");
                                 var commands = await inventory.MeasureAsync(async () =>
-                                    (await inventory.Store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(names, queue, tag, from, before), new JobIndexPage(PageSize, after), Ct)).Count.Should().BeLessThanOrEqualTo(PageSize));
+                                    (await inventory.Store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(names, queue, tag, from, before), new JobIndexPage(_pageSize, after), Ct)).Count.Should().BeLessThanOrEqualTo(_pageSize));
                                 report.AppendLine(CultureInfo.InvariantCulture, $"{label}: {commands.Entries} entries, {commands.Commands} commands, fewest {fewest}");
                                 var problems = Problems(commands, cleanup: false);
                                 if (problems.Count > 0 || commands.Entries > Bound(fewest))
@@ -272,9 +272,9 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
         if (inventoryCase.Grows is null)
         {
             ((double)full.Commands).Should().BeLessThanOrEqualTo(
-                (half.Commands * 1.5) + Slack, "the read sends about as many commands with twice the jobs: {0}, then {1}{2}{3}", half.Commands, full.Commands, Environment.NewLine, full.Describe());
+                (half.Commands * 1.5) + _slack, "the read sends about as many commands with twice the jobs: {0}, then {1}{2}{3}", half.Commands, full.Commands, Environment.NewLine, full.Describe());
             ((double)full.Entries).Should().BeLessThanOrEqualTo(
-                (half.Entries * 1.5) + Slack, "the read asks for about as many entries with twice the jobs: {0}, then {1}{2}{3}", half.Entries, full.Entries, Environment.NewLine, full.Describe());
+                (half.Entries * 1.5) + _slack, "the read asks for about as many entries with twice the jobs: {0}, then {1}{2}{3}", half.Entries, full.Entries, Environment.NewLine, full.Describe());
         }
         else
         {
@@ -310,7 +310,7 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
     /// Four times the page or four times the fewest jobs a filter matches, and a thousand more: about one filter's jobs, its
     /// index read and each job's hash, far below every job; for no filter, a walk from the newest job, two pages.
     /// </summary>
-    private static long Bound(long fewest) => fewest == long.MaxValue ? (4 * PageSize) + 100 : (4 * Math.Max(PageSize, fewest)) + 1000;
+    private static long Bound(long fewest) => fewest == long.MaxValue ? (4 * _pageSize) + 100 : (4 * Math.Max(_pageSize, fewest)) + 1000;
 
     /// <summary>The entries of the index set the store pages through for the query's indexed filters; long.MaxValue for none.</summary>
     private async Task<long> FewestAsync(JobQuery query)

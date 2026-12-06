@@ -14,7 +14,7 @@ namespace Bellhop.Analyzers.Tests;
 public sealed class PayloadAnalyzerTests
 {
     // One per kind of failure the analyzer claims to detect; each must throw when serialized.
-    private static readonly string[] Unserializable =
+    private static readonly string[] _unserializable =
     [
         "TypeMember", "DelegateMember", "FuncMember", "IntPtrMember", "UIntPtrMember", "NullableIntPtrMember",
         "MethodInfoMember", "SerializationInfoMember", "DelegateTypedMember", "TypeInList", "TypeInArray", "DelegateDictionaryValue",
@@ -37,13 +37,13 @@ public sealed class PayloadAnalyzerTests
 
         var verdicts = Load(compilation).Select(type => (type.Name, Verdict: Serialize(type))).ToList();
 
-        verdicts.Should().HaveCountGreaterThan(Unserializable.Length, "the corpus holds payloads that round-trip too");
+        verdicts.Should().HaveCountGreaterThan(_unserializable.Length, "the corpus holds payloads that round-trip too");
         verdicts.Where(v => v.Verdict is null).Select(v => v.Name).Should().BeEmpty(
             "every corpus payload either fails to serialize or reads back to the same JSON, so the oracle decides each");
         verdicts.Where(v => v.Verdict == false).Select(v => v.Name).Should().BeEquivalentTo(
-            Unserializable, "the corpus's failing payloads are the ones listed, one per kind the analyzer claims");
+            _unserializable, "the corpus's failing payloads are the ones listed, one per kind the analyzer claims");
         verdicts.Where(v => v.Verdict == true).Select(v => v.Name).Where(flagged.Contains).Should().BeEmpty("a payload that round-trips is never flagged");
-        Unserializable.Where(name => !flagged.Contains(name)).Should().BeEmpty("every payload that fails to serialize is flagged");
+        _unserializable.Where(name => !flagged.Contains(name)).Should().BeEmpty("every payload that fails to serialize is flagged");
     }
 
     [Fact]

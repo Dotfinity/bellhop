@@ -17,7 +17,7 @@ namespace Bellhop.Docs.Tests.TestSupport;
 internal static partial class OptionReference
 {
     // A dash alone says nothing about when to change the option.
-    private static readonly string[] NoStatement = ["", "-", "\u2013", "\u2014"];
+    private static readonly string[] _noStatement = ["", "-", "\u2013", "\u2014"];
 
     /// <summary>
     /// The options types of <paramref name="assemblies"/>: every public, non-abstract, non-generic class whose name ends
@@ -226,7 +226,7 @@ internal static partial class OptionReference
                 $"start its Default cell with `{expected}`.");
         }
 
-        if (NoStatement.Contains(row.Cells[2], StringComparer.Ordinal))
+        if (_noStatement.Contains(row.Cells[2], StringComparer.Ordinal))
         {
             problems.Add($"{page}:{row.Line}: {type.Name}.{name} has no statement of when to change it; write one in its When to change it cell.");
         }

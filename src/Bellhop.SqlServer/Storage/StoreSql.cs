@@ -71,7 +71,7 @@ internal sealed class StoreSql
     /// The filter the dashboard's indexes of jobs have, true of every job. A plan made for any namespace cannot match it,
     /// so only the dashboard's statements, which name it and are planned for their values, use those indexes.
     /// </summary>
-    private const string DashboardFilter = "namespace <> N''";
+    private const string _dashboardFilter = "namespace <> N''";
 
     /// <summary>
     /// Which database a connection is on (<see cref="DatabaseIdentity"/>), from sys.databases, whose row of the
@@ -87,26 +87,26 @@ internal sealed class StoreSql
     /// rolls back to this call's savepoint (<see cref="RollBackCreateJob"/>), never to one an earlier create of the
     /// transaction took under the same name.
     /// </summary>
-    public const string ReadDatabaseIdentityAndSaveCreate = $"{ReadDatabaseIdentity}; SAVE TRANSACTION {CreateJobSavepoint};";
+    public const string ReadDatabaseIdentityAndSaveCreate = $"{ReadDatabaseIdentity}; SAVE TRANSACTION {_createJobSavepoint};";
 
     /// <summary>
     /// Rolls the application's transaction back to the latest create's savepoint, after the create's batch failed: a
     /// cancel or a command timeout ends the batch without running its CATCH, and with XACT_ABORT off SQL Server keeps the
     /// transaction and the writes made so far. A transaction SQL Server has rolled back or doomed is left as it is.
     /// </summary>
-    public const string RollBackCreateJob = $"IF XACT_STATE() = 1 ROLLBACK TRANSACTION {CreateJobSavepoint};";
+    public const string RollBackCreateJob = $"IF XACT_STATE() = 1 ROLLBACK TRANSACTION {_createJobSavepoint};";
 
     // The savepoint a create's writes start after. SQL Server rolls back to the latest savepoint of a name.
-    private const string CreateJobSavepoint = "bellhop_create_job";
+    private const string _createJobSavepoint = "bellhop_create_job";
 
     /// <summary>The tag index's name as a literal of a statement's text.</summary>
-    private const string TagIndex = $"N'{IJobIndex.TagIndex}'";
+    private const string _tagIndex = $"N'{IJobIndex.TagIndex}'";
 
     /// <summary>The earliest datetime2, from which a time's ticks are counted, as .NET counts them.</summary>
     public const string TickZero = "CAST('0001-01-01T00:00:00' AS datetime2(7))";
 
     // The ticks of the Unix epoch, where fixed rate-limit windows start, as the other stores align them.
-    private const long UnixEpochTicks = 621355968000000000;
+    private const long _unixEpochTicks = 621355968000000000;
 
     private readonly string _schema;
 
@@ -163,7 +163,7 @@ internal sealed class StoreSql
             DECLARE @due datetime2(7) = CASE WHEN @fits = 1 THEN COALESCE(@scheduled_at, {FromTicks("@now_ticks + @delay")}) END;
             DECLARE @holder bigint, @holder_state int, @rescheduled bit = 0, @created bigint, @state int, @enqueue_order bigint;
             DECLARE @writing_job bit = 0;
-            SAVE TRANSACTION {CreateJobSavepoint};
+            SAVE TRANSACTION {_createJobSavepoint};
             BEGIN TRY
                 IF @unique_key IS NOT NULL
                     SELECT @holder = j.id, @holder_state = j.state
@@ -203,8 +203,8 @@ internal sealed class StoreSql
             BEGIN CATCH
                 IF XACT_STATE() = 1
                 BEGIN
-                    ROLLBACK TRANSACTION {CreateJobSavepoint};
-                    IF {IsLostKeyRace}
+                    ROLLBACK TRANSACTION {_createJobSavepoint};
+                    IF {_isLostKeyRace}
                     BEGIN
                         SELECT @fits, CAST(NULL AS bigint), CAST(NULL AS bigint), CAST(0 AS bit);
                         RETURN;
@@ -345,7 +345,7 @@ internal sealed class StoreSql
                 IF @@TRANCOUNT > 0
                     ROLLBACK TRANSACTION;
                 SET XACT_ABORT OFF;
-                IF {IsLostKeyRace}
+                IF {_isLostKeyRace}
                     {ThrowLostKeyRace}
                 THROW;
             END CATCH;
@@ -436,12 +436,12 @@ internal sealed class StoreSql
             """;
 
         TakeControlsExclusive = $"""
-            {LockVariables}
+            {_lockVariables}
             {TakeLock(controls, "Exclusive")}
             """;
 
         TakeControlsShared = $"""
-            {LockVariables}
+            {_lockVariables}
             {TakeLock(controls, "Shared")}
             """;
 
@@ -486,7 +486,7 @@ internal sealed class StoreSql
         // is never sorted; the first job found is the first by queue order, priority and enqueue order, as on the other
         // SQL stores.
         ClaimJob = $"""
-            {LockVariables}
+            {_lockVariables}
             DECLARE @throttled bit = 0, @limits_locked bit = 0, @now datetime2(7), @now_ticks bigint, @fits bit;
             DECLARE @long_running_held int = 0, @position int = -1, @queue nvarchar(200), @id bigint;
             DECLARE @queue_list TABLE (position int NOT NULL PRIMARY KEY, name nvarchar(200) COLLATE {Binary} NOT NULL UNIQUE);
@@ -494,7 +494,7 @@ internal sealed class StoreSql
             DECLARE @admitted TABLE (position int NOT NULL PRIMARY KEY, name nvarchar(200) COLLATE {Binary} NOT NULL);
             DECLARE @full_keys TABLE ([key] nvarchar(200) COLLATE {Binary} NOT NULL PRIMARY KEY);
             DECLARE @exhausted_keys TABLE ([key] nvarchar(200) COLLATE {Binary} NOT NULL PRIMARY KEY);
-            {ClaimVariables}
+            {_claimVariables}
             BEGIN TRY
                 {TakeLock(controls, "Shared")}
 
@@ -592,10 +592,10 @@ internal sealed class StoreSql
             $", CASE WHEN @id IS NOT NULL THEN {Number(JobClaimByIdOutcome.Claimed)} " +
             $"ELSE COALESCE(NULLIF(@outcome, {Number(JobClaimByIdOutcome.Claimed)}), {Number(JobClaimByIdOutcome.NotEnqueued)}) END AS outcome";
         ClaimJobById = $"""
-            {LockVariables}
+            {_lockVariables}
             DECLARE @now datetime2(7), @now_ticks bigint, @fits bit, @state int, @queue nvarchar(200), @outcome int;
             DECLARE @concurrency_key nvarchar(200), @rate_limit_key nvarchar(200), @id bigint;
-            {ClaimVariables}
+            {_claimVariables}
             BEGIN TRY
                 {TakeLock(controls, "Shared")}
 
@@ -724,7 +724,7 @@ internal sealed class StoreSql
                         SELECT N'{IJobIndex.TagIndex}', @tag, {IdText("@id")}, @namespace
                         WHERE NOT EXISTS (
                             SELECT 1 FROM {s}.job_index AS x
-                            WHERE {Entry("x.", TagIndex, "@tag")} AND x.job_id = {IdText("@id")});
+                            WHERE {Entry("x.", _tagIndex, "@tag")} AND x.job_id = {IdText("@id")});
                     END
                 END
             END TRY
@@ -1384,7 +1384,7 @@ internal sealed class StoreSql
                 END
             END TRY
             BEGIN CATCH
-                IF {IsLostKeyRace}
+                IF {_isLostKeyRace}
                     {ThrowLostKeyRace}
                 THROW;
             END CATCH;
@@ -1418,7 +1418,7 @@ internal sealed class StoreSql
         // QueryIndex does. The namespace is judged on the job alone: an entry's job is in the namespace that wrote it.
         QueryDeadLetteredJobsByTag = DeadLettered(
             $"FROM {s}.job_index AS x WITH (READPAST) JOIN {s}.jobs AS j WITH (READPAST) ON j.id = {StoreIdOf("x.job_id")}",
-            $"{Entry("x.", TagIndex, "@tag")} AND (@after IS NULL OR x.job_id > @after)",
+            $"{Entry("x.", _tagIndex, "@tag")} AND (@after IS NULL OR x.job_id > @after)",
             "x.job_id");
 
         // Locked first, so a claim either committed before and the job is refused as processing, or passes over the
@@ -1725,7 +1725,7 @@ internal sealed class StoreSql
                 END
             END TRY
             BEGIN CATCH
-                IF XACT_STATE() = 1 AND {IsLostKeyRace}
+                IF XACT_STATE() = 1 AND {_isLostKeyRace}
                 BEGIN
                     ROLLBACK TRANSACTION bellhop_store_jobs;
                     SET @lost = 1;
@@ -2107,7 +2107,7 @@ internal sealed class StoreSql
         // one: none when the namespace holds no more than @keep.
         RecordLaunch = $"""
             SET XACT_ABORT ON;
-            {LockVariables}
+            {_lockVariables}
             DECLARE @id bigint;
             BEGIN TRY
                 BEGIN TRANSACTION;
@@ -2145,7 +2145,7 @@ internal sealed class StoreSql
         // value by the binary collation, which compares text as if padded with spaces, and then by its length, so "vip"
         // and "vip " are tags of their own, the shorter first: a tag with more trailing spaces than @tag comes before any
         // greater value.
-        var tagKey = $"x.index_name = {TagIndex} AND x.index_name_bytes = DATALENGTH({TagIndex}) AND x.namespace = @namespace";
+        var tagKey = $"x.index_name = {_tagIndex} AND x.index_name_bytes = DATALENGTH({_tagIndex}) AND x.namespace = @namespace";
         var nextTag = $"SELECT TOP (1) @next = x.value, @next_bytes = x.value_bytes FROM {s}.job_index AS x WITH (READPAST)";
 
         // The page's tags are found one at a time, each by a seek from the one before, so the page reads no entry of a tag
@@ -2203,7 +2203,7 @@ internal sealed class StoreSql
                     SELECT TOP (1) j.state FROM {s}.jobs AS j WITH (READPAST)
                     WHERE j.id = {StoreIdOf("x.job_id")} AND j.namespace = @namespace
                 ) AS j
-                WHERE {Entry("x.", TagIndex, "p.tag")} AND x.namespace = @namespace AND p.position <= @size
+                WHERE {Entry("x.", _tagIndex, "p.tag")} AND x.namespace = @namespace AND p.position <= @size
             ) AS c
             ORDER BY p.position;
             """;
@@ -2491,7 +2491,7 @@ internal sealed class StoreSql
             ) AS recent
             LEFT JOIN (
                 SELECT j.state, COUNT_BIG(*) AS job_count FROM {s}.jobs AS j WITH (READPAST)
-                WHERE j.namespace = @namespace AND j.{DashboardFilter} GROUP BY j.state
+                WHERE j.namespace = @namespace AND j.{_dashboardFilter} GROUP BY j.state
             ) AS states ON 1 = 1
             OPTION (LOOP JOIN)
             """;
@@ -2626,7 +2626,7 @@ internal sealed class StoreSql
         // Takes the occurrences lock of the name @resource names, then reads the time, which the caller's transaction
         // judges by from then on, as PostgreSQL's now() is fixed for its transaction.
         TakeOccurrencesLock = $"""
-            {LockVariables}
+            {_lockVariables}
             {TakeLockOn("@resource", "Exclusive")}
             SELECT SYSUTCDATETIME();
             """;
@@ -3154,10 +3154,10 @@ internal sealed class StoreSql
     /// The variables <see cref="TakeLock"/> writes to, declared once at the start of a batch that takes a lock. A batch's
     /// variables are its own, so every batch declares them again.
     /// </summary>
-    private const string LockVariables = "DECLARE @lock_result int, @lock_message nvarchar(400);";
+    private const string _lockVariables = "DECLARE @lock_result int, @lock_message nvarchar(400);";
 
     // The variables ClaimPicked writes to.
-    private const string ClaimVariables =
+    private const string _claimVariables =
         "DECLARE @token_value bigint, @lease_token nvarchar(64), @rate_key nvarchar(200), @rate_limit int;";
 
     /// <summary>
@@ -3166,7 +3166,7 @@ internal sealed class StoreSql
     /// with its key, and to 0 just after. The jobs' identity never repeats, so the only unique index such a statement can
     /// violate is jobs_unique_key; the error's text is not read, as SQL Server writes it in the session's language.
     /// </summary>
-    private const string IsLostKeyRace = "ERROR_NUMBER() IN (2601, 2627) AND @writing_job = 1";
+    private const string _isLostKeyRace = "ERROR_NUMBER() IN (2601, 2627) AND @writing_job = 1";
 
     /// <summary>
     /// Fails a batch with <see cref="LostKeyRaceError"/>, for a lost race the batch itself cannot run again; the caller
@@ -3180,7 +3180,7 @@ internal sealed class StoreSql
     /// Takes a transaction-owned application lock on <paramref name="resource"/>, waiting for it without a limit, and
     /// fails the batch with sp_getapplock's result when it is refused: with <see cref="AppLockDeadlockError"/> for a
     /// deadlock's victim, with <see cref="AppLockRefusedError"/> when cancelled or for an error. The batch declares
-    /// <see cref="LockVariables"/>.
+    /// <see cref="_lockVariables"/>.
     /// </summary>
     private static string TakeLock(string resource, string mode) => TakeLockOn($"N'{resource}'", mode);
 
@@ -3202,7 +3202,7 @@ internal sealed class StoreSql
     /// <summary>
     /// Claims the job a pick put in <c>@id</c>, if any: the lease from the sequence, the Claimed transition, and, for a
     /// job whose rate-limit key has a rate limit, a recorded start, keeping the key's latest rate_limit starts. The batch
-    /// declares <see cref="ClaimVariables"/> and has <c>@now</c>, <c>@now_ticks</c> and <c>@lease</c>.
+    /// declares <see cref="_claimVariables"/> and has <c>@now</c>, <c>@now_ticks</c> and <c>@lease</c>.
     /// </summary>
     private static string ClaimPicked(string s) => $"""
         IF @id IS NOT NULL
@@ -3255,7 +3255,7 @@ internal sealed class StoreSql
                     AND (SELECT COUNT(*) FROM {s}.throttle_starts AS st
                         WHERE st.[key] = {throttle}.[key] AND st.started_at >= CASE WHEN {throttle}.sliding = 1
                             THEN {FromTicks($"@now_ticks - {throttle}.window_ticks + 1")}
-                            ELSE {FromTicks($"@now_ticks - (@now_ticks - {UnixEpochTicks}) % {throttle}.window_ticks")} END
+                            ELSE {FromTicks($"@now_ticks - (@now_ticks - {_unixEpochTicks}) % {throttle}.window_ticks")} END
                     ) >= {throttle}.rate_limit
         """;
 
@@ -3290,7 +3290,7 @@ internal sealed class StoreSql
             : Lead.None;
         string On(Lead criterion) => criterion == lead ? "j" : "r";
 
-        var walk = new List<string> { $"j.{DashboardFilter}" };
+        var walk = new List<string> { $"j.{_dashboardFilter}" };
         var probe = new List<string> { "r.id = j.id" };
         if (lead == Lead.Parent)
         {
@@ -3379,7 +3379,7 @@ internal sealed class StoreSql
     {
         ArgumentNullException.ThrowIfNull(query);
         var deadLettered = Number(JobState.DeadLettered);
-        var filters = new List<string> { $"j.namespace = @namespace AND j.state = {deadLettered} AND j.{DashboardFilter}" };
+        var filters = new List<string> { $"j.namespace = @namespace AND j.state = {deadLettered} AND j.{_dashboardFilter}" };
         if (afterId)
         {
             filters.Add("j.id > @after_id");

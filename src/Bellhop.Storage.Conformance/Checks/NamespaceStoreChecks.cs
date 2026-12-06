@@ -32,7 +32,7 @@ internal static class NamespaceStoreChecks
 
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     /// <summary>The payload of the <paramref name="n"/>th job of <paramref name="side"/>, so a read tells whose it is.</summary>
     public static string Payload(string side, int n) => $"{{\"To\":\"{side}\",\"Count\":{n}}}";
@@ -171,9 +171,9 @@ internal static class NamespaceStoreChecks
         (await a.ReleaseJobAsync(running, claim.LeaseToken, "runner", ct)).Should().BeFalse();
         (await a.RecordDetachmentAsync(running, claim.LeaseToken, AttemptDetachment.LeaseLost, ct)).Should().BeFalse();
         (await a.MarkJobSucceededAsync(running, claim.LeaseToken, "runner", parameters, ct)).Should().BeNull();
-        (await a.MarkJobFailedAsync(running, claim.LeaseToken, "runner", Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, parameters, ct))
+        (await a.MarkJobFailedAsync(running, claim.LeaseToken, "runner", _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, parameters, ct))
             .Should().BeNull();
-        (await a.MarkJobFailedAsync(running, claim.LeaseToken, "runner", Failure, null, JobTransitionReason.PermanentFailure, null, ct)).Should().BeNull();
+        (await a.MarkJobFailedAsync(running, claim.LeaseToken, "runner", _failure, null, JobTransitionReason.PermanentFailure, null, ct)).Should().BeNull();
         if ((await a.GetCapabilitiesAsync(ct)).HasFlag(StoreCapabilities.ResultStorage))
         {
             (await a.MarkJobSucceededWithResultAsync(running, claim.LeaseToken, "runner", null, StoredResult.Of("{\"sum\":3}"), ct)).Should().BeNull();
@@ -701,7 +701,7 @@ internal static class NamespaceStoreChecks
         ids.Add(occurrence.Job!.Id);
         var dead = (await store.CreateJobAsync(Tagged(9), "client", ct)).JobId;
         var claim = (await store.ClaimJobByIdAsync(dead, "runner", Lease, ct)).Claimed!;
-        (await store.MarkJobFailedAsync(dead, claim.LeaseToken, "runner", Failure, null, JobTransitionReason.PermanentFailure, null, ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(dead, claim.LeaseToken, "runner", _failure, null, JobTransitionReason.PermanentFailure, null, ct)).Should().NotBeNull();
         ids.Add(dead);
         ids.Should().HaveCount(9);
         return (ids, dead);
@@ -724,7 +724,7 @@ internal static class NamespaceStoreChecks
         var bOutcome = await b.GetLastOutcomeAsync("x", ct);
         (bOutcome?.Kind, bOutcome?.JobId).Should().Be((RecurringJobOutcomeKind.Succeeded, bStarted.Job.Id), "b's occurrence succeeded");
 
-        (await a.MarkJobFailedAsync(late, lateClaim.LeaseToken, "runner", Failure, null, JobTransitionReason.PermanentFailure, null, ct))
+        (await a.MarkJobFailedAsync(late, lateClaim.LeaseToken, "runner", _failure, null, JobTransitionReason.PermanentFailure, null, ct))
             .Should().NotBeNull("a's job of the occurrence a created before it removed \"x\" finishes late");
 
         (await b.GetLastOutcomeAsync("x", ct)).Should().Be(bOutcome, "a's late job does not replace the outcome of b, which holds the name");
@@ -742,7 +742,7 @@ internal static class NamespaceStoreChecks
             [JobState.Succeeded] = await SucceededAsync(store, side, (int)JobState.Succeeded, ct),
         };
         var (dead, claim) = await ProcessingAsync(store, side, (int)JobState.DeadLettered, ct);
-        (await store.MarkJobFailedAsync(dead, claim.LeaseToken, "runner", Failure, null, JobTransitionReason.PermanentFailure, null, ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(dead, claim.LeaseToken, "runner", _failure, null, JobTransitionReason.PermanentFailure, null, ct)).Should().NotBeNull();
         jobs[JobState.DeadLettered] = dead;
         var cancelled = await CreateAsync(store, side, (int)JobState.Cancelled, ct);
         (await store.CancelJobAsync(cancelled, "operator", ct))!.Changed.Should().BeTrue();
@@ -795,7 +795,7 @@ internal static class NamespaceStoreChecks
     private static async Task<JobId> FailedAsync(IJobStore store, string side, int n, TimeSpan retryDelay, CancellationToken ct)
     {
         var (id, claim) = await ProcessingAsync(store, side, n, ct);
-        (await store.MarkJobFailedAsync(id, claim.LeaseToken, "runner", Failure, retryDelay, JobTransitionReason.Failed, null, ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(id, claim.LeaseToken, "runner", _failure, retryDelay, JobTransitionReason.Failed, null, ct)).Should().NotBeNull();
         return id;
     }
 

@@ -11,8 +11,8 @@ namespace Bellhop.PostgreSql.Tests.Notifications;
 /// </summary>
 public sealed class NotificationSendingStoreTests(PostgresServer server)
 {
-    private const string DueIndex = "notification_deliveries_due";
-    private const string ByStateIndex = "notification_deliveries_by_state";
+    private const string _dueIndex = "notification_deliveries_due";
+    private const string _byStateIndex = "notification_deliveries_by_state";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -69,23 +69,23 @@ public sealed class NotificationSendingStoreTests(PostgresServer server)
         (await IdsWithoutIndexesAsync(db, "SELECT id FROM bellhop.notification_deliveries WHERE state = 0")).Should().HaveCount(2000);
         var expectedDue = await IdsWithoutIndexesAsync(db, "SELECT id FROM bellhop.notification_deliveries WHERE state = 0 AND next_attempt_at <= now() ORDER BY next_attempt_at, id LIMIT 20");
         var expectedFailed = await IdsWithoutIndexesAsync(db, "SELECT id FROM bellhop.notification_deliveries WHERE state = 3 ORDER BY id DESC LIMIT 50");
-        var dueBefore = await IndexScansAsync(db, DueIndex);
-        var byStateBefore = await IndexScansAsync(db, ByStateIndex);
+        var dueBefore = await IndexScansAsync(db, _dueIndex);
+        var byStateBefore = await IndexScansAsync(db, _byStateIndex);
 
         await using (var sender = db.CreateStore())
         {
             (await sender.GetDueNotificationDeliveriesAsync(20, Ct)).Select(d => d.Id).Should().Equal(expectedDue);
         }
 
-        await WaitForIndexScansAsync(db, DueIndex, dueBefore, "the due read");
-        (await IndexScansAsync(db, ByStateIndex)).Should().Be(byStateBefore, "the due read uses only the index of the pending deliveries");
+        await WaitForIndexScansAsync(db, _dueIndex, dueBefore, "the due read");
+        (await IndexScansAsync(db, _byStateIndex)).Should().Be(byStateBefore, "the due read uses only the index of the pending deliveries");
 
         await using (var dashboard = db.CreateStore())
         {
             (await dashboard.GetLatestNotificationDeliveriesAsync(NotificationDeliveryState.Failed, 50, Ct)).Select(d => d.Id).Should().Equal(expectedFailed);
         }
 
-        await WaitForIndexScansAsync(db, ByStateIndex, byStateBefore, "the latest failed read");
+        await WaitForIndexScansAsync(db, _byStateIndex, byStateBefore, "the latest failed read");
     }
 
     /// <summary>

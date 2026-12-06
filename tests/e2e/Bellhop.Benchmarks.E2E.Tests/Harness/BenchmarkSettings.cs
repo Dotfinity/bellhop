@@ -15,7 +15,7 @@ public sealed class BenchmarkSettings
     public const string ResultsVariable = "BELLHOP_BENCH_RESULTS";
     public const string DefaultResultsDirectory = "benchmark-results";
 
-    private const string Redacted = "***";
+    private const string _redacted = "***";
 
     /// <summary>
     /// Variables that describe the run and are recorded verbatim when set: the host and its confinement, the server
@@ -111,7 +111,7 @@ public sealed class BenchmarkSettings
         ArgumentNullException.ThrowIfNull(text);
         foreach (var secret in Secrets())
         {
-            text = text.Replace(secret, Redacted, StringComparison.Ordinal);
+            text = text.Replace(secret, _redacted, StringComparison.Ordinal);
         }
 
         return text;

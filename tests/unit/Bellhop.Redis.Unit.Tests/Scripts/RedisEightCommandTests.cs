@@ -10,11 +10,11 @@ namespace Bellhop.Redis.Tests.Scripts;
 /// <remarks>The list is taken from the Redis 8.0 to 8.12 release notes.</remarks>
 public sealed class RedisEightCommandTests
 {
-    private const string Prefix = "p:";
-    private const string Store = "10.0.0.1:5001";
+    private const string _prefix = "p:";
+    private const string _store = "10.0.0.1:5001";
 
     /// <summary>The prefixes of the commands of the modules Redis 8 bundles: JSON, Search, Time Series and Probabilistic.</summary>
-    private static readonly string[] ModulePrefixes = ["JSON.", "FT.", "TS.", "BF.", "CF.", "CMS.", "TOPK.", "TDIGEST."];
+    private static readonly string[] _modulePrefixes = ["JSON.", "FT.", "TS.", "BF.", "CF.", "CMS.", "TOPK.", "TDIGEST."];
 
     public static TheoryData<string> RedisEightCommands => new(
     [
@@ -50,9 +50,9 @@ public sealed class RedisEightCommandTests
         Baseline().Should().NotContain(command);
 
         var recorded = RecordingChecks.Violations(
-            [MonitorLine.Of(1, Store, "CLIENT", "SETNAME", "store-1"), MonitorLine.Of(2, Store, command, Prefix + "{_shared}:x")],
+            [MonitorLine.Of(1, _store, "CLIENT", "SETNAME", "store-1"), MonitorLine.Of(2, _store, command, _prefix + "{_shared}:x")],
             n => n.StartsWith("store-", StringComparison.Ordinal),
-            RecordingRules.ForStore(Prefix));
+            RecordingRules.ForStore(_prefix));
         recorded.Should().Contain(v => (v.StartsWith("TECH-54:", StringComparison.Ordinal) || v.StartsWith("TECH-55:", StringComparison.Ordinal))
             && v.Contains(command, StringComparison.Ordinal), "a store that sent it fails the test that ran it");
         LuaScriptChecks.Violations($"return redis.call('{command.ToLowerInvariant()}', KEYS[1])").Should().Contain(
@@ -66,7 +66,7 @@ public sealed class RedisEightCommandTests
     [Trait("Req", "TECH-55")]
     public void Baseline_HoldsNoModuleCommand()
     {
-        Baseline().Should().NotContain(c => c.Contains('.', StringComparison.Ordinal) || ModulePrefixes.Any(p => c.StartsWith(p, StringComparison.Ordinal)));
+        Baseline().Should().NotContain(c => c.Contains('.', StringComparison.Ordinal) || _modulePrefixes.Any(p => c.StartsWith(p, StringComparison.Ordinal)));
     }
 
     /// <summary>

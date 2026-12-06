@@ -15,13 +15,13 @@ namespace Bellhop.PostgreSql.Tests.Throttles;
 /// </summary>
 public sealed class ThrottleRaceTests(PostgresServer server)
 {
-    private const string Key = "tenant:7";
+    private const string _key = "tenant:7";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
 
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(60);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -29,7 +29,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
 
     public static TheoryData<RateLimitWindow, int> Windows => new() { { RateLimitWindow.Fixed, 1000 }, { RateLimitWindow.Sliding, 1500 } };
 
-    private static JobClaim Claim(string node) => new(node, ["default"], ["PlainJob"], Lease);
+    private static JobClaim Claim(string node) => new(node, ["default"], ["PlainJob"], _lease);
 
     [Theory]
     [MemberData(nameof(Maxes))]
@@ -42,11 +42,11 @@ public sealed class ThrottleRaceTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         await ThrottleAudit.InstallAsync(db);
-        await store.SetConcurrencyKeyMaxAsync(Key, max, Ct);
+        await store.SetConcurrencyKeyMaxAsync(_key, max, Ct);
         var random = new Random(108);
         for (var i = 0; i < 140; i++)
         {
-            var key = (i % 7) switch { < 4 => Key, < 6 => "tenant:8", _ => null };
+            var key = (i % 7) switch { < 4 => _key, < 6 => "tenant:8", _ => null };
             await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", random.Next(4), maxAttempts: 10, concurrencyKey: key), "client", Ct);
         }
 
@@ -60,7 +60,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
             Claim,
             async (slot, claimed, ct) =>
             {
-                if (claimed.Job.ConcurrencyKey == Key)
+                if (claimed.Job.ConcurrencyKey == _key)
                 {
                     await atMax.Task.WaitAsync(ct);
                 }
@@ -70,14 +70,14 @@ public sealed class ThrottleRaceTests(PostgresServer server)
             async () =>
             {
                 if (!atMax.Task.IsCompleted && await db.ScalarAsync<bool>(
-                    $"SELECT coalesce(max(holders), 0) >= {max ?? 1} FROM audit.key_claims WHERE key = '{Key}'"))
+                    $"SELECT coalesce(max(holders), 0) >= {max ?? 1} FROM audit.key_claims WHERE key = '{_key}'"))
                 {
                     atMax.SetResult();
                 }
 
                 return atMax.Task.IsCompleted && await UnfinishedAsync(db) == 0;
             },
-            Timeout,
+            _timeout,
             ct => MaintainAsync(store, ct),
             monitor.SampleAsync);
 
@@ -85,11 +85,11 @@ public sealed class ThrottleRaceTests(PostgresServer server)
         var claims = await ThrottleAudit.KeyClaimsAsync(db);
         claims.Where(c => c.Holders > c.Max).Should().BeEmpty("no claim makes more jobs with its key processing than the key's Max");
         claims.Should().HaveCount((int)await ClaimTransitionsAsync(db, "concurrency_key IS NOT NULL"), "the audit saw every claim of a job with a key");
-        claims.Where(c => c.Key == Key).Max(c => c.Holders).Should().Be(max ?? 1, "the slots kept the key at its Max");
+        claims.Where(c => c.Key == _key).Max(c => c.Holders).Should().Be(max ?? 1, "the slots kept the key at its Max");
         monitor.Samples.Should().BeGreaterThan(100);
-        monitor.MostProcessing(Key).Should().BeLessThanOrEqualTo(max ?? 1);
+        monitor.MostProcessing(_key).Should().BeLessThanOrEqualTo(max ?? 1);
         monitor.MostProcessing("tenant:8").Should().Be(1);
-        (await ClaimingNodesAsync(db, $"concurrency_key = '{Key}'")).Should().Equal("node-a", "node-b");
+        (await ClaimingNodesAsync(db, $"concurrency_key = '{_key}'")).Should().Equal("node-a", "node-b");
         (await ReasonsAsync(db)).Should().Contain(
             [JobTransitionReason.Succeeded, JobTransitionReason.Failed, JobTransitionReason.Timeout, JobTransitionReason.AttemptsExhausted, JobTransitionReason.Interrupted],
             "the runs ended in every way while the slots claimed");
@@ -118,13 +118,13 @@ public sealed class ThrottleRaceTests(PostgresServer server)
             },
             // Until the audit holds enough claims of the key for the empty claims to race many arrivals, however slowly a
             // loaded machine produces and claims; under the gate's load the slots claimed about 6 a second.
-            () => db.ScalarAsync<bool>($"SELECT count(*) > 120 FROM audit.key_claims WHERE key = '{Key}'"),
-            Timeout,
+            () => db.ScalarAsync<bool>($"SELECT count(*) > 120 FROM audit.key_claims WHERE key = '{_key}'"),
+            _timeout,
             async ct =>
             {
                 // Mostly an empty queue, so most claims find no job with a key to take the limits lock for just before
                 // one arrives.
-                await producer.CreateJobAsync(new NewJob("PlainJob", "{}", "default", concurrencyKey: Key), "client", ct);
+                await producer.CreateJobAsync(new NewJob("PlainJob", "{}", "default", concurrencyKey: _key), "client", ct);
                 Interlocked.Increment(ref produced);
                 await Task.Delay(6, ct);
             });
@@ -160,11 +160,11 @@ public sealed class ThrottleRaceTests(PostgresServer server)
             {
                 var retry = slot.Random.Next(100) < 70;
                 (retry
-                    ? await slot.Store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, ct)
+                    ? await slot.Store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, ct)
                     : await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, ct)).Should().NotBeNull();
             },
             () => Task.FromResult(DateTime.UtcNow > stopAt),
-            runFor + Timeout,
+            runFor + _timeout,
             ct => MaintainAsync(store, ct));
 
         var starts = await ThrottleAudit.StartsAsync(db);
@@ -194,8 +194,8 @@ public sealed class ThrottleRaceTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         await using var operatorStore = db.CreateStore();
         await ThrottleAudit.InstallAsync(db);
-        await store.SetConcurrencyKeyMaxAsync(Key, 2, Ct);
-        await ThrottledJobs.InsertAsync(db, 20_000, concurrencyKey: Key);
+        await store.SetConcurrencyKeyMaxAsync(_key, 2, Ct);
+        await ThrottledJobs.InsertAsync(db, 20_000, concurrencyKey: _key);
 
         int?[] maxes = [1, 4, 2, null, 3];
         var changes = 0;
@@ -217,10 +217,10 @@ public sealed class ThrottleRaceTests(PostgresServer server)
             // a loaded server lets the slots claim.
             async () => DateTime.UtcNow > stopAt && await db.ScalarAsync<bool>(
                 "SELECT count(DISTINCT max) >= 3 AND coalesce(max(holders), 0) >= 3 FROM audit.key_claims"),
-            runAtLeast + Timeout + Timeout,
+            runAtLeast + _timeout + _timeout,
             async ct =>
             {
-                await operatorStore.SetConcurrencyKeyMaxAsync(Key, maxes[changes++ % maxes.Length], ct);
+                await operatorStore.SetConcurrencyKeyMaxAsync(_key, maxes[changes++ % maxes.Length], ct);
                 await Task.Delay(150, ct);
             });
 
@@ -259,7 +259,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
             async (slot, claimed, ct) =>
                 (await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, ct)).Should().NotBeNull("a changed rate limit stops no running job"),
             () => Task.FromResult(DateTime.UtcNow > stopAt),
-            runFor + Timeout,
+            runFor + _timeout,
             async ct =>
             {
                 await operatorStore.SetRateLimitAsync("api", new RateLimit(limits[changes++ % limits.Length], window, RateLimitWindow.Fixed), ct);
@@ -284,10 +284,10 @@ public sealed class ThrottleRaceTests(PostgresServer server)
                 await store.MarkJobSucceededAsync(id, token, node, null, ct);
                 break;
             case < 60:
-                await store.MarkJobFailedAsync(id, token, node, Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, ct);
+                await store.MarkJobFailedAsync(id, token, node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, ct);
                 break;
             case < 70:
-                await store.MarkJobFailedAsync(id, token, node, Failure, TimeSpan.Zero, JobTransitionReason.Timeout, null, ct);
+                await store.MarkJobFailedAsync(id, token, node, _failure, TimeSpan.Zero, JobTransitionReason.Timeout, null, ct);
                 break;
             case < 82:
                 // The lease runs out while the handler goes on; lease recovery takes the job back, or the handler's end
@@ -300,7 +300,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
                 await store.ReleaseJobAsync(id, token, node, ct);
                 break;
             default:
-                await store.MarkJobFailedAsync(id, token, node, Failure, null, JobTransitionReason.AttemptsExhausted, null, ct);
+                await store.MarkJobFailedAsync(id, token, node, _failure, null, JobTransitionReason.AttemptsExhausted, null, ct);
                 break;
         }
     }

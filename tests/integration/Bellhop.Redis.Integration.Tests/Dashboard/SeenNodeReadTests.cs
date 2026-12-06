@@ -11,7 +11,7 @@ namespace Bellhop.Redis.Tests.Dashboard;
 /// </summary>
 public sealed class SeenNodeReadTests(RedisServer server) : RedisTest(server)
 {
-    private static readonly DateTimeOffset Seen = new(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _seen = new(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
 
     [Fact]
     [Trait("Req", "REQ-313")]
@@ -19,7 +19,7 @@ public sealed class SeenNodeReadTests(RedisServer server) : RedisTest(server)
     public async Task TheNodesSeen_AreReadInStepsByScore_EachNodeOnce_ThoughMoreThanAStepShareOneTime()
     {
         var store = Scope.CreateStore();
-        var micros = (Seen.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / TimeSpan.TicksPerMicrosecond;
+        var micros = (_seen.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks) / TimeSpan.TicksPerMicrosecond;
         var entries = new List<SortedSetEntry>();
         for (var node = 0; node < 2_503; node++)
         {
@@ -37,7 +37,7 @@ public sealed class SeenNodeReadTests(RedisServer server) : RedisTest(server)
             string? after = null;
             while (true)
             {
-                var page = await store.GetSeenNodePageAsync(Seen, null, after, 1000, Ct);
+                var page = await store.GetSeenNodePageAsync(_seen, null, after, 1000, Ct);
                 listed.AddRange(page.Select(static n => n.Node));
                 if (page.Count < 1000)
                 {

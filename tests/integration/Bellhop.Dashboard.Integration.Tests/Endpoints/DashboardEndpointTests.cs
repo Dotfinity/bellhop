@@ -22,8 +22,8 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 
 public sealed class DashboardEndpointTests
 {
-    private static readonly Principal Staff = new("olga", TestAuth.Staff);
-    private static readonly Principal Other = new("vic");
+    private static readonly Principal _staff = new("olga", TestAuth.Staff);
+    private static readonly Principal _other = new("vic");
 
     [Fact]
     [Trait("Req", "TECH-88")]
@@ -63,7 +63,7 @@ public sealed class DashboardEndpointTests
         var routeValues = await DashboardAccessTests.SampleRouteValuesAsync(app);
         var bodies = await DashboardAccessTests.SampleBodiesAsync(app);
 
-        foreach (var principal in new[] { Principal.Anonymous, Other, Staff })
+        foreach (var principal in new[] { Principal.Anonymous, _other, _staff })
         {
             var control = (await app.GetAsync("/control", principal)).StatusCode;
             foreach (var endpoint in DashboardAccessTests.Classify(app.DashboardEndpoints(), routeValues, bodies))
@@ -695,12 +695,12 @@ public sealed class DashboardEndpointTests
         await mapped.StartAsync();
         await unmapped.StartAsync();
 
-        (await mapped.GetAsync("/jobs/api/access", Staff)).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await mapped.GetAsync("/jobs/api/openapi.json", Staff)).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await mapped.GetAsync("/jobs/api/access", Other)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await mapped.GetAsync("/jobs/api/access", _staff)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await mapped.GetAsync("/jobs/api/openapi.json", _staff)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await mapped.GetAsync("/jobs/api/access", _other)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
-        var unmappedPath = (await unmapped.GetAsync("/not-mapped", Staff)).StatusCode;
-        (await unmapped.GetAsync("/jobs/api/access", Staff)).StatusCode.Should().Be(unmappedPath);
+        var unmappedPath = (await unmapped.GetAsync("/not-mapped", _staff)).StatusCode;
+        (await unmapped.GetAsync("/jobs/api/access", _staff)).StatusCode.Should().Be(unmappedPath);
         unmapped.DashboardEndpoints().Should().BeEmpty();
     }
 

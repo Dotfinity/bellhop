@@ -19,9 +19,9 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 public sealed class DashboardThrottlesTests
 {
     // Long enough that no handler waiting for the test is abandoned while the fake clocks move on.
-    private static readonly EnqueueOptions Keyed = new() { ConcurrencyKey = "k", Timeout = TimeSpan.FromDays(30) };
+    private static readonly EnqueueOptions _keyed = new() { ConcurrencyKey = "k", Timeout = TimeSpan.FromDays(30) };
 
-    private static readonly Principal Operator = OperateApi.Operator;
+    private static readonly Principal _operator = OperateApi.Operator;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -157,7 +157,7 @@ public sealed class DashboardThrottlesTests
             var jobs = new List<JobId>();
             for (var i = 1; i <= 4; i++)
             {
-                jobs.Add((await worker.Client.EnqueueAsync(new WaitJob(i), Keyed, Ct)).JobId);
+                jobs.Add((await worker.Client.EnqueueAsync(new WaitJob(i), _keyed, Ct)).JobId);
             }
 
             await worker.RunUntilAsync(() => gate.Running == 2, "two holders started");
@@ -204,7 +204,7 @@ public sealed class DashboardThrottlesTests
             var jobs = new List<JobId>();
             for (var i = 1; i <= 3; i++)
             {
-                jobs.Add((await worker.Client.EnqueueAsync(new WaitJob(i), Keyed, Ct)).JobId);
+                jobs.Add((await worker.Client.EnqueueAsync(new WaitJob(i), _keyed, Ct)).JobId);
             }
 
             await worker.RunUntilAsync(() => gate.Running == 2, "two holders started");
@@ -352,7 +352,7 @@ public sealed class DashboardThrottlesTests
         await using var app = await StartAsync();
         var before = await SeededAsync(app);
 
-        var (status, problem) = await PostAsync(app, $"/api/throttles/{action}", body, Operator);
+        var (status, problem) = await PostAsync(app, $"/api/throttles/{action}", body, _operator);
 
         status.Should().Be(HttpStatusCode.BadRequest, problem.ToString());
         (await SettingsAsync(app)).Should().Be(before, "a refused change changes no limit");
@@ -371,7 +371,7 @@ public sealed class DashboardThrottlesTests
             environment: "Production");
         var before = await SeededAsync(app);
 
-        var (status, problem) = await PostAsync(app, $"/api/throttles/{action}", body, Operator);
+        var (status, problem) = await PostAsync(app, $"/api/throttles/{action}", body, _operator);
 
         (status, problem.GetProperty("detail").GetString()).Should().Be((HttpStatusCode.BadRequest, DashboardThrottles.NotValid), problem.ToString());
         (await SettingsAsync(app)).Should().Be(before, "the manager refused the change");
@@ -400,13 +400,13 @@ public sealed class DashboardThrottlesTests
         var before = await SeededAsync(app);
 
         var (viewed, viewProblem) = await PostAsync(app, $"/api/throttles/{action}", body, OperateApi.Viewer);
-        var (refused, readOnlyProblem) = await PostAsync(readOnly, $"/api/throttles/{action}", body, Operator);
+        var (refused, readOnlyProblem) = await PostAsync(readOnly, $"/api/throttles/{action}", body, _operator);
 
         (viewed, viewProblem.GetProperty("detail").GetString()).Should().Be((HttpStatusCode.Forbidden, "This request has view permission; this needs operate."));
         (refused, readOnlyProblem.GetProperty("detail").GetString()).Should().Be((HttpStatusCode.Forbidden, MappedDashboard.ReadOnlyRefusal));
         (await SettingsAsync(app)).Should().Be(before, "a refused change changes no limit");
         (await GetAsync(readOnly, "/api/throttles", OperateApi.Viewer)).Status.Should().Be(HttpStatusCode.OK, "the list is a read");
-        (await PostAsync(app, $"/api/throttles/{action}", body, Operator)).Status.Should().Be(HttpStatusCode.OK, "the same change by an operator is made");
+        (await PostAsync(app, $"/api/throttles/{action}", body, _operator)).Status.Should().Be(HttpStatusCode.OK, "the same change by an operator is made");
         (await SettingsAsync(app)).Should().NotBe(before);
     }
 
@@ -480,7 +480,7 @@ public sealed class DashboardThrottlesTests
 
     private static async Task<bool> ChangedAsync(OverviewApp app, string action, string body)
     {
-        var (status, answer) = await PostAsync(app, $"/api/throttles/{action}", body, Operator);
+        var (status, answer) = await PostAsync(app, $"/api/throttles/{action}", body, _operator);
         status.Should().Be(HttpStatusCode.OK, "{0} answered {1}", body, answer);
         answer.EnumerateObject().Select(p => p.Name).Should().Equal("changed");
         return answer.GetProperty("changed").GetBoolean();

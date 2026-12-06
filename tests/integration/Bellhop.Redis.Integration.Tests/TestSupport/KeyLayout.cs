@@ -10,13 +10,13 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// </summary>
 internal sealed class KeyLayout
 {
-    private const string Header = "| Pattern | Type | Score or value | Written by |";
+    private const string _header = "| Pattern | Type | Score or value | Written by |";
 
-    private const string FieldHeader = "| Field | Value |";
+    private const string _fieldHeader = "| Field | Value |";
 
-    private const string ChannelHeader = "| Channel | Published when |";
+    private const string _channelHeader = "| Channel | Published when |";
 
-    private const string MigrationHeader = "| Version | What it changes | Command |";
+    private const string _migrationHeader = "| Version | What it changes | Command |";
 
     private KeyLayout(
         int version,
@@ -62,10 +62,10 @@ internal sealed class KeyLayout
         var lines = markdown.ReplaceLineEndings("\n").Split('\n');
         var versionLine = lines.Select(l => Regex.Match(l, @"^\*\*Layout version (\d+)\*\*$")).FirstOrDefault(m => m.Success)
             ?? throw new InvalidDataException("The key-layout document has no \"**Layout version N**\" line.");
-        var header = Array.FindIndex(lines, l => l.Trim() == Header);
+        var header = Array.FindIndex(lines, l => l.Trim() == _header);
         if (header < 0)
         {
-            throw new InvalidDataException($"The key-layout document has no table with the header {Header}.");
+            throw new InvalidDataException($"The key-layout document has no table with the header {_header}.");
         }
 
         var patterns = new List<KeyPattern>();
@@ -80,9 +80,9 @@ internal sealed class KeyLayout
             patterns.Add(new KeyPattern(cells[0].Trim('`'), cells[1], cells[2]));
         }
 
-        var fields = Rows(lines, FieldHeader).SelectMany(cells => Quoted(cells[0])).ToList();
-        var channels = Rows(lines, ChannelHeader).SelectMany(cells => Quoted(cells[0])).Distinct(StringComparer.Ordinal).ToList();
-        var migrations = Rows(lines, MigrationHeader)
+        var fields = Rows(lines, _fieldHeader).SelectMany(cells => Quoted(cells[0])).ToList();
+        var channels = Rows(lines, _channelHeader).SelectMany(cells => Quoted(cells[0])).Distinct(StringComparer.Ordinal).ToList();
+        var migrations = Rows(lines, _migrationHeader)
             .Select(cells => int.TryParse(cells[0], NumberStyles.None, CultureInfo.InvariantCulture, out var version)
                 ? version
                 : throw new InvalidDataException($"The key-layout migration row for \"{cells[0]}\" does not start with a layout version."))

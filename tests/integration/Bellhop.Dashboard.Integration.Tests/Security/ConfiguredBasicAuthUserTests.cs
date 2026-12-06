@@ -8,14 +8,14 @@ namespace Bellhop.Dashboard.Tests.Security;
 /// </summary>
 public sealed class ConfiguredBasicAuthUserTests
 {
-    private static readonly DateTimeOffset T0 = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _t0 = new(2026, 12, 4, 9, 0, 0, TimeSpan.Zero);
 
     [Fact]
     [Trait("Req", "NFR-41")]
     public void Forget_DropsTheLapsedVerification_AndZeroesItsDigest()
     {
         var user = User();
-        var lapsed = new BasicAuthVerification([1, 2, 3], T0);
+        var lapsed = new BasicAuthVerification([1, 2, 3], _t0);
         user.Verified = lapsed;
 
         user.Forget(lapsed);
@@ -29,8 +29,8 @@ public sealed class ConfiguredBasicAuthUserTests
     public void Forget_KeepsANewerVerification_ThatReplacedTheLapsedOne()
     {
         var user = User();
-        var lapsed = new BasicAuthVerification([1, 2, 3], T0);
-        var newer = new BasicAuthVerification([4, 5, 6], T0.AddMinutes(6));
+        var lapsed = new BasicAuthVerification([1, 2, 3], _t0);
+        var newer = new BasicAuthVerification([4, 5, 6], _t0.AddMinutes(6));
         user.Verified = newer;
 
         user.Forget(lapsed);

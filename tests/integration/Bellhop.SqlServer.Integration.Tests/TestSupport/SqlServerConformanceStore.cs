@@ -25,7 +25,7 @@ namespace Bellhop.SqlServer.Tests.TestSupport;
 /// frozen (<see cref="ConformanceStore.FreezeTimeAsync"/> keeps its default): PostgreSQL's adapter replaces now() for its
 /// own sessions, but SYSUTCDATETIME() is built in and cannot be replaced for some sessions. The container's clock moves
 /// in ticks of about 4 ms and steps back 12 to 20 ms about every 30 s, in every session at once, so the adapter declares
-/// <see cref="StepBack"/> as its <see cref="ConformanceStore.ClockStepBack"/>.
+/// <see cref="_stepBack"/> as its <see cref="ConformanceStore.ClockStepBack"/>.
 /// </para>
 /// </remarks>
 internal sealed partial class SqlServerConformanceStore : ConformanceStore
@@ -35,7 +35,7 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
     /// pass moves the stored times back this much more than asked. It sets how precisely this store's promotion checks
     /// judge a reported next-due time, a second either way, far above the 20 ms seen but below the 10 s between their jobs.
     /// </summary>
-    private static readonly TimeSpan StepBack = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _stepBack = TimeSpan.FromSeconds(1);
 
     private readonly string _connectionString;
     private readonly IAsyncDisposable _database;
@@ -66,7 +66,7 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
     public override IJobStore Store => _store;
 
     /// <inheritdoc/>
-    public override TimeSpan ClockStepBack => StepBack;
+    public override TimeSpan ClockStepBack => _stepBack;
 
     /// <summary>Migrates the store's schema in an empty database and puts the store on it.</summary>
     /// <param name="connectionString">The empty database's connection string.</param>
@@ -315,7 +315,7 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
     // StepBack more than asked, as SYSUTCDATETIME() can step back between two statements.
     private static SqlParameter[] By(TimeSpan time)
     {
-        var ticks = (time + StepBack).Ticks;
+        var ticks = (time + _stepBack).Ticks;
         return
         [
             new SqlParameter("@seconds", SqlDbType.Int) { Value = checked((int)(ticks / TimeSpan.TicksPerSecond)) },

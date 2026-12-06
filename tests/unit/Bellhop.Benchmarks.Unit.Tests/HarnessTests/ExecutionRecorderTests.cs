@@ -4,11 +4,11 @@ namespace Bellhop.Benchmarks.Tests.HarnessTests;
 
 public sealed class ExecutionRecorderTests
 {
-    private const int Tasks = 16;
+    private const int _tasks = 16;
 
-    private static readonly TimeSpan LongWait = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _longWait = TimeSpan.FromSeconds(30);
 
-    private static readonly TimeSpan ShortWait = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan _shortWait = TimeSpan.FromMilliseconds(50);
 
     [Fact]
     [Trait("Req", "TECH-123")]
@@ -17,7 +17,7 @@ public sealed class ExecutionRecorderTests
         const int perTask = 250;
         var recorder = new ExecutionRecorder(TimeProvider.System);
 
-        await Together.RunAsync(Tasks, task =>
+        await Together.RunAsync(_tasks, task =>
         {
             for (var i = 0; i < perTask; i++)
             {
@@ -27,9 +27,9 @@ public sealed class ExecutionRecorderTests
             }
         });
 
-        recorder.Tally(0, Tasks * perTask).Should().Be(new JobTally(Tasks * perTask, Tasks * perTask, 0));
-        var executions = recorder.Executions(0, Tasks * perTask);
-        executions.Should().HaveCount(Tasks * perTask);
+        recorder.Tally(0, _tasks * perTask).Should().Be(new JobTally(_tasks * perTask, _tasks * perTask, 0));
+        var executions = recorder.Executions(0, _tasks * perTask);
+        executions.Should().HaveCount(_tasks * perTask);
         executions.Values.Should().OnlyContain(e => e.Runs == 1 && e.EndTimestamp != null && e.EndTimestamp >= e.StartTimestamp);
         executions.Should().OnlyContain(pair => pair.Key == pair.Value.Sequence);
     }
@@ -41,7 +41,7 @@ public sealed class ExecutionRecorderTests
         const int sequences = 200;
         var recorder = new ExecutionRecorder(TimeProvider.System);
 
-        await Together.RunAsync(Tasks, _ =>
+        await Together.RunAsync(_tasks, _ =>
         {
             for (var sequence = 0L; sequence < sequences; sequence++)
             {
@@ -50,8 +50,8 @@ public sealed class ExecutionRecorderTests
             }
         });
 
-        recorder.Tally(0, sequences).Should().Be(new JobTally(sequences, sequences, sequences * (Tasks - 1)));
-        recorder.Executions(0, sequences).Values.Should().OnlyContain(e => e.Runs == Tasks);
+        recorder.Tally(0, sequences).Should().Be(new JobTally(sequences, sequences, sequences * (_tasks - 1)));
+        recorder.Executions(0, sequences).Values.Should().OnlyContain(e => e.Runs == _tasks);
     }
 
     [Fact]
@@ -95,9 +95,9 @@ public sealed class ExecutionRecorderTests
         var recorder = new ExecutionRecorder(TimeProvider.System);
         var ct = TestContext.Current.CancellationToken;
 
-        var first = recorder.WaitForStartAsync(5, LongWait, ct);
-        var second = recorder.WaitForStartAsync(5, LongWait, ct);
-        var other = recorder.WaitForStartAsync(6, LongWait, ct);
+        var first = recorder.WaitForStartAsync(5, _longWait, ct);
+        var second = recorder.WaitForStartAsync(5, _longWait, ct);
+        var other = recorder.WaitForStartAsync(6, _longWait, ct);
 
         first.IsCompleted.Should().BeFalse();
         second.IsCompleted.Should().BeFalse();
@@ -116,7 +116,7 @@ public sealed class ExecutionRecorderTests
         var recorder = new ExecutionRecorder(TimeProvider.System);
         recorder.RecordStart(5);
 
-        var wait = recorder.WaitForStartAsync(5, LongWait, TestContext.Current.CancellationToken);
+        var wait = recorder.WaitForStartAsync(5, _longWait, TestContext.Current.CancellationToken);
 
         wait.IsCompletedSuccessfully.Should().BeTrue();
         (await wait).Should().BeTrue();
@@ -137,7 +137,7 @@ public sealed class ExecutionRecorderTests
             {
                 if (task == 0)
                 {
-                    waits[sequence] = recorder.WaitForStartAsync(sequence, LongWait, ct);
+                    waits[sequence] = recorder.WaitForStartAsync(sequence, _longWait, ct);
                 }
                 else
                 {
@@ -156,7 +156,7 @@ public sealed class ExecutionRecorderTests
         var recorder = new ExecutionRecorder(TimeProvider.System);
         var ct = TestContext.Current.CancellationToken;
 
-        (await recorder.WaitForStartAsync(5, ShortWait, ct)).Should().BeFalse();
+        (await recorder.WaitForStartAsync(5, _shortWait, ct)).Should().BeFalse();
         (await recorder.WaitForStartAsync(5, TimeSpan.Zero, ct)).Should().BeFalse();
     }
 
@@ -166,11 +166,11 @@ public sealed class ExecutionRecorderTests
     {
         var recorder = new ExecutionRecorder(TimeProvider.System);
         var ct = TestContext.Current.CancellationToken;
-        (await recorder.WaitForStartAsync(5, ShortWait, ct)).Should().BeFalse();
+        (await recorder.WaitForStartAsync(5, _shortWait, ct)).Should().BeFalse();
 
         recorder.RecordStart(5);
 
-        (await recorder.WaitForStartAsync(5, ShortWait, ct)).Should().BeTrue();
+        (await recorder.WaitForStartAsync(5, _shortWait, ct)).Should().BeTrue();
         recorder.Tally(5, 1).Should().Be(new JobTally(1, 1, 0));
     }
 
@@ -181,7 +181,7 @@ public sealed class ExecutionRecorderTests
         var recorder = new ExecutionRecorder(TimeProvider.System);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 
-        var wait = recorder.WaitForStartAsync(5, LongWait, cts.Token);
+        var wait = recorder.WaitForStartAsync(5, _longWait, cts.Token);
         await cts.CancelAsync();
 
         var act = () => wait;
@@ -195,7 +195,7 @@ public sealed class ExecutionRecorderTests
     {
         var recorder = new ExecutionRecorder(TimeProvider.System);
         var ct = TestContext.Current.CancellationToken;
-        var probe = BenchNode.WaitForProbeAsync(recorder, LongWait, ct);
+        var probe = BenchNode.WaitForProbeAsync(recorder, _longWait, ct);
 
         recorder.RecordStart(BenchJob.ProbeSequence);
         recorder.RecordEnd(BenchJob.ProbeSequence);
@@ -212,7 +212,7 @@ public sealed class ExecutionRecorderTests
         var recorder = new ExecutionRecorder(TimeProvider.System);
         recorder.RecordStart(0);
 
-        var act = () => BenchNode.WaitForProbeAsync(recorder, ShortWait, TestContext.Current.CancellationToken);
+        var act = () => BenchNode.WaitForProbeAsync(recorder, _shortWait, TestContext.Current.CancellationToken);
 
         await act.Should().ThrowExactlyAsync<InvalidOperationException>();
     }
@@ -227,7 +227,7 @@ public sealed class ExecutionRecorderTests
             recorder.RecordStart(sequence);
         }
 
-        (await recorder.WaitForExecutedAsync(0, 10, ShortWait, TestContext.Current.CancellationToken)).Should().BeTrue();
+        (await recorder.WaitForExecutedAsync(0, 10, _shortWait, TestContext.Current.CancellationToken)).Should().BeTrue();
     }
 
     [Fact]
@@ -242,7 +242,7 @@ public sealed class ExecutionRecorderTests
             recorder.RecordStart(sequence);
         }
 
-        (await recorder.WaitForExecutedAsync(0, 10, ShortWait, TestContext.Current.CancellationToken)).Should().BeFalse();
+        (await recorder.WaitForExecutedAsync(0, 10, _shortWait, TestContext.Current.CancellationToken)).Should().BeFalse();
     }
 
     [Fact]
@@ -256,7 +256,7 @@ public sealed class ExecutionRecorderTests
             recorder.RecordStart(sequence);
         }
 
-        var wait = recorder.WaitForExecutedAsync(0, 10, LongWait, ct);
+        var wait = recorder.WaitForExecutedAsync(0, 10, _longWait, ct);
         wait.IsCompleted.Should().BeFalse();
         recorder.RecordStart(9);
 
@@ -270,7 +270,7 @@ public sealed class ExecutionRecorderTests
         var recorder = new ExecutionRecorder(TimeProvider.System);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 
-        var wait = recorder.WaitForExecutedAsync(0, 1, LongWait, cts.Token);
+        var wait = recorder.WaitForExecutedAsync(0, 1, _longWait, cts.Token);
         await cts.CancelAsync();
 
         var act = () => wait;

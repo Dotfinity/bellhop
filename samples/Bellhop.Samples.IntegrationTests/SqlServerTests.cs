@@ -12,7 +12,7 @@ namespace Bellhop.Samples.IntegrationTests;
 /// </summary>
 public sealed class SqlServerTests(SqlServerFixture sqlServer) : IClassFixture<SqlServerFixture>, IAsyncLifetime
 {
-    private static readonly TimeSpan CompletionTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _completionTimeout = TimeSpan.FromSeconds(30);
 
     private readonly RecordingOrderNotifier _notifier = new();
     private IHost? _host;
@@ -50,7 +50,7 @@ public sealed class SqlServerTests(SqlServerFixture sqlServer) : IClassFixture<S
         var orderId = Guid.NewGuid();
 
         var enqueued = await Jobs.EnqueueAsync(new SendOrderConfirmation(orderId), ct: ct);
-        var job = await Jobs.WaitForCompletionAsync(enqueued.JobId, CompletionTimeout, ct);
+        var job = await Jobs.WaitForCompletionAsync(enqueued.JobId, _completionTimeout, ct);
 
         job!.State.Should().Be(JobState.Succeeded);
         _notifier.Confirmations.Should().Contain(orderId);
@@ -69,7 +69,7 @@ public sealed class SqlServerTests(SqlServerFixture sqlServer) : IClassFixture<S
         var enqueued = await Jobs.EnqueueAsync(
             new SendOrderConfirmation(orderId), new EnqueueOptions { Transaction = transaction }, ct);
         await transaction.CommitAsync(ct);
-        var job = await Jobs.WaitForCompletionAsync(enqueued.JobId, CompletionTimeout, ct);
+        var job = await Jobs.WaitForCompletionAsync(enqueued.JobId, _completionTimeout, ct);
 
         job!.State.Should().Be(JobState.Succeeded);
         _notifier.Confirmations.Should().Contain(orderId);

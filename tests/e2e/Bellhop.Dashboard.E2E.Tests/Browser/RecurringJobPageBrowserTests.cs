@@ -15,11 +15,11 @@ namespace Bellhop.Dashboard.Tests.Browser;
 public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
 {
     /// <summary>A name with a slash, a space and a '#', each of which a page address must encode.</summary>
-    private const string Name = "reports/daily #1";
+    private const string _name = "reports/daily #1";
 
-    private const string Node = "page-node";
+    private const string _node = "page-node";
 
-    private static readonly TimeSpan Lease = TimeSpan.FromHours(1);
+    private static readonly TimeSpan _lease = TimeSpan.FromHours(1);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -32,7 +32,7 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
     {
         await using var host = await BrowserHost.StartAsync();
         await host.Recurring.AddAsync(
-            Name,
+            _name,
             "30 2 * * *",
             new SendWelcomeEmail("daily@example.com"),
             new RecurringJobOptions
@@ -54,15 +54,15 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
         var deadLettered = await StartedAsync(host, OverlapPolicy.Skip);
         await RunAsync(host, deadLettered, TimeSpan.FromSeconds(75), failed: true);
         var processing = await StartedAsync(host, OverlapPolicy.Allow);
-        (await host.Store.ClaimJobByIdAsync(processing.JobId!, Node, Lease, Ct)).Claimed.Should().NotBeNull();
+        (await host.Store.ClaimJobByIdAsync(processing.JobId!, _node, _lease, Ct)).Claimed.Should().NotBeNull();
         var skipped = await DecidedAsync(host, OverlapPolicy.Skip);
         var waiting = await DecidedAsync(host, OverlapPolicy.Queue);
         await using var context = await browser.NewContextAsync();
         var page = await context.NewPageAsync();
 
-        await page.GotoAsync(host.DashboardUrl + "#/recurring/" + Uri.EscapeDataString(Name));
+        await page.GotoAsync(host.DashboardUrl + "#/recurring/" + Uri.EscapeDataString(_name));
 
-        await Expect(page.GetByTestId("recurring-job-name")).ToHaveTextAsync(Name, new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
+        await Expect(page.GetByTestId("recurring-job-name")).ToHaveTextAsync(_name, new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
         var settings = page.GetByTestId("recurring-settings");
         await Expect(settings.GetByTestId("setting-misfire")).ToHaveTextAsync("RunAll, at most 3", new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
         await Expect(settings.GetByTestId("setting-overlap")).ToHaveTextAsync("Queue, at most 2 waiting");
@@ -109,15 +109,15 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
     public async Task TheJobsNameOnTheRecurringPage_OpensItsPage_WhichShowsDefaultsAndNoOccurrence_AndAJobNoLongerStoredSaysSo()
     {
         await using var host = await BrowserHost.StartAsync();
-        await host.Recurring.AddAsync(Name, "0 * * * *", new SendWelcomeEmail("daily@example.com"), ct: Ct);
+        await host.Recurring.AddAsync(_name, "0 * * * *", new SendWelcomeEmail("daily@example.com"), ct: Ct);
         await host.Recurring.AddAsync("other", "0 * * * *", new SendWelcomeEmail("other@example.com"), ct: Ct);
         await using var context = await browser.NewContextAsync();
         var page = await context.NewPageAsync();
         await page.GotoAsync(host.DashboardUrl + "#/recurring");
 
-        await page.Locator($"[data-recurring='{Name}']").GetByTestId("recurring-job-link").ClickAsync();
+        await page.Locator($"[data-recurring='{_name}']").GetByTestId("recurring-job-link").ClickAsync();
 
-        await Expect(page.GetByTestId("recurring-job-name")).ToHaveTextAsync(Name, new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
+        await Expect(page.GetByTestId("recurring-job-name")).ToHaveTextAsync(_name, new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
         new Uri(page.Url).Fragment.Should().Be("#/recurring/reports%2Fdaily%20%231", "the name is encoded whole");
         await Expect(page.GetByTestId("setting-misfire")).ToHaveTextAsync("RunOnce", new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
         await Expect(page.GetByTestId("setting-overlap")).ToHaveTextAsync("Skip");
@@ -126,7 +126,7 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
         await Expect(page.Locator("nav a[aria-current=page]")).ToHaveAttributeAsync("href", "#/recurring");
 
         var occurrence = await StartedAsync(host, OverlapPolicy.Skip);
-        (await host.Recurring.RemoveAsync(Name, Ct)).Should().BeTrue();
+        (await host.Recurring.RemoveAsync(_name, Ct)).Should().BeTrue();
         await page.ReloadAsync();
 
         await Expect(page.GetByTestId("recurring-job-gone")).ToBeVisibleAsync(DashboardPages.Visible);
@@ -140,15 +140,15 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
     public async Task AnOccurrenceWhoseJobIsNoLongerStored_ShowsTheJobsIdAsText_NotAsALinkToAPageThatCannotFindIt()
     {
         await using var host = await BrowserHost.StartAsync();
-        await host.Recurring.AddAsync(Name, "0 * * * *", new SendWelcomeEmail("daily@example.com"), ct: Ct);
+        await host.Recurring.AddAsync(_name, "0 * * * *", new SendWelcomeEmail("daily@example.com"), ct: Ct);
         var removed = await StartedAsync(host, OverlapPolicy.Skip);
         await RunAsync(host, removed, TimeSpan.FromSeconds(4), failed: false);
-        (await host.Store.DeleteJobAsync(removed.JobId!, Node, Ct)).Should().NotBeNull();
+        (await host.Store.DeleteJobAsync(removed.JobId!, _node, Ct)).Should().NotBeNull();
         var kept = await StartedAsync(host, OverlapPolicy.Skip);
         await using var context = await browser.NewContextAsync();
         var page = await context.NewPageAsync();
 
-        await page.GotoAsync(host.DashboardUrl + "#/recurring/" + Uri.EscapeDataString(Name));
+        await page.GotoAsync(host.DashboardUrl + "#/recurring/" + Uri.EscapeDataString(_name));
 
         var row = Row(page, removed.Id);
         await Expect(row).ToHaveAttributeAsync("data-outcome", "jobRemoved", DashboardPages.Attribute);
@@ -164,17 +164,17 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
         page.Locator($"tr[data-occurrence='{id.ToString(System.Globalization.CultureInfo.InvariantCulture)}']");
 
     private static NewOccurrence Occurrence(OverlapPolicy policy) =>
-        new(Name, new NewJob(OperateApiChecks.WelcomeJob, "{\"Email\":\"daily@example.com\"}", "default", maxAttempts: 1), policy, maxQueuedOccurrences: 1);
+        new(_name, new NewJob(OperateApiChecks.WelcomeJob, "{\"Email\":\"daily@example.com\"}", "default", maxAttempts: 1), policy, maxQueuedOccurrences: 1);
 
     private static async Task<RecurringOccurrence> StartedAsync(BrowserHost host, OverlapPolicy policy)
     {
-        var occurrence = (await host.Store.CreateOccurrenceAsync(Occurrence(policy), Node, Ct)).Occurrence;
+        var occurrence = (await host.Store.CreateOccurrenceAsync(Occurrence(policy), _node, Ct)).Occurrence;
         occurrence.State.Should().Be(RecurringOccurrenceState.Started);
         return occurrence;
     }
 
     private static async Task<long> DecidedAsync(BrowserHost host, OverlapPolicy policy) =>
-        (await host.Store.CreateOccurrenceAsync(Occurrence(policy), Node, Ct)).Occurrence.Id;
+        (await host.Store.CreateOccurrenceAsync(Occurrence(policy), _node, Ct)).Occurrence.Id;
 
     /// <summary>
     /// Claims the occurrence's job, jumps the clock by <paramref name="runFor"/> and ends the attempt, with the clock
@@ -186,12 +186,12 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
         host.Clock.Hold();
         try
         {
-            var claim = (await host.Store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
+            var claim = (await host.Store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
             host.Clock.Jump(runFor);
             var ended = failed
                 ? await host.Store.MarkJobFailedAsync(
-                    id, claim.LeaseToken, Node, new JobFailure("System.InvalidOperationException", "the report failed", "at Report.Run()"), null, JobTransitionReason.AttemptsExhausted, null, Ct)
-                : await host.Store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, Ct);
+                    id, claim.LeaseToken, _node, new JobFailure("System.InvalidOperationException", "the report failed", "at Report.Run()"), null, JobTransitionReason.AttemptsExhausted, null, Ct)
+                : await host.Store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, Ct);
             ended.Should().NotBeNull();
         }
         finally

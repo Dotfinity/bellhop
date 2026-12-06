@@ -11,9 +11,9 @@ namespace Bellhop.Redis.Tests.Performance;
 /// </summary>
 public sealed class RecurringScaleTests(RedisServer server) : RedisTest(server)
 {
-    private const int Definitions = 1_000;
-    private const int Due = 10;
-    private const int BatchSize = 100;
+    private const int _definitions = 1_000;
+    private const int _due = 10;
+    private const int _batchSize = 100;
 
     [Fact]
     [Trait("Req", "NFR-14")]
@@ -23,7 +23,7 @@ public sealed class RecurringScaleTests(RedisServer server) : RedisTest(server)
         var store = Scope.CreateStore();
         var now = await store.GetUtcNowAsync(Ct);
         var start = new DateTimeOffset(now.UtcTicks - (now.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero).AddHours(1);
-        for (var i = 0; i < Definitions; i++)
+        for (var i = 0; i < _definitions; i++)
         {
             (await store.AddRecurringJobAsync(Recurring(i, start.AddSeconds(i * 100)), Ct)).Should().BeTrue();
         }
@@ -32,29 +32,29 @@ public sealed class RecurringScaleTests(RedisServer server) : RedisTest(server)
 
         // The server's clock ran on while the definitions were written, for however long that took: the time passed is
         // measured from the store's time now, to halfway between the last definition due and the first one not.
-        var pollAt = start.AddSeconds(((Due - 1) * 100) + 50);
+        var pollAt = start.AddSeconds(((_due - 1) * 100) + 50);
         Scope.PassTime(pollAt - await store.GetUtcNowAsync(Ct));
         var some = await PollAsync(store);
 
         none.Due.Should().BeEmpty();
-        some.Due.Select(j => j.Name).Should().Equal(Enumerable.Range(0, Due).Select(Name));
+        some.Due.Select(j => j.Name).Should().Equal(Enumerable.Range(0, _due).Select(Name));
         foreach (var (_, lines) in new[] { none, some })
         {
             var sent = CallRecording.Sent(lines);
             var ranges = sent.Where(l => l.Command is "ZRANGEBYSCORE" or "ZRANGE").ToList();
             ranges.Should().ContainSingle("a poll is one range read").Which.Should().Match<MonitorLine>(
-                l => l.Arguments[1] == store.Keys.RecurringDue.ToString() && CallRecording.Limit(l) == BatchSize);
+                l => l.Arguments[1] == store.Keys.RecurringDue.ToString() && CallRecording.Limit(l) == _batchSize);
             sent.Select(l => l.Command).Should().NotContain(["SMEMBERS", "SCAN", "SSCAN", "KEYS"], "a poll never reads every definition");
         }
 
         CallRecording.Sent(none.Lines).Select(l => l.Command).Should().Equal(["TIME", "ZRANGEBYSCORE"], "with nothing due no definition is read");
-        CallRecording.Sent(some.Lines).Where(l => l.Command.StartsWith('H')).Should().HaveCount(Due, "the due definitions alone are read");
+        CallRecording.Sent(some.Lines).Where(l => l.Command.StartsWith('H')).Should().HaveCount(_due, "the due definitions alone are read");
     }
 
     private async Task<(IReadOnlyList<RecurringJobRecord> Due, IReadOnlyList<AttributedLine> Lines)> PollAsync(RedisJobStore store)
     {
         IReadOnlyList<RecurringJobRecord> due = [];
-        var lines = await CallRecording.RecordAsync(Scope, async () => due = await store.GetDueRecurringJobsAsync(BatchSize, Ct));
+        var lines = await CallRecording.RecordAsync(Scope, async () => due = await store.GetDueRecurringJobsAsync(_batchSize, Ct));
         return (due, lines);
     }
 

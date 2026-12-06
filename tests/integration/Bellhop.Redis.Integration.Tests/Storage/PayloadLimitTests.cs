@@ -15,7 +15,7 @@ namespace Bellhop.Redis.Tests.Storage;
 /// </summary>
 public sealed class PayloadLimitTests(RedisServer server) : RedisTest(server)
 {
-    private const long Limit = 256 * 1024;
+    private const long _limit = 256 * 1024;
 
     [Theory]
     [Trait("Req", "REQ-513")]
@@ -80,10 +80,10 @@ public sealed class PayloadLimitTests(RedisServer server) : RedisTest(server)
         var keys = await Scope.KeysAsync();
         var sent = (await Scope.RecordedAsync()).Count;
 
-        var refusal = (await FluentActions.Awaiting(() => host.Client.EnqueueAsync(Payloads.Blob(Limit + 1), ct: Ct))
+        var refusal = (await FluentActions.Awaiting(() => host.Client.EnqueueAsync(Payloads.Blob(_limit + 1), ct: Ct))
             .Should().ThrowAsync<JobPayloadTooLargeException>()).Which;
 
-        (refusal.Size, refusal.Limit).Should().Be((Limit + 1, Limit));
+        (refusal.Size, refusal.Limit).Should().Be((_limit + 1, _limit));
         refusal.Message.Should().Be(
             "The payload of job \"BlobJob\" is 262145 bytes, larger than the payload hard limit of 262144 bytes " +
             "(Bellhop:PayloadHardLimit), so nothing was stored. Keep large data elsewhere and put a reference to it in the job.");
@@ -98,10 +98,10 @@ public sealed class PayloadLimitTests(RedisServer server) : RedisTest(server)
         await using var host = RedisHost.Create(b => b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix).AddClient());
         await host.StartAsync();
 
-        var id = (await host.Client.EnqueueAsync(Payloads.Blob(Limit), ct: Ct)).JobId;
+        var id = (await host.Client.EnqueueAsync(Payloads.Blob(_limit), ct: Ct)).JobId;
 
         var job = await host.Store.GetJobAsync(id, Ct);
         job!.State.Should().Be(JobState.Enqueued);
-        ((long)Encoding.UTF8.GetByteCount(job.Payload)).Should().Be(Limit, "the job is stored with its whole payload");
+        ((long)Encoding.UTF8.GetByteCount(job.Payload)).Should().Be(_limit, "the job is stored with its whole payload");
     }
 }

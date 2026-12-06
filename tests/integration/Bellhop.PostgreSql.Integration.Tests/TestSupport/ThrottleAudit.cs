@@ -16,8 +16,8 @@ namespace Bellhop.PostgreSql.Tests.TestSupport;
 /// </remarks>
 internal static class ThrottleAudit
 {
-    private const long KeyLock = 7_042_000_001;
-    private const long StartLock = 7_042_000_002;
+    private const long _keyLock = 7_042_000_001;
+    private const long _startLock = 7_042_000_002;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -36,7 +36,7 @@ internal static class ThrottleAudit
             CREATE FUNCTION audit.check_key() RETURNS trigger LANGUAGE plpgsql AS $$
             DECLARE held bigint; allowed integer;
             BEGIN
-                PERFORM pg_advisory_xact_lock({{KeyLock}});
+                PERFORM pg_advisory_xact_lock({{_keyLock}});
                 SELECT count(*) INTO held FROM bellhop.jobs WHERE state = 2 AND concurrency_key = NEW.concurrency_key;
                 SELECT coalesce((SELECT concurrency_key_max FROM bellhop.throttles WHERE key = NEW.concurrency_key), 1) INTO allowed;
                 INSERT INTO audit.key_claims (job_id, key, holders, max) VALUES (NEW.id, NEW.concurrency_key, held, allowed);
@@ -50,7 +50,7 @@ internal static class ThrottleAudit
             CREATE FUNCTION audit.check_start() RETURNS trigger LANGUAGE plpgsql AS $$
             DECLARE t record; us bigint; window_start timestamptz; counted bigint;
             BEGIN
-                PERFORM pg_advisory_xact_lock({{StartLock}});
+                PERFORM pg_advisory_xact_lock({{_startLock}});
                 SELECT rate_limit, window_ticks / 10 AS window_us, sliding INTO t FROM bellhop.throttles WHERE key = NEW.key;
                 us := round(extract(epoch FROM NEW.started_at) * 1000000)::bigint;
                 window_start := CASE WHEN t.sliding

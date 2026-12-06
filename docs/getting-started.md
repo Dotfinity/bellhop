@@ -236,7 +236,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 
 public static class ApplicationSetup
 {
-    private const string SignInPath = "/sign-in";
+    private const string _signInPath = "/sign-in";
 
     public static void AddApplicationServices(this IServiceCollection services)
     {
@@ -244,7 +244,7 @@ public static class ApplicationSetup
         services.AddScoped<RegisterUser>();
         // The cookie's challenge sends a signed-out visitor of the dashboard to the LoginPath.
         services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-            .AddCookie(options => options.LoginPath = SignInPath);
+            .AddCookie(options => options.LoginPath = _signInPath);
     }
 
     public static void MapApplicationEndpoints(this WebApplication app)
@@ -267,7 +267,7 @@ public static class ApplicationSetup
         });
 
         // The cookie redirects to RedirectUri after a sign-in only on its LoginPath.
-        standIns.MapGet(SignInPath, () => Results.SignIn(
+        standIns.MapGet(_signInPath, () => Results.SignIn(
             new ClaimsPrincipal(new ClaimsIdentity(
                 [new Claim(ClaimTypes.Name, "developer"), new Claim(ClaimTypes.Role, "Admins")],
                 authenticationType: "Development")),

@@ -34,7 +34,7 @@ internal static class PromotionStoreChecks
     /// <summary>A lease no check outlasts.</summary>
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
 
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -324,7 +324,7 @@ internal static class PromotionStoreChecks
         var id = await CreateAsync(store);
         var claim = (await store.ClaimJobByIdAsync(id, Runner, Lease, Ct)).Claimed;
         claim.Should().NotBeNull("job {0} is enqueued", id);
-        (await store.MarkJobFailedAsync(id, claim!.LeaseToken, Runner, Failure, retryDelay, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(id, claim!.LeaseToken, Runner, _failure, retryDelay, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         return (id, await DueAtAsync(store, id));
     }
 

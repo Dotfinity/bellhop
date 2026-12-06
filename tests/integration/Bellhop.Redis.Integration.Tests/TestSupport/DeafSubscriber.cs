@@ -11,7 +11,7 @@ namespace Bellhop.Redis.Tests.TestSupport;
 internal class DeafSubscriber : DispatchProxy
 #pragma warning restore CA1852
 {
-    private static readonly Action<RedisChannel, RedisValue> Nobody = (_, _) => { };
+    private static readonly Action<RedisChannel, RedisValue> _nobody = (_, _) => { };
 
     private ISubscriber _target = null!;
 
@@ -30,7 +30,7 @@ internal class DeafSubscriber : DispatchProxy
             {
                 if (args[i] is Action<RedisChannel, RedisValue>)
                 {
-                    args[i] = Nobody;
+                    args[i] = _nobody;
                 }
             }
         }

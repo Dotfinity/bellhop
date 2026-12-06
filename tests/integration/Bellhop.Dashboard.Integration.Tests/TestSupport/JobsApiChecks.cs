@@ -29,16 +29,16 @@ internal static class JobsApiChecks
     public static readonly string[] WelcomeNames = ["send-welcome-email", "welcome-email", "SendWelcome"];
 
     /// <summary>A log limit no check's lines reach.</summary>
-    private const long LogLimit = 1024 * 1024;
+    private const long _logLimit = 1024 * 1024;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan Microsecond = TimeSpan.FromMicroseconds(1);
-    private static readonly StringComparer Ordinal = StringComparer.Ordinal;
-    private static readonly JobFailure Failure = new("System.InvalidOperationException", "the mail server refused it", "   at Mailer.Send()\n   at Handler.Run()");
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan _microsecond = TimeSpan.FromMicroseconds(1);
+    private static readonly StringComparer _ordinal = StringComparer.Ordinal;
+    private static readonly JobFailure _failure = new("System.InvalidOperationException", "the mail server refused it", "   at Mailer.Send()\n   at Handler.Run()");
 
-    private static readonly string[] Names = ["PlainJob", "send-email", "Send-Email", "send-welcome-email", "welcome-email", "SendWelcome"];
-    private static readonly string[] Queues = ["default", "mail", "Mail"];
-    private static readonly string[] Values = ["vip", "VIP", " ", "vip "];
+    private static readonly string[] _names = ["PlainJob", "send-email", "Send-Email", "send-welcome-email", "welcome-email", "SendWelcome"];
+    private static readonly string[] _queues = ["default", "mail", "Mail"];
+    private static readonly string[] _values = ["vip", "VIP", " ", "vip "];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -154,7 +154,7 @@ internal static class JobsApiChecks
                 var filed = await FiledAsync(api.Store, index, value);
 
                 (await ListIdsAsync(api, $"{parameter}={Uri.EscapeDataString(value)}")).Should().Equal(
-                    filed.Select(id => id.Value).OrderDescending(Ordinal), "{0} '{1}' lists what QueryAsync returns for it", parameter, value);
+                    filed.Select(id => id.Value).OrderDescending(_ordinal), "{0} '{1}' lists what QueryAsync returns for it", parameter, value);
             }
         }
 
@@ -167,10 +167,10 @@ internal static class JobsApiChecks
     {
         var from = JobNode.Start.AddHours(1);
         var before = from.AddHours(1);
-        var justBeforeFrom = await api.Jobs.CreateAsync(createdAt: from - Microsecond);
+        var justBeforeFrom = await api.Jobs.CreateAsync(createdAt: from - _microsecond);
         var atFrom = await api.Jobs.CreateAsync(createdAt: from);
         var inside = await api.Jobs.CreateAsync(createdAt: from.AddMinutes(30));
-        var justBeforeEnd = await api.Jobs.CreateAsync(createdAt: before - Microsecond);
+        var justBeforeEnd = await api.Jobs.CreateAsync(createdAt: before - _microsecond);
         var atEnd = await api.Jobs.CreateAsync(createdAt: before);
         string[] range = [justBeforeEnd.Value, inside.Value, atFrom.Value];
 
@@ -183,9 +183,9 @@ internal static class JobsApiChecks
             .Should().Equal(range, "the same instants at other offsets");
         (await ListIdsAsync(api, $"from={Uri.EscapeDataString("2026-11-10T10:00Z")}&before={Uri.EscapeDataString("2026-11-10T11:00:00Z")}"))
             .Should().Equal(range, "a time to the minute or the second is the same instant");
-        (await ListIdsAsync(api, $"from={Time(from + Microsecond)}&before={Time(before - Microsecond)}")).Should().Equal(
+        (await ListIdsAsync(api, $"from={Time(from + _microsecond)}&before={Time(before - _microsecond)}")).Should().Equal(
             [inside.Value], "neither edge job is inside a range a microsecond narrower at each end");
-        (await ListIdsAsync(api, $"from={Time(before + Microsecond)}")).Should().BeEmpty("the range holds no job's creation time");
+        (await ListIdsAsync(api, $"from={Time(before + _microsecond)}")).Should().BeEmpty("the range holds no job's creation time");
     }
 
     public static async Task AFilterMatchingNoJob_IsAnEmptyList_NotAnErrorAsync(JobsApi api)
@@ -226,7 +226,7 @@ internal static class JobsApiChecks
         await MatchingAsync(tag: "other");
         await MatchingAsync(correlationId: "other");
         await MatchingAsync(parentId: match);
-        await MatchingAsync(createdAt: from - Microsecond);
+        await MatchingAsync(createdAt: from - _microsecond);
         await MatchingAsync(createdAt: before);
 
         var all = $"state=enqueued&name=send-email&queue=mail&tag=vip&correlationId=order-42&parent={parent.Value}&from={Time(from)}&before={Time(before)}";
@@ -286,16 +286,16 @@ internal static class JobsApiChecks
         for (var i = 0; i < count; i++)
         {
             var parent = created.Count > 0 && random.Chance() ? random.Pick(created) : null;
-            var id = await api.Jobs.CreateAsync(random.Pick(states), random.Pick(times), random.Pick(Names), random.Pick(Queues), parent);
+            var id = await api.Jobs.CreateAsync(random.Pick(states), random.Pick(times), random.Pick(_names), random.Pick(_queues), parent);
             created.Add(id);
             for (var tags = random.Next(3); tags > 0; tags--)
             {
-                await api.Store.AddAsync(id, IJobIndex.TagIndex, random.Pick(Values), Ct);
+                await api.Store.AddAsync(id, IJobIndex.TagIndex, random.Pick(_values), Ct);
             }
 
             if (random.Chance())
             {
-                await api.Store.AddAsync(id, IJobIndex.CorrelationIdIndex, random.Pick(Values), Ct);
+                await api.Store.AddAsync(id, IJobIndex.CorrelationIdIndex, random.Pick(_values), Ct);
             }
         }
 
@@ -308,19 +308,19 @@ internal static class JobsApiChecks
             }
         }
 
-        await api.Store.AddAsync(new JobId("nosuchjob"), IJobIndex.TagIndex, random.Pick(Values), Ct);
+        await api.Store.AddAsync(new JobId("nosuchjob"), IJobIndex.TagIndex, random.Pick(_values), Ct);
 
         var jobs = await api.Jobs.AllJobsAsync();
         var cases = new List<(string Query, Func<JobInfo, bool> Matches)> { ("", _ => true) };
         cases.AddRange(states.Select(state => ($"state={Name(state)}", (Func<JobInfo, bool>)(j => j.State == state))));
-        foreach (var name in Names)
+        foreach (var name in _names)
         {
             var names = WelcomeNames.Contains(name, StringComparer.Ordinal) ? WelcomeNames : [name];
             cases.Add(($"name={name}", j => names.Contains(j.Name, StringComparer.Ordinal)));
         }
 
-        cases.AddRange(Queues.Select(queue => ($"queue={queue}", (Func<JobInfo, bool>)(j => j.Queue == queue))));
-        foreach (var value in Values)
+        cases.AddRange(_queues.Select(queue => ($"queue={queue}", (Func<JobInfo, bool>)(j => j.Queue == queue))));
+        foreach (var value in _values)
         {
             var tagged = await FiledAsync(api.Store, IJobIndex.TagIndex, value);
             var correlated = await FiledAsync(api.Store, IJobIndex.CorrelationIdIndex, value);
@@ -341,7 +341,7 @@ internal static class JobsApiChecks
 
         foreach (var (query, matches) in cases)
         {
-            var expected = jobs.Where(matches).Select(j => j.Id.Value).OrderDescending(Ordinal).ToList();
+            var expected = jobs.Where(matches).Select(j => j.Id.Value).OrderDescending(_ordinal).ToList();
             int? limit = random.Next(4) == 0 ? null : random.Next(1, 6);
 
             (await api.ListAllAsync(query, limit)).Should().Equal(expected, "'{0}' in pages of {1}", query, limit ?? JobsApi.DefaultLimit);
@@ -359,7 +359,7 @@ internal static class JobsApiChecks
             "client",
             Ct)).JobId;
         var first = await ClaimAsync(store, id, "node-a");
-        (await store.MarkJobFailedAsync(id, first.LeaseToken, "node-a", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(id, first.LeaseToken, "node-a", _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Contain(id, "its retry is due at once");
         var second = await ClaimAsync(store, id, "node-b");
         var parameters = new Dictionary<string, string> { ["step"] = "2", ["label"] = "\"done\" <ok>", ["Alpha"] = "a b" };
@@ -407,7 +407,7 @@ internal static class JobsApiChecks
         ShouldBeAttempt(attempts[0], 1, "node-a", history[1].At, history[2].At, "failed", "failed");
         var failure = attempts[0].GetProperty("failure");
         (failure.GetProperty("exceptionType").GetString(), failure.GetProperty("message").GetString(), failure.GetProperty("stackTrace").GetString())
-            .Should().Be((Failure.ExceptionType, Failure.Message, Failure.StackTrace));
+            .Should().Be((_failure.ExceptionType, _failure.Message, _failure.StackTrace));
         ShouldBeAttempt(attempts[1], 2, "node-b", history[4].At, history[5].At, "succeeded", "succeeded");
         attempts[1].GetProperty("failure").ValueKind.Should().Be(JsonValueKind.Null);
         attempts.Should().OnlyContain(a => a.GetProperty("detachment").ValueKind == JsonValueKind.Null);
@@ -429,7 +429,7 @@ internal static class JobsApiChecks
         var lastAttempt = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 1), "client", Ct)).JobId;
         var cancelling = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 5), "client", Ct)).JobId;
         var first = await ClaimAsync(store, retried, "node-a");
-        (await store.MarkJobFailedAsync(retried, first.LeaseToken, "node-a", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(retried, first.LeaseToken, "node-a", _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Contain(retried);
         await ClaimAsync(store, retried, "node-b");
         await ClaimAsync(store, lastAttempt, "node-b");
@@ -472,10 +472,10 @@ internal static class JobsApiChecks
         claims.Add(await ClaimAsync(store, id, "node-a"));
         (await store.ReleaseJobAsync(id, claims[^1].LeaseToken, "node-a", Ct)).Should().BeTrue();
         claims.Add(await ClaimAsync(store, id, "node-b"));
-        (await store.MarkJobFailedAsync(id, claims[^1].LeaseToken, "node-b", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(id, claims[^1].LeaseToken, "node-b", _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Contain(id);
         claims.Add(await ClaimAsync(store, id, "node-c"));
-        (await store.MarkJobFailedAsync(id, claims[^1].LeaseToken, "node-c", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(id, claims[^1].LeaseToken, "node-c", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         (await store.RequeueJobAsync(id, "operator", null, Ct))!.Job.State.Should().Be(JobState.Enqueued);
         claims.Add(await ClaimAsync(store, id, "node-d"));
 
@@ -892,7 +892,7 @@ internal static class JobsApiChecks
         ShouldBeBatch((await api.DetailAsync(batch.Continuations[1])).GetProperty("batch"), batch.Id, "nightly-export", "succeeded", 2);
         var failing = await BatchAsync(store, "one that fails", members: 1);
         var run = await ClaimAsync(store, failing.Members[0], "node-a");
-        (await store.MarkJobFailedAsync(failing.Members[0], run.LeaseToken, "node-a", Failure, null, JobTransitionReason.PermanentFailure, null, Ct))
+        (await store.MarkJobFailedAsync(failing.Members[0], run.LeaseToken, "node-a", _failure, null, JobTransitionReason.PermanentFailure, null, Ct))
             .Should().NotBeNull();
         ShouldBeBatch((await api.DetailAsync(failing.Members[0])).GetProperty("batch"), failing.Id, "one that fails", "completed", 1);
     }
@@ -928,7 +928,7 @@ internal static class JobsApiChecks
             await stream.NextEventAsync("log");
 
             var run = await ClaimAsync(store, batch.Members[0], "node-a");
-            (await store.MarkJobFailedAsync(batch.Members[0], run.LeaseToken, "node-a", Failure, null, JobTransitionReason.PermanentFailure, null, Ct))
+            (await store.MarkJobFailedAsync(batch.Members[0], run.LeaseToken, "node-a", _failure, null, JobTransitionReason.PermanentFailure, null, Ct))
                 .Should().NotBeNull();
 
             // The batch is read after the job in each tick, so the first event after the write shows the batch's new state.
@@ -1037,7 +1037,7 @@ internal static class JobsApiChecks
     };
 
     private static async Task AppendAsync(IJobStore store, JobId id, ClaimedJob run, JobLogLine[] lines, bool truncated, JobLogAppendOutcome outcome) =>
-        (await store.AppendJobLogAsync(id, run.LeaseToken, new JobLogAppend { Lines = lines, Truncated = truncated, Limit = LogLimit }, Ct)).Should().Be(outcome);
+        (await store.AppendJobLogAsync(id, run.LeaseToken, new JobLogAppend { Lines = lines, Truncated = truncated, Limit = _logLimit }, Ct)).Should().Be(outcome);
 
     /// <summary>
     /// Stores a job through the store's own operations whose log holds lines of two attempts at three levels, with
@@ -1093,12 +1093,12 @@ internal static class JobsApiChecks
 
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 3), "client", Ct)).JobId;
         var claim = await ClaimAsync(store, id, "node-a");
-        (await store.AppendJobLogAsync(id, claim.LeaseToken, new JobLogAppend { Lines = first, Limit = LogLimit }, Ct)).Should().Be(JobLogAppendOutcome.Appended);
+        (await store.AppendJobLogAsync(id, claim.LeaseToken, new JobLogAppend { Lines = first, Limit = _logLimit }, Ct)).Should().Be(JobLogAppendOutcome.Appended);
         (await store.SetJobProgressAsync(id, claim.LeaseToken, 0.25, "starting", Ct)).Should().BeTrue();
-        (await store.MarkJobFailedAsync(id, claim.LeaseToken, "node-a", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(id, claim.LeaseToken, "node-a", _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Contain(id, "its retry is due at once");
         claim = await ClaimAsync(store, id, "node-b");
-        (await store.AppendJobLogAsync(id, claim.LeaseToken, new JobLogAppend { Lines = second, Truncated = true, Limit = LogLimit }, Ct))
+        (await store.AppendJobLogAsync(id, claim.LeaseToken, new JobLogAppend { Lines = second, Truncated = true, Limit = _logLimit }, Ct))
             .Should().Be(JobLogAppendOutcome.Truncated, "the writer dropped lines after these");
         (await store.SetJobProgressAsync(id, claim.LeaseToken, 0.5, "sent 1 of 2 parts", Ct)).Should().BeTrue();
         (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "node-b", null, Ct)).Should().NotBeNull();
@@ -1125,7 +1125,7 @@ internal static class JobsApiChecks
 
     private static async Task<ClaimedJob> ClaimAsync(IJobStore store, JobId id, string node)
     {
-        var claimed = (await store.ClaimJobByIdAsync(id, node, Lease, Ct)).Claimed;
+        var claimed = (await store.ClaimJobByIdAsync(id, node, _lease, Ct)).Claimed;
         claimed.Should().NotBeNull("{0} is enqueued", id);
         return claimed!;
     }

@@ -16,9 +16,9 @@ namespace Bellhop.PostgreSql.Tests.Performance;
 [Collection(Measurements.Name)]
 public sealed class ThrottledClaimThroughputTests(PostgresServer server)
 {
-    private const int Workers = 8;
+    private const int _workers = 8;
 
-    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan _lease = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -41,10 +41,10 @@ public sealed class ThrottledClaimThroughputTests(PostgresServer server)
         await using var seeder = await db.CreateMigratedStoreAsync();
         await seeder.SetConcurrencyKeyMaxAsync("hot", keys == "one concurrency key with Max 8" ? 8 : null, Ct);
         await seeder.SetRateLimitAsync("api", new RateLimit(50, TimeSpan.FromMilliseconds(1), RateLimitWindow.Sliding), Ct);
-        await Task.WhenAll(Enumerable.Range(0, Workers).Select(w => Task.Run(
+        await Task.WhenAll(Enumerable.Range(0, _workers).Select(w => Task.Run(
             async () =>
             {
-                for (var i = w; i < jobs; i += Workers)
+                for (var i = w; i < jobs; i += _workers)
                 {
                     var job = keys switch
                     {
@@ -93,7 +93,7 @@ public sealed class ThrottledClaimThroughputTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var seeder = await db.CreateMigratedStoreAsync();
         await SeedAsync(db, $"generate_series(1, {Blocked + 1}) AS g", concurrencyKey: "'hot'", priority: 10);
-        (await seeder.ClaimJobAsync(new JobClaim("holder", ["default"], ["PlainJob"], Lease), Ct))!.Job.ConcurrencyKey.Should().Be("hot");
+        (await seeder.ClaimJobAsync(new JobClaim("holder", ["default"], ["PlainJob"], _lease), Ct))!.Job.ConcurrencyKey.Should().Be("hot");
         await SeedAsync(db, $"generate_series(1, {Jobs}) AS g");
         await db.ExecuteAsync("ANALYZE bellhop.jobs");
 
@@ -116,7 +116,7 @@ public sealed class ThrottledClaimThroughputTests(PostgresServer server)
             """);
 
     /// <summary>
-    /// Has <see cref="Workers"/> slots on stores of their own claim and succeed until <paramref name="jobs"/> claims
+    /// Has <see cref="_workers"/> slots on stores of their own claim and succeed until <paramref name="jobs"/> claims
     /// succeeded, and writes the rate and each claim's latency to the test's output; the claims per second.
     /// </summary>
     private static async Task<double> MeasureAsync(TestDatabase db, int jobs, string what)
@@ -124,7 +124,7 @@ public sealed class ThrottledClaimThroughputTests(PostgresServer server)
         var workers = new List<PostgreSqlJobStore>();
         try
         {
-            for (var i = 0; i < Workers; i++)
+            for (var i = 0; i < _workers; i++)
             {
                 var worker = db.CreateStore();
                 workers.Add(worker);
@@ -133,14 +133,14 @@ public sealed class ThrottledClaimThroughputTests(PostgresServer server)
 
             var finished = 0;
             var empty = 0;
-            var latencies = new List<double>[Workers];
+            var latencies = new List<double>[_workers];
             var total = Stopwatch.StartNew();
             await Task.WhenAll(workers.Select((worker, w) => Task.Run(
                 async () =>
                 {
                     latencies[w] = [];
                     var node = $"node-{w % 2}";
-                    var claim = new JobClaim(node, ["default"], ["PlainJob"], Lease);
+                    var claim = new JobClaim(node, ["default"], ["PlainJob"], _lease);
                     while (Volatile.Read(ref finished) < jobs)
                     {
                         var started = Stopwatch.GetTimestamp();
@@ -163,7 +163,7 @@ public sealed class ThrottledClaimThroughputTests(PostgresServer server)
             var perSecond = jobs / total.Elapsed.TotalSeconds;
             TestContext.Current.TestOutputHelper?.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{what}, {Workers} workers: {total.Elapsed.TotalMilliseconds:F0} ms, {perSecond:F0} claims/s, {empty} empty claims, " +
+                $"{what}, {_workers} workers: {total.Elapsed.TotalMilliseconds:F0} ms, {perSecond:F0} claims/s, {empty} empty claims, " +
                 $"claim latency p50 {Percentile(all, 0.50):F2} ms, p95 {Percentile(all, 0.95):F2} ms, p99 {Percentile(all, 0.99):F2} ms, max {all[^1]:F2} ms"));
             return perSecond;
         }

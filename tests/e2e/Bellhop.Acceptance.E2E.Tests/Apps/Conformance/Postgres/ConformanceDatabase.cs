@@ -19,13 +19,13 @@ internal sealed partial class ConformanceDatabase : IAsyncDisposable
 
     public const string TemplateVariable = "BELLHOP_CONFORMANCE_TEMPLATE";
 
-    private static readonly Lazy<string> Server = new(() =>
+    private static readonly Lazy<string> _server = new(() =>
         Environment.GetEnvironmentVariable(ServerVariable) is { Length: > 0 } server
             ? server
             : throw new InvalidOperationException($"Set {ServerVariable} to the connection string of a user that may create databases."));
 
     // PostgreSQL takes no parameter for a name, so the template's is checked before it reaches the statement.
-    private static readonly Lazy<string?> Template = new(() =>
+    private static readonly Lazy<string?> _template = new(() =>
         Environment.GetEnvironmentVariable(TemplateVariable) is not { Length: > 0 } template
             ? null
             : DatabaseName().IsMatch(template)
@@ -40,16 +40,16 @@ internal sealed partial class ConformanceDatabase : IAsyncDisposable
     public static async Task<ConformanceStore> CreateStoreAsync(CancellationToken ct)
     {
         var name = $"conformance_{Guid.NewGuid():N}";
-        await ExecuteAsync($"CREATE DATABASE {name} TEMPLATE {Template.Value ?? "template0"}", ct);
-        var connectionString = new NpgsqlConnectionStringBuilder(Server.Value) { Database = name }.ConnectionString;
-        return await PostgresConformanceStore.CreateAsync(connectionString, new ConformanceDatabase(name), null, migrate: Template.Value is null, ct);
+        await ExecuteAsync($"CREATE DATABASE {name} TEMPLATE {_template.Value ?? "template0"}", ct);
+        var connectionString = new NpgsqlConnectionStringBuilder(_server.Value) { Database = name }.ConnectionString;
+        return await PostgresConformanceStore.CreateAsync(connectionString, new ConformanceDatabase(name), null, migrate: _template.Value is null, ct);
     }
 
     public async ValueTask DisposeAsync() => await ExecuteAsync($"DROP DATABASE IF EXISTS {_name} WITH (FORCE)", CancellationToken.None);
 
     private static async Task ExecuteAsync(string sql, CancellationToken ct)
     {
-        await using var connection = new NpgsqlConnection(Server.Value);
+        await using var connection = new NpgsqlConnection(_server.Value);
         await connection.OpenAsync(ct);
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(ct);

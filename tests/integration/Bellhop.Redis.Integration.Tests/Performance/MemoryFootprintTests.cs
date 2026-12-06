@@ -25,22 +25,22 @@ namespace Bellhop.Redis.Tests.Performance;
 [Collection(ServerWideTests.Name)]
 public sealed class MemoryFootprintTests(RedisServer server)
 {
-    private const int InFlight = 10;
-    private const int Stored = 10_000;
-    private const int Baseline = 100;
-    private const int Samples = 5;
-    private const string Job = "TokenJob";
+    private const int _inFlight = 10;
+    private const int _stored = 10_000;
+    private const int _baseline = 100;
+    private const int _samples = 5;
+    private const string _job = "TokenJob";
 
     // Far below what memory proportional to stored jobs costs (9,900 more jobs at even 100 bytes each is ~1 MB), and
     // above the spread of an in-process heap between runs.
-    private const long Tolerance = 768 * 1024;
+    private const long _tolerance = 768 * 1024;
 
     // Copies a template job into ARGV[4] more under the next sequence numbers, with its hash, history and entries, and
     // lists each copy where the template is listed: by sequence in the sets of ARGV[6], by the time in ARGV[8] in the
     // sets of ARGV[7], as its first run in the set of ARGV[9], and at the tail of the ready list ARGV[10].
     // ARGV[1] the namespace's key start, ARGV[2] the template's id, ARGV[3] the first sequence number, ARGV[5] the ids'
     // suffix; the key lists are separated by spaces, and ARGV[9] and ARGV[10] may be empty.
-    private const string Clone = """
+    private const string _clone = """
         local function split(text)
           local parts = {}
           for part in string.gmatch(text, '%S+') do
@@ -92,20 +92,20 @@ public sealed class MemoryFootprintTests(RedisServer server)
         var prefix = $"bt-{Guid.NewGuid():N}:";
         try
         {
-            await SeedAsync(prefix, "baseline", enqueued: InFlight, succeeded: Baseline);
-            await SeedAsync(prefix, "history", enqueued: InFlight, succeeded: Stored);
-            await SeedAsync(prefix, "backlog", enqueued: Stored, succeeded: 0);
+            await SeedAsync(prefix, "baseline", enqueued: _inFlight, succeeded: _baseline);
+            await SeedAsync(prefix, "history", enqueued: _inFlight, succeeded: _stored);
+            await SeedAsync(prefix, "backlog", enqueued: _stored, succeeded: 0);
 
             await RunAsync(prefix, "baseline", "warm-up");
-            var baseline = await RunAsync(prefix, "baseline", $"baseline: {InFlight} enqueued + {Baseline} succeeded");
-            var history = await RunAsync(prefix, "history", $"history: {InFlight} enqueued + {Stored} succeeded");
-            var backlog = await RunAsync(prefix, "backlog", $"backlog: {Stored} enqueued");
+            var baseline = await RunAsync(prefix, "baseline", $"baseline: {_inFlight} enqueued + {_baseline} succeeded");
+            var history = await RunAsync(prefix, "history", $"history: {_inFlight} enqueued + {_stored} succeeded");
+            var backlog = await RunAsync(prefix, "backlog", $"backlog: {_stored} enqueued");
 
             var measured = FormattableString.Invariant(
-                $"history - baseline: {Kb(history - baseline)}; backlog - baseline: {Kb(backlog - baseline)}; tolerance {Kb(Tolerance)}");
+                $"history - baseline: {Kb(history - baseline)}; backlog - baseline: {Kb(backlog - baseline)}; tolerance {Kb(_tolerance)}");
             Report(measured);
-            history.Should().BeLessThanOrEqualTo(baseline + Tolerance, $"finished jobs within retention take no memory in the node ({measured})");
-            backlog.Should().BeLessThanOrEqualTo(baseline + Tolerance, $"enqueued jobs waiting in the store take no memory in the node ({measured})");
+            history.Should().BeLessThanOrEqualTo(baseline + _tolerance, $"finished jobs within retention take no memory in the node ({measured})");
+            backlog.Should().BeLessThanOrEqualTo(baseline + _tolerance, $"enqueued jobs waiting in the store take no memory in the node ({measured})");
         }
         finally
         {
@@ -134,7 +134,7 @@ public sealed class MemoryFootprintTests(RedisServer server)
             new Dictionary<string, string?>
             {
                 ["Bellhop:Namespace"] = namespaceName,
-                ["Bellhop:Worker:Concurrency"] = InFlight.ToString(CultureInfo.InvariantCulture),
+                ["Bellhop:Worker:Concurrency"] = _inFlight.ToString(CultureInfo.InvariantCulture),
                 ["Bellhop:ShutdownTimeout"] = "00:00:01",
             });
         using var ticking = new CancellationTokenSource();
@@ -145,9 +145,9 @@ public sealed class MemoryFootprintTests(RedisServer server)
                 async () =>
                 {
                     node.Clock.Advance(TimeSpan.FromSeconds(1));
-                    return await server.AdminDatabase.SortedSetLengthAsync(keys.State(JobState.Processing)) == InFlight;
+                    return await server.AdminDatabase.SortedSetLengthAsync(keys.State(JobState.Processing)) == _inFlight;
                 },
-                $"the node holds {InFlight} jobs",
+                $"the node holds {_inFlight} jobs",
                 TimeSpan.FromSeconds(60));
 
             // Steady state: heartbeats, lease renewals and every duty have run with the jobs stored.
@@ -158,7 +158,7 @@ public sealed class MemoryFootprintTests(RedisServer server)
             }
 
             var samples = new List<long>();
-            for (var i = 0; i < Samples; i++)
+            for (var i = 0; i < _samples; i++)
             {
                 node.Clock.Advance(TimeSpan.FromSeconds(1));
                 await Task.Delay(100, Ct);
@@ -166,10 +166,10 @@ public sealed class MemoryFootprintTests(RedisServer server)
                 samples.Add(Heap());
             }
 
-            (await server.AdminDatabase.SortedSetLengthAsync(keys.State(JobState.Processing))).Should().Be(InFlight, "the node held its jobs for the whole run");
+            (await server.AdminDatabase.SortedSetLengthAsync(keys.State(JobState.Processing))).Should().Be(_inFlight, "the node held its jobs for the whole run");
             samples.Sort();
-            Report($"{shape}: heap median {Kb(samples[Samples / 2])}, spread {Kb(samples[^1] - samples[0])} ({string.Join(", ", samples.Select(Kb))}).");
-            return samples[Samples / 2];
+            Report($"{shape}: heap median {Kb(samples[_samples / 2])}, spread {Kb(samples[^1] - samples[0])} ({string.Join(", ", samples.Select(Kb))}).");
+            return samples[_samples / 2];
         }
         finally
         {
@@ -190,8 +190,8 @@ public sealed class MemoryFootprintTests(RedisServer server)
             new RedisConnection(server.ConnectionString), new RedisStoreOptions { KeyPrefix = prefix }, new FakeTimeProvider(), NullLoggerFactory.Instance, namespaceName);
         var keys = store.Keys;
         await MarkAsync(keys);
-        var template = new NewJob(Job, "{}", "default");
-        string[] indexes = [keys.AllJobs.ToString(), keys.Namespace(RedisKeys.QueueJobsEntry("default")).ToString(), keys.Namespace(RedisKeys.NameJobsEntry(Job)).ToString()];
+        var template = new NewJob(_job, "{}", "default");
+        string[] indexes = [keys.AllJobs.ToString(), keys.Namespace(RedisKeys.QueueJobsEntry("default")).ToString(), keys.Namespace(RedisKeys.NameJobsEntry(_job)).ToString()];
         var suffix = namespaceName == StoreNamespace.Default ? "" : "-" + namespaceName;
         var cloned = 0;
         if (succeeded > 0)
@@ -230,7 +230,7 @@ public sealed class MemoryFootprintTests(RedisServer server)
     private Task CloneAsync(
         RedisKeys keys, string template, long first, int count, string suffix, string[] bySequence, string[] byTime, double time, string runs, string ready) =>
         server.AdminDatabase.ScriptEvaluateAsync(
-            Clone,
+            _clone,
             keys:
             [
                 keys.Job(template), keys.History(template), keys.Entries(template),

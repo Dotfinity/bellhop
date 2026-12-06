@@ -34,20 +34,20 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
 {
     // A few more steps at an index's edge, or a probe that finds nothing, are noise; a statement that reads the added rows
     // runs tens of thousands more.
-    private const double Slack = 200;
-    private const int PageSize = 51;
-    private const string CustomerTag = "customer:42";
-    private const string Flow = "flow-62500";
+    private const double _slack = 200;
+    private const int _pageSize = 51;
+    private const string _customerTag = "customer:42";
+    private const string _flow = "flow-62500";
 
     // The primary key of job_index, (index_name, value, job_id), which SQLite names for the table.
-    private const string JobIndexKey = "sqlite_autoindex_bellhop_job_index_1";
+    private const string _jobIndexKey = "sqlite_autoindex_bellhop_job_index_1";
 
     // The most VM steps a statement of the jobs list or the dead letters runs per job its walk reads, an index entry and
     // a row with its summary columns, filters and sort included; calibrated on the seed's walks.
-    private const double StepsPerJob = 25;
+    private const double _stepsPerJob = 25;
 
     // The index the list without a filter walks, from the namespace's newest job or the cursor.
-    private const string ByNamespace = "bellhop_jobs_by_namespace";
+    private const string _byNamespace = "bellhop_jobs_by_namespace";
 
     private static SqliteStoreSql Sql => InventoryCases.Sql;
 
@@ -158,7 +158,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     /// created from and before, a cursor), as the store composes it: no plan scans a table, and each page is read through
     /// the index the store names for the filters given (the parent's, else the name's, else the state's, else the queue's,
     /// else the creation time's: SQLite plans without statistics, so the store chooses), running at most
-    /// <see cref="StepsPerJob"/> steps for each job that index holds for the filter, and two pages and a thousand more.
+    /// <see cref="_stepsPerJob"/> steps for each job that index holds for the filter, and two pages and a thousand more.
     /// The unfiltered list walks the namespace's index from the newest job, or from the cursor, under the page's LIMIT:
     /// most of the seed's jobs are of the default namespace, so it is bound to about two pages.
     /// </summary>
@@ -206,7 +206,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
 
         TestContext.Current.TestOutputHelper?.WriteLine(Line($"namespace empty, {combination}", measured, 0));
         measured.TableScans.Should().BeEmpty(measured.Describe());
-        Walks(measured, ByNamespace).Should().BeTrue("the list walks the namespace's index: {0}", measured.Describe());
+        Walks(measured, _byNamespace).Should().BeTrue("the list walks the namespace's index: {0}", measured.Describe());
         measured.Rows.Should().Be(0);
         ((double)measured.Steps).Should().BeLessThanOrEqualTo(1000, "the walk finds no entry of the namespace: {0}", measured.Describe());
     }
@@ -214,7 +214,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     /// <summary>
     /// The jobs list filtered by a tag or a correlation id, or both, with every combination of the other filters: each
     /// walks the value's entries in job_index's key (the correlation id's when both are given) and probes each one's job
-    /// by its rowid, so it runs at most <see cref="StepsPerJob"/> steps for each of the value's entries, and two pages and
+    /// by its rowid, so it runs at most <see cref="_stepsPerJob"/> steps for each of the value's entries, and two pages and
     /// a thousand more.
     /// </summary>
     [Fact]
@@ -227,7 +227,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         var failures = new List<string>();
         var report = new StringBuilder();
         var cases = 0;
-        foreach (var (tag, correlationId) in new (string?, string?)[] { (CustomerTag, null), (null, Flow), (CustomerTag, Flow) })
+        foreach (var (tag, correlationId) in new (string?, string?)[] { (_customerTag, null), (null, _flow), (_customerTag, _flow) })
         {
             var walked = await CountAsync(correlationId is not null
                 ? $"SELECT count(*) FROM \"bellhop_job_index\" WHERE index_name = '{IJobIndex.CorrelationIdIndex}' AND value = '{correlationId}'"
@@ -238,7 +238,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
                 var measured = await MeasureAsync(JobsByIndex(combination, tag, correlationId));
                 var label = $"tag {tag}, correlation id {correlationId}, {combination}";
                 report.AppendLine(Line(label, measured, walked));
-                if (measured.TableScans.Count > 0 || !Walks(measured, JobIndexKey) || measured.Steps > Bound(walked))
+                if (measured.TableScans.Count > 0 || !Walks(measured, _jobIndexKey) || measured.Steps > Bound(walked))
                 {
                     failures.Add(Failure(label, measured, walked, measured.TableScans));
                 }
@@ -254,7 +254,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     /// The dead letters for every combination of their filters (one name or several, queue, dead-lettered from and before,
     /// a cursor), without a tag and with one: no plan scans a table. Without a tag the page walks jobs_by_state's dead
     /// letters from the cursor and judges every other filter on each, so it may walk them all for a page; with a tag it
-    /// walks the tag's entries in job_index's key. Each runs at most <see cref="StepsPerJob"/> steps for each job it may
+    /// walks the tag's entries in job_index's key. Each runs at most <see cref="_stepsPerJob"/> steps for each job it may
     /// walk, and two pages and a thousand more.
     /// </summary>
     [Fact]
@@ -265,11 +265,11 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     {
         var anchor = inventory.Anchor;
         var deadLetters = await CountJobsAsync($"state = {(int)JobState.DeadLettered}");
-        var tagged = await CountAsync($"SELECT count(*) FROM \"bellhop_job_index\" WHERE index_name = '{IJobIndex.TagIndex}' AND value = '{CustomerTag}'");
+        var tagged = await CountAsync($"SELECT count(*) FROM \"bellhop_job_index\" WHERE index_name = '{IJobIndex.TagIndex}' AND value = '{_customerTag}'");
         var failures = new List<string>();
         var report = new StringBuilder();
         var cases = 0;
-        foreach (var tag in new[] { null, CustomerTag })
+        foreach (var tag in new[] { null, _customerTag })
         {
             foreach (var names in new string[]?[] { null, ["task-7"], ["task-7", "task-8"] })
             {
@@ -287,7 +287,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
                                 var measured = await MeasureAsync(DeadLetters(query, after));
                                 var walked = tag is null ? deadLetters : tagged;
                                 report.AppendLine(Line(label, measured, walked));
-                                if (measured.TableScans.Count > 0 || !Walks(measured, tag is null ? "bellhop_jobs_by_state" : JobIndexKey) || measured.Steps > Bound(walked))
+                                if (measured.TableScans.Count > 0 || !Walks(measured, tag is null ? "bellhop_jobs_by_state" : _jobIndexKey) || measured.Steps > Bound(walked))
                                 {
                                     failures.Add(Failure(label, measured, walked, measured.TableScans));
                                 }
@@ -446,14 +446,14 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         if (inventoryCase.Grows is null)
         {
             ((double)full.Steps).Should().BeLessThanOrEqualTo(
-                (half.Steps * 3.0 / 2) + Slack,
+                (half.Steps * 3.0 / 2) + _slack,
                 "the statement runs about as many steps with twice the jobs: {0}, then {1}{2}{3}",
                 half.Steps,
                 full.Steps,
                 Environment.NewLine,
                 full.Describe());
             ((double)full.FullScanSteps).Should().BeLessThanOrEqualTo(
-                (half.FullScanSteps * 3.0 / 2) + Slack,
+                (half.FullScanSteps * 3.0 / 2) + _slack,
                 "a full scan the statement runs, of an index, a subquery's rows or a foreign key's table, steps as often with twice the jobs: {0}, then {1}{2}{3}",
                 half.FullScanSteps,
                 full.FullScanSteps,
@@ -470,10 +470,10 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         cases.Select(c => new TheoryDataRow<string>(c.Name));
 
     /// <summary>
-    /// <see cref="StepsPerJob"/> for each job a walk reads, at most the <paramref name="walked"/> jobs the index holds for
+    /// <see cref="_stepsPerJob"/> for each job a walk reads, at most the <paramref name="walked"/> jobs the index holds for
     /// the filter it is driven by, and two pages and a thousand more.
     /// </summary>
-    private static double Bound(long walked) => (StepsPerJob * (walked + (2 * PageSize))) + 1000;
+    private static double Bound(long walked) => (_stepsPerJob * (walked + (2 * _pageSize))) + 1000;
 
     /// <summary>
     /// Measures the jobs list's statement for the combination and answers why it fails, if it does: a table scanned, the
@@ -510,7 +510,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
 
     private static string Line(string label, MeasuredStatement measured, long walked) => string.Create(
         CultureInfo.InvariantCulture,
-        $"{label}: {measured.Steps} steps, {measured.Pages} pages, {measured.Rows} rows, walks up to {walked}, {measured.Steps / (double)(walked + (2 * PageSize)):F1} steps a job, {measured.Shape()}");
+        $"{label}: {measured.Steps} steps, {measured.Pages} pages, {measured.Rows} rows, walks up to {walked}, {measured.Steps / (double)(walked + (2 * _pageSize)):F1} steps a job, {measured.Shape()}");
 
     private static string Failure(string label, MeasuredStatement measured, long walked, IReadOnlyList<string> scanned) =>
         string.Create(
@@ -579,7 +579,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
         ("parent_id", c.Parent?.Value),
         ("from", c.From?.UtcTicks),
         ("before", c.Before?.UtcTicks),
-        ("size", PageSize));
+        ("size", _pageSize));
 
     /// <summary>The dead letters' statement for the query, with the values <c>QueryDeadLetteredJobsAsync</c> binds.</summary>
     private static InventoryStatement DeadLetters(DeadLetterQuery query, long? after) => new(
@@ -592,12 +592,12 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             ("tag", query.Tag),
             ("from", query.DeadLetteredFrom?.UtcTicks),
             ("before", query.DeadLetteredBefore?.UtcTicks),
-            ("size", PageSize)));
+            ("size", _pageSize)));
 
     /// <summary>
     /// The index the store's statement for the combination is driven by, as <see cref="SqliteStoreSql.QueryJobs"/>
     /// chooses it, and the jobs that index holds for the filter: the parent's children of every namespace, else the jobs
-    /// of the default namespace of the names, the state, the queue or the created range; <see cref="ByNamespace"/> and
+    /// of the default namespace of the names, the state, the queue or the created range; <see cref="_byNamespace"/> and
     /// none for no filter, as nearly every job it walks is listed. The cursor is where the walk starts, not a filter: a walk from it reads no more.
     /// </summary>
     private async Task<(string Index, long Jobs)> DrivenByAsync(JobFilterCombination c)
@@ -628,7 +628,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
                 $"created_at >= {c.From?.UtcTicks ?? 0} AND created_at < {c.Before?.UtcTicks ?? long.MaxValue}")));
         }
 
-        return (ByNamespace, 0);
+        return (_byNamespace, 0);
     }
 
     private Task<long> CountJobsAsync(string condition) =>

@@ -21,7 +21,7 @@ namespace Bellhop.Redis.Scripts;
 /// </remarks>
 internal sealed class RedisScript
 {
-    private const string NoScriptError = "NOSCRIPT";
+    private const string _noScriptError = "NOSCRIPT";
 
     // The SHA1 as EVALSHA's argument, computed once; immutable, as the scripts are shared by every store of the process.
     private readonly ImmutableArray<byte> _hash;
@@ -92,7 +92,7 @@ internal sealed class RedisScript
             var hash = ImmutableCollectionsMarshal.AsArray(_hash)!;
             return await database.ScriptEvaluateAsync(hash, keys, values).ConfigureAwait(false);
         }
-        catch (RedisServerException exception) when (exception.Message.StartsWith(NoScriptError, StringComparison.Ordinal))
+        catch (RedisServerException exception) when (exception.Message.StartsWith(_noScriptError, StringComparison.Ordinal))
         {
             // The server's script cache was emptied (a restart, a failover or SCRIPT FLUSH). EVAL runs the script and
             // caches it on that server again; NoScriptCache keeps the client from sending SCRIPT LOAD and EVALSHA instead.
