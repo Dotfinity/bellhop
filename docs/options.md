@@ -4,8 +4,6 @@ Every option of every Bellhop package, with its default and when to change it. T
 
 The Default column gives the value the code sets, as you would write it in configuration, and in brackets what it means where that is not plain. A duration is .NET TimeSpan text: `00:01:00` for one minute, `7.00:00:00` for seven days.
 
-The tables are checked against the code by a test: an option added to an options type, or a default changed, without its row here fails the docs tests.
-
 ## Setting options
 
 The node's options are read from the `Bellhop` configuration section, and the worker's from `Bellhop:Worker`. A value set in code wins over configuration. The options are validated when the host starts, so a value out of range fails the start with a message that names the option, rather than the first job.

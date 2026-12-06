@@ -1,6 +1,6 @@
 # Concepts
 
-What Bellhop guarantees, and what it leaves to your handlers. Each section ends with the tests that prove it, which live under [tests/unit/Bellhop.Unit.Tests](https://github.com/Dotfinity/bellhop/tree/main/tests/unit/Bellhop.Unit.Tests) and [tests/integration/Bellhop.Integration.Tests](https://github.com/Dotfinity/bellhop/tree/main/tests/integration/Bellhop.Integration.Tests).
+What Bellhop guarantees, and what it leaves to your handlers.
 
 ## At-least-once delivery
 
@@ -29,13 +29,6 @@ public sealed class ChargeOrderHandler(IPayments payments) : IJobHandler<ChargeO
 
 A node that has lost a job's lease does not stop its handler, and the handler's token is not signalled. The store refuses whatever that run then reports and discards it (event 2034, `JobCompletionRefused`), so the job's outcome is the other run's. Its side effects still happen, and an idempotent handler is the only defence against them.
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `LeaseRecoveryTests.JobOfANodeCutOffFromTheStore_RunsAgainOnAnotherNode_NoEarlierThanItsLeaseEnd_AndTheFirstRunCannotEndIt`, `DetachmentTests.HandlerWhoseRenewalIsRefused_WhileItStillRuns_IsWarnedAboutAndRecordedAsLeaseLost_AndItsSlotComesBackAtOnce` and `ShutdownReleaseTests.ShutdownHandsAnUnfinishedJobToAnotherNode_WhichRunsItAsAttemptOne_WhileTheOldHandlersResultChangesNothing`.
-
-</details>
-
 ## Leases and the duplicate window
 
 A worker that claims a job holds a lease on it for `LeaseDuration`, **60 seconds** by default. It renews the lease every third of that, every 20 seconds, for as long as the handler runs, so a long job never loses its lease while its node is alive and reaches the store.
@@ -43,13 +36,6 @@ A worker that claims a job holds a lease on it for `LeaseDuration`, **60 seconds
 When a node stops renewing, because it crashed or cannot reach the store, any worker node recovers the job once the lease has expired by the store's clock, within one `PollInterval` (1 second) after that. The job goes back to enqueued at once, with no retry wait, and the interrupted run counts as one of its attempts. At its last attempt it is dead-lettered instead.
 
 **The duplicate window is the lease length**, 60 seconds by default. A job whose node is lost can start again on another node as soon as its lease has run out, so two runs of one job can begin up to `LeaseDuration` apart. A shorter lease recovers crashed jobs sooner but renews more often. Set it with `Bellhop:LeaseDuration` (from 1 second to 1 day).
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `ClaimStoreTests.LeaseDuration_DefaultsToSixtySeconds_AndBindsFromConfiguration`, `ClaimAndRunTests.LongRunningHandler_HasItsLeaseRenewedEveryThirdOfTheLease_AndItNeverExpires` and `LeaseRecoveryTests.JobAtItsLastAttempt_OfANodeCutOffFromTheStore_IsDeadLetteredByAnotherNode_WhichAloneRaisesTheEvent`.
-
-</details>
 
 ## Unique keys
 
@@ -70,13 +56,6 @@ The duplicate policy says what such a call does instead:
 Set the policy per call, with `ConfigureJob`, or with `[Unique(Policy = ...)]`. The attribute sets only the policy: the key always comes with the call. The key is free again once its job has succeeded, been dead-lettered or been cancelled.
 
 A unique key guards against a second *job*, not a second *run*: a retry or a recovered job is the same job, still holds its key, and runs again. Use unique keys and idempotent handlers together.
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `UniqueKeyTests.Enqueue_WithAKeyAnActiveJobHolds_AndNoPolicy_CreatesNothing_AndReturnsTheHoldersId`, `UniqueKeyTests.DuplicatePolicy_IsTheCallsThenTheFluentThenTheAttributesThenIgnore` and `UniqueKeyClusterTests.ManyCallsWithAFreeKeyFromTwoNodes_CreateExactlyOneJob_AndEveryOtherCallReturnsItOrFails`.
-
-</details>
 
 ## Continuations and chains
 
@@ -108,13 +87,6 @@ The continuation is decided in the same store write as the parent's outcome, so 
 `ChainAsync` stores a run of jobs in one step: the first is enqueued, and each later one is an `OnSuccess` continuation of the one before it, so either the whole chain exists or none of it does. A dead-lettered step holds the rest of the chain until it is requeued and succeeds. A cancelled step cancels the rest.
 
 A parent that is requeued and finishes again releases nothing a second time, and does not bring back the continuations cancelled with it: create those again.
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `ContinuationConformance.AParentsOutcome_ResolvesItsAwaitingContinuation_InTheSameWrite_ByItsCondition`, `ContinuationConformance.AContinuationOfAFinishedParent_IsResolvedAtOnce_AsIfTheParentHadJustFinished`, `ContinuationTests.Scn123_AContinuationOfAParentRemovedByRetention_IsRefused_NamingTheParent_AndNothingIsStored`, `ChainTests.Scn121_RequeuingADeadLetteredChainStep_RevivesTheChain_WithoutTheOperatorTouchingTheNextStep`, `ContinuationPropertyTests.AfterEveryStepOfARandomRun_NoContinuationAwaitsAParentWhoseOutcomeDecidedIt_AndEachMoveFollowsItsParentsOutcome` and `ContinuationsTests.TheReceipt_AwaitsTheCharge_AndRunsOnceTheChargeHasSucceeded`.
-
-</details>
 
 ## Batches
 
@@ -170,13 +142,6 @@ Retention keeps every member of a batch that is open or completed, so the batch 
 
 Under inline execution the call that creates a batch runs its members, then the batch continuations the last of them releases. On PostgreSQL, upgrade every node before creating batches (see [PostgreSQL](sql-stores.md#postgresql)).
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `BatchTests.Scn114_ABatchWhoseMembersAllSucceed_IsSucceeded_AndItsOnBatchSucceededContinuationIsEnqueuedExactlyOnce`, `BatchTests.Scn119_ACompletedBatch_IsUpgradedToSucceeded_OnceItsDeadLetteredMemberIsRequeuedAndSucceeds_AndItsContinuationIsEnqueuedOnce`, `BatchTests.ABatchJobWhoseKeyIsHeld_UnderError_FailsTheCall_StoresNothingOfTheBatch_AndRaisesNoEvent`, `BatchPropertyConformance.AfterEveryStepOfARandomRun_EachBatchMovesOnlyByItsMembers_EachContinuationIsReleasedOnce_AndNothingAwaitsWhatIsGone`, `BatchRaceTests.TheLastTwoMembersFinishingAtOnceOnTwoNodes_MoveTheBatchOnce_AndReleaseEachContinuationOnce`, `BatchRetentionCleanupTests.WithDefaultRetention_ASucceededBatchGoesSevenDaysAfterItsMembers_AndACompletedOneOnceItsDeadLetterIsThirtyDaysOld` and `BatchesTests.TheCharge_AwaitsEveryQuote_AndRunsOnceAllOfThemHaveSucceeded`.
-
-</details>
-
 ## Enqueueing inside the application's transaction
 
 A job can be created inside the application's own database transaction, so it exists exactly when the data saved with it does.
@@ -201,13 +166,6 @@ Writing in your transaction has consequences:
 - The job wakes workers with a NOTIFY sent on commit, so the transaction cannot be prepared for two-phase commit.
 - A unique key's holder is not locked while the transaction is open, but `ReplaceSchedule` moving a scheduled holder's time holds that job's row until the transaction ends.
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `TransactionalEnqueueStoreTests.AJobCreatedInTheTransaction_IsInvisible_AndUnclaimable_AndUnannounced_UntilTheApplicationCommits`, `TransactionalEnqueueStoreTests.ATransactionOnAnotherDatabase_IsRefused_NothingIsWrittenToEither_AndTheTransactionStaysUsable`, `TransactionalEnqueueNodeTests.Scn113_AJobEnqueuedInATransactionThatRollsBack_IsNeverClaimed_WhileTheWorkerRunsTheJobsAfterIt`, `ApplicationTransactionTests.AJobCreatedInTheTransaction_RaisesNoOnEnqueued_IsNotCounted_AndIsLoggedAsCreatedInTheTransaction`, `ApplicationTransactionTests.AContinuationOrChainWithATransaction_IsRejected_OnAStoreThatHasTheCapability_AndNothingIsStored`, `BellhopDbContextExtensionsTests.AnEntityAndAJobSavedInTheContextsTransaction_AreUnclaimedWhileItIsOpen_AndBothStoredAndTheJobRun_OnceItCommits` and `BellhopDbContextExtensionsTests.AContextWithNoCurrentTransaction_IsRejected_AndNothingIsStored`.
-
-</details>
-
 ## Throttles
 
 Throttles hold a job back at claim time, on every node at once, without failing it. A held-back job stays enqueued with its attempt number unchanged, and the worker claims the next job it is allowed to run, so it never stalls the queue.
@@ -221,13 +179,6 @@ A concurrency key such as `tenant:{TenantId}` is a template, filled from the job
 A Max or a rate limit lives in the store, so it holds for the whole cluster, applies to the next claim on every node without a redeploy, and survives restarts. Lowering one stops no running job: the next claim with the key waits until the jobs already running fall below it. A job counts towards its key while it is processing, until its run ends or its expired lease is recovered.
 
 By default a worker drains its queues in strict order. Give it `QueueWeights` to claim from them in proportion to their weights instead. A queue with nothing to claim gives its turns to the others.
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `ConcurrencyKeyTests.TwoJobsWithAMutexKey_OnTwoFreeWorkers_RunOneAfterTheOther`, `ConcurrencyKeyTests.AMaxLoweredBelowTwoHoldersOnTwoNodes_StopsNeither_AndAdmitsNoClaimUntilNoneHoldsTheKey`, `RateLimitClaimTests.NStartsInAFixedWindow_StopEveryNodesStarts_UntilTheNextWindowOnTheStoresClock`, `LongRunningTests.ANodesLongRunningLimitBelowItsConcurrency_RunsAtMostThatMany_AndItsOtherSlotsClaimOtherJobs` and `WeightedQueueTests.AWeightedWorker_ClaimsEachQueueInProportionToItsWeight_FromLaterQueuesWhileEarlierOnesHaveJobs`.
-
-</details>
 
 ## Bulk enqueue, results and waiting
 
@@ -282,13 +233,6 @@ var job = await jobs.WaitForCompletionAsync(quote.JobId, TimeSpan.FromMinutes(1)
 decimal? price = job?.State == JobState.Succeeded ? await jobs.GetResultAsync<decimal>(quote.JobId, ct) : null;
 ```
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `EnqueueManyTests.ABulkCall_StoresEveryJobEnqueued_InOneStoreCall_AndReturnsTheirIdsInTheCallsOrder`, `BulkEnqueueTests.WorkersOnTwoNodesClaimingWhileBulkCallsLand_AndAReaderPollingTheTable_NeverSeePartOfACall`, `BulkRoundTripTests.ABulkEnqueue_IsExactlyOneStatement_WhateverItsSize`, `EnqueueManyKeyTests.ABulkCallWithAHeldKey_AnswersTheHolderForThatJob_AndStoresTheRest`, `EnqueueManyKeyTests.ABulkCallWithAKeyHeldUnderError_StoresNoneOfItsJobs_AndFailsNamingTheHolder`, `JobResultTests.AResultOneByteOverTheLimit_IsDropped_TheJobSucceeds_AndOneWarningGivesTheSizeAndTheLimit`, `GetResultTests.AJobThatHasNotSucceeded_IsAnErrorNamingItsState`, `GetResultTests.EveryReasonThereIsNoResultToRead_IsAnInvalidOperationException_SoOneCatchTakesThemAll`, `WaitForCompletionTests.AJobFinishedOnTheWaitingNode_EndsTheWaitAtItsOutcome_WithoutTheClockMoving`, `WaitForCompletionTests.AJobFinishedByASecondNode_IsSeenByTheWaitingNodesNextRead` and `ShippingQuotesTests.TheQuotes_AreEnqueuedInOneCall_AndEachPriceIsReadOnceItsQuoteHasSucceeded`.
-
-</details>
-
 ## Tags and correlation ids
 
 A tag files a job so it can be found later: by the dashboard's tag filter, or by a bulk requeue of dead letters with that tag. A tag is one string, `key` or `key:value`, such as `billing` or `tenant:acme`. A query matches the exact string, so `tenant` does not find `tenant:acme`.
@@ -326,13 +270,6 @@ A source that gives a value that is too long, padded or holds a control characte
 
 Nothing can change a job's correlation id after it is created, so a handler cannot rewrite it: it is a field of the job, not a parameter. The handler reads it as `ctx.CorrelationId`, and the dashboard's jobs list filters by it.
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `TagTests.ATagFromOneSourceOnItsOwn_IsCarriedByTheJob_AndAQueryOfTheIndexByItReturnsTheJob`, `TagTests.AKeyTagAndAKeyValueTag_AreBothCarried_AndAQueryForEachReturnsTheJob_ButAKeyMatchesOnlyItself`, `TagTests.AHandlersTag_IsStoredAndFiledAtOnce_WhileTheJobRuns_AndKeptWhenTheAttemptFails`, `TagTests.AMalformedTagInTheOptions_FailsEveryCreatingCall_WithAMessageThatNeverQuotesIt_AndStoresNothing`, `TagPropertyTests.OverRandomJobsAndTagSources_AQueryByATag_AndItsCount_GiveExactlyTheJobsCarryingIt`, `EnqueueMiddlewareTests.MiddlewareInDependencyInjection_StampsATagAndATenantId_OnEveryJobOfEveryCreatingMethod_AndFromAHandler`, `EnqueueMiddlewareTests.ARecurringOccurrence_IsNotStamped_AndCarriesItsTypesTags_AndACapturedCorrelationId`, `CorrelationIdTests.TheAccessor_WinsOverTheHeaderAndTheCurrentActivity`, `CorrelationIdTests.ASourceThatGivesAnInvalidValue_FallsThroughToTheNext_WithAWarningThatNeverQuotesTheValue`, `CorrelationIdTests.EveryJobOfOneCall_SharesOneCapture_AndEachCallCapturesOnce`, `CorrelationInheritanceTests.HandlersWithDifferentCorrelationIdsRunningAtOnce_GiveEveryChildItsOwnParentsId`, `CorrelationPropertyTests.OverRandomTreesOfJobs_EveryJobWithAParentCarriesItsParentsCorrelationId` and `DashboardTagAndCorrelationTests.TheTagAndCorrelationIdFilters_ListTheJobsTaggedAndCorrelatedThroughTheClientAndTheHandler`.
-
-</details>
-
 ## Captured logs and progress
 
 Bellhop keeps with the job every line written during a handler's run through the application's logger factory, whether through `ctx.Logger` or an `ILogger<T>` injected into the handler or its services. A line is kept when its level is at least `CapturedLogLevel` (Information by default) and the application's filter rules let it through. The lines still reach every other logging provider.
@@ -360,13 +297,6 @@ Capture is the logging provider with the alias `BellhopJobLogs`, so ordinary fil
 A handler reports progress with `ctx.ReportProgressAsync(fraction, message)`, and the job stores the latest report. Once the handler has returned, a report it did not await that is still waiting to be written is dropped, so it never lands after the attempt's outcome.
 
 The dashboard's job detail page shows the job's log, grouped by attempt and with a notice where it was cut, and its latest progress; its JSON API gives them as the job's `log` and `progress`. While the page is open it streams new lines and progress as they are stored, and searches the log. The jobs list shows each job's progress bar. See [The job page](dashboard.md#the-job-page).
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `LogCaptureTests.LinesWrittenThroughTheContextsLogger_AreStoredWithTheirTimeLevelCategoryMessagePropertiesAndAttempt_BeforeTheJobsSuccessIsWritten`, `LogCaptureTests.LinesOfAnInjectedLoggerAndOfATaskTheHandlerStarts_AreStored_WhileALineWrittenOutsideTheRunMeanwhile_IsNot`, `LogCaptureTests.CaptureTurnedOffGloballyOrForAType_StoresNoLineOfThatTypesJobs_AndMakesNoAppend_WhileOtherTypesStillCapture`, `LogCaptureLimitTests.AttemptsTogetherWritingMoreThanTheLimit_StoreAnUnbrokenRunAcrossThem_WithinTheLimit_AndALaterAttemptAddsNothing`, `CaptureProviderTests.AFilterRuleForTheCapturesAlias_KeepsLinesBelowItsLevelOutOfTheJobsLog_WhileTheOtherProviderStillReceivesThem`, `JobLogScopeTests.EveryLineWrittenDuringAHandler_OfJobsRunningAtOnce_CarriesJobIdJobNameAttemptQueueAndCorrelationIdOfItsJob_OnceEach`, `CaptureOptionsTests.CaptureOptions_DefaultToInformationAndAbove_And256KBPerJob`, `ProgressTests.WhileTheJobIsProcessing_ItsLatestReportIsItsProgress_AReportWithoutAMessageLeavesNone_AndTheProgressOutlivesTheRun`, `InlineCaptureTests.EveryLineOfAnInlineRun_ItsHandlersAndItsClaimAndOutcomeLines_CarriesTheJobsIdentity_OnceEach`, `UnreadableLineTests.ALineWhoseValueCannotBePrinted_IsKeptAsALineNamingTheExceptionsType_WithItsTimeLevelCategoryAndAttempt_AndTheLaterLinesAreKept`, `UnreadableLineTests.TheKeptLine_CountsAgainstTheLimit_SoTheFirstLineThatDoesNotFitAfterIt_OrItself_EndsTheLogWithTheMark`, `CaptureReleaseTests.ALineWrittenAfterTheRunByWorkTheHandlerLeftRunning_CarriesTheJobsScopeProperties_ButIsNotStored`, `ProgressCloseTests.AHandlerReturningWithoutAwaitingItsReports_HasTheWriteInFlightEndBeforeItsOutcome_TheWaitingReportDropped_AndLaterReportsReachNoStore`, `JobLogLockTests.WhileAnAppendHoldsTheJobsRow_AnotherSessionInsertsARowReferencingTheJob_WithoutWaiting`, `DashboardJobsTests.TheDetail_ShowsEveryAttemptsLogLinesInOrder_TheTruncationMark_AndTheLatestProgress`, `JobPageBrowserTests.WhileThePageIsOpen_ALineWrittenAndAProgressReported_ShowWithoutAReload`, `JobPageBrowserTests.TheSearch_ShowsOnlyTheLinesContainingTheText_WithoutCase_InTheirMessageCategoryPropertiesOrException_AndSaysHowMany` and `JobsPageBrowserTests.AJobWithProgress_ShowsABarAtItsFractionWithThePercentage_AndAJobWithoutShowsNone`.
-
-</details>
 
 ### Sensitive payload members
 
@@ -409,25 +339,11 @@ The dashboard knows a job's type from its own registrations, by name or alias, s
 
 </details>
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `PayloadMaskTests.SensitiveMembersOfNestedObjects_CollectionElements_AndDictionaryValues_AreMasked_WhileDictionaryKeysAreKept`, `PayloadMaskTests.AMemberOfADerivedTypeDeclaredWithJsonDerivedType_IsMasked_InAMemberAndInACollection`, `PayloadMaskTests.ASensitiveValueOfAnyJsonType_BecomesTheMask_AnObjectOrArrayWhole_WhileANullStaysNull`, `PayloadMaskTests.APositionalRecordsParameter_IsMasked_MarkedWithOrWithoutThePropertyTarget_AndTheOtherMembersAreShown`, `PayloadMaskTests.AJobTypeTheContextDoesNotInclude_IsUnreadable_SoItsPayloadIsNotShown_AndNoValueIsMaskedElsewhere`, `SensitiveCaptureTests.AHandlerLoggingThePayloadAndItsSecrets_AndFailingWithOne_LeavesNoSecretInAnyCapturedLine_ButKeepsTheOtherValues`, `SensitiveTraceTests.TheSpansOfAJobWithSensitiveMembers_EnqueuedRunFailedAndRetried_HoldNoneOfItsValues`, `DashboardSensitivePayloadTests.AJobWithSensitiveMembers_RunAndDeadLettered_ShowsTheMaskInItsPayload_AndItsValuesOnNoPageOrApiResponse`, `DashboardSensitivePayloadTests.TheDetailsParametersFailureProgressAndLog_StoredHoldingTheValues_ShowTheMaskInTheirPlace_AndKeepTheRestOfTheirText`, `DashboardSensitivePayloadTests.AStoredPayload_IsMaskedByTheTypeTheDashboardNodeRegistersForItsNameOrAlias_AndShownAsStoredUnderAnUnregisteredName`, `DashboardUnmaskableTextTests.AJobWhoseSensitiveValuesCannotBeToldApart_ShowsTheNoticeInPlaceOfEachFreeText_AndKeepsNullsEmptiesAndTheRestOfTheDetail`, `PayloadMaskTryGetMaskerTests.APayloadWhoseValuesCannotBeToldApart_GivesFalse_AndNoMasker`, `SensitiveStoredTextTests.AFailureQuotingAValueAtTheStoresLimit_IsStoredWithTheMask_AndNoPartOfTheValue`, `SensitiveStoredTextTests.AHandlerThrowingOperationCanceledQuotingAValueAfterItsTimeout_IsStoredAsTheTimeout_WithTheValueMasked`, `SensitiveStoredTextTests.AProgressMessageTheMaskLengthens_IsStoredCutToTheLimit_NeverBetweenTheHalvesOfAPair`, `ExtensionDataMaskTests.AJobTypeThatMarksItsExtensionDataMember_IsUnreadable_SoTheDashboardShowsTheNotice_AndNoOtherTextCanBeMasked`, `ExtensionDataMaskTests.AnUnmarkedExtensionDataMember_KeepsTheTypesMask_ItsMarkedMembersMasked_AndTheEntriesShown`, `InlineCaptureTests.AJobRunInlineInsideAnotherJobsHandler_FilesNoneOfItsClaimOrFailureLinesToTheOuterJobsLog_AndItsHandlersLinesToItsOwn`, `CaptureReleaseTests.AClosedCapture_NoLongerHoldsTheMasker_SoTheJobsValuesAreNotKeptAliveByIt` and `SensitivePayloadPropertyTests.OverRandomPayloadsAndValues_NoSensitiveValueAppearsInTheDashboardTheCapturedLogOrTheSpans_AndTheHandlerReceivesEvery`.
-
-</details>
-
 ## Retries
 
 A job has 5 attempts by default, the first included. After a handler throws, the job waits 10 seconds, 1 minute, 5 minutes and 30 minutes before its next attempts, each wait varied by up to 20%, and is dead-lettered after its last. Throw `PermanentJobFailureException` to dead-letter it at once.
 
 Failures, timeouts and recovered runs all use up the same attempts. Set `MaxAttempts` and `RetryDelays` per call, with `ConfigureJob`, with `[Retry]` or globally.
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `RetryTests.NothingConfigured_AnAlwaysFailingJob_RunsFiveAttempts_WaitingRoughly10s1m5m30m_ThenIsDeadLetteredForGood` and `RetryTests.PermanentJobFailure_DeadLettersAtOnce_WithNoRetryAt_WithoutAskingThePolicy`.
-
-</details>
 
 ## Timeouts
 
@@ -462,13 +378,6 @@ builder.Services.AddBellhop(bellhop => bellhop.Configure(options => options.Defa
 
 The call's timeout wins over `ConfigureJob`, which wins over the attribute, which wins over `DefaultJobTimeout`. The result is stored with the job when it is created.
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `TimeoutSettingsTests.NothingConfigured_StoresAFiveMinuteTimeoutWithTheJob_AndGivesAThirtySecondGracePeriod`, `TimeoutTests.TimeoutSetByAttribute_Fluently_OrPerEnqueue_IsTheOneTheRunIsSignalledAfter` and `TimeoutTests.AttemptOneOfFive_WhoseHandlerIgnoresItsToken_IsAbandoned_AndFailedWithReasonTimeout_WithRetryAtFromTheBackoff`.
-
-</details>
-
 ## Misfire
 
 A recurring job misfires when its due instants pass while no worker could trigger it: every node was down, or busy past the instant.
@@ -492,13 +401,6 @@ public sealed record HourlyRollup : IJob;
 
 Every miss is recorded, with the instants missed and dropped, logged (events 2127 to 2130) and raised as `IJobEvents.OnRecurringMissed`.
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `MisfireTests.RunOnce_CatchesUpOnceAfterDowntime_LogsWhy_RaisesTheEventOnce_AndRecordsTheMiss`, `MisfireTests.Skip_AfterDowntime_CreatesNothing_DropsTheMissedInstants_AndSaysSo`, `MisfireTests.RunAll_KeepsTheMostRecentInstantsUpToItsMaximum_OldestFirst_AndLogsTheOlderOnesItDropped` and `MisfireTests.OnAScheduleMoreFrequentThanTheThreshold_EveryDueInstantWithinTheThresholdIsOnTime_AndNoneIsMissed`.
-
-</details>
-
 ## Overlap
 
 A recurring job overlaps when an occurrence falls due while an earlier one has not finished: its job is still scheduled, enqueued, processing, or failed and waiting for a retry. The `OverlapPolicy` decides:
@@ -509,13 +411,6 @@ A recurring job overlaps when an occurrence falls due while an earlier one has n
 - `CancelPrevious`: the earlier job is cancelled, or its handler's token signalled if it is running, and the new occurrence starts. Until the earlier handler honours its token, both run.
 
 Every decision is one atomic step in the store, so it holds however many nodes trigger at once.
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `ScheduledOverlapTests.UnderSkip_AMinutesTriggerWhileTheEarlierRunProcesses_IsSkipped_AndEnqueuesNothing`, `ScheduledOverlapTests.UnderQueue_OneOccurrenceWaits_AndTheNextIsSkippedAsQueueFull_WhileTheEarlierRunProcesses` and `RecurringOverlapWorkerTests.UnderCancelPrevious_TheEarlierRunsHandlerIsSignalled_AndBothRunUntilItHonoursItsToken`.
-
-</details>
 
 ## Time zones
 
@@ -534,13 +429,6 @@ When the clocks change, a cron schedule in local time behaves like this:
 - A time the clocks pass twice runs once, at its first instance: an hourly job does not run again in the repeated hour.
 
 An interval schedule (`@every 01:00:00`) ignores time zones and clock changes: it runs at whole multiples of the interval counted from 1970-01-01 00:00 UTC, so an hourly interval does run twice in the repeated local hour.
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `DaylightSavingTests.SkippedTime_OccursOnceAtTheEndOfTheGap_AndTheNextDayAsUsual`, `DaylightSavingTests.HourlyCron_RunsTheRepeatedHourOnce_ButAnHourlyIntervalRunsItTwice`, `ScheduleTimeZoneTests.WindowsZoneId_IsRejectedOnEveryPlatform`, `ScheduleTimeZoneTests.UtcModeWithAZone_IsRejected_SoAForgottenLocalModeIsNotSilentlyUtc` and `CronScheduleTests.Every_IsAnchoredToAFixedGrid_NotToWhenItIsEvaluated`.
-
-</details>
 
 ## Validity windows
 
@@ -562,13 +450,6 @@ The same options set a window through `IRecurringJobManager`, and configuration 
 - An instant is in the window by its due time, so an instant inside it that a late trigger reaches after the window has ended is caught up as the misfire policy says. Use `Skip` for no run after `ActiveUntil` at all.
 - Triggering a job now is never limited by its window.
 - Changing a window counts as changing the schedule: the next run is computed again from now.
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `ValidityWindowTriggerTests.AJobWithAWindow_TriggeredOnTimeAtEveryInstant_GetsOccurrencesOnlyForTheInstantsInTheWindow_AndNoNextRunOnceItEnds`, `ValidityWindowProperties.TwoNodesTriggeringOnTime_NeverCreateAnOccurrenceOnScheduleBeforeActiveFromOrAfterActiveUntil_OrWhilePaused`, `ValidityWindowTriggerTests.AnInstantInTheWindow_FoundLateAfterTheWindowEnded_FollowsTheMisfirePolicy_AndNoInstantAfterTheEndIsMissed` and `ValidityWindowTriggerTests.TriggeringNow_BeforeTheWindowStartsOrAfterItEnded_StillCreatesTheOccurrence_AndLeavesTheNextRun`.
-
-</details>
 
 ## Recurring jobs in configuration
 
@@ -611,13 +492,6 @@ The section is read through `IOptionsMonitor`, so a reload applies without a res
 
 A reload with an invalid entry is not applied at all: the node keeps every job it declared before and logs `RecurringConfigurationRefused` (event 2173) once, and again only when the problems change. It tries the reload again at every pass, so one refused only because a runtime-defined job holds a name is applied once that job is removed. At start, the same invalid entry fails the start, naming the job.
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `ConfiguredRecurringJobTests.AnEntryAddedWhileTheNodeRuns_IsStoredWithoutARestart_ActiveWithOriginConfiguration_NextDueFromNow`, `ConfiguredRecurringJobTests.AScheduleChangedInConfiguration_TakesTheNewDefinitionAndHash_KeepsActiveOrPaused_AndRunsFromNow_WithNoCatchUp`, `ConfiguredRecurringJobTests.AReloadWithAProblem_ChangesNothing_KeepsThePreviousDeclarations_AndIsReportedOnceWhileItsProblemsStayTheSame`, `ConfiguredRecurringJobTests.AReloadThatTheStoreFailsToRead_IsAppliedAtALaterPass`, `ConfiguredRecurringStartupTests.AnEntryThatIsNotValid_FailsTheStart_NamingTheJobAndTheProblem_AndStoresNothing` and `ConfiguredRecurringDifferentialProperties.AJobDefinedInConfiguration_GoesThroughTheSameStatesDefinitionsAndNextRuns_AsTheSameJobDefinedInCode_OnlyItsOriginDiffers`.
-
-</details>
-
 ## Namespaces
 
 Several applications can share one store, each in a namespace of its own, named by `Bellhop:Namespace` (`default` unless set; 1 to 32 lowercase letters, digits or underscores, starting with a letter). Every node of one application sets the same namespace.
@@ -636,13 +510,6 @@ What every namespace of the store shares, by name:
 - **Recurring job names.** They are unique across the store: adding one whose name another application's namespace holds fails, naming the job but not that namespace.
 
 The `IJobStore` and `IJobIndex` services, and every client and manager, work in the node's namespace. Jobs stored before an application set a namespace are the default namespace's; changing an application's namespace moves it to an empty one.
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `NamespaceClaimRaceTests.WorkersOfTwoNamespaces_RacingOnOneQueueAndName_ClaimOnlyTheirOwnJobs_NeverOneTwiceAtOnce`, `NamespaceRaceTests.SlotsOfThreeNamespacesOnOneSchema_CreatingAndClaimingOneJobNameOnOneQueueAtRandom_ClaimOnlyTheirOwnNamespacesJobs_AndNoJobHasTwoUnexpiredClaims`, `NamespaceHostTests.WhileBHasNoRunningNode_ItsWaitingJobsAreNeverClaimedByAsIdleWorker_AndRunOnceANodeOfBStarts`, `NamespaceUniqueKeyStoreTests.OneKey_IsHeldByAnActiveJobInEachNamespaceAtOnce_AndADuplicateInOneAnswersThatNamespacesHolder`, `NamespaceSharedStateStoreTests.ClaimsOfTwoNamespacesRacingForALimitedQueue_TakeNoMoreSlotsBetweenThemThanItsLimit`, `NamespaceHostTests.ANodeDeclaringARecurringJobWhoseNameAnotherNamespaceHolds_FailsToStart_SayingNamesAreUniqueAcrossTheStore` and `DashboardNamespaceTests.AsJobDetail_OfAnIdOnlyBHolds_AnswersExactlyAsForAnIdNeverCreated`.
-
-</details>
 
 ## HTTP jobs
 
@@ -790,10 +657,3 @@ A recurring HTTP job is declared like any other, with the job's JSON as its `Pay
 ```
 
 A trimmed or Native AOT application adds `HttpRequestJob`, `HttpSuccessPredicate` and `HttpJobResponse` to the JsonSerializerContext its job serializer is built from. A registration whose primary handler keeps cookies, as the default handler of `AddHttpClient(name)` does, shares them among every job that uses it.
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `OutboundRefusalTests.NoAllowlistConfigured_EveryHttpJob_IsDeadLetteredOnItsFirstAttempt_WithoutARequest`, `DestinationGuardTests.AWildcardCoveredName_ResolvingToAPrivateOrLoopbackAddress_IsRefusedByThePrivateAddressRule`, `DestinationGuardTests.AnIPAddress_InAnyFormAUrlWritesIt_IsNeverCoveredByAWildcard`, `DestinationGuardTests.OverRandomHostsAllowlistsResolutionsAndSameHostRedirectChains_EveryRequestSent_GoesToAnAllowedHost`, `RedirectTransportTests.MaxRedirectsThree_ARedirectToAnotherHostOfTheAllowlist_IsNotFollowed_AndIsTheResponse`, `HttpJobCreationTests.AJobWithACredential_IsRejectedOnEveryCreationPathFromCode_PointingToNamedRegistrations_AndNothingIsStored`, `HttpJobCreationTests.ARecurringJobInConfigurationWithACredential_IsRejectedWhenItIsLoaded_FailingTheStart_AndNothingIsStored`, `OutboundRefusalTests.AStoredPayloadThatCarriesCredentials_IsNeverSent_ButDeadLetteredByTheCredentialRule`, `DashboardHttpJobTests.AJobRunRetriedAndDeadLettered_NeverShowsItsSensitiveHeaderValue_OnAnyPageOrApiResponse_ButShowsItsOtherHeaders`, `HttpJobExecutionTests.Scn402_A503ToAJobAccepting200And204_FailsTheAttempt_SchedulesARetry_AndKeepsThe503`, `HttpJobResponseTests.ThePredicate_IsJudgedOnTheBodyAsItArrived_NotOnTheStoredCopyCutToTheLimit`, `HttpJobTimeoutTests.AServerThatDoesNotAnswerWithinTheTimeout_FailsTheAttempt_StoresNoResponse_AndARetryIsScheduled`, `SharedPrimaryHandlerTests.AHandlerHandedOutAgainAfterItsLifetimeEnds_ThatHasSentARequest_StillServesTheRegistration`, `ConnectTimeGuardTests.ANameThatResolvesPublicThenPrivate_IsRefusedWhenTheConnectionIsMade_AndDeadLettered_WithoutAConnection`, `UrlUserInfoMaskingTests.AUrlsUserInformation_IsReplacedByTheMask_AndTheRestShowsAsWritten`, `DashboardHttpJobUserInfoTests.AStoredUrlsUserInformation_IsMaskedInTheJobsDetail_AndShownOnNoPageOrApiResponse`, `RegistrationHostsTests.AJobForAHostTheRegistrationDoesNotList_IsRefusedNamingTheRegistration_BeforeItsHostIsResolvedOrAnythingSent`, `ResponseBodyBytesTests.ABodyOfUndecodableBytes_IsStoredWithinTheLimitInUtf8Bytes`, `HeaderValueAndCharsetTests.AJobWithSuchAValue_IsRefusedWhenItIsEnqueued_AndNothingIsStored`, `MaskedPayloadTextTests.AJsonBody_ShowsItsQuotesAndItsNonAsciiLettersAsWritten`, `DashboardHttpJobPayloadTextTests.AJsonBody_IsShownAsWrittenInTheJobsDetail_AndTheApiResponseIsValidJson` and `RefusalWordingTests.ARedirectHopRefusedByThePrivateAddressRule_AfterTheFirstHopWasSent_IsLoggedAndDeadLetteredAtOnce`.
-
-</details>

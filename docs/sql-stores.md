@@ -21,7 +21,7 @@ Migrating needs the right to create objects in the schema as well.
 ### Connection and server settings
 
 - The connection string comes from configuration, never from code: user secrets while you develop, your host's secret store or environment variables in production. Bellhop never logs it.
-- Bellhop's SQL uses nothing newer than PostgreSQL 12. The test suite runs against PostgreSQL 18 by default.
+- Bellhop's SQL uses nothing newer than PostgreSQL 12, and it is tested on PostgreSQL 18.
 - The store wakes idle nodes through `LISTEN`/`NOTIFY` on its own connection. `UseRedisNotifications` (Bellhop.Redis) adds wake-ups through Redis, as the SQL Server section describes. It is meant for stores without their own, but works here too.
 
 Leave the database's `default_transaction_isolation` at `read committed`, PostgreSQL's default. A continuation is resolved by a second statement in its parent's write, which must see a continuation added while that write waited. Under `repeatable read` it would not, and the continuation would keep awaiting. A batch is moved the same way, by a statement that must see the other members that finished while its member's write waited for the batch.

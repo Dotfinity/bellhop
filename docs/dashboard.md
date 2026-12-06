@@ -132,13 +132,6 @@ Running the function twice fails closed:
 
 </details>
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `JobEventsTests.ALineAHandlerWritesOnAWorkerNode_ReachesADashboardOnlyNodesStream_OnePollIntervalAfterTheStoreHoldsIt`, `JobEventsTests.AStreamThatCannotOpen_AnswersExactlyAsTheJobsDetail_BeforeAnyStreamByte`, `JobPageBrowserTests.WhileThePageIsOpen_ALineWrittenAndAProgressReported_ShowWithoutAReload`, `JobPageBrowserTests.TheSearch_ShowsOnlyTheLinesContainingTheText_WithoutCase_InTheirMessageCategoryPropertiesOrException_AndSaysHowMany`, `JobPageBrowserTests.SearchingForAnUnmaskedSensitiveValue_FindsNothing_WhileTheLineShowsTheMaskInItsPlace`, `JobsPageBrowserTests.AJobWithProgress_ShowsABarAtItsFractionWithThePercentage_AndAJobWithoutShowsNone`, `DashboardJobsTests.EverySummary_ShowsOnlyTheProgressFraction_AndNullWithout_WhileTheDetailShowsItsWholeReportOnce`, `DashboardJobsTests.TheDetail_ShowsEachJobsConditionParentAndBatch_AndNoJobItIsNotRelatedTo`, `JobPageBrowserTests.TheRelations_ShowTheParentAndBatchAboveTheJob_AndItsChildrenBelow_EachWithItsState_AndNoOtherJob`, `JobPageBrowserTests.ARelatedJobsStateChange_ShowsInTheGraphWithoutAReload`, `JobLinkTests.JobsOfALinkedType_LinkWhereEachComputes_UnderItsNameOrAnAlias_WhileOtherTypesHttpJobsAndListsShowNone`, `JobLinkTests.AUrlThatIsNotAnAbsoluteHttpOrHttpsUrl_ShowsNoLink_AndIsRefusedWithAReason_ThatNeverQuotesIt`, `JobLinkTests.AUrlThatDependsOnASensitiveValue_InAnyForm_OrChangesFromCallToCall_ShowsNoLink_AndIsRefused_WithoutLoggingTheFunctionsException` and `JobLinkTests.AFunctionThatThrowsQuotingASensitiveValue_ForATypeWithMarkedMembers_IsWarnedOfWithItsTypeOnly_AndTheValueIsLoggedNowhere`.
-
-</details>
-
 ## The nodes page
 
 The nodes page lists the nodes of the application's namespace that sent a heartbeat or took a metrics sample in the last 24 hours, 25 a page by node id. It shows their latest figures and a chart of each over those 24 hours, in five-minute steps. A node id is new at each start, so a node that stopped drops off the page a day later.
@@ -399,13 +392,6 @@ The path is on the dashboard's origin: it starts with `/`, not `//`, and holds n
 
 The rules still hold: the editor's payload goes through the same `POST /jobs/api/launch`, which the server checks as any other.
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `DashboardLaunchTests.TheLaunchPage_OffersEveryRegisteredJobType_ByName_WithTheSchemaOfItsPayload`, `DashboardLaunchTests.Olga_LaunchesSendReportWithRunNow_AndOneJobIsEnqueuedWithHerNameAndTheValues_ListedInRecentLaunches`, `DashboardLaunchTests.ScheduleFor_SchedulesTheJobForTheInstant_WithTheOperatorsName_AndListsTheLaunch`, `DashboardLaunchTests.ScheduleFor_OneInstantEnteredAsTheWallClockOfAnyZone_SchedulesTheJobForThatInstant`, `DashboardLaunchTests.ScheduleFor_ATimeTheZoneSkips_RunsAtTheGapsEnd_AndOneNotInTheFuture_Is400CreatingNothing`, `DashboardLaunchTests.MakeRecurring_AddsARuntimeRecurringJobWithThePayload_RunningFromNow_AndListsWhoLaunchedIt`, `DashboardLaunchTests.ValuesThatBreakThePayloadsRules_Are400WithTheErrorsAtTheirFields_AndNothingIsCreated`, `DashboardLaunchTests.AnHttpJobWithCredentials_IsRejectedPointingToNamedClients_AndNothingIsStored`, `DashboardLaunchTests.AViewer_AReadOnlyDashboard_AndAnAnonymousViewerOutsideDevelopment_CannotLaunch`, `DashboardLaunchTests.LaunchesByAUserAKeyAndAnAnonymousDevelopmentRequest_InEveryMode_AreListedOnBothNodes_WithThePrincipalWhatWasCreatedAndWhen`, `DashboardLaunchTests.ALaunchTheStoreFailsToRecord_IsStillMade_Answers200NotRecorded_AndLogsAWarning`, `LaunchSchemaTests.EachField_CarriesTheLabelAndRulesOfItsAnnotations_OnAPositionalParameterOrAProperty`, `LaunchPayloadValidatorTests.ARuleThatQuotesTheValue_IsShownAsItsTemplate_NeverEchoingTheValue_OfASensitiveMemberOrAnother` and `DashboardLaunchEditorTests.ARegisteredEditor_IsNamedForItsJobTypeOnly_AndEveryOtherTypeKeepsTheGeneratedForm`.
-
-</details>
-
 ## Recurring jobs in the dashboard
 
 The **Recurring** page lists the recurring jobs, 100 at a time by name, each with its schedule and time zone, its next five runs in that zone, its last outcome, and its misfire policy, overlap policy and validity window. Operators trigger, pause, resume and edit a job from it. Each job's name links to the job's own page, which reads the job by its name alone.
@@ -456,10 +442,3 @@ A script can call the JSON API behind both pages with a view API key. The OpenAP
 - `GET /jobs/api/recurring/job?name=…` answers one job as the list shows each, read by its name alone, and 404 when no job with the name is stored.
 - `GET /jobs/api/recurring/history?name=…` answers the job's last 50 occurrences, newest first. The job need not be stored any more. Each occurrence has its `state`, `scheduledFor`, `jobId`, `skipReason`, its job's `jobState`, an `outcome` (`succeeded`, `deadLettered`, `cancelled`, `unfinished`, `jobRemoved`, `waiting` or `skipped`), the attempt's `startedAt` and `endedAt`, and `durationSeconds`.
 - `GET /jobs/api/recurring?after=…` answers a page of 100 jobs and the `next` page's `after`, and gives each job's `misfirePolicy`, `maxRunAllOccurrences`, `overlapPolicy`, `maxQueuedOccurrences`, `activeFrom` and `activeUntil` too.
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `DashboardSchedulePreviewTests.ACronScheduleInBerlin_PreviewsTheNextFiveAfterTheStoresNow_InBerlinsOffset_AsTheEditAndMakeRecurringThenStoreIt`, `DashboardSchedulePreviewTests.ThePreview_FollowsTheExpressionAndTheZone_WithNothingSaved`, `DashboardSchedulePreviewTests.AcrossADaylightSavingChangeInBerlin_ASkippedTimeRunsOnceAtTheGapsEnd_AndARepeatedOneOnceAtItsFirstInstance`, `DashboardSchedulePreviewTests.AnInvalidScheduleOrLocalTimeWithoutAValidIanaZone_PreviewsNothing_AndIs400SayingWhatIsWrong_AsTheEditAndTheLaunchAre`, `DashboardSchedulePreviewTests.AStoredJobsValidityWindow_TrimsThePreview_ToFewerThanFive_AndNoneOnceItHasPassed_NeverMoreThanFive`, `DashboardRecurringHistoryTests.OfSixtyOccurrencesInEveryState_TheFiftyNewestAreShownNewestFirst_EachWithItsOutcomeJobAndTheLastAttemptsRunTime`, `DashboardRecurringHistoryTests.AJobWithSevenOccurrences_ShowsAllSeven_NeverAnotherJobs_AndKeepsThemOnceTheJobIsRemoved`, `DashboardRecurringHistoryTests.TheList_ShowsEachJobsMisfireAndOverlapPolicies_WithTheirMaxima_AndItsValidityWindow`, `DashboardNodeRegistrationTests.OnEachRegistrationOfTheDashboardNode_ThePreviewMakeRecurringTheEditAndTheHistory_WorkThroughTheStore_AndShowWhatAWorkerHostRan`, `SchedulePreviewBrowserTests.TheEditFormsPreview_FollowsTheExpressionAndTheZone_AndShowsTheServersProblem_WithNothingSaved`, `SchedulePreviewBrowserTests.MakeRecurringsPreview_FollowsTheExpressionAndTheZone_AndShowsTheServersProblem_WithNothingSaved`, `RecurringJobPageBrowserTests.ThePage_ShowsTheSettings_AndTheOccurrencesNewestFirst_WithOutcomeJobAndDuration_AndShowsANewOneAsItComes` and `RecurringJobPageBrowserTests.TheJobsNameOnTheRecurringPage_OpensItsPage_WhichShowsDefaultsAndNoOccurrence_AndAJobNoLongerStoredSaysSo`.
-
-</details>

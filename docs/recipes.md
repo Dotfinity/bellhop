@@ -1,6 +1,6 @@
 # Recipes
 
-Bellhop ships no plugins for these; each is a short sample you copy into your application and own. They compile against Bellhop's public API in this repository's build, under [snippets/Bellhop.Docs.Snippets/Recipes](https://github.com/Dotfinity/bellhop/tree/main/docs/snippets/Bellhop.Docs.Snippets/Recipes), and tests run them.
+Bellhop ships no plugins for these; each is a short sample you copy into your application and own. They compile against Bellhop's public API in this repository's build, under [snippets/Bellhop.Docs.Snippets/Recipes](https://github.com/Dotfinity/bellhop/tree/main/docs/snippets/Bellhop.Docs.Snippets/Recipes).
 
 ## A distributed lock from a handler
 

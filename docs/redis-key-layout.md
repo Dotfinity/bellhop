@@ -8,7 +8,7 @@ This page is the contract between the Redis store (the Bellhop.Redis package) an
 - the rules every script of the store follows;
 - the commands the store sends.
 
-Operators read it to inspect, back up or migrate a store. The store's tests check it, so a key the page does not list fails them.
+Operators read it to inspect, back up or migrate a store.
 
 The layout has a version, which is the Redis store's schema version. The store keeps it in the `layout` field of the store hash (below). What a node does with it at start depends on `Bellhop:AutoMigrate`:
 
@@ -1045,7 +1045,7 @@ A distinct `KeyPrefix` keeps them apart.
 
 ## Commands
 
-The store sends no command outside this list, directly or inside its scripts, and only on database 0. The list is the ceiling its tests enforce, not what it sends today: it sends no RPOP, LMOVE, BLMOVE, SCRIPT LOAD, MULTI or EXEC (below). "An ACL user for the store" lists the commands it does send.
+The store sends no command outside this list, directly or inside its scripts, and only on database 0. The list is a ceiling, not what it sends today: it sends no RPOP, LMOVE, BLMOVE, SCRIPT LOAD, MULTI or EXEC (below). "An ACL user for the store" lists the commands it does send.
 
 | Kind | Commands |
 |---|---|

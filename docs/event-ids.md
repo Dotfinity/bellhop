@@ -55,8 +55,6 @@ A failure that repeats, such as a store outage, is logged:
 
 ## The catalogue
 
-The catalogue below is checked against the code by a test: an event added, removed or changed in the code without its row here fails the build.
-
 <!-- event-ids:begin -->
 
 ### Bellhop

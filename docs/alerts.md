@@ -105,13 +105,6 @@ Nodes on an older schema, or of an older release:
 
 </details>
 
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `NotificationDutyTests.OfSeveralAlertsNodes_OneTakesTheLease_AndRenewsItEveryHeartbeatInterval_WhileNoOtherTakesIt`, `NotificationDutyTests.AHolderThatPausesPastTheLease_LosesItToAnotherNode_OnlyOnceLeaseDurationHasPassedSinceItsLastRenewal_AndItsPreparedWriteFails`, `NotificationDutyTests.ANodeWithoutTheAlertsRegistration_RunsNoNotificationCheck_WithOrWithoutTheWorker_WhileAnAlertsNodeBesideItDoes`, `NotificationLeaseStoreTests.NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLease` and `AlertsTests.TheSnippetAndTheConfigurationOnThePage_LoadBothRules_TheCodesBacklogReplacingTheConfigurations`.
-
-</details>
-
 ## Cooldowns, the cap and digests
 
 A rule fires for a subject (see [What each trigger watches](#what-each-trigger-watches)): for `DeadLettered`, the job, by its id. Each firing creates a delivery, and the store decides, in the same lease-checked write, whether it is sent. Each created delivery is logged as `NotificationDeliveryCreated` (1075, Debug).
@@ -151,13 +144,6 @@ A delivery that fails after its last attempt closes its subject's cooldown at on
 ### Conditions that last
 
 A rule watching a condition records nothing for a subject while its subject cooldown is open, or once the cap has suppressed that subject in the open rule cooldown. So a condition that lasts is alerted once per cooldown, not suppressed every check. Once a delivery for it fails, the next check alerts it again.
-
-<details markdown="1">
-<summary>Tests that prove this</summary>
-
-Proved by `NotificationCooldownStoreTests.EachBranchOfTheDecision_IsTakenAsTheOpenCooldownsDecide_AndADuplicateWinsOverTheCap`, `NotificationCooldownStoreTests.ARuleFiringForManySubjects_CreatesTheCapPending_AndTheRestCapped_ThenOneDigestOfThem`, `NotificationCooldownStoreTests.APendingOpener_KeepsBothCooldownsOpenPastTheirLength_AndOnceItIsSentBothEnd`, `NotificationCooldownStoreTests.ALeaseHandoverInsideOpenCooldowns_KeepsThem_SoTheNewHoldersFiringsAreSuppressed_AndTheCountIsNotReset`, `NotificationCooldownPropertyTests.RandomFiringsOutcomesTestsDigestsAndClockMoves_MatchTheReferenceModel_AndKeepTheCooldownInvariants`, `DeadLetterCooldownTests.ASyncCrmJobDeadLetteredTwice2MinutesApart_UnderA10MinuteCooldown_IsSentOnce_AndSuppressedOnce`, `DeadLetterCooldownTests.MoreDeadLettersThanTheCapWithinOneCooldown_SendTheCapsWorth_AndOneDigestNamingTheRest_WhileTestDeliveriesAreSentAndNotCounted` and `DeadLetterNotificationTests.AJobDeadLetteredOnACombinedNodeThatHoldsTheLease_FiresTheRuleOnce_WithTheJobsIdAsSubject_WhicheverWayItWasDeadLettered`.
-
-</details>
 
 ## What each trigger watches
 

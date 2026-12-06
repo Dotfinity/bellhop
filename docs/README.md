@@ -35,7 +35,7 @@ The job's name is its identity, so renaming the class is safe. The handler is bu
 ## What you get
 
 - **Every kind of job.** Fire-and-forget, delayed and recurring jobs, continuations, chains and batches, with retries and backoff, timeouts, cancellation and dead-lettering.
-- **Correct on many nodes.** Every claim, recurring trigger and overlap decision is one atomic operation in the store, and a crashed node's jobs are recovered when their leases expire. [Concepts](concepts.md) says exactly what is guaranteed and names the tests that prove it.
+- **Correct on many nodes.** Every claim, recurring trigger and overlap decision is one atomic operation in the store, and a crashed node's jobs are recovered when their leases expire. [Concepts](concepts.md) says exactly what is guaranteed.
 - **A dashboard that uses your authorization.** Live updates, per-job logs, tags, throttles, a page to launch jobs from and recurring-job management, behind the ASP.NET Core policies your application already has.
 - **The store you already run.** PostgreSQL, SQL Server, SQLite, or Redis and Valkey, plus an in-memory store in the core package.
 - **Defaults that need no tuning.** Adaptive polling, push notifications where the store supports them, paced cleanup, and a startup summary that tells you what is running.
@@ -90,11 +90,3 @@ dotnet add package Bellhop.Dashboard --prerelease     # optional
 ### Write a store
 
 - [Proving a store with the conformance suite](store-conformance.md): the Bellhop.Storage.Conformance suite and the adapter it needs.
-
-## How these pages are kept true
-
-The pages live in the repository and change with the code.
-
-- Every C# block is copied from a file that the build compiles, under [snippets/](https://github.com/Dotfinity/bellhop/tree/main/docs/snippets) or in a test, and named in the comment above the block. A test fails when a block differs from its file, when a C# block names no file, or when a JSON block does not parse.
-- The event id catalogue and the option reference are checked against the code the same way, and the samples build with every commit.
-- Shell commands are not checked, except on the getting-started page: the acceptance run follows that page from `dotnet new web`, with its commands and the files it shows, and runs what it builds.
