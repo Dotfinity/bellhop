@@ -14,7 +14,7 @@ namespace Bellhop.Redis.Scripts;
 /// script cache. No other path loads a script, so what the store sends does not depend on the client library's cache.
 /// </summary>
 /// <remarks>
-/// docs/redis-key-layout.md holds the rules every script follows: ARGV[1] is the time of the store call, read once
+/// docs/redis-scripts.md holds the rules every script follows: ARGV[1] is the time of the store call, read once
 /// from the server with TIME; every key the script touches is in KEYS, and all of them have the store's hash tag; they are one
 /// namespace's keys or store-wide keys, and both only for a script declared to span store-wide keys; numbers are decimal
 /// strings.

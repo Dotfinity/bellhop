@@ -87,7 +87,8 @@ dotnet add package Bellhop.Dashboard --prerelease     # optional
 - [Option reference](options.md): every option with its default and when to change it.
 - [Event ids](event-ids.md): every event Bellhop logs, for filters and alerts.
 - [Diagnostics](diagnostics.md): the analyzers' warnings and the ids of deprecated APIs.
-- [Redis key layout](redis-key-layout.md): the keys the Redis store keeps, its layout version, script rules and commands.
+- [Redis key layout](redis-key-layout.md): the keys the Redis store keeps, its layout version and its commands.
+- [Redis script rules](redis-scripts.md): the rules every script of the Redis store follows.
 - [Upgrading](upgrading/README.md): what an upgrade within a major version promises, and the guide for each major release. The [changelog](https://github.com/Dotfinity/bellhop/blob/main/CHANGELOG.md) has every release.
 
 ### Write a store

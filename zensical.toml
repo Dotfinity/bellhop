@@ -42,6 +42,7 @@ nav = [
     { "Event ids" = "event-ids.md" },
     { "Diagnostics" = "diagnostics.md" },
     { "Redis key layout" = "redis-key-layout.md" },
+    { "Redis script rules" = "redis-scripts.md" },
     { "Upgrading" = "upgrading/README.md" },
   ] },
   { "Write a store" = [
