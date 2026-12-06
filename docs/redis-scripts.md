@@ -284,4 +284,4 @@ Some loops are bounded by what one job, one batch or one call holds instead, as 
 
 - [Redis key layout](redis-key-layout.md): every key, its type and what it holds.
 - [Commands](redis-key-layout.md#commands): the commands the store and its scripts may send, and an ACL user for them.
-- [After a Redis reset](redis-reset.md): what an operator sees and does when the generation marker reveals a reset.
+- [After a Redis reset](stores/redis-reset.md): what an operator sees and does when the generation marker reveals a reset.

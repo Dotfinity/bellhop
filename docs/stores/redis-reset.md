@@ -124,5 +124,5 @@ Nodes without the worker, and a `BellhopTestHarness` worker, which the test driv
 ## Next steps
 
 - [The Redis store](redis.md): what the store can lose, and the servers that lose less.
-- [Health checks](health-checks.md): everything the readiness check reports.
-- [Redis script rules](redis-scripts.md#the-generation-marker): the generation marker and the reset record, key by key.
+- [Health checks](../health-checks.md): everything the readiness check reports.
+- [Redis script rules](../redis-scripts.md#the-generation-marker): the generation marker and the reset record, key by key.

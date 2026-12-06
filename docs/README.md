@@ -76,11 +76,18 @@ dotnet add package Bellhop.Dashboard --prerelease     # optional
 - [Health checks](health-checks.md): the readiness check and what it reports.
 - [The dashboard's access rules](dashboard-access.md): view and operate permissions, basic authentication and API keys.
 - [The dashboard](dashboard.md): its pages, launching jobs and managing recurring jobs.
-- [The SQL stores](sql-stores.md): PostgreSQL, SQLite and SQL Server.
-- [The Redis store](redis.md): what it can lose, the durable servers, and why it has no transactional enqueue.
-- [After a Redis reset](redis-reset.md): how a reset is detected, what it may have lost and how to acknowledge it.
 - [Alerts](alerts.md): notification rules, channels and cooldowns.
 - [Prometheus](prometheus.md): exporting Bellhop's metrics in two lines.
+
+### Storage
+
+- [Choosing a store](stores/README.md): the four stores side by side.
+- [The PostgreSQL store](stores/postgresql.md): its schema, migration and permissions, server settings and upgrades.
+- [The SQL Server store](stores/sql-server.md): its schema, server settings, waking nodes through Redis and upgrades.
+- [The SQLite store](stores/sqlite.md): one node per file, its database file and upgrades.
+- [The Redis store](stores/redis.md): what it can lose, the durable servers, and why it has no transactional enqueue.
+- [After a Redis reset](stores/redis-reset.md): how a reset is detected, what it may have lost and how to acknowledge it.
+- [Sharing a store between applications](stores/sharing-a-store.md): namespaces, and what applications on one store share.
 
 ### Look things up
 

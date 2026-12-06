@@ -99,7 +99,7 @@ On PostgreSQL each part of the notification schema comes with a schema version:
 | 14 | the cooldowns |
 | 16 | the rule versions, event marks and failure-rate counts |
 
-With `Bellhop:AutoMigrate` off, a node of this release refuses to start on a schema older than version 19 (see [PostgreSQL](sql-stores.md#postgresql)), so an alerts node never runs without what versions 11, 14 and 16 bring.
+With `Bellhop:AutoMigrate` off, a node of this release refuses to start on a schema older than version 19 (see [PostgreSQL](stores/postgresql.md)), so an alerts node never runs without what versions 11, 14 and 16 bring.
 
 Nodes on an older schema, or of an older release:
 

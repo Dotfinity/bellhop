@@ -205,7 +205,7 @@ Package Bellhop.Sqlite, set in `UseSqlite`.
 
 ## Redis: `RedisStoreOptions`
 
-Package Bellhop.Redis, set in `UseRedis`. Read [the Redis store](redis.md) first.
+Package Bellhop.Redis, set in `UseRedis`. Read [the Redis store](stores/redis.md) first.
 
 | Option | Default | When to change it |
 |---|---|---|
@@ -237,4 +237,4 @@ Package Bellhop.Dashboard, read from the `Bellhop:Dashboard:BasicAuth` configura
 - [Concepts](concepts.md): what the retries, timeouts, unique keys and recurring policies set here do.
 - [Health checks](health-checks.md): what the thresholds on this page make the health check report.
 - [The dashboard's access rules](dashboard-access.md): the calls on `MapBellhopDashboard`, and basic authentication.
-- [The Redis store](redis.md): what to read before you set the Redis options.
+- [The Redis store](stores/redis.md): what to read before you set the Redis options.

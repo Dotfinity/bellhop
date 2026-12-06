@@ -218,13 +218,15 @@ The full documentation is in the Bellhop repository under `docs/`, online at
 | `health-checks.md` | The readiness check and what it reports |
 | `dashboard-access.md` | Dashboard access rules, basic auth, API keys |
 | `dashboard.md` | The dashboard's pages, launching jobs, recurring jobs |
-| `sql-stores.md` | PostgreSQL, SQLite and SQL Server notes, sharing a store |
+| `stores/README.md` | Choosing a store: the four stores side by side |
+| `stores/postgresql.md`, `stores/sql-server.md`, `stores/sqlite.md` | Each SQL store's schema, server settings and upgrades |
+| `stores/sharing-a-store.md` | Namespaces and what applications on one store share |
 | `alerts.md` | Notification rules, channels, cooldowns and delivery |
 | `testing.md` | The harness and inline execution in full |
 | `migrating-from-hangfire.md` | Each Hangfire call and what it becomes |
 | `recipes.md` | Distributed lock, `[Lock]` middleware, mediator bridge, custom `ISchedule` |
-| `redis.md` | Redis durability and server requirements |
-| `redis-reset.md` | A detected Redis reset: the pause, what may be lost, acknowledging it |
+| `stores/redis.md` | Redis durability and server requirements |
+| `stores/redis-reset.md` | A detected Redis reset: the pause, what may be lost, acknowledging it |
 | `prometheus.md`, `event-ids.md`, `diagnostics.md` | Metric names, log event ids, analyzer ids |
 
 Every C# block in those pages is compiled from `docs/snippets/`, so it is safe to copy. Runnable

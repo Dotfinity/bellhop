@@ -82,7 +82,7 @@ A job no node may claim does not run. That is the case while the maintenance pau
 - the call that stored the job throws;
 - a job an outcome released or a concurrency key deferred stays enqueued for `RunPendingAsync`.
 
-On a Redis store the same holds while the store reconciles after a reset. It also holds until a worker node has initialised the store, because a harness worker never writes the generation marker (see [a new server](redis-reset.md#a-new-server) in the page on Redis resets).
+On a Redis store the same holds while the store reconciles after a reset. It also holds until a worker node has initialised the store, because a harness worker never writes the generation marker (see [a new server](stores/redis-reset.md#a-new-server) in the page on Redis resets).
 
 ### Rate limits
 

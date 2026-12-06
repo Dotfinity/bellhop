@@ -458,7 +458,7 @@ The page is read in steps:
 
 Steps go on until the page is full or the set ends. A job id's ordinal order is its sequence order, so a cursor that is not a stored id still starts the page at the right place.
 
-A reset, which [After a Redis reset](redis-reset.md) describes, erases the sets with the jobs they list.
+A reset, which [After a Redis reset](stores/redis-reset.md) describes, erases the sets with the jobs they list.
 
 <details markdown="1">
 <summary>Children on a store written by an earlier build of layout version 1</summary>
@@ -913,6 +913,6 @@ HSET bellhop:{_shared}:store layout 1
 ## Next steps
 
 - [Redis script rules](redis-scripts.md): the rules every script that writes these keys follows.
-- [The Redis store](redis.md): the servers the store supports and what it can lose.
-- [After a Redis reset](redis-reset.md): what an operator checks and acknowledges after a reset erased keys.
-- [Waking nodes through Redis](sql-stores.md#waking-nodes-through-redis): setting up Redis notifications for a SQL store.
+- [The Redis store](stores/redis.md): the servers the store supports and what it can lose.
+- [After a Redis reset](stores/redis-reset.md): what an operator checks and acknowledges after a reset erased keys.
+- [Waking nodes through Redis](stores/sql-server.md#waking-nodes-through-redis): setting up Redis notifications for a SQL store.

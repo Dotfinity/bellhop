@@ -2,7 +2,7 @@
 
 The Redis store (`dotnet add package Bellhop.Redis --prerelease`) keeps every job, schedule and recurring job on a Redis or Redis-compatible server.
 
-> **It is fast, and it is not a database.** Read [what it can lose](#what-can-be-lost) before you choose it for jobs you cannot afford to lose. When every job matters, use [PostgreSQL](sql-stores.md#postgresql) or [SQL Server](sql-stores.md#sql-server), or one of the durable servers named under [Durable servers](#durable-servers).
+> **It is fast, and it is not a database.** Read [what it can lose](#what-can-be-lost) before you choose it for jobs you cannot afford to lose. When every job matters, use [PostgreSQL](postgresql.md) or [SQL Server](sql-server.md), or one of the durable servers named under [Durable servers](#durable-servers).
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Redis/RedisRegistration.cs#redis-registration -->
 ```csharp
@@ -19,13 +19,13 @@ builder.Services.AddBellhop(bellhop => bellhop
 - AWS MemoryDB;
 - Google Cloud Memorystore for Valkey.
 
-It supports them standalone, with Sentinel and as a Cluster, with TLS and ACL users. [Redis key layout](redis-key-layout.md) lists every key the store writes and the commands an ACL user needs.
+It supports them standalone, with Sentinel and as a Cluster, with TLS and ACL users. [Redis key layout](../redis-key-layout.md) lists every key the store writes and the commands an ACL user needs.
 
 ## No transactional enqueue
 
 Transactional enqueue is not available on the Redis store. A job cannot be created inside your application's database transaction, because Redis cannot take part in it. Passing `EnqueueOptions.Transaction`, or calling `dbContext.EnqueueAsync`, fails with `NotSupportedException` and stores nothing.
 
-When a job must exist exactly when your data is committed, keep the jobs in the database that holds the data. The [PostgreSQL](sql-stores.md#postgresql), [SQL Server](sql-stores.md#sql-server) and [SQLite](sql-stores.md#sqlite) stores support it, as [enqueueing inside the application's transaction](concepts.md#enqueueing-inside-the-applications-transaction) describes.
+When a job must exist exactly when your data is committed, keep the jobs in the database that holds the data. The [PostgreSQL](postgresql.md), [SQL Server](sql-server.md) and [SQLite](sqlite.md) stores support it, as [enqueueing inside the application's transaction](../concepts.md#enqueueing-inside-the-applications-transaction) describes.
 
 ## What can be lost
 
@@ -88,6 +88,6 @@ Even on these, the rules under [What can be lost](#what-can-be-lost) about rollb
 ## Next steps
 
 - [After a Redis reset](redis-reset.md): what a detected reset means, what to check and how to acknowledge it.
-- [Redis key layout](redis-key-layout.md): every key the store writes, and an ACL user for the store.
-- [Health checks](health-checks.md): what the Redis store adds to the health check.
-- [The SQL stores](sql-stores.md): the PostgreSQL, SQL Server and SQLite stores, which support transactional enqueue.
+- [Redis key layout](../redis-key-layout.md): every key the store writes, and an ACL user for the store.
+- [Health checks](../health-checks.md): what the Redis store adds to the health check.
+- [Choosing a store](README.md): the PostgreSQL, SQL Server and SQLite stores, which support transactional enqueue.

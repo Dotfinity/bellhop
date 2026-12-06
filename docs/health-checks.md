@@ -72,7 +72,7 @@ The check reports Degraded:
 - while the store reconciles, for one `LeaseDuration` (60 seconds);
 - on every node that uses the store, worker or not, until an operator acknowledges the reset, long after the reconciliation has ended. The result carries the reset's time in `redis.unacknowledged_reset`.
 
-[After a Redis reset](redis-reset.md) covers how a reset is detected, the pause, what may have been lost and how to acknowledge it.
+[After a Redis reset](stores/redis-reset.md) covers how a reset is detected, the pause, what may have been lost and how to acknowledge it.
 
 ## Next steps
 

@@ -246,6 +246,6 @@ Lower values make a slow store's local runs shorter, but they prove less. A comm
 
 ## Next steps
 
-- [The SQL stores](sql-stores.md): the PostgreSQL, SQL Server and SQLite stores, which run this suite.
-- [The Redis store](redis.md): a store that leaves out transactional enqueue.
+- [Choosing a store](stores/README.md): the PostgreSQL, SQL Server and SQLite stores, which run this suite.
+- [The Redis store](stores/redis.md): a store that leaves out transactional enqueue.
 - [Concepts](concepts.md): unique keys, continuations, batches and recurring jobs as an application sees them.
