@@ -33,6 +33,7 @@ nav = [
     { "The dashboard" = "dashboard.md" },
     { "The SQL stores" = "sql-stores.md" },
     { "The Redis store" = "redis.md" },
+    { "After a Redis reset" = "redis-reset.md" },
     { "Alerts" = "alerts.md" },
     { "Prometheus" = "prometheus.md" },
   ] },

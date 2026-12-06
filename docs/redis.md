@@ -42,7 +42,7 @@ A Redis server acknowledges a write before it is safe on disk or on a replica. T
 - **A lost reply from the script that detected a reset.** When a reset is detected, the store keeps a record of it until an operator acknowledges it, and the health check reports Degraded meanwhile. If the script that detected a reset ran but its reply was lost, no node remembers that record.
 - **An undetected loss after such a lost reply.** Either undetected loss above, the rollback within one `RecurringReconcileInterval` or the unreported flush, can then remove the unacknowledged record of that earlier reset with the rest of the data: a flush always does, and a rollback does when the copy it brings back is older than the record. No node reports it, and health returns to Healthy without an acknowledgement.
 
-What a detected reset means, what to check after it and how to acknowledge it on the dashboard are on the [health checks](health-checks.md) page.
+[After a Redis reset](redis-reset.md) says what a detected reset means, what to check after it and how to acknowledge it on the dashboard.
 
 ## The store refuses to start unless maxmemory-policy is noeviction
 
@@ -54,18 +54,9 @@ A running node that a failover moves to a server with another policy keeps runni
 
 ## The pause after a flush, and on a new server
 
-After a flush, every worker node pauses claims and recurring occurrences for one `LeaseDuration` (60 seconds by default). Meanwhile it writes its registration and code-defined recurring jobs again, and running jobs write their records back.
+After a flush, or any other reset the store detects, every worker node pauses claims and recurring occurrences for one `LeaseDuration` (60 seconds by default) while the store reconciles. The first worker to start on a new server pauses the same way, so the first claim on a new installation waits one `LeaseDuration`.
 
-The first worker to start on a new server, which has no marker yet, pauses the same way, so the first claim on a new installation waits one `LeaseDuration`.
-
-Enqueues are not held: jobs wait, enqueued, until the pause ends. Due recurring instants are handled by their misfire policy when it ends.
-
-<details markdown="1">
-<summary>A job enqueued during the pause with the unique key of a running job</summary>
-
-A job enqueued during that pause with the unique key of a job that is still running is cancelled with reason `DuplicateAfterReset`, when the running job writes its record back (`DuplicateCancelledAfterReset`, 4324). It never ran; enqueue it again if it is still wanted.
-
-</details>
+Enqueues are not held: jobs wait, enqueued, until the pause ends. [After a Redis reset](redis-reset.md) describes the pause, what a reset may have lost and how to acknowledge it.
 
 ### Shortening the pause in tests
 

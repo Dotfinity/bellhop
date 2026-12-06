@@ -78,6 +78,7 @@ dotnet add package Bellhop.Dashboard --prerelease     # optional
 - [The dashboard](dashboard.md): its pages, launching jobs and managing recurring jobs.
 - [The SQL stores](sql-stores.md): PostgreSQL, SQLite and SQL Server.
 - [The Redis store](redis.md): what it can lose, the durable servers, and why it has no transactional enqueue.
+- [After a Redis reset](redis-reset.md): how a reset is detected, what it may have lost and how to acknowledge it.
 - [Alerts](alerts.md): notification rules, channels and cooldowns.
 - [Prometheus](prometheus.md): exporting Bellhop's metrics in two lines.
 

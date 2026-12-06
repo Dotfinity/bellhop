@@ -215,7 +215,7 @@ The full documentation is in the Bellhop repository under `docs/`, online at
 | `http-jobs.md` | HTTP jobs, the destination allowlist, credentials, stored responses |
 | `masking.md` | `[Sensitive]` payload members and where their values are masked |
 | `options.md` | Every option with its default and when to change it |
-| `health-checks.md` | The readiness check, and what the Redis store reports after a reset |
+| `health-checks.md` | The readiness check and what it reports |
 | `dashboard-access.md` | Dashboard access rules, basic auth, API keys |
 | `dashboard.md` | The dashboard's pages, launching jobs, recurring jobs |
 | `sql-stores.md` | PostgreSQL, SQLite and SQL Server notes, sharing a store |
@@ -224,6 +224,7 @@ The full documentation is in the Bellhop repository under `docs/`, online at
 | `migrating-from-hangfire.md` | Each Hangfire call and what it becomes |
 | `recipes.md` | Distributed lock, `[Lock]` middleware, mediator bridge, custom `ISchedule` |
 | `redis.md` | Redis durability and server requirements |
+| `redis-reset.md` | A detected Redis reset: the pause, what may be lost, acknowledging it |
 | `prometheus.md`, `event-ids.md`, `diagnostics.md` | Metric names, log event ids, analyzer ids |
 
 Every C# block in those pages is compiled from `docs/snippets/`, so it is safe to copy. Runnable
