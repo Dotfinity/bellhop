@@ -23,7 +23,7 @@
     <Authors>Bellhop contributors</Authors>
     <Copyright>Copyright (c) Bellhop contributors</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/Dotfinity/bellhop</PackageProjectUrl>
+    <PackageProjectUrl>https://bellhop.dotfinity.eu</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Dotfinity/bellhop</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>background-jobs;scheduling;cron;queue;jobs;bellhop</PackageTags>

@@ -9,7 +9,7 @@ namespace Bellhop.Packaging.Tests.Deprecation;
 /// </summary>
 public sealed class DeprecationRulesTests
 {
-    private const string HelpPage = "https://github.com/Dotfinity/bellhop/blob/main/docs/diagnostics.md";
+    private const string HelpPage = "https://bellhop.dotfinity.eu/diagnostics/";
 
     private static readonly string Fixtures = typeof(DeprecationFixtures).FullName! + ".";
 

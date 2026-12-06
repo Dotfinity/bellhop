@@ -5,7 +5,7 @@ namespace Bellhop.Analyzers.Tests;
 
 /// <summary>
 /// Every rule links to where it is documented: its row in docs/diagnostics.md, by an anchor named by its id, on the
-/// project's own site, so the IDE's link from a warning leads to the rule.
+/// docs site, the package project URL, so the IDE's link from a warning leads to the rule.
 /// </summary>
 public sealed class HelpLinkTests
 {
@@ -40,7 +40,7 @@ public sealed class HelpLinkTests
         rules.Select(d => d.Id).Should().BeEquivalentTo(["BELLHOP001", "BELLHOP002", "BELLHOP003", "BELLHOP004", "BELLHOP005"]);
         rules.Should().AllSatisfy(rule =>
         {
-            rule.HelpLinkUri.Should().Be($"{projectUrl}/blob/main/{DiagnosticsPage}#{rule.Id}", "the link leads to {0}'s row", rule.Id);
+            rule.HelpLinkUri.Should().Be($"{projectUrl}/diagnostics/#{rule.Id}", "the link leads to {0}'s row", rule.Id);
             page.Should().Contain($"| <a id=\"{rule.Id}\"></a>`{rule.Id}` |", "{0} documents {1} in a row with its anchor", DiagnosticsPage, rule.Id);
         });
     }

@@ -12,7 +12,7 @@ internal static class BellhopDiagnostics
     public const string Category = "Bellhop";
 
     /// <summary>The diagnostics page; each rule's row there has an anchor named by its id.</summary>
-    private const string _helpPage = "https://github.com/Dotfinity/bellhop/blob/main/docs/diagnostics.md#";
+    private const string _helpPage = "https://bellhop.dotfinity.eu/diagnostics/#";
 
     public static readonly DiagnosticDescriptor MissingJobName = new(
         "BELLHOP001",

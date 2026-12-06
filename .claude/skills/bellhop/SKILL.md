@@ -206,7 +206,8 @@ Read the reference that matches the task before writing code beyond the minimal 
   inline execution.
 
 The full documentation is in the Bellhop repository under `docs/`, online at
-`https://github.com/Dotfinity/bellhop/blob/main/docs/<page>`:
+`https://bellhop.dotfinity.eu/<page>/` (the page's path without `.md`; a `README.md` is its folder,
+so `stores/README.md` is `https://bellhop.dotfinity.eu/stores/`):
 
 | Page | Read it for |
 |---|---|

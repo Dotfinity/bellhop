@@ -19,12 +19,12 @@ public static partial class DeprecationRules
     public static readonly IReadOnlyList<string> AnalyzerReleases =
         ["src/Bellhop.Analyzers/AnalyzerReleases.Shipped.md", "src/Bellhop.Analyzers/AnalyzerReleases.Unshipped.md"];
 
-    /// <summary>The diagnostics page's address on the default branch, from the PackageProjectUrl of a src/Directory.Build.props text.</summary>
+    /// <summary>The diagnostics page's address on the docs site, the PackageProjectUrl of a src/Directory.Build.props text.</summary>
     public static string HelpPage(string propsText)
     {
         var url = XDocument.Parse(propsText).Descendants().SingleOrDefault(e => e.Name.LocalName == "PackageProjectUrl")?.Value.Trim()
             ?? throw new InvalidDataException($"{ReleaseBaseline.PropsPath} sets no PackageProjectUrl.");
-        return $"{url.TrimEnd('/')}/blob/main/{DiagnosticsPage}";
+        return $"{url.TrimEnd('/')}/diagnostics/";
     }
 
     /// <summary>

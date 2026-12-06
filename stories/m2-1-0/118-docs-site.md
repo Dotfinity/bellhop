@@ -26,6 +26,8 @@ Status: in progress: the code is in; the Cloudflare project and its domain are t
 - **Links out of `docs/` are GitHub URLs.** The changelog, the samples and the tests that pages cite are not on the site; relative links to them would break there and fail the strict build. Absolute `github.com/Dotfinity/bellhop/blob/main/...` links work in both places.
 - **Cloudflare builds from the repository, as a Worker with static assets.** The owner connected the repository in Cloudflare (2026-12-06), so GitHub holds no Cloudflare token and each pull request gets a preview. Cloudflare now sets new projects up as Workers rather than Pages; `wrangler.jsonc` names `site/` as the assets and serves Zensical's `404.html` for a missing page. The GitHub workflow only builds, so a broken link shows on the pull request too.
 
+- **Readers are sent to the site; source stays on GitHub.** Once the site was live (2026-12-07), the packages' project URL, the package readme's documentation links, the analyzers' help links (`/diagnostics/#BELLHOP00n`) and the Bellhop skill point at `bellhop.dotfinity.eu`. The repository URL, licence, security policy, changelog and samples stay GitHub links. The help-link tests derive the diagnostics page from `PackageProjectUrl`, so the two cannot drift. 1.0.0-rc.1's analyzers still link to GitHub, which keeps working.
+
 ### Owner setup
 
 1. Cloudflare → Workers & Pages → Create → import `Dotfinity/bellhop`, project name `bellhop`.

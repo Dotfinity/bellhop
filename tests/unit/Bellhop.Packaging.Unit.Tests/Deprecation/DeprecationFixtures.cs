@@ -6,7 +6,7 @@ namespace Bellhop.Packaging.Tests.Deprecation;
 /// </summary>
 public static class DeprecationFixtures
 {
-    public const string HelpLink = "https://github.com/Dotfinity/bellhop/blob/main/docs/diagnostics.md#{0}";
+    public const string HelpLink = "https://bellhop.dotfinity.eu/diagnostics/#{0}";
 
     [Obsolete("Use Kept.", DiagnosticId = "BELLHOP901", UrlFormat = HelpLink)]
     public const int Kept = 0;
