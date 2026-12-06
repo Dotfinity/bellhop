@@ -30,12 +30,24 @@ public sealed class PackageRulesTests
     [Trait("Req", "TECH-1")]
     [InlineData("net8.0")]
     [InlineData("net9.0")]
+    [InlineData("net11.0")]
     [InlineData("netstandard2.0")]
     public void PackageWithoutNet10_Fails(string only)
     {
         var package = Nuspec.Package(libFrameworks: [only]);
 
-        PackageRules.MissingFrameworks(package).Should().ContainSingle().Which.Should().Contain("net10.0");
+        PackageRules.MissingFrameworks(package).Should().Contain(m => m.Contains("does not target net10.0"));
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-1")]
+    [InlineData("net10.0")]
+    [InlineData("netstandard2.1")]
+    public void PackageWithoutNet11_Fails(string only)
+    {
+        var package = Nuspec.Package(libFrameworks: [only]);
+
+        PackageRules.MissingFrameworks(package).Should().Contain(m => m.Contains("does not target net11.0"));
     }
 
     [Theory]
@@ -45,7 +57,7 @@ public sealed class PackageRulesTests
     [InlineData("netstandard2.0")]
     public void PackageAlsoTargetingAnUnsupportedFramework_Fails(string extra)
     {
-        var package = Nuspec.Package(libFrameworks: ["net10.0", extra]);
+        var package = Nuspec.Package(libFrameworks: ["net10.0", "net11.0", extra]);
 
         PackageRules.UnsupportedFrameworks(package).Should().ContainSingle().Which.Should().Contain(extra);
     }
@@ -56,7 +68,7 @@ public sealed class PackageRulesTests
     {
         var package = PackageInfo.Parse(
             """<package><metadata><id>Bellhop.Cli</id><version>1.0.0</version></metadata></package>""",
-            ["tools/net10.0/any/Bellhop.Cli.dll"]);
+            ["tools/net10.0/any/Bellhop.Cli.dll", "tools/net11.0/any/Bellhop.Cli.dll"]);
 
         PackageRules.MissingFrameworks(package).Should().BeEmpty();
     }
@@ -66,7 +78,7 @@ public sealed class PackageRulesTests
     public void FrameworkDeclaredOnlyInADependencyGroup_Counts()
     {
         var package = PackageInfo.Parse(
-            """<package><metadata><id>Bellhop</id><version>1.0.0</version><dependencies><group targetFramework=".NETCoreApp10.0" /></dependencies></metadata></package>""",
+            """<package><metadata><id>Bellhop</id><version>1.0.0</version><dependencies><group targetFramework=".NETCoreApp10.0" /><group targetFramework=".NETCoreApp11.0" /></dependencies></metadata></package>""",
             ["content/readme.txt"]);
 
         PackageRules.MissingFrameworks(package).Should().BeEmpty();
@@ -113,7 +125,7 @@ public sealed class PackageRulesTests
     {
         var package = PackageInfo.Parse(
             """<package><metadata><id>Bellhop</id><version>1.0.0</version></metadata></package>""",
-            ["lib/net10.0/Bellhop.dll", "analyzers/dotnet/cs/Bellhop.Analyzers.dll"]);
+            ["lib/net10.0/Bellhop.dll", "lib/net11.0/Bellhop.dll", "analyzers/dotnet/cs/Bellhop.Analyzers.dll"]);
 
         PackageRules.MissingFrameworks(package).Should().BeEmpty();
         PackageRules.UnsupportedFrameworks(package).Should().BeEmpty();
@@ -150,6 +162,7 @@ public sealed class PackageRulesTests
     [Trait("Req", "TECH-2")]
     [InlineData("net8.0", false)]
     [InlineData("net10.0", false)]
+    [InlineData("net11.0", false)]
     [InlineData("netstandard2.0", false)]
     [InlineData("net48", true)]
     [InlineData("net35", true)]

@@ -37,10 +37,11 @@ jobs:
           # The tag must be on main, and the compatibility checks read the release baseline from the history.
           fetch-depth: 0
 
-      - name: Set up the SDK from global.json
+      - name: Set up the SDK from global.json, and .NET 10 for the net10.0 targets
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          dotnet-version: "10.0.x"
 
       - name: Check the tag names the committed version, is on main and passed CI
         id: version
@@ -125,7 +126,7 @@ jobs:
       - name: Set up the SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: "10.0.x"
+          dotnet-version: "11.0.x"
 
       # gh, as actions/download-artifact is not among the actions ci.yml pins.
       - name: Download the packages

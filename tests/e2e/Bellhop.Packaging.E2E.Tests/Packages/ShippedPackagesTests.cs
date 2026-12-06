@@ -217,7 +217,9 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
     {
         var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.Testing").Subject;
 
-        package.Dependencies.Should().ContainSingle(d => d.Id == "Bellhop").Which.VersionRange.Should().Be($"[{package.Version}]");
+        // One dependency group per target, each on the core at exactly this version.
+        package.Dependencies.Where(d => d.Id == "Bellhop").Select(d => (d.TargetFramework, d.VersionRange))
+            .Should().BeEquivalentTo(PackageRules.RequiredFrameworks.Select(f => (f, $"[{package.Version}]")));
         package.Dependencies.Select(d => d.Id).Should().Contain("Microsoft.Extensions.TimeProvider.Testing");
         package.Dependencies.Select(d => d.Id).Should().NotContain(
             id => id.Contains("Assertions", StringComparison.Ordinal) || id.StartsWith("xunit", StringComparison.Ordinal),
@@ -233,7 +235,9 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
     {
         var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.Storage.Conformance").Subject;
 
-        package.Dependencies.Should().ContainSingle(d => d.Id == "Bellhop").Which.VersionRange.Should().Be($"[{package.Version}]");
+        // One dependency group per target, each on the core at exactly this version.
+        package.Dependencies.Where(d => d.Id == "Bellhop").Select(d => (d.TargetFramework, d.VersionRange))
+            .Should().BeEquivalentTo(PackageRules.RequiredFrameworks.Select(f => (f, $"[{package.Version}]")));
         package.Dependencies.Select(d => d.Id).Should().Contain(["xunit.v3.extensibility.core", "xunit.v3.assert"]);
         package.Dependencies.Select(d => d.Id).Should().NotContain(
             "xunit.v3", "the store's test project brings the runner, as the package's tests run only in an xUnit v3 project");

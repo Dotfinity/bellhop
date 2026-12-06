@@ -14,16 +14,20 @@ internal static class ConsumerApplication
 {
     public const string ProjectFile = "Application.csproj";
 
+    public const string DefaultFramework = "net10.0";
+
     /// <summary>
-    /// Writes the project, referencing <paramref name="packages"/>, and each source file by its relative path: a class
-    /// library, or with <paramref name="executable"/> a console application that <see cref="RunAsync"/> runs.
+    /// Writes the project for <paramref name="framework"/>, referencing <paramref name="packages"/>, and each source file by
+    /// its relative path: a class library, or with <paramref name="executable"/> a console application that
+    /// <see cref="RunAsync"/> runs.
     /// </summary>
     public static void Write(
         string root,
         string packedDirectory,
         IReadOnlyList<(string Id, string Version)> packages,
         IReadOnlyDictionary<string, string> sources,
-        bool executable = false)
+        bool executable = false,
+        string framework = DefaultFramework)
     {
         File.Copy(Path.Combine(Repository.Root, "global.json"), Path.Combine(root, "global.json"));
         File.WriteAllText(Path.Combine(root, ".editorconfig"), "root = true\n");
@@ -61,7 +65,7 @@ internal static class ConsumerApplication
         File.WriteAllText(Path.Combine(root, ProjectFile), $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>{outputType}
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>{framework}</TargetFramework>
                 <ImplicitUsings>enable</ImplicitUsings>
                 <Nullable>enable</Nullable>
                 <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
@@ -84,8 +88,8 @@ internal static class ConsumerApplication
         DotnetAsync(root, TimeSpan.FromMinutes(10), "build", Path.Combine(root, ProjectFile), "-c", "Release", "--disable-build-servers", "-nologo");
 
     /// <summary>Runs the built application; one still running after <paramref name="timeout"/> is killed and reported.</summary>
-    public static Task<(int ExitCode, string Output)> RunAsync(string root, TimeSpan timeout) =>
-        DotnetAsync(root, timeout, Path.Combine(root, "bin", "Release", "net10.0", "Application.dll"));
+    public static Task<(int ExitCode, string Output)> RunAsync(string root, TimeSpan timeout, string framework = DefaultFramework) =>
+        DotnetAsync(root, timeout, Path.Combine(root, "bin", "Release", framework, "Application.dll"));
 
     /// <summary>The restore graph of the built application.</summary>
     public static string AssetsFile(string root) => Path.Combine(root, "obj", "project.assets.json");

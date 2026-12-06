@@ -67,14 +67,19 @@ public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClass
     [InlineData("Bellhop.EntityFrameworkCore")]
     public void PackageAnApplicationInstallsInsteadOfTheCore_PassesTheAnalyzersOn(string id)
     {
-        var dependency = NuspecDependencies(id).Single(d => (string?)d.Attribute("id") == "Bellhop");
+        // One per target's dependency group.
+        var dependencies = NuspecDependencies(id).Where(d => (string?)d.Attribute("id") == "Bellhop").ToList();
+        dependencies.Should().HaveCount(PackageRules.RequiredFrameworks.Count);
 
-        // With no exclude NuGet assumes Build,Analyzers, so the attribute must be there and leave analyzers out of it.
-        var exclude = dependency.Attribute("exclude")?.Value;
-        exclude.Should().NotBeNull("a dependency without exclude keeps its analyzers back");
-        exclude!.Split(',').Should().NotContain(
-            asset => asset.Trim().Equals("Analyzers", StringComparison.OrdinalIgnoreCase),
-            "NuGet keeps a dependency's analyzers back unless the package lets them through");
+        foreach (var dependency in dependencies)
+        {
+            // With no exclude NuGet assumes Build,Analyzers, so the attribute must be there and leave analyzers out of it.
+            var exclude = dependency.Attribute("exclude")?.Value;
+            exclude.Should().NotBeNull("a dependency without exclude keeps its analyzers back");
+            exclude!.Split(',').Should().NotContain(
+                asset => asset.Trim().Equals("Analyzers", StringComparison.OrdinalIgnoreCase),
+                "NuGet keeps a dependency's analyzers back unless the package lets them through");
+        }
     }
 
     [Theory]

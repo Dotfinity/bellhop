@@ -28,12 +28,15 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
         "metrics",
     ];
 
-    [Fact]
+    [Theory]
+    [Trait("Req", "TECH-1")]
     [Trait("Req", "TECH-112")]
     [Trait("Req", "TECH-107")]
     [Trait("Req", "TECH-8")]
     [Trait("Req", "TECH-9")]
-    public async Task ApplicationThatReferencesOnlyTheCorePackage_GetsItsAnalyzers_AndRunsEveryPartAgainstTheInMemoryStore()
+    [InlineData("net10.0")]
+    [InlineData("net11.0")]
+    public async Task ApplicationThatReferencesOnlyTheCorePackage_GetsItsAnalyzers_AndRunsEveryPartAgainstTheInMemoryStore(string framework)
     {
         var core = packed.Packages.Values.Should().ContainSingle(p => p.Id == "Bellhop").Subject;
         var root = Directory.CreateTempSubdirectory("bellhop-consumer-").FullName;
@@ -45,7 +48,8 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
                 packed.Directory,
                 [("Bellhop", core.Version), ("Microsoft.Extensions.Hosting", CentralVersion("Microsoft.Extensions.Hosting"))],
                 new Dictionary<string, string> { ["Program.cs"] = Program, ["Unnamed.cs"] = Unnamed },
-                executable: true);
+                executable: true,
+                framework: framework);
 
             var (buildExitCode, buildOutput) = await ConsumerApplication.BuildAsync(root);
 
@@ -63,7 +67,7 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
             DependencyAudit.CoreViolations(graph with { Packages = [.. graph.Packages.Where(p => p.Id != "Bellhop")] })
                 .Should().BeEmpty("the application gets only the BCL and Microsoft.Extensions.* with the core, neither ASP.NET Core nor EF Core");
 
-            var (exitCode, output) = await ConsumerApplication.RunAsync(root, TimeSpan.FromMinutes(3));
+            var (exitCode, output) = await ConsumerApplication.RunAsync(root, TimeSpan.FromMinutes(3), framework);
 
             ResultLines(output).Should().Equal(
                 Parts.Select(p => "PASS " + p),

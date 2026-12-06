@@ -41,7 +41,7 @@ public sealed class TraceLinkTests
         {
             var producer = exported.ProducersOf(id).Should().ContainSingle().Subject;
             ShouldReference(exported.ExecutionsOf(id).Single(), producer);
-            store.Job(id).TraceParent.Should().Be($"00-{producer.TraceId}-{producer.SpanId}-01");
+            store.Job(id).TraceParent.Should().Be(producer.Id);
         }
     }
 

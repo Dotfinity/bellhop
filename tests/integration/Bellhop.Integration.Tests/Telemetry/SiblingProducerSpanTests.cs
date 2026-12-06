@@ -33,7 +33,7 @@ public sealed class SiblingProducerSpanTests
         {
             var producer = spans.ProducerOf(result.JobId);
             store.Job(result.JobId).TraceParent.Should().Be(
-                $"00-{producer.TraceId}-{producer.SpanId}-01", "each job stores its own producer span's context");
+                producer.Id, "each job stores its own producer span's context");
         }
     }
 
@@ -57,7 +57,7 @@ public sealed class SiblingProducerSpanTests
         {
             var producer = spans.ProducerOf(result.JobId);
             store.Job(result.JobId).TraceParent.Should().Be(
-                $"00-{producer.TraceId}-{producer.SpanId}-01", "each step stores its own producer span's context");
+                producer.Id, "each step stores its own producer span's context");
         }
     }
 

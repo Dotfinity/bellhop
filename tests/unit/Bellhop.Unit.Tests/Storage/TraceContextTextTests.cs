@@ -10,6 +10,8 @@ public sealed class TraceContextTextTests
     [Theory]
     [InlineData("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")]
     [InlineData("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00")]
+    // .NET 11 sets the W3C random flag, so a .NET 10 node of a mixed cluster reads 03 from its jobs.
+    [InlineData("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-03")]
     [Trait("Req", "REQ-154")]
     public void FindTraceId_IsTheTraceIdOfAValidTraceparent_WhateverItsFlags(string traceParent) =>
         TraceContextText.FindTraceId(traceParent).Should().Be(_traceId);

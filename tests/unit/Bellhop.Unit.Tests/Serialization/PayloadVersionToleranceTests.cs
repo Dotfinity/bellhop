@@ -65,8 +65,14 @@ public sealed class PayloadVersionToleranceTests
     [Trait("Req", "INV-121")]
     [InlineData("default", 9, 11, 12)]
     [InlineData("strict options", 9, 11, 12)]
+#if NET11_0_OR_GREATER
+    // From .NET 11 the source generator keeps an init-only initializer, as reflection does, but not a required one.
+    [InlineData("context", 9, 0, 0)]
+    [InlineData("strict context", 9, 0, 0)]
+#else
     [InlineData("context", 0, 0, 0)]
     [InlineData("strict context", 0, 0, 0)]
+#endif
     public void MissingInitOnlyOrRequiredProperty_KeepsItsInitializer_OnlyWithReflection(
         string serializer, int initOnly, int requiredInit, int requiredSettable)
     {

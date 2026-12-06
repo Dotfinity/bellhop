@@ -14,7 +14,7 @@ internal static class Nuspec
         (string Framework, (string Id, string Version)[] Dependencies)[]? groups = null,
         string[]? frameworkReferences = null)
     {
-        libFrameworks ??= ["net10.0"];
+        libFrameworks ??= ["net10.0", "net11.0"];
         groups ??= libFrameworks.Select(f => (f, Array.Empty<(string, string)>())).ToArray();
 
         var metadata = new XElement(Ns + "metadata",

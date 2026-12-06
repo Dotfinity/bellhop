@@ -61,7 +61,7 @@ public sealed class TracingTests
             ["bellhop.job.attempt"] = 1,
         });
         ShouldReference(execution, producer);
-        store.Job(id).TraceParent.Should().Be($"00-{producer.TraceId}-{producer.SpanId}-01", "the job stores its producer span's context");
+        store.Job(id).TraceParent.Should().Be(producer.Id, "the job stores its producer span's context");
     }
 
     [Fact]
@@ -221,7 +221,7 @@ public sealed class TracingTests
         await node.RunUntilAsync(() => store.Job(inside).State == JobState.Succeeded && store.Job(outside).State == JobState.Succeeded, "both jobs ran");
 
         store.Job(inside).TraceParent.Should().Be(
-            $"00-{application.TraceId}-{application.SpanId}-01", "no producer span was made, so the job stores the caller's span");
+            application.Id, "no producer span was made, so the job stores the caller's span");
         store.Job(outside).TraceParent.Should().BeNull("there was no trace to carry");
     }
 
@@ -329,7 +329,7 @@ public sealed class TracingTests
 
         await node.RunUntilAsync(() => spawned.Children.Count == 1, "the handler enqueued its child");
 
-        var callers = $"00-{application.TraceId}-{application.SpanId}-01";
+        var callers = application.Id;
         store.Job(parent).TraceParent.Should().Be(callers);
         store.Job(spawned.Children.Single().Id).TraceParent.Should().Be(callers, "the running job's stored context is carried over");
     }

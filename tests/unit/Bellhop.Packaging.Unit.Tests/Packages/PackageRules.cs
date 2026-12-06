@@ -7,7 +7,7 @@ namespace Bellhop.Packaging.Tests.Packages;
 public static partial class PackageRules
 {
     // Supported .NET versions only. Add a version here when it ships; remove one when it leaves support.
-    public static readonly IReadOnlyList<string> RequiredFrameworks = ["net10.0"];
+    public static readonly IReadOnlyList<string> RequiredFrameworks = ["net10.0", "net11.0"];
 
     /// <summary>Registration extension classes may live in the namespace they extend, so AddBellhop needs no using.</summary>
     public static readonly IReadOnlyList<string> RegistrationNamespaces =

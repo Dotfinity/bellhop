@@ -84,14 +84,14 @@ public sealed class OptionsBindingTests
 
     [Fact]
     [Trait("Req", "TECH-10")]
-    public void Options_AreRegisteredWithValidateOnStart()
+    public async Task Options_AreRegisteredWithValidateOnStart()
     {
         using var host = HostingTesting.Build(
             bellhop => bellhop.AddWorker(),
             new Dictionary<string, string?> { ["Bellhop:PollInterval"] = "-00:00:01", ["Bellhop:Worker:Concurrency"] = "0" });
 
-        var failure = FluentActions.Invoking(() => host.Services.GetRequiredService<IStartupValidator>().Validate())
-            .Should().Throw<AggregateException>().Which;
+        var failure = (await FluentActions.Awaiting(host.ValidateOnStartAsync)
+            .Should().ThrowAsync<AggregateException>()).Which;
         failure.InnerExceptions.OfType<OptionsValidationException>().Select(e => e.OptionsType)
             .Should().BeEquivalentTo([typeof(BellhopOptions), typeof(BellhopWorkerOptions)]);
     }

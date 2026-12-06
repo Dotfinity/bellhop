@@ -25,7 +25,8 @@
     <ProjectReference Include="..\Bellhop.Analyzers\Bellhop.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
 
-  <PropertyGroup>
+  <!-- Runs for one target only: the analyzers' package path is the same for every target, and a second copy fails pack. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
     <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);BellhopPackAnalyzers</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
 

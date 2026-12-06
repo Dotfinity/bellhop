@@ -32,12 +32,12 @@ public sealed class ClockSkewTests
     [Fact]
     [Trait("Req", "REQ-45")]
     [Trait("Req", "TECH-10")]
-    public void ClockSkewThreshold_IsBoundFromTheBellhopSection()
+    public async Task ClockSkewThreshold_IsBoundFromTheBellhopSection()
     {
         using var host = HostingTesting.Build(configuration: new Dictionary<string, string?> { ["Bellhop:ClockSkewThreshold"] = "00:00:01" });
 
         host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.ClockSkewThreshold.Should().Be(TimeSpan.FromSeconds(1));
-        host.Services.GetRequiredService<IStartupValidator>().Validate();
+        await host.ValidateOnStartAsync();
     }
 
     [Theory]

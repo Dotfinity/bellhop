@@ -12,7 +12,7 @@ public sealed class HealthOptionsTests
     [Trait("Req", "REQ-48")]
     [Trait("Req", "REQ-49")]
     [Trait("Req", "REQ-50")]
-    public void NothingConfigured_GivesTheDefaults()
+    public async Task NothingConfigured_GivesTheDefaults()
     {
         using var host = HostingTesting.Build();
 
@@ -23,7 +23,7 @@ public sealed class HealthOptionsTests
         (options.FailureThreshold, options.FailureWindow).Should().Be((50, TimeSpan.FromMinutes(5)));
         options.MinNodesAlive.Should().Be(1);
         options.HealthyAfterPasses.Should().Be(3);
-        host.Services.GetRequiredService<IStartupValidator>().Validate();
+        await host.ValidateOnStartAsync();
     }
 
     [Fact]
@@ -104,10 +104,10 @@ public sealed class HealthOptionsTests
     [InlineData("MinNodesAlive", "1000")]
     [InlineData("HealthyAfterPasses", "1")]
     [InlineData("HealthyAfterPasses", "100")]
-    public void ThresholdAtTheEdgeOfItsRange_IsAccepted(string option, string value)
+    public async Task ThresholdAtTheEdgeOfItsRange_IsAccepted(string option, string value)
     {
         using var host = HostingTesting.Build(configuration: new Dictionary<string, string?> { [$"Bellhop:{option}"] = value });
 
-        host.Services.GetRequiredService<IStartupValidator>().Validate();
+        await host.ValidateOnStartAsync();
     }
 }

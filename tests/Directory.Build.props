@@ -3,8 +3,13 @@
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
   <!-- Only *.Tests projects are test executables, so a shared helper library here stays a library. -->
+  <!--
+    Unit and integration tests run on every runtime the packages target. The e2e tests build their own apps and
+    processes for net10.0 and test the packed packages, where a net11.0 consumer covers the second target.
+  -->
   <PropertyGroup>
-    <TargetFrameworks>net10.0</TargetFrameworks>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <TargetFrameworks Condition="$(MSBuildProjectDirectory.Replace('\', '/').Contains('/tests/e2e/'))">net10.0</TargetFrameworks>
     <IsBellhopTestProject>$(MSBuildProjectName.EndsWith('.Tests'))</IsBellhopTestProject>
   </PropertyGroup>
 

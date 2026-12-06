@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Bellhop.Tests.TestSupport;
 
@@ -38,6 +39,17 @@ public static class HostingTesting
         var builder = Builder(configuration);
         builder.Services.AddBellhop(configure);
         return builder.Build();
+    }
+
+    /// <summary>Runs the options validation the host runs on start, through the contract that host calls.</summary>
+    public static async Task ValidateOnStartAsync(this IHost host)
+    {
+#if NET11_0_OR_GREATER
+        await host.Services.GetRequiredService<IAsyncStartupValidator>().ValidateAsync(TestContext.Current.CancellationToken);
+#else
+        host.Services.GetRequiredService<IStartupValidator>().Validate();
+        await Task.CompletedTask;
+#endif
     }
 
     internal static BellhopHostedService Node(this IHost host) =>
