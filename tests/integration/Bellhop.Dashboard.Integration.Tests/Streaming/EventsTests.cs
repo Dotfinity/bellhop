@@ -133,23 +133,6 @@ public sealed class EventsTests
     }
 
     [Fact]
-    [Trait("Req", "TECH-89")]
-    public async Task NoEndpointTheHostMaps_IsASignalRHub_AndTheDashboardReferencesNoSignalR()
-    {
-        await using var app = await OverviewApp.StartAsync();
-
-        var endpoints = app.App.App.Services.GetRequiredService<EndpointDataSource>().Endpoints;
-
-        endpoints.Should().Contain(e => e.DisplayName!.Contains("/api/events", StringComparison.Ordinal), "the live updates are mapped");
-        endpoints.SelectMany(e => e.Metadata).Select(m => m.GetType().Namespace ?? "")
-            .Should().NotContain(n => n.StartsWith("Microsoft.AspNetCore.SignalR", StringComparison.Ordinal));
-        typeof(BellhopDashboardConventionBuilder).Assembly.GetReferencedAssemblies().Select(a => a.Name)
-            .Should().NotContain(n => n!.Contains("SignalR", StringComparison.OrdinalIgnoreCase));
-        File.ReadAllText(Path.Combine(DashboardSources.Project, "Bellhop.Dashboard.csproj"))
-            .Should().NotContain("SignalR", "TECH-89: the dashboard depends on no SignalR package");
-    }
-
-    [Fact]
     [Trait("Req", "REQ-315")]
     [Trait("Req", "NFR-47")]
     public async Task UnderAPathBase_TheStreamIsServedUnderIt()

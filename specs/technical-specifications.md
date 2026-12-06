@@ -842,6 +842,7 @@ Format: refiner-tech/1
 - **Strength:** must
 - **Status:** approved
 - **Source:** requirements.md §4.10 DSH-7
+- **Rationale:** Each stream reads the shared store, so any node answers any request with no sticky sessions, backplane or WebSocket set-up at the proxy; SignalR needs those, and failed behind reverse proxies and path bases in comparable dashboards (research.md, T5). A hub would also tie the dashboard to the host's SignalR configuration, and would save little: the stream code is mostly the store polling, the send-on-change compare and the access re-check, which a hub needs as well. Not enforced by a test (decided by the owner on 2026-12-06): bringing SignalR in is a visible design change for review to catch.
 
 ## TECH-90 — API explorer exclusion
 

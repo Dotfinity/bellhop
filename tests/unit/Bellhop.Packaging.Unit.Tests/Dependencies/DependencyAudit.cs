@@ -136,13 +136,6 @@ public static class DependencyAudit
         "Microsoft.EntityFrameworkCore.Relational",
     };
 
-    /// <summary>The dashboard's live updates are Server-Sent Events: no package may bring in SignalR, client or server.</summary>
-    public static IEnumerable<string> SignalRViolations(string packageId, RuntimeDependencies dependencies) =>
-        dependencies.Packages
-            .Where(p => p.Id.Contains("SignalR", StringComparison.OrdinalIgnoreCase))
-            .DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(p => $"TECH-89: {packageId} depends on {p.Id} {p.Version}; the dashboard's live updates use Server-Sent Events, not SignalR.");
-
     /// <summary>The Redis store's package, the one first-party package that may depend on a Redis client.</summary>
     public const string RedisPackage = "Bellhop.Redis";
 

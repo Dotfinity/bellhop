@@ -252,39 +252,6 @@ public sealed class DependencyAuditTests
     }
 
     [Theory]
-    [Trait("Req", "TECH-89")]
-    [InlineData("Microsoft.AspNetCore.SignalR")]
-    [InlineData("Microsoft.AspNetCore.SignalR.Client")]
-    [InlineData("Microsoft.AspNetCore.SignalR.Protocols.MessagePack")]
-    [InlineData("Microsoft.Azure.SignalR")]
-    public void SignalRInTheDashboard_Fails(string id)
-    {
-        var assets = Assets(direct: [id], packages: new() { [id] = [] });
-
-        DependencyAudit.SignalRViolations("Bellhop.Dashboard", Read(assets)).Should().ContainSingle().Which.Should().StartWith("TECH-89").And.Contain(id);
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-89")]
-    public void SignalRReachedTransitively_Fails()
-    {
-        var assets = Assets(
-            direct: ["Some.Realtime"],
-            packages: new() { ["Some.Realtime"] = ["Microsoft.AspNetCore.SignalR.Common"], ["Microsoft.AspNetCore.SignalR.Common"] = [] });
-
-        DependencyAudit.SignalRViolations("Bellhop.Dashboard", Read(assets)).Should().ContainSingle().Which.Should().Contain("Microsoft.AspNetCore.SignalR.Common");
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-89")]
-    public void NoSignalRPackage_Passes()
-    {
-        var assets = Assets(direct: ["Microsoft.Extensions.Options"], packages: new() { ["Microsoft.Extensions.Options"] = [] });
-
-        DependencyAudit.SignalRViolations("Bellhop.Dashboard", Read(assets)).Should().BeEmpty();
-    }
-
-    [Theory]
     [Trait("Req", "TECH-52")]
     [InlineData("3.4.20")]
     [InlineData("3.4.35")]
