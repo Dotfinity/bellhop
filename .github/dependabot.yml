@@ -5,6 +5,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    ignore:
+      # Pinned to the Roslyn of the oldest supported .NET 10 SDK so every SDK loads the analyzers; see Directory.Packages.props.
+      - dependency-name: Microsoft.CodeAnalysis.CSharp
 
   - package-ecosystem: github-actions
     directory: /
