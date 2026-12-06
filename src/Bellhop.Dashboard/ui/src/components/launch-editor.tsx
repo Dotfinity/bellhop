@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { JsonSchema } from "@/lib/api";
 
-// What the dashboard hands a custom launch editor's mount(element, context), as docs/production.md documents it.
+// What the dashboard hands a custom launch editor's mount(element, context), as docs/dashboard.md documents it.
 interface EditorContext {
   jobName: string;
   schema: JsonSchema | null;

@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 namespace Bellhop.Docs.Tests.Operations;
 
 /// <summary>
-/// The production page's view and operate policies, on an application in Production: Support users view and are
+/// The dashboard access page's view and operate policies, on an application in Production: Support users view and are
 /// refused every operate action, Admins operate, and an anonymous request is challenged.
 /// </summary>
 public sealed class DashboardAccessTests : IAsyncLifetime

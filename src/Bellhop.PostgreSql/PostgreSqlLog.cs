@@ -25,7 +25,7 @@ internal static partial class PostgreSqlLog
             "{Position}, but the oldest transaction running on this PostgreSQL server is {Horizon}: the database was " +
             "restored or replicated into another cluster, whose transaction ids are lower. The rule alerts none of the " +
             "dead-letters, failed attempts or missed and late occurrences it watches until the server's transactions pass " +
-            "that position. Reset the positions as docs/production.md says under \"Moving the database to another cluster\".")]
+            "that position. Reset the positions as docs/alerts.md says under \"Moving the database to another cluster\".")]
     public static partial void NotificationEventPositionsAhead(ILogger logger, string rule, string schema, long position, long horizon);
 
     [LoggerMessage(EventId = 4004, EventName = "NotificationRatesBehind", Level = LogLevel.Warning,

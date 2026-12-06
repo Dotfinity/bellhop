@@ -170,7 +170,7 @@ public sealed class InventoryCommandTests(RedisInventory inventory) : IClassFixt
 
     /// <summary>
     /// Every list of the dashboard's JSON API, on the store of a million jobs, answers one page of at most its documented
-    /// size (docs/production.md, "The dashboard's lists"), full here as the store holds more, and names the next page where
+    /// size (docs/dashboard.md, "The dashboard's lists"), full here as the store holds more, and names the next page where
     /// more follow; the next page is another page of at most that size. Reading them all sends no KEYS or SCAN.
     /// </summary>
     [Fact]

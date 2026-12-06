@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 namespace Bellhop.Docs.Tests.Operations;
 
 /// <summary>
-/// The production page's API keys, on an application in Production: an Admin creates a key, the page's script reads
+/// The dashboard access page's API keys, on an application in Production: an Admin creates a key, the page's script reads
 /// with it, a view key is refused an operate action and a key cannot create another, and once revoked the key is refused.
 /// </summary>
 public sealed class DashboardApiKeysTests : IAsyncLifetime

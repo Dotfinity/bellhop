@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 namespace Bellhop.Docs.Tests.Operations;
 
 /// <summary>
-/// The production page's roles, on an application in Production: Support users view and are refused every operate
+/// The dashboard access page's roles, on an application in Production: Support users view and are refused every operate
 /// action, Admins operate, a user in neither role is forbidden and an anonymous request is challenged.
 /// </summary>
 public sealed class DashboardRolesTests : IAsyncLifetime

@@ -10,12 +10,12 @@ using Microsoft.Extensions.Hosting;
 namespace Bellhop.Docs.Tests.Operations;
 
 /// <summary>
-/// The production page's alerts example: the snippet's code rule and the configuration read from the page itself load
+/// The alerts page's example: the snippet's code rule and the configuration read from the page itself load
 /// as the page says, the code's backlog rule replacing the configuration's.
 /// </summary>
 public sealed class AlertsTests
 {
-    private const string Section = "## Alerts";
+    private const string Section = "# Alerts";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -25,7 +25,7 @@ public sealed class AlertsTests
     [Trait("Req", "TECH-129")]
     public async Task TheSnippetAndTheConfigurationOnThePage_LoadBothRules_TheCodesBacklogReplacingTheConfigurations()
     {
-        var page = Repository.Read("docs/production.md");
+        var page = Repository.Read("docs/alerts.md");
         var json = DocSnippets.ReadBlocks(page[page.IndexOf(Section, StringComparison.Ordinal)..])
             .First(block => block.Language == "json").Text;
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Development" });

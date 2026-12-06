@@ -213,7 +213,11 @@ The full documentation is in the Bellhop repository under `docs/`, online at
 | `getting-started.md` | The five-minute app, complete with authentication stand-ins |
 | `concepts.md` | Guarantees, leases, retries, timeouts, misfires, overlap, time zones, HTTP jobs |
 | `options.md` | Every option with its default and when to change it |
-| `production.md` | Dashboard access rules, basic auth, API keys, per-store notes, alerts |
+| `health-checks.md` | The readiness check, and what the Redis store reports after a reset |
+| `dashboard-access.md` | Dashboard access rules, basic auth, API keys |
+| `dashboard.md` | The dashboard's pages, launching jobs, recurring jobs |
+| `sql-stores.md` | PostgreSQL, SQLite and SQL Server notes, sharing a store |
+| `alerts.md` | Notification rules, channels, cooldowns and delivery |
 | `testing.md` | The harness and inline execution in full |
 | `migrating-from-hangfire.md` | Each Hangfire call and what it becomes |
 | `recipes.md` | Distributed lock, `[Lock]` middleware, mediator bridge, custom `ISchedule` |

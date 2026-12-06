@@ -11,7 +11,7 @@ using Microsoft.Extensions.Time.Testing;
 namespace Bellhop.Docs.Tests.Operations;
 
 /// <summary>
-/// The production page's health endpoints: readiness reports the Bellhop check, and liveness runs no check, so a store
+/// The health checks page's endpoints: readiness reports the Bellhop check, and liveness runs no check, so a store
 /// outage takes the node out of readiness and never fails liveness.
 /// </summary>
 public sealed class HealthEndpointsTests

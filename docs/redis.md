@@ -1,6 +1,6 @@
 # The Redis store
 
-The Redis store (`dotnet add package Bellhop.Redis --prerelease`) keeps every job, schedule and recurring job on a Redis or Redis-compatible server. It is fast, and it is not a database: read what it can lose, below, before you choose it for jobs you cannot afford to lose. When every job matters, use [PostgreSQL](production.md#postgresql) or [SQL Server](production.md#sql-server), or one of the durable servers named under "Durable servers".
+The Redis store (`dotnet add package Bellhop.Redis --prerelease`) keeps every job, schedule and recurring job on a Redis or Redis-compatible server. It is fast, and it is not a database: read what it can lose, below, before you choose it for jobs you cannot afford to lose. When every job matters, use [PostgreSQL](sql-stores.md#postgresql) or [SQL Server](sql-stores.md#sql-server), or one of the durable servers named under "Durable servers".
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Redis/RedisRegistration.cs#redis-registration -->
 ```csharp
@@ -13,7 +13,7 @@ builder.Services.AddBellhop(bellhop => bellhop
 
 ## No transactional enqueue
 
-Transactional enqueue is not available on the Redis store: a job cannot be created inside your application's database transaction, because Redis cannot take part in it. Passing `EnqueueOptions.Transaction`, or calling `dbContext.EnqueueAsync`, fails with `NotSupportedException` and stores nothing. When a job must exist exactly when your data is committed, keep the jobs in the database that holds the data: the [PostgreSQL](production.md#postgresql), [SQL Server](production.md#sql-server) and [SQLite](production.md#sqlite) stores support it, as [enqueueing inside the application's transaction](concepts.md#enqueueing-inside-the-applications-transaction) describes.
+Transactional enqueue is not available on the Redis store: a job cannot be created inside your application's database transaction, because Redis cannot take part in it. Passing `EnqueueOptions.Transaction`, or calling `dbContext.EnqueueAsync`, fails with `NotSupportedException` and stores nothing. When a job must exist exactly when your data is committed, keep the jobs in the database that holds the data: the [PostgreSQL](sql-stores.md#postgresql), [SQL Server](sql-stores.md#sql-server) and [SQLite](sql-stores.md#sqlite) stores support it, as [enqueueing inside the application's transaction](concepts.md#enqueueing-inside-the-applications-transaction) describes.
 
 ## What can be lost
 
@@ -28,7 +28,7 @@ A Redis server acknowledges a write before it is safe on disk or on a replica. T
 - **A failover to a server whose clock is behind** is reported as a reset, whether or not data was lost: the marker carries the server's time, so the next marker that server writes is older than the one the workers saw. Keep the servers' clocks synchronised.
 - **Eviction.** A server that evicts keys at maxmemory can delete any job's data, one key at a time, and no reset is detected. See the next section.
 
-What a detected reset means, what to check after it and how to acknowledge it on the dashboard are under [health checks](production.md#health-checks) on the production page.
+What a detected reset means, what to check after it and how to acknowledge it on the dashboard are on the [health checks](health-checks.md) page.
 
 ## The store refuses to start unless maxmemory-policy is noeviction
 

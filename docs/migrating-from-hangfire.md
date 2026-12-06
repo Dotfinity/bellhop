@@ -162,7 +162,7 @@ var app = builder.Build();
 app.MapBellhopDashboard("/jobs").RequireAuthorization("Admins");
 ```
 
-`AddJobsFromAssemblyContaining` registers every job type and handler of an assembly. A process that only enqueues registers `AddClient()` instead of `AddWorker`. Outside Development the application does not start with a dashboard that has no authorization requirement: map it with the authorization your application already uses, as [running in production](production.md#the-dashboards-access-rules) describes.
+`AddJobsFromAssemblyContaining` registers every job type and handler of an assembly. A process that only enqueues registers `AddClient()` instead of `AddWorker`. Outside Development the application does not start with a dashboard that has no authorization requirement: map it with the authorization your application already uses, as [running in production](dashboard-access.md) describes.
 
 ## Running both while you move
 

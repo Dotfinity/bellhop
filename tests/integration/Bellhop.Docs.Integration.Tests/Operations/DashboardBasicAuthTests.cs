@@ -9,7 +9,7 @@ using Microsoft.Extensions.Configuration;
 namespace Bellhop.Docs.Tests.Operations;
 
 /// <summary>
-/// The production page's basic authentication, on an application in Production: the page's program makes each hash,
+/// The dashboard access page's basic authentication, on an application in Production: the page's program makes each hash,
 /// the page's configuration, with those hashes in place of its placeholders, configures the users, and the page's
 /// mapping protects the dashboard, so alice operates, support only views, and anyone else is asked to sign in.
 /// </summary>
@@ -98,8 +98,8 @@ public sealed class DashboardBasicAuthTests : IAsyncLifetime
     // The page's JSON example of the users and the lockout's settings.
     private static string PagesConfiguration()
     {
-        var page = Repository.Read("docs/production.md").Replace("\r\n", "\n", StringComparison.Ordinal);
-        var section = page[page.IndexOf("### Basic authentication", StringComparison.Ordinal)..];
+        var page = Repository.Read("docs/dashboard-access.md").Replace("\r\n", "\n", StringComparison.Ordinal);
+        var section = page[page.IndexOf("## Basic authentication", StringComparison.Ordinal)..];
         var start = section.IndexOf("```json\n", StringComparison.Ordinal) + "```json\n".Length;
         return section[start..section.IndexOf("```", start, StringComparison.Ordinal)];
     }
