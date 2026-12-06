@@ -9,6 +9,6 @@ A major release may break that. Each major release from 2.0 on has one page here
 - **Upgrading from N-1.x:** the steps, in order, from the last release of the previous major.
 - **Breaking changes:** every change that can break an application, store or client written against the previous major, with what to do about each.
 
-Before a major release removes an API, the API is deprecated for at least one minor release. A deprecated API carries a warning with its own Bellhop id, listed in [diagnostics](../diagnostics.md#deprecated-apis).
+Before a major release removes an API, the API is deprecated for at least one minor release. A deprecated API carries a warning with its own Bellhop id, listed under [Deprecated APIs](../diagnostics.md#deprecated-apis) on the diagnostics page.
 
 1.0 is the first supported release, so it has no page here.

@@ -1,8 +1,8 @@
 # After a Redis reset
 
-The Redis store detects that its data was reset, as after `FLUSHALL`, a restore from an older copy or a failover to a lagging replica. Worker nodes then pause claims for one `LeaseDuration` while the store reconciles. Settings made at runtime may have been lost, so the check reports Degraded until an operator acknowledges the reset on the dashboard.
+The Redis store detects that its data was reset, as after `FLUSHALL`, a restore from an older copy or a failover to a lagging replica. This page is for whoever operates a Redis store. It follows a reset in order: how the store detects it, the pause that follows, what you check, how you acknowledge it, and what became of the jobs that were running.
 
-This page covers how a reset is detected, the pause that follows it, what it may have lost, how to acknowledge it, and what becomes of the jobs that were running. The resets the store cannot detect are listed under [What can be lost](redis.md#what-can-be-lost).
+The resets the store cannot detect are listed under [What can be lost](redis.md#what-can-be-lost).
 
 ## How a reset is detected
 
@@ -12,7 +12,7 @@ A rollback to data less than `RecurringReconcileInterval` old is not detected.
 
 ## The pause while the store reconciles
 
-The Redis store reports Degraded while it reconciles. Every worker node pauses claims and recurring occurrences while it writes its registration and code-defined recurring jobs again. The pause lasts one `LeaseDuration` (60 seconds) after that started, so running jobs re-assert their leases first.
+After a reset the store reconciles. Every worker node pauses claims and recurring occurrences while it writes its registration and code-defined recurring jobs again. The pause lasts one `LeaseDuration` (60 seconds) after that started, so running jobs re-assert their leases first. The health check reports Degraded while the store reconciles.
 
 The other workers join silently (`StoreReconciliationJoined`, 4317), and each logs `StoreReconciled` (4318) when its pause ends.
 
@@ -22,15 +22,9 @@ During the pause:
 - Due recurring instants are handled by their misfire policy when the pause ends.
 - A trigger-now fails with a message that says to try again.
 
-## A new server
-
-The first worker on a new server does the same without a report (`StoreInitialised`, 4316), so the first claim on a new installation waits one `LeaseDuration`. A first marker on a new server records nothing.
-
-Nodes without the worker, and a `BellhopTestHarness` worker, which the test drives, never write the marker: on a server that only they use, nothing is claimed until a worker node starts. Inline execution is refused the same way: its call throws and the job stays enqueued.
-
 ## What a reset may have lost
 
-The worker that detected a reset also logs `StoreResetStateLost` (4320, Error). These may have been lost and are back at their defaults:
+The worker that detected a reset also logs `StoreResetStateLost` (4320, Error). Settings made at runtime may have been lost and are back at their defaults:
 
 - runtime-defined recurring jobs;
 - the maintenance pause;
@@ -42,17 +36,18 @@ Nodes keep no copy of them, so set again what you still need.
 
 ## Acknowledging a reset
 
-Every node that uses the store, worker or not, reports Degraded until an operator acknowledges the reset on the dashboard, long after the reconciliation has ended. The result carries the reset's time in `redis.unacknowledged_reset`.
+Because those settings may have been lost, the health check reports Degraded until an operator acknowledges the reset on the dashboard. It does so on every node that uses the store, worker or not, long after the reconciliation has ended. The check's result carries the reset's time in `redis.unacknowledged_reset`.
 
 ### On the dashboard
 
-While a reset is unacknowledged, the dashboard's Overview page shows it in a warning banner with its time and what may have been lost.
+While a reset is unacknowledged, the dashboard's Overview page shows it in a warning banner with its time and what may have been lost. The **Acknowledge** button needs operate permission, and a viewer sees the banner without it.
 
-1. Check the settings the banner lists, and set again what you still need.
-2. Press **Acknowledge** on the banner.
-3. Confirm.
+1. Check the settings the banner lists.
+2. Set again the ones you still need.
+3. Press **Acknowledge** on the banner.
+4. Confirm.
 
-The button needs operate permission, and a viewer sees the banner without it. The dashboard's audit log names the action `acknowledge store reset` and the reset's time.
+The dashboard's audit log names the action `acknowledge store reset` and the reset's time.
 
 ### Through the JSON API
 
@@ -119,6 +114,12 @@ A run that finishes after the reset without its record keeps its outcome in a mi
 - A success's result and the job's continuations and batch are not kept.
 
 </details>
+
+## A new server
+
+The first worker on a new server reconciles the same way, with the same pause but without a report (`StoreInitialised`, 4316). So the first claim on a new installation waits one `LeaseDuration`. A first marker on a new server records no reset.
+
+Nodes without the worker, and a `BellhopTestHarness` worker, which the test drives, never write the marker: on a server that only they use, nothing is claimed until a worker node starts. Inline execution is refused the same way: its call throws and the job stays enqueued.
 
 ## Next steps
 

@@ -16,9 +16,14 @@ The core package carries the analyzers, so every application that installs a Bel
 
 ## Deprecated APIs
 
-A public API is deprecated at least one minor release before a major release removes it. A deprecated API carries `[Obsolete]` with a Bellhop diagnostic id from `BELLHOP900` to `BELLHOP999` and a link to its entry below, so a project that uses it gets a warning it can suppress by that id, never the compiler's general `CS0618`. Each id names one deprecation and is never reused.
+A public API is deprecated at least one minor release before a major release removes it. A deprecated API carries `[Obsolete]` with a Bellhop diagnostic id from `BELLHOP900` to `BELLHOP999` and a link to its entry below. A project that uses it gets a warning it can suppress by that id, never the compiler's general `CS0618`. Each id names one deprecation and is never reused.
+
+No API is deprecated in 1.0, so the table has no rows yet.
 
 | Id | Deprecated in | Removed in | API | Use instead |
 |---|---|---|---|---|
 
-No API is deprecated in 1.0.
+## Next steps
+
+- [Upgrading](upgrading/README.md): how a major release removes a deprecated API, and what each upgrade page holds.
+- [Event ids](event-ids.md): the ids Bellhop logs with while an application runs.

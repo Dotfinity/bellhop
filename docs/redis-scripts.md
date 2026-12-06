@@ -6,7 +6,7 @@ This page is for anyone who changes the store's scripts, or audits what they may
 
 ## Time comes from the caller
 
-ARGV[1] is the time of the store call, read with one TIME from the server that runs the script, as a decimal string of microseconds. A script never calls TIME and never uses a node's clock, so it is deterministic: run twice on the same data with the same KEYS and ARGV, it makes the same writes and returns the same reply.
+ARGV[1] is the time of the store call, read with one TIME from the server that runs the script, as a decimal string of microseconds. A script never calls TIME and never uses a node's clock, so it is deterministic. Run twice on the same data with the same KEYS and ARGV, it makes the same writes and returns the same reply.
 
 The exceptions are times the store contract has a node give:
 
@@ -16,8 +16,8 @@ The exceptions are times the store contract has a node give:
 
 ## Every key is declared
 
-- Every key a script reads or writes is in its KEYS, and all KEYS of one call share one hash tag, `_shared`.
-- The KEYS are the keys of one namespace or store-wide keys. A script that spans store-wide keys (below) may take both, and no call takes the keys of two namespaces.
+- Every key a script reads or writes is in its KEYS, and all KEYS of one call share one hash tag, `_shared`. [Composing a key](redis-key-layout.md#composing-a-key) shows how a key's name is built.
+- The KEYS are the keys of one namespace or store-wide keys. A script that [spans store-wide keys](#spanning-store-wide-keys) may take both, and no call takes the keys of two namespaces.
 - A script builds no key name of its own. So the store reads what it needs to name a call's keys first, and the script checks that what it was given still holds.
 
 ## Spanning store-wide keys
@@ -26,11 +26,11 @@ Some scripts must check or change store-wide state atomically with a namespace's
 
 Every key of the store has the one hash tag, so such a call is in one slot and atomic on every topology, a Cluster included.
 
-These are the spanning scripts:
+These are the spanning scripts. The store-wide keys they name are the rows without a namespace in the [key table](redis-key-layout.md#keys).
 
-- `claim-job` reads the processing controls, the queues' running counts, the throttles, the concurrency counters and the rate-limit starts, and enters the key it takes in the concurrency keys held, in the step that claims.
-- `end-runs` frees a run's slot in the running counts and its concurrency counter, and takes the key out of the concurrency keys held as its last run ends, in the step that ends it. In the same step it also logs the dead-letters and failed attempts it makes in the store-wide alert logs, and counts the failure rates.
-- `write-recurring` reads and writes the register of recurring job names, unique across the store, in the step that adds or removes a recurring job, and reads the maintenance pause in the step that triggers one. In the same step it also logs the misses and occurrence starts it makes in the store-wide alert logs.
+- `claim-job` reads the processing controls, the queues' running counts, the throttles, the concurrency counters and the rate-limit starts. It enters the key it takes in the concurrency keys held. Both happen in the step that claims.
+- `end-runs` frees a run's slot in the running counts and its concurrency counter, and takes the key out of the concurrency keys held as its last run ends, in the step that ends it. In the same step it also logs the dead letters and failed attempts it makes in the store-wide alert logs, and counts the failure rates.
+- `write-recurring` reads and writes the register of recurring job names, unique across the store, in the step that adds or removes a recurring job. It reads the maintenance pause in the step that triggers one. In the same step it also logs the misses and occurrence starts it makes in the store-wide alert logs.
 - `decide-occurrences` logs each occurrence it starts in the store-wide alert log of occurrence starts, in the step that starts it.
 - `recreate-run` counts a re-created run again in the running counts, its concurrency counter and the concurrency keys held, in the step that writes its record.
 - `create-jobs` and `record-heartbeat`, like `write-recurring`, record the store's namespace in the register of namespaces in the step of its first create, heartbeat or recurring job write, so that write stays one script. A store's later calls of the three leave the register out of their KEYS.
@@ -49,7 +49,7 @@ A script answers `STALE` when what the store read to name its keys has changed, 
 - a recurring job's waiting and active occurrences;
 - the record of the alert rule version an evaluation read.
 
-The script has then changed nothing but the generation marker and the reset record (below). The store reads again and calls it again, in the same store call with the same time, and changes nothing in between.
+The script has then changed nothing but [the generation marker](#the-generation-marker) and [the reset record](#the-reset-record). The store reads again and calls it again, in the same store call with the same time, and changes nothing in between.
 
 ## Resolution in the same step
 
@@ -72,7 +72,7 @@ Code several scripts share is a part under `src/Bellhop.Redis/Scripts/Parts`, em
 A script that uses several of these parts begins with them in this order:
 
 1. `Parts/generation.lua` reads the generation marker. It comes first in `claim-job`, `renew-lease`, `end-runs`, `write-recurring`, `decide-occurrences`, `generation` and `recreate-run`.
-2. `Parts/resolve.lua` is the resolution above. It begins `cancel-job` and `remove-jobs`, and follows `Parts/generation.lua` in `end-runs`, `write-recurring`, `decide-occurrences` and `recreate-run`.
+2. `Parts/resolve.lua` is the resolution described under [Resolution in the same step](#resolution-in-the-same-step). It begins `cancel-job` and `remove-jobs`, and follows `Parts/generation.lua` in `end-runs`, `write-recurring`, `decide-occurrences` and `recreate-run`.
 3. `Parts/outcome.lua` records a recurring job's last outcome and keeps its active set. It follows `Parts/resolve.lua` in the scripts that finish or cancel jobs, and begins `requeue-job`.
 4. `Parts/cancel.lua` cancels a job from a record of its keys, as `cancel-job` does. It follows the parts before it in `cancel-job`, the two recurring scripts and `recreate-run`.
 5. `Parts/create.lua` writes a new job from its create record. It begins `create-jobs`, and follows the parts before it in the recurring scripts.
@@ -85,7 +85,9 @@ A script that uses several of these parts begins with them in this order:
 
 ## The generation marker
 
-The generation marker reveals a flush or a rollback. A script that begins with `Parts/generation.lua` reads it before its own effect, and takes the part's four arguments last:
+The generation marker reveals a flush or a rollback. Each namespace has one, in the `generation` row of the [key table](redis-key-layout.md#keys).
+
+A script that begins with `Parts/generation.lua` reads it before its own effect, and takes the part's four arguments last:
 
 1. the KEYS position of the namespace's generation hash;
 2. the KEYS position of its reset record;
@@ -135,7 +137,7 @@ The part's `resetSince` tells a script that acts on a run whether the store was 
 
 A reset also erases the layout version in `{_shared}:store`. No other write records it again before a start migrates, so every node would report the store's schema as version 0 until then.
 
-So when a reply starts a reconciliation on a worker node (a reset, a first marker or a join), the node runs `restore-layout` before the call returns. The script records the version the node expects only where the field is missing, and leaves a present one, older or newer, for a migration to judge. The command baseline has no HSETNX, so the script reads the field first.
+So when a reply starts a reconciliation on a worker node (a reset, a first marker or a join), the node runs `restore-layout` before the call returns. The script records the version the node expects only where the field is missing, and leaves a present one, older or newer, for a migration to judge. The [command baseline](redis-key-layout.md#commands) has no HSETNX, so the script reads the field first.
 
 A restore that fails is logged (`LayoutVersionNotRestored`) and runs again with the node's next duties, at a claim or a heartbeat. Once one succeeds, the node runs it no more until its next reconciliation starts.
 
@@ -143,7 +145,7 @@ A restore that fails is logged (`LayoutVersionNotRestored`) and runs again with 
 
 ## The reset record
 
-`reset-record` keeps `{_shared}{<namespace>}:reset` once the generation part wrote it.
+`reset-record` keeps `{_shared}{<namespace>}:reset`, the `reset` row of the [key table](redis-key-layout.md#keys), once the generation part wrote it. The script does one of two things, `check` or `acknowledge`.
 
 `check` is run after each node heartbeat by a worker node that remembers a reset it detected, with that reset's value. It answers:
 
@@ -151,7 +153,7 @@ A restore that fails is logged (`LayoutVersionNotRestored`) and runs again with 
 - `acknowledged`, when the record holds that reset or a later one, acknowledged, and the node forgets the reset;
 - `unacknowledged` otherwise.
 
-`acknowledge` is run by the dashboard's acknowledgement (`POST {path}/api/store/reset/acknowledge`, from any node) with the reset the operator saw. It answers:
+`acknowledge` is run by the dashboard's acknowledgement (`POST {path}/api/store/reset/acknowledge`, where `{path}` is the path the dashboard is mapped at, from any node) with the reset the operator saw. It answers:
 
 - `none` without a record;
 - `other` when the record holds another reset;
@@ -175,7 +177,7 @@ When a lease renewal or a progress write of such a run answers `MISSING`, the st
 - `resetSince` holds;
 - the run's lease deadline has not passed by the call's time.
 
-It writes the hash again from the claim: Processing under the run's token, with its lease renewed (a progress write keeps the deadline) and `changed` the call's time. It puts the job back in every structure a Processing job is in:
+It writes the hash again from the claim: Processing under the run's token, with its lease renewed (a progress write keeps the deadline) and `changed` the call's time. It puts the job back in every structure a Processing job is in, each a row of the [key table](redis-key-layout.md#keys):
 
 - `leases`, `state:processing` and the node's working list;
 - `{_shared}:running`, its concurrency counter and `long-running`;
@@ -213,7 +215,7 @@ A run with a unique key takes it back. What the script does depends on the key's
 - A finished or missing holder gives the key up.
 - A Processing or Failed holder, still active and not one to cancel, keeps it. The script refuses the re-creation (`REFUSED`), writing nothing but the generation marker and the reset record. So the run is treated as any run whose record is gone, and two active jobs never hold one key.
 
-A Processing or Failed holder was claimed while the store was Ready, after an erasure outside a reset (a delete by hand or an eviction) took the run's hash, before the reset that let the run re-assert.
+A Processing or Failed holder comes about in this order: an erasure outside a reset (a delete by hand or an eviction) took the run's hash, the holder was then claimed while the store was Ready, and the reset that let the run re-assert came after.
 
 The store reads the holder first and passes it. The script answers `STALE` when the key's holder or what the cancellation resolves changed since, and the store reads again.
 
@@ -272,7 +274,7 @@ Some loops are bounded by what one job, one batch or one call holds instead, as 
 - An evaluation of an alert rule fires at most MaxFirings (up to 1,000) events or lost nodes of each kind it reads and the condition's subjects the store read.
 - A digest pass removes the capped subjects of each rule cooldown it ends.
 - `mark-unroutable` compares every live node of the namespace the store read, which the deployment's nodes bound.
-- `expire-api-keys` marks every Active dashboard API key of the namespace whose expiry has come, read with ZRANGEBYSCORE without LIMIT, as the contract makes the marking one step, which the keys operators created bound.
+- `expire-api-keys` marks every Active dashboard API key of the namespace whose expiry has come. It reads them with ZRANGEBYSCORE without LIMIT, as the contract makes the marking one step. The keys operators created bound the read.
 - `page-names` searches a set of names in as many steps as the count of its members has bits, each comparing the cursor with one name byte by byte.
 - `record-launch` finds the launches past the newest it keeps with one ZRANGE whose LIMIT offset is the number it keeps, at most 10,000, and removes them with one ZREMRANGEBYSCORE. That is one launch when every call keeps the same number, and at most the 10,000 a call may keep when a call keeps fewer than the one before.
 

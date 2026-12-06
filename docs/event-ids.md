@@ -2,8 +2,6 @@
 
 Bellhop logs every internal failure, and every event worth an alert, through `ILogger` with a stable event id and name, and with the job's id when it concerns one job. Filter and alert on the id: it never changes meaning, while the message may be reworded.
 
-The dashboard's failures to read jobs or write the answer (3008, 3009 and 3011) name the dashboard's path, not the job a request asked for. ASP.NET Core's request logging scope carries the request path, and with it the job id.
-
 ## Ranges
 
 Each package logs in a range of its own:
@@ -53,7 +51,13 @@ A failure that repeats, such as a store outage, is logged:
 2. at Debug while it lasts, with a "still failing" event, and again at the higher level once a minute;
 3. with a "recovered" event at Information when it ends.
 
+## Dashboard failures and the job id
+
+The dashboard's failures to read jobs or write the answer (3008, 3009 and 3011) name the dashboard's path, not the job a request asked for. ASP.NET Core's request logging scope carries the request path, and with it the job id.
+
 ## The catalogue
+
+The catalogue lists every event with its id, name, level and message, in one table per package, each ordered by id.
 
 <!-- event-ids:begin -->
 
@@ -401,3 +405,9 @@ A failure that repeats, such as a store outage, is logged:
 | 4202 | SqliteNotificationRatesCaughtUp | Information | The failure-rate counts of the SQLite database whose Bellhop tables have the prefix "{TablePrefix}" have caught up with the job transitions. |
 
 <!-- event-ids:end -->
+
+## Next steps
+
+- [Alerts](alerts.md): the rules and deliveries behind the notification events.
+- [Health checks](health-checks.md): the statuses that `NodeHealthWorsened` and `NodeHealthImproved` report.
+- [Diagnostics](diagnostics.md): the ids Bellhop reports when an application builds.

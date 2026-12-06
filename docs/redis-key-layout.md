@@ -9,7 +9,7 @@ This page is the contract between the Redis store (the Bellhop.Redis package) an
 
 Operators read it to inspect, back up or migrate a store. The rules every script of the store follows are on [Redis script rules](redis-scripts.md).
 
-The layout has a version, which is the Redis store's schema version. The store keeps it in the `layout` field of the store hash (below). What a node does with it at start depends on `Bellhop:AutoMigrate`:
+The layout has a version, which is the Redis store's schema version. The store keeps it in the `layout` field of the store hash, `<prefix>{_shared}:store` in the [key table](#keys). What a node does with it at start depends on `Bellhop:AutoMigrate`:
 
 - With it on, its default, the node records the version it expects, and migrates an older one.
 - With it off, a layout more than one version behind fails the start with a message that points here, and so does a layout newer than the node knows.
@@ -75,7 +75,7 @@ The store uses database 0 only, and never sends SELECT.
 
 The table follows these conventions:
 
-- Times are whole microseconds since the Unix epoch, from the server's clock. The exceptions are the dashboard API keys' and launches' times, which the calling node gives ("Dashboard API keys" and "Dashboard launches" below), and the node samples' times, which the node that took each gives ("Node samples" below).
+- Times are whole microseconds since the Unix epoch, from the server's clock. The exceptions are the dashboard API keys' and launches' times, which the calling node gives ([Dashboard API keys](#dashboard-api-keys) and [Dashboard launches](#dashboard-launches)), and the node samples' times, which the node that took each gives ([Node samples](#node-samples)).
 - A sorted-set score that is a time is exact: such numbers stay below 2^53.
 - A job's sequence number is its place in its namespace's creation order. Every index of jobs is scored by it, so an index pages in creation order.
 - Every member of a set, sorted set or list below is a job id, unless its row says otherwise.
@@ -263,7 +263,7 @@ A member of a batch gets its expiry by the batch's state:
 - A member that finishes while its batch has succeeded, its last member among them, gets its state's expiry.
 - The members that finished before their batch succeeded keep none: the step that makes the batch succeed touches only the member it moves, and the retention pass removes the others.
 
-A job whose hash has expired is still listed by the indexes until the retention pass trims it. Until then, the counts read from the indexes with ZCARD (the jobs per state, an index value's jobs, a query's count) include it, while the pages of jobs leave it out, as they read each job's hash.
+A job whose hash has expired is still listed by the indexes until the retention pass trims it. Until then, the counts read from the indexes with ZCARD include it: the jobs per state, an index value's jobs, a query's count. The pages of jobs leave it out, as they read each job's hash.
 
 The retention pass, RemoveExpiredJobsAsync, is the janitor: it never waits for an expiry to fire. A call works in these steps:
 
@@ -406,7 +406,7 @@ An event is logged only while a rule version reads its log, which its readers se
 A rule version's record is these, separated by colons, the node last:
 
 1. its id;
-2. its position among its events (dead-letters, failed attempts or misses);
+2. its position among its events (dead letters, failed attempts or misses);
 3. its position among occurrence starts;
 4. the heartbeat it has read lost nodes up to;
 5. the node it has read them up to (no node: every node at that heartbeat).
@@ -416,7 +416,7 @@ Its first evaluation records the version at the `events` counter's present and t
 A later evaluation works in these steps:
 
 1. It reads the version's events after its positions, at most MaxFirings of each log, and whether each one's job, miss record and occurrence are still stored, across every namespace.
-2. The evaluate-notification-rule script checks the lease and that the version's record is still the one read (`STALE` otherwise).
+2. The evaluate-notification-rule script checks the lease and that the version's record is still the one read (`STALE` otherwise, as [Reading first](redis-scripts.md#reading-first) describes).
 3. The script fires each event not yet marked for the rule's name, and marks it.
 4. It moves the version on: to the last event read when the page was full, else to the `events` counter as read before the events.
 5. It drops from each log what every version reading it has read past, and the marks of events no longer logged.
@@ -426,7 +426,7 @@ Lost nodes have no log. An evaluation reads each namespace's `node-heartbeats` b
 The conditions are read again at every evaluation, from every namespace `{_shared}:namespaces` names:
 
 - the queues' ready lists;
-- the throttles, `{_shared}:concurrency-keys` with each key's running count, and the starts of each rate-limit key with a rate limit; then, for each key at its limit, each namespace's `concurrency:<key>:waiting` or `rate:<key>:waiting` ("Throttle keys" below);
+- the throttles, `{_shared}:concurrency-keys` with each key's running count, and the starts of each rate-limit key with a rate limit; then, for each key at its limit, each namespace's `concurrency:<key>:waiting` or `rate:<key>:waiting` ([Throttle keys](#throttle-keys));
 - the NextRunAt set and waiting occurrences;
 - the failure-rate counts.
 
@@ -458,7 +458,7 @@ The page is read in steps:
 
 Steps go on until the page is full or the set ends. A job id's ordinal order is its sequence order, so a cursor that is not a stored id still starts the page at the right place.
 
-A reset erases the sets with the jobs they list.
+A reset, which [After a Redis reset](redis-reset.md) describes, erases the sets with the jobs they list.
 
 <details markdown="1">
 <summary>Children on a store written by an earlier build of layout version 1</summary>
@@ -485,7 +485,7 @@ A script that takes an entry out of `index:tag:<value>` takes the tag out of `ta
 - `remove-jobs`, for a deletion, retention's removal and trim, and a batch's removal;
 - `set-index-entry`, for a removal from the index `tag`.
 
-No other script changes the tag sets. Both keys are the namespace's, so none of these scripts spans store-wide keys for them. A job filed under a tag takes the two keys in the script's KEYS; a job with no tag takes neither.
+No other script changes the tag sets. Both keys are the namespace's, so none of these scripts [spans store-wide keys](redis-scripts.md#spanning-store-wide-keys) for them. A job filed under a tag takes the two keys in the script's KEYS; a job with no tag takes neither.
 
 A page of tags is one `ZRANGEBYSCORE ... LIMIT` read of `tags` after the score of the page before's last tag. That score is the page's cursor, a decimal number. A tag keeps its score while it stays in use, so a tag in use the whole time a caller pages is read once, and a tag that left and came back is read again under its new score.
 
@@ -526,6 +526,8 @@ The four sets (`concurrency-keys`, `concurrency:<key>:holders`, `concurrency:<ke
 - `recreate-run` enters a re-created run as a claim does.
 - Every other script that moves a job into Enqueued enters it in its keys' `waiting` sets with the score it gives it in `enqueued`: the scripts that create jobs (through `Parts/create.lua`), `enqueue-jobs`, `requeue-job`, and `Parts/resolve.lua` for the continuations and batch continuations it releases.
 - Every one that moves a job out of Enqueued takes it out: `Parts/cancel.lua`, `remove-jobs` and `mark-unroutable`.
+
+The `Parts` files are the code several scripts share, listed under [Shared parts](redis-scripts.md#shared-parts).
 
 A job's concurrency key and rate-limit key never change. So the store reads them with the fields it reads to name the job's other keys, and passes the sets' KEYS positions, `0` for a key the job lacks.
 
@@ -584,7 +586,7 @@ The nodes page pages the nodes seen in its window instead:
 2. It chooses the page among them by code point.
 3. It reads the page's node records.
 
-The samples of a page's nodes are read from each node's own `node-samples:node:<node>` ("Node samples" below), never from every node's. The overview's latest heartbeat is one `ZRANGE` of the registry's last rank.
+The samples of a page's nodes are read from each node's own `node-samples:node:<node>` ([Node samples](#node-samples)), never from every node's. The overview's latest heartbeat is one `ZRANGE` of the registry's last rank.
 
 A reset erases the three sets of names with the rest of the store, and the writes after it enter the names again.
 
@@ -686,7 +688,7 @@ Bellhop.Redis was not released before the sets, so the store runs no backfill. S
 
 ### Dashboard launches
 
-A dashboard launch's record is a packed list, as "The job hash" above defines one, since names and principals may hold colons:
+A dashboard launch's record is a packed list, as [The job hash](#the-job-hash) defines one, since names and principals may hold colons:
 
 1. its kind (the decimal value of LaunchKind: 0 RunNow, 1 Schedule, 2 Recurring; a reader takes any integer, as a newer version may add a kind);
 2. its launch time;
@@ -730,7 +732,7 @@ Every channel carries the `{_shared}` hash tag. So on a Redis Cluster a node sen
 
 ## Notifications for SQL stores
 
-`UseRedisNotifications` adds Redis wake-ups to a store that keeps its jobs elsewhere, such as the PostgreSQL, SQL Server or SQLite store. It uses two of the channels above, under its own `KeyPrefix` (`bellhop:` by default) and the node's namespace, and every node subscribes to both:
+`UseRedisNotifications` adds Redis wake-ups to a store that keeps its jobs elsewhere, such as the PostgreSQL, SQL Server or SQLite store. It uses two of the [channels](#channels) above, under its own `KeyPrefix` (`bellhop:` by default) and the node's namespace, and every node subscribes to both:
 
 | Channel | Published when |
 |---|---|
@@ -766,7 +768,7 @@ A distinct `KeyPrefix` keeps them apart.
 
 ## Commands
 
-The store sends no command outside this list, directly or inside its scripts, and only on database 0. The list is a ceiling, not what it sends today: it sends no RPOP, LMOVE, BLMOVE, SCRIPT LOAD, MULTI or EXEC (below). "An ACL user for the store" lists the commands it does send.
+The store sends no command outside this list, directly or inside its scripts, and only on database 0. The list is a ceiling, not what it sends today: it sends no RPOP, LMOVE, BLMOVE, SCRIPT LOAD, MULTI or EXEC (below). [An ACL user for the store](#an-acl-user-for-the-store) lists the commands it does send.
 
 | Kind | Commands |
 |---|---|
@@ -796,7 +798,7 @@ StackExchange.Redis also sends commands of its own when it connects, to keep the
 - GET of its tie-breaker key;
 - QUIT.
 
-Of these, the store's own code sends only TIME, HELLO with no argument, INFO and CONFIG GET as below, and UNSUBSCRIBE of its wake channels:
+Of these, the store's own code sends only TIME, HELLO with no argument, INFO and CONFIG GET as [Checking the server](#checking-the-server) describes, and UNSUBSCRIBE of its wake channels:
 
 - of the namespace's, once a claim's queues are subscribed;
 - of a channel whose SUBSCRIBE failed;
@@ -824,7 +826,7 @@ StackExchange.Redis sends INFO and CONFIG only with allowAdmin, which the store 
 <details markdown="1">
 <summary>Which server is checked on a Cluster</summary>
 
-On a Cluster, the server the store checks is the primary that owns the slot of `_shared`, where its scripts run. That is the server the client routes the slot to, once a CLUSTER NODES reply the client holds names it the slot's primary, since the client routes a slot whose owner it cannot reach to another primary. Until then the store is in an outage and checks no other server.
+On a Cluster, the server the store checks is the primary that owns the slot of `_shared`, where its scripts run. That is the server the client routes the slot to, once a CLUSTER NODES reply the client holds names it the slot's primary. The reply matters because the client routes a slot whose owner it cannot reach to another primary. Until then the store is in an outage and checks no other server.
 
 </details>
 
@@ -907,3 +909,10 @@ For example, on the default prefix:
 HGET bellhop:{_shared}:store layout
 HSET bellhop:{_shared}:store layout 1
 ```
+
+## Next steps
+
+- [Redis script rules](redis-scripts.md): the rules every script that writes these keys follows.
+- [The Redis store](redis.md): the servers the store supports and what it can lose.
+- [After a Redis reset](redis-reset.md): what an operator checks and acknowledges after a reset erased keys.
+- [Waking nodes through Redis](sql-stores.md#waking-nodes-through-redis): setting up Redis notifications for a SQL store.

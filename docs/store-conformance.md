@@ -18,11 +18,11 @@ In the store's test project:
 dotnet add package Bellhop.Storage.Conformance --prerelease
 ```
 
-The package depends on Bellhop at exactly its own version. Install the version of the Bellhop your store builds on.
+The package depends on Bellhop at exactly its own version. Install the version of Bellhop your store builds on.
 
 ## Writing the ConformanceStore
 
-The suite reaches the store through a `ConformanceStore`. It gives the suite:
+The suite reaches the store through a `ConformanceStore`. You write a subclass of it for your store, which this page calls the adapter. The adapter gives the suite:
 
 - the store under test, on an empty storage with its schema in place;
 - the few writes no store member makes, such as a state no single call ends in, or time passing.
@@ -136,8 +136,8 @@ A store whose clock is a database server's cannot move that clock forward. Its `
 
 ### The other time members
 
-- `ExpireLeaseAsync` and `AgeAsync` pass time by default: one until the job's lease has ended, the other until the job's latest transition is old enough. Some checks compare times read on either side of them, so a store that moves its stored times back overrides both to move only the times of the job they name: its lease end, or its transitions and creation time.
-- `FreezeTimeAsync` is for a clock that can step back between two calls, such as a database server's on a virtual machine. From the call on, the store's time moves only through `PassTimeAsync`. The suite calls it before it reads `Store` in a check that compares two times the store took from its clock in separate calls, so it may give a different `Store` from then on. By default it does nothing.
+- `ExpireLeaseAsync` and `AgeAsync` pass time by default: one until the job's lease has ended, the other until the job's latest transition is old enough. Some checks compare times read on either side of them. So a store that moves its stored times back overrides both to move only the times of the job they name: its lease end, or its transitions and creation time.
+- `FreezeTimeAsync` is for a clock that can step back between two calls, such as a database server's on a virtual machine. From the call on, the store's time moves only through `PassTimeAsync`. The suite calls it in a check that compares two times the store took from its clock in separate calls. It makes the call before it reads `Store`, so the adapter may give a different `Store` from then on. By default it does nothing.
 - `ClockStepBack` is for a clock that can step back but cannot be frozen, such as SQL Server's `SYSUTCDATETIME()`, which no session can replace. It is zero by default, which keeps the checks that use it exact.
 
 <details markdown="1">
@@ -145,8 +145,8 @@ A store whose clock is a database server's cannot move that clock forward. Its `
 
 `ClockStepBack` is an allowance for a test clock, not a promise about the order of the store's times.
 
-- A check that bounds the time a call took by the store's times read just before and just after it in other calls widens both edges by it, since a step back on either side of the call moves the call's time past one edge.
-- A check that reads as due what an earlier call made due at once first passes this much time.
+- Some checks bound the time a call took by the store's times read just before and just after it, in other calls. Such a check widens both edges by the allowance, since a step back on either side of the call moves the call's time past one edge.
+- A check that expects to read as due what an earlier call made due at once passes this much time first.
 - Bounds within one call stay exact.
 
 </details>
@@ -185,24 +185,24 @@ xUnit runs the classes in parallel, and each test opens its own store, with `Ope
 | `ContinuationConformance` | Continuations and chains wait, resolve in the same write as their parent's outcome, cascade cancellations, and are refused where the contract forbids them. |
 | `JobIndexConformance` | `IJobIndex` entries are added and removed once, also from several nodes at once, paged in one strict order and counted as paged. |
 | `JobLogConformance` | A job's captured log and progress: lines kept in order up to the limit, written only by the run that holds the job, and removed with it. |
-| `LaunchConformance` | Dashboard launches are recorded under ids above every earlier one of their namespace, read back exactly, listed newest first, and pruned to the newest a record keeps in the same step, also when several nodes record at once; a launch touches no job and outlives the one it names. |
+| `LaunchConformance` | Dashboard launches are recorded under ids above every earlier one of their namespace, read back exactly, listed newest first, and pruned to the newest a record keeps in the same step, also when several nodes record at once. A launch touches no job and outlives the one it names. |
 | `NamespaceConformance` | Jobs and what belongs to them are kept per namespace, and the rest is shared by name. |
 | `NodeSampleConformance` | Node metrics samples read back exactly, ordered by node and time, one per node and time however often written, and a removal takes only samples older than its time, each once when removals race. |
 | `NotificationConformance` | The notification lease has one holder at a time, only the holder renews or releases it, deliveries are written and read as the contract says, and a race for it is won once. |
 | `NotificationCooldownConformance` | A rule's firing is pending, duplicate, capped or suppressed as its open cooldowns decide, by the store's time, and decided once when firings race. |
 | `NotificationEvaluationConformance` | Alert rules evaluated by the store alert each event once per rule version, and judge failure rate, queue depth and throttle starvation by the store's time. |
 | `NotificationEvaluationRaceConformance` | Evaluations stay once per event as the notification lease moves between nodes, through pauses, crashes and rule edits. |
-| `PagedReadConformance` | Nodes, recurring jobs, dashboard API keys and queues are read a page at a time after a cursor, ascending by name in one order for every page, ordinal or by code point, so walking the pages gives each record once as the unpaged read gives it; a queue is listed for an enqueued job of the namespace or a setting alone; the samples and last outcomes of a page's nodes and recurring jobs are read for the names given alone, per namespace.
+| `PagedReadConformance` | Nodes, recurring jobs, dashboard API keys and queues are read a page at a time after a cursor, ascending by name in one order for every page, ordinal or by code point, so walking the pages gives each record once as the unpaged read gives it. A queue is listed for an enqueued job of the namespace or a setting alone. The samples and last outcomes of a page's nodes and recurring jobs are read for the names given alone, per namespace. |
 | `ParameterConformance` | Typed parameters are stored exactly as given, carried by claims, replaced only by an outcome that gives them, and kept by a requeue. |
 | `PromotionConformance` | Due scheduled jobs and retries are promoted once however many nodes promote at once, and each promotion reports how soon the next one of its namespace falls due by the store's clock, within the look-ahead it is given and never beyond it. |
 | `QueryJobsConformance` | The jobs list reads newest first, page by page from a cursor, under every filter, matching what the store holds. |
 | `RecurringDefinitionConformance` | A recurring job's validity window and configuration origin are kept by every write. |
-| `RecurringHistoryConformance` | A recurring job's latest occurrences are read newest first by id, at most the count asked for, each as `GetOccurrencesAsync` gives it, with its job's state and the start and end of the job's latest attempt; no other name's or namespace's occurrences are read, and the read changes nothing. |
+| `RecurringHistoryConformance` | A recurring job's latest occurrences are read newest first by id, at most the count asked for, each as `GetOccurrencesAsync` gives it, with its job's state and the start and end of the job's latest attempt. No other name's or namespace's occurrences are read, and the read changes nothing. |
 | `RecurringTriggerConformance` | Triggers of one due instant from several nodes land once through the compare-and-set, a stale read or the maintenance pause makes a write lose, and the sweeps beside them do each piece of work once. |
 | `ResultConformance` | Results are stored by the success write, read back as written, and removed with the job. |
 | `SchemaConformance` | The schema is at the version the store expects, migrating again applies nothing however many nodes migrate at once, and the capabilities read the same every time. |
 | `TagConformance` | Tags, correlation ids and parameters are stored by every creating member, filed in the job index, added while a run holds the job, and removed with it. |
-| `TagSummaryConformance` | The tags in use are listed per namespace with their jobs, succeeded and dead-lettered counted apart when the call is made, and only while they have an index entry; paging by the store's own cursor gives each tag in use once, in one order whatever the page size. |
+| `TagSummaryConformance` | The tags in use are listed per namespace with their jobs, succeeded and dead-lettered counted apart when the call is made, and only while they have an index entry. Paging by the store's own cursor gives each tag in use once, in one order whatever the page size. |
 | `ThrottleKeyConformance` | Every key with a setting or a processing holder is listed ordinally by key with its settings, its holders of every namespace counted, the namespace's own listed by id, and the namespace's enqueued jobs waiting for it and since when the longest has. |
 | `UniqueKeyConformance` | Creates, reschedules and requeues with one key from several nodes at once leave exactly one active job holding it, and the key is free again once that job finishes. |
 
@@ -243,3 +243,9 @@ public sealed class MyStoreClaimTests : ClaimConformance
 ```
 
 Lower values make a slow store's local runs shorter, but they prove less. A community store is listed only after a green run of every suite with the defaults or higher.
+
+## Next steps
+
+- [The SQL stores](sql-stores.md): the PostgreSQL, SQL Server and SQLite stores, which run this suite.
+- [The Redis store](redis.md): a store that leaves out transactional enqueue.
+- [Concepts](concepts.md): unique keys, continuations, batches and recurring jobs as an application sees them.

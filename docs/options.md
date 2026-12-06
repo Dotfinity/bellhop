@@ -6,7 +6,9 @@ The Default column gives the value the code sets, as you would write it in confi
 
 ## Setting options
 
-The node's options are read from the `Bellhop` configuration section, and the worker's from `Bellhop:Worker`. A value set in code wins over configuration. The options are validated when the host starts, so a value out of range fails the start with a message that names the option, rather than the first job.
+The node's options are read from the `Bellhop` configuration section, and the worker's from `Bellhop:Worker`. A value set in code wins over configuration.
+
+The options are validated when the host starts. A value out of range fails the start, not the first job, with a message that names the option.
 
 ```json
 {
@@ -79,7 +81,7 @@ A store's connection string has no default, as Bellhop cannot know where your da
 
 The last two also take a multiplexer, or with no argument use the `IConnectionMultiplexer` registered in your services.
 
-Read the connection string from configuration, user secrets while you develop and your host's secret store in production; Bellhop never logs it.
+Read the connection string from configuration: user secrets while you develop, and your host's secret store in production. Bellhop never logs it.
 
 Without a store registration a node uses the in-memory store, which keeps nothing across a restart and is meant for tests.
 
@@ -168,7 +170,7 @@ Package Bellhop, namespace Bellhop.Scheduling. Given to `AddRecurring`; `[Recurr
 |---|---|---|
 | `TimeMode` | `Utc` | When the schedule follows a place's wall clock, such as 03:00 in Berlin across daylight saving: set `Local` with a `TimeZone`. |
 | `TimeZone` | `null` (none, for `Utc`) | With `TimeMode` `Local`: the IANA zone id, such as `Europe/Berlin`. |
-| `MisfirePolicy` | `RunOnce` | When missed runs must be skipped (`Skip`), or each run separately (`RunAll`). |
+| `MisfirePolicy` | `RunOnce` | When missed runs must be skipped (`Skip`), or each must run separately (`RunAll`). |
 | `MaxRunAllOccurrences` | `1` | With `RunAll`: how many missed runs one trigger may create. |
 | `OverlapPolicy` | `Skip` | When a run that falls due while the previous one runs must wait (`Queue`), run beside it (`Allow`) or replace it (`CancelPrevious`). |
 | `MaxQueuedOccurrences` | `1` | With `Queue`: how many runs may wait at once. |
@@ -229,3 +231,10 @@ Package Bellhop.Dashboard, read from the `Bellhop:Dashboard:BasicAuth` configura
 | `Users` | `[]` | Always: list each user, with a `Name`, a `PasswordHash` made by `DashboardPasswordHash.Create` and a `Permission`, `View` (the default) or `Operate`. |
 | `MaxFailedLogins` | `5` | Lower it to slow password guessing further; raise it, up to 100, when users who mistype are locked out too often. |
 | `LoginLockoutWindow` | `00:15:00` (15 minutes) | Lengthen it, up to a day, to slow guessing further; shorten it when a locked-out user cannot wait that long. |
+
+## Next steps
+
+- [Concepts](concepts.md): what the retries, timeouts, unique keys and recurring policies set here do.
+- [Health checks](health-checks.md): what the thresholds on this page make the health check report.
+- [The dashboard's access rules](dashboard-access.md): the calls on `MapBellhopDashboard`, and basic authentication.
+- [The Redis store](redis.md): what to read before you set the Redis options.

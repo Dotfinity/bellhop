@@ -33,14 +33,14 @@ A Redis server acknowledges a write before it is safe on disk or on a replica. T
 
 - **A crash of a server that writes no append-only file.** A server that persists by snapshot only, or not at all, loses every write since its last snapshot when it crashes: enqueued jobs, outcomes, schedules. The store warns when it connects to such a server (`PersistenceWithoutAof`, 4308). With `appendfsync everysec`, Redis's usual setting, a crash can still lose about the last second of writes.
 - **A failover to a replica.** Replication is asynchronous, so a replica that takes over may not have the primary's last writes. The store notes this when it connects to a primary with replicas (`ReplicationAsynchronous`, 4310).
-- **A restore or failover to older data.** After a restore from a backup, or a failover to a replica that lagged behind, the jobs claimed since that copy may run again, and their outcomes may be lost, until a worker detects the rollback and reports it as a reset (`StoreWasReset`, 4315). Jobs run at least once, never at most once, so make handlers idempotent, as for every store.
-- **A failover to a server whose clock is behind** is reported as a reset, whether or not data was lost. The marker carries the server's time, so the next marker that server writes is older than the one the workers saw. Keep the servers' clocks synchronised.
+- **A restore or failover to older data.** A restore from a backup, or a failover to a replica that lagged behind, brings back an older copy of the data. The jobs claimed since that copy may run again, and their outcomes may be lost, until a worker detects the rollback and reports it as a reset (`StoreWasReset`, 4315). Jobs run at least once, never at most once, so make handlers idempotent, as for every store.
+- **A failover to a server whose clock is behind.** It is reported as a reset, whether or not data was lost. The generation marker, which reveals a reset, carries the server's time, so the next marker that server writes is older than the one the workers saw. Keep the servers' clocks synchronised.
 - **Eviction.** A server that evicts keys at maxmemory can delete any job's data, one key at a time, and no reset is detected. See [the section on `maxmemory-policy`](#the-store-refuses-to-start-unless-maxmemory-policy-is-noeviction).
-- **A rollback to a recent copy is not detected.** Worker nodes move a generation marker forward every `RecurringReconcileInterval` (5 minutes by default), and a rollback is detected when a worker finds the marker older than the one it saw. A copy less than one `RecurringReconcileInterval` old can hold the very marker the workers last saw, so a rollback to it is not detected: nothing is reported, and the jobs claimed since that state may run again.
+- **A rollback to a recent copy is not detected.** Worker nodes move the generation marker forward every `RecurringReconcileInterval` (5 minutes by default). A rollback is detected when a worker finds the marker older than the one it saw. A copy less than one `RecurringReconcileInterval` old can hold the very marker the workers last saw, so a rollback to it is not detected. Nothing is reported, and the jobs claimed since that state may run again.
 - **A flush first seen by a newly started worker.** After a `FLUSHALL`, the first worker to read the empty store reports the reset if it had seen the marker before. A worker that started after the flush has not, so it initialises the store as a new one without a report.
 - **Workers paused across that flush.** The flush then goes unreported if every worker that saw the previous marker is paused until the marker is next advanced. Paused means the worker makes no read of the marker between the flush and that advance, which includes a worker whose store is still connecting. The outcomes of the runs those workers finish are still recorded.
 - **A lost reply from the script that detected a reset.** When a reset is detected, the store keeps a record of it until an operator acknowledges it, and the health check reports Degraded meanwhile. If the script that detected a reset ran but its reply was lost, no node remembers that record.
-- **An undetected loss after such a lost reply.** Either undetected loss above, the rollback within one `RecurringReconcileInterval` or the unreported flush, can then remove the unacknowledged record of that earlier reset with the rest of the data: a flush always does, and a rollback does when the copy it brings back is older than the record. No node reports it, and health returns to Healthy without an acknowledgement.
+- **An undetected loss after such a lost reply.** Either undetected loss above can then remove the unacknowledged record of that earlier reset with the rest of the data: the rollback within one `RecurringReconcileInterval`, or the unreported flush. A flush always does, and a rollback does when the copy it brings back is older than the record. No node reports it, and health returns to Healthy without an acknowledgement.
 
 [After a Redis reset](redis-reset.md) says what a detected reset means, what to check after it and how to acknowledge it on the dashboard.
 
@@ -83,4 +83,11 @@ For durability-critical workloads, run the store on a server that acknowledges a
 - **AWS ElastiCache for Valkey 9 with synchronous durability**, on node-based clusters, supported in 1.0.
 - **Apache Kvrocks**, which stores data on disk, for running your own server. It is a Tier 2 server: 1.0 does not test it yet, and support is planned for a later 1.x release.
 
-Even on these, the rules above about rollbacks, flushes and clocks still apply: they come from the store's reset detection, not from the server.
+Even on these, the rules under [What can be lost](#what-can-be-lost) about rollbacks, flushes and clocks still apply: they come from the store's reset detection, not from the server.
+
+## Next steps
+
+- [After a Redis reset](redis-reset.md): what a detected reset means, what to check and how to acknowledge it.
+- [Redis key layout](redis-key-layout.md): every key the store writes, and an ACL user for the store.
+- [Health checks](health-checks.md): what the Redis store adds to the health check.
+- [The SQL stores](sql-stores.md): the PostgreSQL, SQL Server and SQLite stores, which support transactional enqueue.
