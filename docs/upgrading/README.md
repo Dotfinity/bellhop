@@ -1,6 +1,8 @@
 # Upgrading
 
-Within a major version an upgrade needs no change to an application: minor and patch releases add, and never remove or narrow, a public API, an option, a configuration key, a table or column, a Redis key or a JSON API field. The [changelog](https://github.com/Dotfinity/bellhop/blob/main/CHANGELOG.md) lists what each release adds. Jobs that one release enqueued run on the next one, which migrates the store when its nodes start.
+Within a major version an upgrade needs no change to an application. Minor and patch releases only add: they never remove or narrow a public API, an option, a configuration key, a table or column, a Redis key or a JSON API field. The [changelog](https://github.com/Dotfinity/bellhop/blob/main/CHANGELOG.md) lists what each release adds.
+
+Jobs that one release enqueued run on the next one, which migrates the store when its nodes start.
 
 A major release may break that. Each major release from 2.0 on has one page here, `vN.md`, with two sections:
 

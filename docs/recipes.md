@@ -1,10 +1,12 @@
 # Recipes
 
-Bellhop ships no plugins for these; each is a short sample you copy into your application and own. They compile against Bellhop's public API in this repository's build, under [snippets/Bellhop.Docs.Snippets/Recipes](snippets/Bellhop.Docs.Snippets/Recipes), and tests run them.
+Bellhop ships no plugins for these; each is a short sample you copy into your application and own. They compile against Bellhop's public API in this repository's build, under [snippets/Bellhop.Docs.Snippets/Recipes](https://github.com/Dotfinity/bellhop/tree/main/docs/snippets/Bellhop.Docs.Snippets/Recipes), and tests run them.
 
 ## A distributed lock from a handler
 
-Bellhop needs no lock for itself: every claim, retry and recurring decision is one atomic step in the job store, and no Bellhop package references a lock library. Your handler may still need one for a resource of its own, such as a folder other services write too. Use any `IDistributedLockProvider` from the [DistributedLock](https://github.com/madelson/DistributedLock) family (MIT), for example `PostgresDistributedSynchronizationProvider` from DistributedLock.Postgres, registered in dependency injection:
+Bellhop needs no lock for itself: every claim, retry and recurring decision is one atomic step in the job store, and no Bellhop package references a lock library.
+
+Your handler may still need one for a resource of its own, such as a folder other services write too. Use any `IDistributedLockProvider` from the [DistributedLock](https://github.com/madelson/DistributedLock) family (MIT), for example `PostgresDistributedSynchronizationProvider` from DistributedLock.Postgres, registered in dependency injection:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/ExportInvoices.cs#lock-from-handler -->
 ```csharp
@@ -23,11 +25,15 @@ public sealed class ExportInvoicesHandler(IDistributedLockProvider locks, IInvoi
 }
 ```
 
-The lock makes runs that overlap wait for each other; it does not make a job run once. A job can still run twice (see [at-least-once delivery](concepts.md#at-least-once-delivery)), a handler on a node that lost its lease may still hold the lock, and a lock whose connection drops is lost while the handler runs, so the work inside stays idempotent.
+The lock makes runs that overlap wait for each other; it does not make a job run once. Keep the work inside idempotent, because:
+
+- a job can still run twice (see [at-least-once delivery](concepts.md#at-least-once-delivery));
+- a handler on a node that lost its lease may still hold the lock;
+- a lock whose connection drops is lost while the handler runs.
 
 ## A `[Lock("name")]` execution middleware
 
-For teams that prefer to declare locks on the job, as Hangfire's `[DisableConcurrentExecution]` did: an attribute, and execution middleware that takes the lock around the handler.
+Some teams prefer to declare locks on the job, as Hangfire's `[DisableConcurrentExecution]` did. That needs two pieces: an attribute, and execution middleware that takes the lock around the handler.
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/LockAttribute.cs#lock-attribute -->
 ```csharp
@@ -141,7 +147,9 @@ Enqueue the request like any job, `jobs.EnqueueAsync(new SendInvoice(invoiceId))
 
 ## Carbon-aware scheduling
 
-Run flexible work when the grid is cleanest, with an `ISchedule` of your own. A schedule must give every node the same instants, so it may not read the clock or call a forecast service while it computes; this one reads a fixed daily profile instead, the typical carbon intensity of each local hour that grid operators publish, and runs once a day at the cleanest hour of a window:
+Run flexible work when the grid is cleanest, with an `ISchedule` of your own.
+
+A schedule must give every node the same instants, so it may not read the clock or call a forecast service while it computes. This one reads a fixed daily profile instead, the typical carbon intensity of each local hour that grid operators publish, and runs once a day at the cleanest hour of a window:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/CarbonAwareSchedule.cs#carbon-aware-schedule -->
 ```csharp
@@ -225,4 +233,6 @@ bellhop.AddRecurring<RecalculateRecommendations>(
     options: new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Europe/Berlin" });
 ```
 
-The stored definition records the schedule by its `ToString()`, which includes the profile, so a node that starts with a new profile updates the recurring job. To follow a live forecast, load a new profile when the application starts or redeploys; the schedule itself stays deterministic. While a rolling deploy changes the profile, nodes on the old and the new profile can pick different hours, so that day the job may run at both: change the profile away from the window, or accept the extra run, which an idempotent handler makes harmless.
+The stored definition records the schedule by its `ToString()`, which includes the profile, so a node that starts with a new profile updates the recurring job. To follow a live forecast, load a new profile when the application starts or redeploys; the schedule itself stays deterministic.
+
+While a rolling deploy changes the profile, nodes on the old and the new profile can pick different hours, so that day the job may run at both. Change the profile away from the window, or accept the extra run, which an idempotent handler makes harmless.

@@ -1,6 +1,6 @@
 # Prometheus
 
-Bellhop emits its metrics through a .NET `Meter` named `Bellhop` and needs no exporter of its own. With the standard OpenTelemetry SDK and its Prometheus exporter, the setup is two lines of application code:
+Bellhop emits its metrics through a .NET `Meter` named `Bellhop` and needs no exporter of its own. With the standard OpenTelemetry SDK and its Prometheus exporter, the setup is two lines of application code. Add the packages:
 
 ```bash
 dotnet add package OpenTelemetry.Extensions.Hosting
@@ -21,7 +21,11 @@ and once the application is built:
 app.MapPrometheusScrapingEndpoint();
 ```
 
-Prometheus then scrapes `/metrics`. The endpoint is anonymous and shows your job names, queues and volumes: serve it on an internal port (`.RequireHost("*:9464")` on the mapping, with Kestrel listening there too) or restrict it in your network. The exporter is OpenTelemetry's own package, still published as a beta; Bellhop has no Prometheus-specific package. If your application already sets up OpenTelemetry metrics, add `.AddMeter("Bellhop")` to it instead.
+Prometheus then scrapes `/metrics`.
+
+> **The endpoint is anonymous and shows your job names, queues and volumes.** Serve it on an internal port (`.RequireHost("*:9464")` on the mapping, with Kestrel listening there too) or restrict it in your network.
+
+The exporter is OpenTelemetry's own package, still published as a beta; Bellhop has no Prometheus-specific package. If your application already sets up OpenTelemetry metrics, add `.AddMeter("Bellhop")` to it instead.
 
 ## What it exports
 
@@ -45,6 +49,6 @@ Job metrics carry the queue as `messaging_destination_name` and the job's name a
 
 ## Things to know
 
-- **Aggregate queue depth with `max`, not `sum`.** Every node reports the same count from the store, so `sum` multiplies it by the number of nodes: `max by (messaging_destination_name) (bellhop_queue_depth)`.
+- Aggregate queue depth with `max`, not `sum`. Every node reports the same count from the store, so `sum` multiplies it by the number of nodes: `max by (messaging_destination_name) (bellhop_queue_depth)`.
 - Queue depth is read from the store at most once per `PollInterval` per node, and only while something scrapes the node, so a scrape shows the depths of the previous read. On PostgreSQL the read counts the enqueued rows, so it costs more as the backlog grows.
 - Labels are the queue and the job name, so the number of series grows with your queues and job types. Do not name queues from user input.

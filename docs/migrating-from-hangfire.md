@@ -1,6 +1,8 @@
 # Migrating from Hangfire
 
-Hangfire's API stores a method call: `Enqueue(() => sender.SendWelcomeAsync(userId))` records the type, the method and its arguments, and a server calls the method later. Bellhop stores data instead: a job is a record that holds the arguments, and a handler, resolved from dependency injection, does the work. There is no expression-based API in Bellhop and no compatibility package, so each call site moves on its own, and the two libraries can run side by side while it does.
+Hangfire's API stores a method call: `Enqueue(() => sender.SendWelcomeAsync(userId))` records the type, the method and its arguments, and a server calls the method later. Bellhop stores data instead: a job is a record that holds the arguments, and a handler, resolved from dependency injection, does the work.
+
+There is no expression-based API in Bellhop and no compatibility package, so each call site moves on its own, and the two libraries can run side by side while it does.
 
 This page takes the common calls one at a time, with the Hangfire code first and the Bellhop code it becomes.
 
@@ -19,7 +21,7 @@ public sealed class UserRegistration(IBackgroundJobClient jobs)
 }
 ```
 
-In Bellhop the call becomes a job type, which holds the arguments and a stable name that is stored with each job:
+In Bellhop the call becomes three pieces. The first is a job type, which holds the arguments and a stable name that is stored with each job:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/After/SendWelcomeEmail.cs#bellhop-job -->
 ```csharp
@@ -27,7 +29,7 @@ In Bellhop the call becomes a job type, which holds the arguments and a stable n
 public sealed record SendWelcomeEmail(Guid UserId) : IJob;
 ```
 
-a handler, which calls the same service and is given the job, its context and a cancellation token:
+The second is a handler, which calls the same service and is given the job, its context and a cancellation token:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/After/SendWelcomeEmailHandler.cs#bellhop-handler -->
 ```csharp
@@ -38,7 +40,7 @@ public sealed class SendWelcomeEmailHandler(IEmailSender email) : IJobHandler<Se
 }
 ```
 
-and the call site, which takes `IJobClient` from dependency injection:
+The third is the call site, which takes `IJobClient` from dependency injection:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/After/UserRegistration.cs#bellhop-enqueue -->
 ```csharp
@@ -51,7 +53,9 @@ public sealed class UserRegistration(IJobClient jobs)
 }
 ```
 
-The job's name, `send-welcome-email`, is what the store keeps, so renaming or moving the class does not strand the jobs already stored; the analyzers warn about a job type without `[JobName]`. Keep a job's arguments small: identifiers rather than whole entities, as with Hangfire.
+The job's name, `send-welcome-email`, is what the store keeps, so renaming or moving the class does not strand the jobs already stored. The analyzers warn about a job type without `[JobName]`.
+
+Keep a job's arguments small: identifiers rather than whole entities, as with Hangfire.
 
 ## A delayed job
 
@@ -91,7 +95,14 @@ is declared on its job type in Bellhop, with its handler beside it:
 public sealed record NightlyReport : IJob;
 ```
 
-The time zone is an IANA id, and the schedule is a cron expression; `Cron.Daily(3)` is `0 3 * * *`. Recurring jobs can also be declared with `AddRecurring` or in the `Bellhop:RecurringJobs` configuration section, as the [concepts](concepts.md#recurring-jobs-in-configuration) page shows. Removing the declaration replaces Hangfire's `RemoveIfExists`: what happens to a recurring job that no running node declares any more is its `OrphanPolicy`. Bellhop also decides what to do with runs missed while no node was up (`MisfirePolicy`) and with a run that falls due while the previous one is still running (`OverlapPolicy`, which skips it by default).
+The time zone is an IANA id, and the schedule is a cron expression; `Cron.Daily(3)` is `0 3 * * *`. Recurring jobs can also be declared with `AddRecurring` or in the `Bellhop:RecurringJobs` configuration section, as the [concepts](concepts.md#recurring-jobs-in-configuration) page shows.
+
+Removing the declaration replaces Hangfire's `RemoveIfExists`: what happens to a recurring job that no running node declares any more is its `OrphanPolicy`.
+
+Bellhop also decides what to do with:
+
+- runs missed while no node was up (`MisfirePolicy`);
+- a run that falls due while the previous one is still running (`OverlapPolicy`, which skips it by default).
 
 ## Continuations
 
@@ -109,7 +120,9 @@ var provision = await jobs.EnqueueAsync(new ProvisionAccount(userId), ct: ct);
 var welcome = await jobs.ContinueWithAsync(provision.JobId, new SendWelcomeEmail(userId), ContinuationCondition.OnSuccess, ct: ct);
 ```
 
-Hangfire runs a continuation once its parent succeeds by default; in Bellhop the condition is given with each call, and `OnFailure` and `OnCompletion` are the others. `ChainAsync` creates a whole chain in one call, and `CreateBatchAsync` groups jobs into a batch with continuations of its own.
+Hangfire runs a continuation once its parent succeeds by default. In Bellhop the condition is given with each call, and `OnFailure` and `OnCompletion` are the others.
+
+`ChainAsync` creates a whole chain in one call, and `CreateBatchAsync` groups jobs into a batch with continuations of its own.
 
 ## Retries, queues and concurrency
 
@@ -137,15 +150,37 @@ become attributes on the job type:
 public sealed record ExportInvoices : IJob;
 ```
 
-- **Retries.** Hangfire's `Attempts` counts retries after the first try; Bellhop's `[Retry]` counts every attempt, the first included. Three retries are `[Retry(4)]`. Without an attribute Bellhop makes 5 attempts in all, waiting 10 seconds, 1 minute, 5 minutes and 30 minutes between them (`Bellhop:MaxAttempts`, `Bellhop:RetryDelays`). A job out of attempts is dead-lettered: kept for 30 days, shown on the dashboard, and requeued from there. A handler that knows a retry cannot help throws `PermanentJobFailureException`.
-- **Queues.** `[Queue]` moves from the method to the job type. The worker lists the queues it drains, and claims from them in that order: a queue only while every queue before it has nothing to claim, unless the worker gives them weights.
-- **Concurrency.** `[DisableConcurrentExecution]` takes a lock while the job runs, and a second run waits for it up to its timeout, then fails. A concurrency key does the same without a lock and without a timeout: a job whose key is held stays enqueued, and is claimed once the running one ends. Its limit is 1 unless the application sets another through `IThrottleManager`. A key can carry a job's argument, as `[Concurrency("export:{CustomerId}")]` does, to keep one customer's jobs apart from the others'.
+### Retries
+
+Hangfire's `Attempts` counts retries after the first try; Bellhop's `[Retry]` counts every attempt, the first included. Three retries are `[Retry(4)]`.
+
+Without an attribute Bellhop makes 5 attempts in all, waiting 10 seconds, 1 minute, 5 minutes and 30 minutes between them (`Bellhop:MaxAttempts`, `Bellhop:RetryDelays`).
+
+A job out of attempts is dead-lettered: kept for 30 days, shown on the dashboard, and requeued from there. A handler that knows a retry cannot help throws `PermanentJobFailureException`.
+
+### Queues
+
+`[Queue]` moves from the method to the job type. The worker lists the queues it drains, and claims from them in that order: a queue only while every queue before it has nothing to claim, unless the worker gives them weights.
+
+### Concurrency
+
+`[DisableConcurrentExecution]` takes a lock while the job runs, and a second run waits for it up to its timeout, then fails. A concurrency key does the same without a lock and without a timeout: a job whose key is held stays enqueued, and is claimed once the running one ends.
+
+The key's limit is 1 unless the application sets another through `IThrottleManager`. A key can carry a job's argument, as `[Concurrency("export:{CustomerId}")]` does, to keep one customer's jobs apart from the others'.
 
 ## Timeouts and cancellation
 
-Hangfire gives a job no timeout. Bellhop gives every attempt one: 5 minutes by default (`Bellhop:DefaultJobTimeout`), after which the handler's token is cancelled and the attempt fails with reason Timeout; a handler that ignores its token is abandoned 30 seconds later. **Give each job type that can run longer a `[Timeout]` of its own** before you move it, or its runs will start to fail at five minutes.
+Hangfire gives a job no timeout. Bellhop gives every attempt one: 5 minutes by default (`Bellhop:DefaultJobTimeout`). After that the handler's token is cancelled and the attempt fails with reason Timeout. A handler that ignores its token is abandoned 30 seconds later.
 
-The handler's `ct` is cancelled on timeout, when an operator cancels the job, and when the host stops and `Bellhop:ShutdownTimeout` (30 seconds) has passed with the handler still running, whose job is then handed back to run again. Pass it to every call the handler makes, where a Hangfire job takes a `CancellationToken` argument that Hangfire fills in itself.
+> **Give each job type that can run longer a `[Timeout]` of its own before you move it.** Otherwise its runs will start to fail at five minutes.
+
+The handler's `ct` is cancelled:
+
+- on timeout;
+- when an operator cancels the job;
+- when the host stops and `Bellhop:ShutdownTimeout` (30 seconds) has passed with the handler still running. That handler's job is then handed back to run again.
+
+Pass `ct` to every call the handler makes, where a Hangfire job takes a `CancellationToken` argument that Hangfire fills in itself.
 
 ## Registration and the dashboard
 
@@ -162,15 +197,17 @@ var app = builder.Build();
 app.MapBellhopDashboard("/jobs").RequireAuthorization("Admins");
 ```
 
-`AddJobsFromAssemblyContaining` registers every job type and handler of an assembly. A process that only enqueues registers `AddClient()` instead of `AddWorker`. Outside Development the application does not start with a dashboard that has no authorization requirement: map it with the authorization your application already uses, as [running in production](dashboard-access.md) describes.
+`AddJobsFromAssemblyContaining` registers every job type and handler of an assembly. A process that only enqueues registers `AddClient()` instead of `AddWorker`.
+
+Outside Development the application does not start with a dashboard that has no authorization requirement: map it with the authorization your application already uses, as [the dashboard's access rules](dashboard-access.md) describe.
 
 ## Running both while you move
 
 Bellhop keeps its tables in a schema of its own, `bellhop` by default, so it can share the database Hangfire uses. Nothing converts stored Hangfire jobs: move one call site at a time, and leave the Hangfire server running until its queues are empty and its scheduled jobs have run.
 
-- **New work goes to Bellhop** from the moment its call site moves. Jobs Hangfire already holds still run on Hangfire.
-- **Recurring jobs move as a pair.** Remove the Hangfire recurring job in the same release that declares it in Bellhop, or both run it.
-- **Handlers must stay idempotent.** Both libraries run a job at least once: after a crash, a job may run again. Bellhop's unique keys stop a second job being created for the same work; they do not stop one job from running twice.
-- **Remove Hangfire** once its dashboard shows no enqueued, scheduled, processing or recurring jobs.
+- New work goes to Bellhop from the moment its call site moves. Jobs Hangfire already holds still run on Hangfire.
+- Recurring jobs move as a pair. Remove the Hangfire recurring job in the same release that declares it in Bellhop, or both run it.
+- Handlers must stay idempotent. Both libraries run a job at least once: after a crash, a job may run again. Bellhop's unique keys stop a second job being created for the same work; they do not stop one job from running twice.
+- Remove Hangfire once its dashboard shows no enqueued, scheduled, processing or recurring jobs.
 
 Where to go next: [getting started](getting-started.md) for a whole application, [concepts](concepts.md) for each feature named here, and the [option reference](options.md) for every setting and its default.

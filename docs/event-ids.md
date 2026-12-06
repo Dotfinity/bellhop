@@ -1,20 +1,59 @@
 # Event ids
 
-Bellhop logs every internal failure, and every event worth an alert, through `ILogger` with a stable event id and name, and with the job's id when it concerns one job. Filter and alert on the id: it never changes meaning, while the message may be reworded. The dashboard's failures to read jobs or write the answer (3008, 3009 and 3011) name the dashboard's path, not the job a request asked for; ASP.NET Core's request logging scope carries the request path, and with it the job id.
+Bellhop logs every internal failure, and every event worth an alert, through `ILogger` with a stable event id and name, and with the job's id when it concerns one job. Filter and alert on the id: it never changes meaning, while the message may be reworded.
+
+The dashboard's failures to read jobs or write the answer (3008, 3009 and 3011) name the dashboard's path, not the job a request asked for. ASP.NET Core's request logging scope carries the request path, and with it the job id.
+
+## Ranges
+
+Each package logs in a range of its own:
 
 | Range | Package | Events |
 |---|---|---|
-| 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules, from 1065 the sending of notifications, from 1075 rules' deliveries, digests and evaluations, and the record of a node's clean stop; from 1149 the node's metrics samples |
-| 2000–2499 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys; from 2280 tags and correlation ids; from 2290 captured logs and progress; from 2486 bulk actions by tag |
-| 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
-| 4000–4099 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
-| 4100–4199 | Bellhop.SqlServer | the SQL Server store's migrations, deadlock retries and notifications |
-| 4200–4299 | Bellhop.Sqlite | the SQLite store's migrations and notifications |
-| 4300–4399 | Bellhop.Redis | the Redis store's key-layout migrations, wake-ups, server checks and generation marker; from 4330 the publishes of Redis notifications for other stores |
+| 1000 to 1999 | Bellhop | the node |
+| 2000 to 2499 | Bellhop | jobs |
+| 3000 to 3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
+| 4000 to 4099 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
+| 4100 to 4199 | Bellhop.SqlServer | the SQL Server store's migrations, deadlock retries and notifications |
+| 4200 to 4299 | Bellhop.Sqlite | the SQLite store's migrations and notifications |
+| 4300 to 4399 | Bellhop.Redis | the Redis store's key-layout migrations, wake-ups, server checks and generation marker; from 4330 the publishes of Redis notifications for other stores |
+
+The node's range holds these groups, each from the id shown:
+
+| From | The node's events |
+|---|---|
+| 1000 | startup and shutdown, heartbeats, clock skew, health and queue-depth reads |
+| 1035 | the alerts registration's notification lease and rules |
+| 1065 | the sending of notifications |
+| 1075 | rules' deliveries, digests and evaluations, and the record of a node's clean stop |
+| 1149 | the node's metrics samples |
+
+The jobs' range holds these:
+
+| From | Job events |
+|---|---|
+| 2000 | creating, claiming, running, retrying, recovering, events and queues |
+| 2100 | recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work |
+| 2210 | throttles |
+| 2220 | transactional enqueue |
+| 2230 | batches |
+| 2240 | outbound HTTP calls |
+| 2250 | inline continuations and keys |
+| 2280 | tags and correlation ids |
+| 2290 | captured logs and progress |
+| 2486 | bulk actions by tag |
 
 An id is never given to another event: the ids of events that were removed, such as 1077 and 2056, stay unused.
 
-Failures that repeat, such as a store outage, are logged at Warning or Error once, then at Debug while they last with a "still failing" event and again at the higher level once a minute, and a "recovered" event at Information when they end.
+## Failures that repeat
+
+A failure that repeats, such as a store outage, is logged:
+
+1. at Warning or Error once;
+2. at Debug while it lasts, with a "still failing" event, and again at the higher level once a minute;
+3. with a "recovered" event at Information when it ends.
+
+## The catalogue
 
 The catalogue below is checked against the code by a test: an event added, removed or changed in the code without its row here fails the build.
 

@@ -45,9 +45,22 @@ app.MapApplicationEndpoints();
 app.Run();
 ```
 
-That is Bellhop's whole setup. `UsePostgres` picks the store, `AddJobsFromAssemblyContaining` registers every job handler in your project, and `AddWorker` runs jobs in this process and gives you `IJobClient` to create them. `AddApplicationServices` and `MapApplicationEndpoints` are your application's own: a new project needs them, and [the rest of your application](#the-rest-of-your-application) shows them. In an application you already have, leave them out.
+That is Bellhop's whole setup:
 
-The dashboard at `/jobs` uses your application's own authorization: `RequireAuthorization("Admins")` lets in the users the `Admins` policy accepts, here users in the Admins role, signed in by your application's authentication (here a cookie, below). Outside Development the application does not start with a dashboard that has no authorization requirement, and it does not start with a requirement but no `AddAuthorization`. The dashboard line is optional; leave it out and jobs run the same. See [the dashboard's access rules](dashboard-access.md) for view and operate permissions.
+- `UsePostgres` picks the store.
+- `AddJobsFromAssemblyContaining` registers every job handler in your project.
+- `AddWorker` runs jobs in this process and gives you `IJobClient` to create them.
+
+`AddApplicationServices` and `MapApplicationEndpoints` are your application's own. A new project needs them, and [the rest of your application](#the-rest-of-your-application) shows them. In an application you already have, leave them out.
+
+The dashboard at `/jobs` uses your application's own authorization. `RequireAuthorization("Admins")` lets in the users the `Admins` policy accepts, here users in the Admins role, signed in by your application's authentication (here a cookie, below). See [the dashboard's access rules](dashboard-access.md) for view and operate permissions.
+
+Outside Development the application does not start with a dashboard that has no authorization requirement, and it does not start with a requirement but no `AddAuthorization`.
+
+The dashboard line is optional; leave it out and jobs run the same.
+
+<details markdown="1">
+<summary>Running the web tier and the workers in separate processes</summary>
 
 The same pieces split across processes when the web tier should never run jobs. Each process registers only what it does, and they meet only in the store:
 
@@ -71,6 +84,8 @@ builder.Services.AddBellhop(bellhop =>
 });
 ```
 
+</details>
+
 ## A job and its handler
 
 Add `Jobs/SendWelcomeEmail.cs`:
@@ -91,7 +106,7 @@ public sealed class SendWelcomeEmailHandler(IEmailSender email) : IJobHandler<Se
 }
 ```
 
-A job is a record of data with a stable name; the handler is an ordinary class built by dependency injection for each run. `IEmailSender` stands for your own email service.
+A job is a record of data with a stable name. The handler is an ordinary class built by dependency injection for each run. `IEmailSender` stands for your own email service.
 
 ## Enqueue and schedule
 
@@ -112,7 +127,7 @@ public sealed class RegisterUser(IJobClient jobs)
 }
 ```
 
-`EnqueueAsync` stores the job for a worker to run as soon as one is free; `ScheduleAsync` with a delay stores it to run three days from now. Both return once the job is stored.
+`EnqueueAsync` stores the job for a worker to run as soon as one is free. `ScheduleAsync` with a delay stores it to run three days from now. Both return once the job is stored.
 
 ## A recurring job
 
@@ -130,7 +145,9 @@ using Bellhop.Scheduling;
 public sealed record NightlyCleanup : IJob;
 ```
 
-Every night at 03:00 in Sofia, with the clock changes handled, a `NightlyCleanup` job runs; if last night's run is still going, tonight's is skipped. The recurring job needs a handler in your project like any job, or the application does not start.
+Every night at 03:00 in Sofia, with the clock changes handled, a `NightlyCleanup` job runs. If last night's run is still going, tonight's is skipped.
+
+The recurring job needs a handler in your project like any job, or the application does not start.
 
 ## The rest of your application
 
@@ -259,14 +276,20 @@ public static class ApplicationSetup
 }
 ```
 
-`AddApplicationServices` registers the email service and `RegisterUser`, and signs users in with a cookie. That cookie is what the dashboard needs: `RequireAuthorization` checks a signed-in user, so `/jobs` needs your application's authentication. Without `AddAuthentication` the application starts, and `/jobs` answers every request with a 500, "Unable to find the required 'IAuthenticationService' service".
+`AddApplicationServices` registers the email service and `RegisterUser`, and signs users in with a cookie. That cookie is what the dashboard needs: `RequireAuthorization` checks a signed-in user, so `/jobs` needs your application's authentication.
+
+Without `AddAuthentication` the application starts, and `/jobs` answers every request with a 500, "Unable to find the required 'IAuthenticationService' service".
 
 `MapApplicationEndpoints` maps two stand-ins, in the Development environment only, which is where `dotnet run` runs:
 
 - `POST /users` registers a new user through `RegisterUser`, as your sign-up would.
 - `/sign-in` signs you in as `developer`, in the Admins role, and sends you to the dashboard. It is the cookie's `LoginPath`, so the dashboard sends you there when you are signed out.
 
-Anyone who can reach `/sign-in` becomes an Admin. Both stand-ins answer only requests addressed to `localhost` or `127.0.0.1`, so a web page cannot reach them by pointing its own host name at your machine; another machine can send any host name, so keep a Development application on `localhost`, as the template's launch settings do. In any other environment neither endpoint exists: a signed-out visitor to `/jobs` is still sent to `/sign-in`, which must then be your application's own sign-in page. A signed-in user outside the Admins role is sent to `/Account/AccessDenied`, the cookie's `AccessDeniedPath`, which is your application's page too.
+> **Anyone who can reach `/sign-in` becomes an Admin.** Both stand-ins answer only requests addressed to `localhost` or `127.0.0.1`, so a web page cannot reach them by pointing its own host name at your machine. Another machine can send any host name, so keep a Development application on `localhost`, as the template's launch settings do.
+
+In any other environment neither endpoint exists. A signed-out visitor to `/jobs` is still sent to `/sign-in`, which must then be your application's own sign-in page.
+
+A signed-in user outside the Admins role is sent to `/Account/AccessDenied`, the cookie's `AccessDeniedPath`, which is your application's page too.
 
 ## Run it
 
@@ -274,7 +297,9 @@ Anyone who can reach `/sign-in` becomes an Admin. Both stand-ins answer only req
 dotnet run
 ```
 
-On its first start the node creates the `bellhop` schema in your database and logs a summary of what it runs: the store and schema version, the worker's queues, the jobs and recurring jobs, and the dashboard's access rules. The application logs the address it listens on, such as `Now listening on: http://localhost:5123`; use your port below.
+On its first start the node creates the `bellhop` schema in your database and logs a summary of what it runs: the store and schema version, the worker's queues, the jobs and recurring jobs, and the dashboard's access rules.
+
+The application logs the address it listens on, such as `Now listening on: http://localhost:5123`. Use your port below.
 
 Register a user from another terminal (in Windows PowerShell, type `curl.exe`):
 
@@ -282,7 +307,9 @@ Register a user from another terminal (in Windows PowerShell, type `curl.exe`):
 curl -X POST "http://localhost:<port>/users"
 ```
 
-The application logs "Sending the welcome email to user …" within a second. Then open `http://localhost:<port>/jobs` in a browser: signed out, it sends you to `/sign-in`, which signs you in and brings you back. The dashboard shows the welcome email's job, the follow-up scheduled three days out and the recurring job.
+The application logs "Sending the welcome email to user …" within a second.
+
+Then open `http://localhost:<port>/jobs` in a browser. Signed out, it sends you to `/sign-in`, which signs you in and brings you back. The dashboard shows the welcome email's job, the follow-up scheduled three days out and the recurring job.
 
 Things you did not have to do: create a database schema by hand, choose polling intervals, write an authorization filter class, configure a serializer, register a hosted service, or pin package versions.
 

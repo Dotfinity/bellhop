@@ -1,8 +1,10 @@
 # Option reference
 
-Every option of every Bellhop package, with its default and when to change it. The defaults are chosen so that a small deployment, a few nodes and a few thousand jobs a day, runs in production without changing any of them: change one when the statement next to it describes your case, not before.
+Every option of every Bellhop package, with its default and when to change it. The defaults are chosen so that a small deployment, a few nodes and a few thousand jobs a day, runs in production without changing any of them. Change one when the statement next to it describes your case, not before.
 
-The tables are checked against the code by a test: an option added to an options type, or a default changed, without its row here fails the docs tests. The Default column gives the value the code sets, as you would write it in configuration (a duration is .NET TimeSpan text, `00:01:00` for one minute, `7.00:00:00` for seven days), and in brackets what it means where that is not plain.
+The Default column gives the value the code sets, as you would write it in configuration, and in brackets what it means where that is not plain. A duration is .NET TimeSpan text: `00:01:00` for one minute, `7.00:00:00` for seven days.
+
+The tables are checked against the code by a test: an option added to an options type, or a default changed, without its row here fails the docs tests.
 
 ## Setting options
 
@@ -69,9 +71,26 @@ bellhop.AddRecurring<SendDailyDigest>("daily-digest", "0 8 * * 1-5", options: ne
 
 ## Settings with no default
 
-A store's connection string has no default, as Bellhop cannot know where your database is. It is an argument of the store's registration, not an option: `UsePostgres(connectionString)`, `UseSqlServer(connectionString)`, `UseSqlite(connectionString)`, `UseRedis(connectionString)` and `UseRedisNotifications(connectionString)`; the last two also take a multiplexer, or with no argument use the `IConnectionMultiplexer` registered in your services. Read it from configuration, user secrets while you develop and your host's secret store in production; Bellhop never logs it. Without a store registration a node uses the in-memory store, which keeps nothing across a restart and is meant for tests.
+A store's connection string has no default, as Bellhop cannot know where your database is. It is an argument of the store's registration, not an option:
 
-Job types take their settings from attributes (`[Queue]`, `[Retry]`, `[Timeout]`, `[Recurring]` and the others on the [concepts](concepts.md) page), and the dashboard from the calls on `MapBellhopDashboard` ([the dashboard's access rules](dashboard-access.md)). They belong to one job type or one dashboard and are described there, so they are not listed here, except the options of the dashboard's basic authentication, below. Its users have no default: a dashboard that calls `RequireBasicAuth()` without any fails the start.
+- `UsePostgres(connectionString)`
+- `UseSqlServer(connectionString)`
+- `UseSqlite(connectionString)`
+- `UseRedis(connectionString)`
+- `UseRedisNotifications(connectionString)`
+
+The last two also take a multiplexer, or with no argument use the `IConnectionMultiplexer` registered in your services.
+
+Read the connection string from configuration, user secrets while you develop and your host's secret store in production; Bellhop never logs it.
+
+Without a store registration a node uses the in-memory store, which keeps nothing across a restart and is meant for tests.
+
+Two kinds of settings belong to one job type or one dashboard. They are described on the pages linked here, so this page does not list them:
+
+- Job types take their settings from attributes: `[Queue]`, `[Retry]`, `[Timeout]`, `[Recurring]` and the others on the [concepts](concepts.md) page.
+- The dashboard takes its settings from the calls on `MapBellhopDashboard` ([the dashboard's access rules](dashboard-access.md)).
+
+The exception is the dashboard's basic authentication, whose options are listed below. Its users have no default: a dashboard that calls `RequireBasicAuth()` without any fails the start.
 
 ## The node: `BellhopOptions`
 
@@ -145,7 +164,7 @@ Package Bellhop. Given with one `EnqueueAsync` or `ScheduleAsync` call; a value 
 
 ## A recurring job: `RecurringJobOptions`
 
-Package Bellhop, namespace Bellhop.Scheduling. Given to `AddRecurring`; `[Recurring]` has the same settings but the validity window, `ActiveFrom` and `ActiveUntil`.
+Package Bellhop, namespace Bellhop.Scheduling. Given to `AddRecurring`; `[Recurring]` has the same settings except the validity window, `ActiveFrom` and `ActiveUntil`.
 
 | Option | Default | When to change it |
 |---|---|---|
@@ -205,7 +224,7 @@ Package Bellhop.Redis, set in `UseRedisNotifications`, which wakes nodes through
 
 ## Dashboard basic authentication: `DashboardBasicAuthOptions`
 
-Package Bellhop.Dashboard, read from the `Bellhop:Dashboard:BasicAuth` configuration section and set in `RequireBasicAuth(configure)`. Every dashboard of the application that calls `RequireBasicAuth()` reads the same section. [Running in production](dashboard-access.md#basic-authentication) shows a configuration and how to make the password hashes.
+Package Bellhop.Dashboard, read from the `Bellhop:Dashboard:BasicAuth` configuration section and set in `RequireBasicAuth(configure)`. Every dashboard of the application that calls `RequireBasicAuth()` reads the same section. [Basic authentication](dashboard-access.md#basic-authentication) shows a configuration and how to make the password hashes.
 
 | Option | Default | When to change it |
 |---|---|---|
