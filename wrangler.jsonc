@@ -1,0 +1,9 @@
+// The docs site: Cloudflare Workers Builds runs `zensical build` and deploys site/ as static assets.
+{
+  "name": "bellhop",
+  "compatibility_date": "2026-12-06",
+  "assets": {
+    "directory": "./site",
+    "not_found_handling": "404-page"
+  }
+}
