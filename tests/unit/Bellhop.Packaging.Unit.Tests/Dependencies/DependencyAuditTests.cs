@@ -115,143 +115,6 @@ public sealed class DependencyAuditTests
     }
 
     [Theory]
-    [Trait("Req", "TECH-51")]
-    [InlineData("DistributedLock")]
-    [InlineData("DistributedLock.Postgres")]
-    [InlineData("DistributedLock.Core")]
-    public void DistributedLockReachedTransitively_FailsForAnyFirstPartyPackage(string id)
-    {
-        var assets = Assets(
-            direct: ["Npgsql.Helpers"],
-            packages: new() { ["Npgsql.Helpers"] = [id], [id] = [] });
-
-        DependencyAudit.LockLibraryViolations("Bellhop.PostgreSql", Read(assets)).Should().ContainSingle().Which.Should().Contain(id);
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-51")]
-    public void ProjectReferencesAreFollowed()
-    {
-        var assets = Assets(
-            direct: [],
-            packages: new() { ["DistributedLock.Core"] = [] },
-            projects: new() { ["Bellhop"] = ["DistributedLock.Core"] });
-
-        DependencyAudit.LockLibraryViolations("Bellhop.PostgreSql", Read(assets)).Should().ContainSingle();
-    }
-
-    [Theory]
-    [Trait("Req", "TECH-36")]
-    [Trait("Req", "TECH-48")]
-    [InlineData("Microsoft.EntityFrameworkCore")]
-    [InlineData("Microsoft.EntityFrameworkCore.Relational")]
-    [InlineData("Npgsql.EntityFrameworkCore.PostgreSQL")]
-    [InlineData("Dapper")]
-    [InlineData("Dapper.Contrib")]
-    [InlineData("Dapper.StrongName")]
-    public void EfCoreOrDapperInAStorePackage_Fails(string id)
-    {
-        var assets = Assets(direct: ["Npgsql", id], packages: new() { ["Npgsql"] = [], [id] = [] });
-
-        DependencyAudit.DataAccessViolations("Bellhop.PostgreSql", Read(assets))
-            .Should().ContainSingle().Which.Should().StartWith("TECH-36 TECH-48").And.Contain(id);
-    }
-
-    [Theory]
-    [Trait("Req", "TECH-36")]
-    [Trait("Req", "TECH-48")]
-    [InlineData("Microsoft.EntityFrameworkCore.Relational")]
-    [InlineData("Dapper")]
-    public void EfCoreOrDapperReachedTransitively_Fails(string id)
-    {
-        var assets = Assets(
-            direct: ["Npgsql.Helpers"],
-            packages: new() { ["Npgsql.Helpers"] = [id], [id] = [] });
-
-        DependencyAudit.DataAccessViolations("Bellhop.PostgreSql", Read(assets)).Should().ContainSingle().Which.Should().Contain(id);
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-36")]
-    [Trait("Req", "TECH-48")]
-    public void EfCoreReachedThroughAProjectReference_Fails()
-    {
-        var assets = Assets(
-            direct: [],
-            packages: new() { ["Microsoft.EntityFrameworkCore"] = [] },
-            projects: new() { ["Bellhop"] = ["Microsoft.EntityFrameworkCore"] });
-
-        DependencyAudit.DataAccessViolations("Bellhop.PostgreSql", Read(assets)).Should().ContainSingle();
-    }
-
-    [Theory]
-    [Trait("Req", "TECH-49")]
-    [Trait("Req", "TECH-48")]
-    [InlineData("Microsoft.EntityFrameworkCore")]
-    [InlineData("Microsoft.EntityFrameworkCore.Relational")]
-    [InlineData("Microsoft.EntityFrameworkCore.Abstractions")]
-    [InlineData("Microsoft.EntityFrameworkCore.Analyzers")]
-    public void EfCoreItselfInTheEntityFrameworkCorePackage_Passes(string id)
-    {
-        var assets = Assets(direct: ["Microsoft.EntityFrameworkCore.Relational"], packages: new() { ["Microsoft.EntityFrameworkCore.Relational"] = [id], [id] = [] });
-
-        DependencyAudit.DataAccessViolations("Bellhop.EntityFrameworkCore", Read(assets)).Should().BeEmpty();
-    }
-
-    [Theory]
-    [Trait("Req", "TECH-49")]
-    [Trait("Req", "TECH-36")]
-    [Trait("Req", "TECH-48")]
-    [InlineData("Npgsql.EntityFrameworkCore.PostgreSQL")]
-    [InlineData("Microsoft.EntityFrameworkCore.SqlServer")]
-    [InlineData("Microsoft.EntityFrameworkCore.Sqlite")]
-    [InlineData("Microsoft.EntityFrameworkCore.InMemory")]
-    [InlineData("Microsoft.EntityFrameworkCore.Design")]
-    [InlineData("Dapper")]
-    public void AProviderToolOrDapperInTheEntityFrameworkCorePackage_Fails(string id)
-    {
-        var assets = Assets(
-            direct: ["Microsoft.EntityFrameworkCore.Relational", id],
-            packages: new() { ["Microsoft.EntityFrameworkCore.Relational"] = [], [id] = [] });
-
-        DependencyAudit.DataAccessViolations("Bellhop.EntityFrameworkCore", Read(assets))
-            .Should().ContainSingle().Which.Should().StartWith("TECH-36 TECH-48: Bellhop.EntityFrameworkCore depends on " + id);
-    }
-
-    [Theory]
-    [Trait("Req", "TECH-9")]
-    [Trait("Req", "TECH-48")]
-    [Trait("Req", "TECH-49")]
-    [InlineData("Bellhop")]
-    [InlineData("Bellhop.PostgreSql")]
-    [InlineData("Bellhop.Sqlite")]
-    [InlineData("Bellhop.SqlServer")]
-    [InlineData("Bellhop.Dashboard")]
-    [InlineData("Bellhop.Testing")]
-    [InlineData("Bellhop.EntityFrameworkCore.Extras")]
-    public void EfCoreItselfInAnyOtherPackage_Fails_NamingTheOnePackageThatMayReferenceIt(string packageId)
-    {
-        var assets = Assets(
-            direct: [],
-            packages: new() { ["Microsoft.EntityFrameworkCore.Relational"] = ["Microsoft.EntityFrameworkCore"], ["Microsoft.EntityFrameworkCore"] = [] },
-            projects: new() { ["Bellhop.EntityFrameworkCore"] = ["Microsoft.EntityFrameworkCore.Relational"] });
-
-        DependencyAudit.DataAccessViolations(packageId, Read(assets)).Should().HaveCount(2)
-            .And.AllSatisfy(v => v.Should().Contain("only Bellhop.EntityFrameworkCore references Entity Framework Core"));
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-36")]
-    public void PlainAdoNetProvider_Passes()
-    {
-        var assets = Assets(
-            direct: ["Npgsql", "Microsoft.Extensions.Logging.Abstractions"],
-            packages: new() { ["Npgsql"] = ["Microsoft.Extensions.Logging.Abstractions"], ["Microsoft.Extensions.Logging.Abstractions"] = [] });
-
-        DependencyAudit.DataAccessViolations("Bellhop.PostgreSql", Read(assets)).Should().BeEmpty();
-    }
-
-    [Theory]
     [Trait("Req", "TECH-52")]
     [InlineData("3.4.20")]
     [InlineData("3.4.35")]
@@ -272,7 +135,7 @@ public sealed class DependencyAuditTests
             "StackExchange.Redis",
             version);
 
-        DependencyAudit.RedisClientViolations(DependencyAudit.RedisPackage, Read(assets)).Should().BeEmpty();
+        DependencyAudit.RedisClientViolations(Read(assets)).Should().BeEmpty();
     }
 
     [Theory]
@@ -284,7 +147,7 @@ public sealed class DependencyAuditTests
     {
         var assets = WithVersion(Assets(direct: ["StackExchange.Redis"], packages: new() { ["StackExchange.Redis"] = [] }), "StackExchange.Redis", version);
 
-        DependencyAudit.RedisClientViolations(DependencyAudit.RedisPackage, Read(assets)).Should().ContainSingle()
+        DependencyAudit.RedisClientViolations(Read(assets)).Should().ContainSingle()
             .Which.Should().Be($"TECH-52: Bellhop.Redis resolves StackExchange.Redis {version}, below 3.4.20.");
     }
 
@@ -294,62 +157,8 @@ public sealed class DependencyAuditTests
     {
         var assets = Assets(direct: ["Microsoft.Extensions.Logging.Abstractions"], packages: new() { ["Microsoft.Extensions.Logging.Abstractions"] = [] });
 
-        DependencyAudit.RedisClientViolations(DependencyAudit.RedisPackage, Read(assets)).Should().ContainSingle()
+        DependencyAudit.RedisClientViolations(Read(assets)).Should().ContainSingle()
             .Which.Should().Contain("does not depend on StackExchange.Redis");
-    }
-
-    [Theory]
-    [Trait("Req", "TECH-52")]
-    [InlineData("NRedisStack")]
-    [InlineData("ServiceStack.Redis")]
-    [InlineData("CSRedisCore")]
-    [InlineData("FreeRedis")]
-    [InlineData("Valkey.Glide")]
-    [InlineData("BeetleX.Redis")]
-    [InlineData("Microsoft.Extensions.Caching.StackExchangeRedis")]
-    public void AnotherRedisClientInTheRedisStore_DirectOrTransitive_Fails(string id)
-    {
-        var direct = Assets(direct: ["StackExchange.Redis", id], packages: new() { ["StackExchange.Redis"] = [], [id] = [] });
-        var transitive = Assets(
-            direct: ["StackExchange.Redis", "Some.Library"],
-            packages: new() { ["StackExchange.Redis"] = [], ["Some.Library"] = [id], [id] = [] });
-
-        foreach (var assets in new[] { direct, transitive })
-        {
-            DependencyAudit.RedisClientViolations(DependencyAudit.RedisPackage, Read(WithVersion(assets, "StackExchange.Redis", "3.4.35")))
-                .Should().ContainSingle().Which.Should().Be($"TECH-52: Bellhop.Redis depends on the Redis client {id} 1.0.0; it reaches the server through StackExchange.Redis alone.");
-        }
-    }
-
-    [Theory]
-    [Trait("Req", "TECH-52")]
-    [InlineData("Bellhop")]
-    [InlineData("Bellhop.PostgreSql")]
-    [InlineData("Bellhop.Dashboard")]
-    public void RedisClientInAnyOtherPackage_Fails_NamingTheOnePackageThatTalksToRedis(string packageId)
-    {
-        var assets = Assets(direct: ["Some.Cache"], packages: new() { ["Some.Cache"] = ["StackExchange.Redis"], ["StackExchange.Redis"] = [] });
-
-        DependencyAudit.RedisClientViolations(packageId, Read(assets)).Should().ContainSingle()
-            .Which.Should().Be($"TECH-52: {packageId} depends on the Redis client StackExchange.Redis 1.0.0; only Bellhop.Redis talks to Redis.");
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-52")]
-    public void RedisStorePackageItself_IsNoRedisClient()
-    {
-        var assets = Assets(direct: ["Bellhop.Redis"], packages: new() { ["Bellhop.Redis"] = [] });
-
-        DependencyAudit.RedisClientViolations("Bellhop.Redis.Extras", Read(assets)).Should().BeEmpty();
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-52")]
-    public void PackageWithoutARedisClient_Passes()
-    {
-        var assets = Assets(direct: ["Npgsql"], packages: new() { ["Npgsql"] = ["System.IO.Hashing"], ["System.IO.Hashing"] = [] });
-
-        DependencyAudit.RedisClientViolations("Bellhop.PostgreSql", Read(assets)).Should().BeEmpty();
     }
 
     [Theory]

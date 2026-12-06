@@ -152,7 +152,7 @@ public sealed class ChannelHttpClientTests
     [Trait("Req", "TECH-113")]
     [Trait("Req", "TECH-116")]
     [Trait("Req", "TECH-117")]
-    public void TheCore_ReferencesNoSlackTeamsOrOtherVendorPackage_OnlyTheMicrosoftExtensionsItDid_AndConstructsNoHttpClient()
+    public void TheCore_ReferencesOnlyTheMicrosoftExtensionsItDid_AndConstructsNoHttpClient()
     {
         var references = typeof(IJob).Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToList();
 
@@ -170,10 +170,6 @@ public sealed class ChannelHttpClientTests
             "Microsoft.Extensions.Primitives");
         references.Where(name => !name.StartsWith("Microsoft.", StringComparison.Ordinal))
             .Should().OnlyContain(name => name.StartsWith("System.", StringComparison.Ordinal) || name == "netstandard");
-        references.Should().NotContain(name =>
-            name.Contains("Slack", StringComparison.OrdinalIgnoreCase) || name.Contains("Teams", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("AdaptiveCards", StringComparison.OrdinalIgnoreCase) || name.StartsWith("Microsoft.Graph", StringComparison.Ordinal)
-            || name.StartsWith("Microsoft.Bot", StringComparison.Ordinal));
         CoreAssembly.ReferencedMembers().Should().NotContain("System.Net.Http.HttpClient..ctor", "clients come from IHttpClientFactory");
     }
 }

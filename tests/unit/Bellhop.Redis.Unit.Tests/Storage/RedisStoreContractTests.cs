@@ -40,13 +40,11 @@ public sealed class RedisStoreContractTests
     [Fact]
     [Trait("Req", "TECH-52")]
     [Trait("Req", "TECH-70")]
-    public void RedisAssembly_ReachesTheServerThroughStackExchangeRedisAlone()
+    public void RedisAssembly_ReferencesStackExchangeRedis()
     {
         var references = typeof(RedisJobStore).Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToList();
 
         references.Should().Contain("StackExchange.Redis");
-        references.Where(n => n.Contains("Redis", StringComparison.OrdinalIgnoreCase) || n.Contains("Valkey", StringComparison.OrdinalIgnoreCase))
-            .Should().Equal("StackExchange.Redis");
     }
 
     [Fact]

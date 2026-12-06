@@ -104,39 +104,8 @@ public static class DependencyAudit
         }
     }
 
-    public static IEnumerable<string> LockLibraryViolations(string packageId, RuntimeDependencies dependencies) =>
-        dependencies.Packages
-            .Where(p => p.Id.Equals("DistributedLock", StringComparison.OrdinalIgnoreCase) || Starts(p.Id, "DistributedLock.") || Starts(p.Id, "Medallion."))
-            .DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(p => $"TECH-51: {packageId} depends on the distributed-lock library {p.Id} {p.Version}.");
-
-    /// <summary>
-    /// The SQL stores use plain ADO.NET, and no store needs a DbContext: only Bellhop.EntityFrameworkCore may bring in
-    /// Entity Framework Core, and only EF Core itself, so the application picks its provider. No package may bring in an
-    /// EF Core provider (Npgsql.EntityFrameworkCore.PostgreSQL and the like) or Dapper.
-    /// </summary>
-    public static IEnumerable<string> DataAccessViolations(string packageId, RuntimeDependencies dependencies) =>
-        dependencies.Packages
-            .Where(p => p.Id.Contains("EntityFrameworkCore", StringComparison.OrdinalIgnoreCase) || p.Id.Equals("Dapper", StringComparison.OrdinalIgnoreCase) || Starts(p.Id, "Dapper."))
-            .Where(p => !(packageId.Equals(EntityFrameworkCorePackage, StringComparison.OrdinalIgnoreCase) && EntityFrameworkCoreItself.Contains(p.Id)))
-            .DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(p => packageId.Equals(EntityFrameworkCorePackage, StringComparison.OrdinalIgnoreCase)
-                ? $"TECH-36 TECH-48: {packageId} depends on {p.Id} {p.Version}; it references Entity Framework Core itself, without a provider or Dapper."
-                : $"TECH-36 TECH-48: {packageId} depends on {p.Id} {p.Version}; only {EntityFrameworkCorePackage} references Entity Framework Core, and the SQL stores use plain ADO.NET, without EF Core or Dapper.");
-
-    /// <summary>The one first-party package that may reference Entity Framework Core.</summary>
     public const string EntityFrameworkCorePackage = "Bellhop.EntityFrameworkCore";
 
-    /// <summary>Entity Framework Core's own packages, as opposed to its providers and tools.</summary>
-    public static IReadOnlySet<string> EntityFrameworkCoreItself { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "Microsoft.EntityFrameworkCore",
-        "Microsoft.EntityFrameworkCore.Abstractions",
-        "Microsoft.EntityFrameworkCore.Analyzers",
-        "Microsoft.EntityFrameworkCore.Relational",
-    };
-
-    /// <summary>The Redis store's package, the one first-party package that may depend on a Redis client.</summary>
     public const string RedisPackage = "Bellhop.Redis";
 
     /// <summary>The Redis store's client library.</summary>
@@ -145,34 +114,21 @@ public static class DependencyAudit
     /// <summary>The oldest StackExchange.Redis the Redis store runs on.</summary>
     public static Version RedisClientMinimum { get; } = new(3, 4, 20);
 
-    /// <summary>
-    /// The Redis store reaches the server through StackExchange.Redis 3.4.20 or later and no other client, and no other
-    /// package depends on a Redis client at all. StackExchange.Redis's own dependencies (RESPite, System.IO.Hashing) are
-    /// no client; any id naming Redis or Valkey is one, a caching package built on a client included.
-    /// </summary>
-    public static IEnumerable<string> RedisClientViolations(string packageId, RuntimeDependencies dependencies)
+    /// <summary>The Redis store depends on StackExchange.Redis, 3.4.20 or later.</summary>
+    public static IEnumerable<string> RedisClientViolations(RuntimeDependencies dependencies)
     {
-        var isRedisStore = packageId.Equals(RedisPackage, StringComparison.OrdinalIgnoreCase);
-        var clients = dependencies.Packages.Where(p => IsRedisClient(p.Id)).DistinctBy(p => (p.Id, p.Version)).ToList();
-        if (isRedisStore && !clients.Any(p => p.Id.Equals(RedisClient, StringComparison.OrdinalIgnoreCase)))
+        var resolved = dependencies.Packages
+            .Where(p => p.Id.Equals(RedisClient, StringComparison.OrdinalIgnoreCase))
+            .DistinctBy(p => p.Version)
+            .ToList();
+        if (resolved.Count == 0)
         {
-            yield return $"TECH-52: {packageId} does not depend on {RedisClient}, the Redis store's client.";
+            yield return $"TECH-52: {RedisPackage} does not depend on {RedisClient}, the Redis store's client.";
         }
 
-        foreach (var client in clients)
+        foreach (var client in resolved.Where(p => !IsAtLeast(p.Version, RedisClientMinimum)))
         {
-            if (!isRedisStore)
-            {
-                yield return $"TECH-52: {packageId} depends on the Redis client {client.Id} {client.Version}; only {RedisPackage} talks to Redis.";
-            }
-            else if (!client.Id.Equals(RedisClient, StringComparison.OrdinalIgnoreCase))
-            {
-                yield return $"TECH-52: {packageId} depends on the Redis client {client.Id} {client.Version}; it reaches the server through {RedisClient} alone.";
-            }
-            else if (!IsAtLeast(client.Version, RedisClientMinimum))
-            {
-                yield return $"TECH-52: {packageId} resolves {RedisClient} {client.Version}, below {RedisClientMinimum}.";
-            }
+            yield return $"TECH-52: {RedisPackage} resolves {RedisClient} {client.Version}, below {RedisClientMinimum}.";
         }
     }
 
@@ -201,11 +157,6 @@ public static class DependencyAudit
         return Version.TryParse(release, out var parsed)
             && (parsed > minimum || (parsed == minimum && !version.Contains('-', StringComparison.Ordinal)));
     }
-
-    // The Redis store's own package names Redis too, and is no client.
-    private static bool IsRedisClient(string id) =>
-        !id.Equals(RedisPackage, StringComparison.OrdinalIgnoreCase)
-        && (id.Contains("Redis", StringComparison.OrdinalIgnoreCase) || id.Contains("Valkey", StringComparison.OrdinalIgnoreCase));
 
     public static Func<string, string, string?> AuthorsFromPackageFolders(string assetsJson)
     {

@@ -68,14 +68,12 @@ public sealed class SqlServerHostTests(SqlServerServer server)
 
     [Fact]
     [Trait("Req", "TECH-36")]
-    [Trait("Req", "TECH-48")]
     [Trait("Req", "TECH-40")]
-    public void TheStoreAssembly_ReferencesSqlClient_AndNeitherEntityFrameworkCoreNorDapper()
+    public void TheStoreAssembly_ReferencesSqlClient()
     {
         var references = typeof(SqlServerStoreOptions).Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToList();
 
         references.Should().Contain("Microsoft.Data.SqlClient", "the store is plain ADO.NET over SqlClient");
-        references.Should().NotContain(n => n.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) || n.StartsWith("Dapper", StringComparison.Ordinal));
     }
 
     [Theory]

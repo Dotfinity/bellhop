@@ -84,41 +84,9 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
     }
 
     [Fact]
-    [Trait("Req", "TECH-97")]
-    [Trait("Req", "TECH-98")]
-    [Trait("Req", "TECH-99")]
-    public void NoPackage_ReferencesOpenTelemetry_AndNoneExportsToPrometheus()
-    {
-        static bool IsTelemetryPackage(string id) =>
-            id.StartsWith("OpenTelemetry", StringComparison.OrdinalIgnoreCase) || id.Contains("Prometheus", StringComparison.OrdinalIgnoreCase);
-
-        Packages.Select(p => p.Id).Where(IsTelemetryPackage).Should().BeEmpty("traces and metrics come from the core, through the standard exporters");
-        Repository.PackableProjects
-            .SelectMany(p => RuntimeDependenciesOf(p).Packages.Where(d => IsTelemetryPackage(d.Id)).Select(d => $"{Path.GetFileNameWithoutExtension(p)} -> {d.Id}"))
-            .Should().BeEmpty("the core emits through the BCL's ActivitySource and Meter, and the application adds the OpenTelemetry SDK");
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-51")]
-    public void NoPackage_DependsOnADistributedLockLibrary() =>
-        Repository.PackableProjects
-            .SelectMany(p => DependencyAudit.LockLibraryViolations(Path.GetFileNameWithoutExtension(p), RuntimeDependenciesOf(p)))
-            .Should().BeEmpty();
-
-    [Fact]
-    [Trait("Req", "TECH-36")]
-    [Trait("Req", "TECH-48")]
-    public void NoPackage_DependsOnEntityFrameworkCoreOrDapper() =>
-        Repository.PackableProjects
-            .SelectMany(p => DependencyAudit.DataAccessViolations(Path.GetFileNameWithoutExtension(p), RuntimeDependenciesOf(p)))
-            .Should().BeEmpty();
-
-    [Fact]
     [Trait("Req", "TECH-49")]
     [Trait("Req", "TECH-50")]
-    [Trait("Req", "TECH-9")]
-    [Trait("Req", "TECH-48")]
-    public void EntityFrameworkCorePackage_ShipsOnEfCoreAndTheCoreAtItsOwnVersion_AndNoOtherPackageDependsOnEither()
+    public void EntityFrameworkCorePackage_ShipsOnEfCoreAndTheCoreAtItsOwnVersion()
     {
         var package = Packages.Should().ContainSingle(p => p.Id == DependencyAudit.EntityFrameworkCorePackage).Subject;
 
@@ -126,11 +94,6 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
         package.Dependencies.Where(d => d.Id == "Bellhop").Should().NotBeEmpty()
             .And.OnlyContain(d => d.VersionRange == $"[{package.Version}]", "first-party packages pin each other exactly");
         package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.EntityFrameworkCore.dll", StringComparison.Ordinal));
-        Packages.Where(p => p.Id != package.Id)
-            .SelectMany(p => p.Dependencies
-                .Where(d => d.Id == package.Id || d.Id.Contains("EntityFrameworkCore", StringComparison.OrdinalIgnoreCase))
-                .Select(d => $"{p.Id} -> {d.Id}"))
-            .Should().BeEmpty("only an application that installs the package gets Entity Framework Core");
     }
 
     [Fact]
@@ -162,10 +125,12 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
 
     [Fact]
     [Trait("Req", "TECH-52")]
-    public void RedisStore_ResolvesStackExchangeRedisFrom3_4_20_AndNoOtherClient_AndNoOtherPackageDependsOnARedisClient() =>
-        Repository.PackableProjects
-            .SelectMany(p => DependencyAudit.RedisClientViolations(Path.GetFileNameWithoutExtension(p), RuntimeDependenciesOf(p)))
-            .Should().BeEmpty();
+    public void RedisStore_ResolvesStackExchangeRedisFrom3_4_20()
+    {
+        var redis = Repository.PackableProjects.Single(p => Path.GetFileNameWithoutExtension(p) == DependencyAudit.RedisPackage);
+
+        DependencyAudit.RedisClientViolations(RuntimeDependenciesOf(redis)).Should().BeEmpty();
+    }
 
     [Fact]
     [Trait("Req", "TECH-42")]

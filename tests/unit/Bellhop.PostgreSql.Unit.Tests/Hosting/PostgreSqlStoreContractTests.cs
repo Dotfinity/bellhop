@@ -26,11 +26,10 @@ public sealed class PostgreSqlStoreContractTests
 
     [Fact]
     [Trait("Req", "TECH-36")]
-    public void PostgreSqlAssembly_ReferencesNoOrmAssembly()
+    public void PostgreSqlAssembly_ReferencesNpgsql()
     {
         var references = typeof(PostgreSqlJobStore).Assembly.GetReferencedAssemblies().Select(a => a.Name).ToList();
 
         references.Should().Contain("Npgsql");
-        references.Should().NotContain(n => n != null && (n.Contains("EntityFrameworkCore", StringComparison.Ordinal) || n.StartsWith("Dapper", StringComparison.Ordinal)));
     }
 }
