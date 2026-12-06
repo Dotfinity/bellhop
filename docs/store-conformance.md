@@ -1,10 +1,18 @@
 # Proving a store with the conformance suite
 
-A Bellhop store implements `IJobStore`, whose documentation states what each member must do. The `Bellhop.Storage.Conformance` package checks that a store does it: every member, the races between nodes (claims, unique keys, recurring triggers, the job index, the notification lease) and seeded random runs. It is the suite Bellhop's own stores run: the in-memory store and PostgreSQL pass it in CI, from the packed package, and SQLite, SQL Server and Redis pass it from their own test projects. A store author runs it from the store's own test project.
+A Bellhop store implements `IJobStore`, whose documentation states what each member must do. The `Bellhop.Storage.Conformance` package checks that a store does it:
+
+- every member;
+- the races between nodes (claims, unique keys, recurring triggers, the job index, the notification lease);
+- seeded random runs.
+
+It is the suite Bellhop's own stores run. The in-memory store and PostgreSQL pass it in CI, from the packed package, and SQLite, SQL Server and Redis pass it from their own test projects. A store author runs it from the store's own test project.
 
 ## Installing
 
-The suite is a set of xUnit v3 test classes, so it runs only in an xUnit v3 test project, one that references the `xunit.v3` package. The package brings xUnit v3's library parts (`xunit.v3.extensibility.core` and `xunit.v3.assert`), AwesomeAssertions and `FakeTimeProvider`; the project brings the runner. In the store's test project:
+The suite is a set of xUnit v3 test classes, so it runs only in an xUnit v3 test project, one that references the `xunit.v3` package. The project brings the runner. The conformance package brings xUnit v3's library parts (`xunit.v3.extensibility.core` and `xunit.v3.assert`), AwesomeAssertions and `FakeTimeProvider`.
+
+In the store's test project:
 
 ```bash
 dotnet add package Bellhop.Storage.Conformance --prerelease
@@ -14,7 +22,12 @@ The package depends on Bellhop at exactly its own version. Install the version o
 
 ## Writing the ConformanceStore
 
-The suite reaches the store through a `ConformanceStore`: the store under test, on an empty storage with its schema in place, and the few writes no store member makes, such as a state no single call ends in, or time passing. Each test creates one and disposes it after. Here is one for MyStore, which keeps its jobs in a database and reads its time from a `TimeProvider`:
+The suite reaches the store through a `ConformanceStore`. It gives the suite:
+
+- the store under test, on an empty storage with its schema in place;
+- the few writes no store member makes, such as a state no single call ends in, or time passing.
+
+Each test creates one and disposes it after. Here is one for MyStore, which keeps its jobs in a database and reads its time from a `TimeProvider`:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Conformance/MyConformanceStore.cs#conformance-store -->
 ```csharp
@@ -86,7 +99,7 @@ public sealed class MyConformanceStore : ConformanceStore
 
 `MyStoreDatabase` stands for the store's own test helper: it creates an empty database with the schema, opens the store on it and runs SQL. Every store has its own; the suite needs none.
 
-The members a `ConformanceStore` overrides:
+### Members a ConformanceStore overrides
 
 | Member | Needed | What it does |
 |---|---|---|
@@ -113,17 +126,36 @@ A store that reports `Namespaces` or `TransactionalEnqueue` but does not overrid
 
 The suite reads the store's time only through `IJobStore.GetUtcNowAsync`, moves it only through `PassTimeAsync`, and never waits for wall-clock time to pass. A correct store passes it the same way every run.
 
-- **A store that reads its time from a `TimeProvider`**, as MyStore and the in-memory store do, runs on a `FakeTimeProvider` that `PassTimeAsync` advances. Nothing else about time needs overriding.
-- **A store whose clock is a database server's** cannot move that clock forward. Its `PassTimeAsync` may instead move every time the store holds back, in every table, by the time passed. That moves the times the store reports too, so the suite never compares a time it read before a pass with one read after it: it reads again.
-- **`ExpireLeaseAsync` and `AgeAsync` pass time by default**: one until the job's lease has ended, the other until the job's latest transition is old enough. Some checks compare times read on either side of them, so a store that moves its stored times back overrides both to move only the times of the job they name: its lease end, or its transitions and creation time.
-- **`FreezeTimeAsync`** is for a clock that can step back between two calls, such as a database server's on a virtual machine. From the call on, the store's time moves only through `PassTimeAsync`. The suite calls it before it reads `Store` in a check that compares two times the store took from its clock in separate calls, so it may give a different `Store` from then on. By default it does nothing.
-- **`ClockStepBack`** is for a clock that can step back but cannot be frozen, such as SQL Server's `SYSUTCDATETIME()`, which no session can replace. It is an allowance for a test clock, not a promise about the order of the store's times. A check that bounds the time a call took by the store's times read just before and just after it in other calls widens both edges by it, since a step back on either side of the call moves the call's time past one edge. A check that reads as due what an earlier call made due at once first passes this much time. Bounds within one call stay exact. It is zero by default, which keeps those checks exact.
+### A clock read from a TimeProvider
+
+A store that reads its time from a `TimeProvider`, as MyStore and the in-memory store do, runs on a `FakeTimeProvider` that `PassTimeAsync` advances. Nothing else about time needs overriding.
+
+### A database server's clock
+
+A store whose clock is a database server's cannot move that clock forward. Its `PassTimeAsync` may instead move every time the store holds back, in every table, by the time passed. That moves the times the store reports too, so the suite never compares a time it read before a pass with one read after it: it reads again.
+
+### The other time members
+
+- `ExpireLeaseAsync` and `AgeAsync` pass time by default: one until the job's lease has ended, the other until the job's latest transition is old enough. Some checks compare times read on either side of them, so a store that moves its stored times back overrides both to move only the times of the job they name: its lease end, or its transitions and creation time.
+- `FreezeTimeAsync` is for a clock that can step back between two calls, such as a database server's on a virtual machine. From the call on, the store's time moves only through `PassTimeAsync`. The suite calls it before it reads `Store` in a check that compares two times the store took from its clock in separate calls, so it may give a different `Store` from then on. By default it does nothing.
+- `ClockStepBack` is for a clock that can step back but cannot be frozen, such as SQL Server's `SYSUTCDATETIME()`, which no session can replace. It is zero by default, which keeps the checks that use it exact.
+
+<details markdown="1">
+<summary>How the suite uses ClockStepBack</summary>
+
+`ClockStepBack` is an allowance for a test clock, not a promise about the order of the store's times.
+
+- A check that bounds the time a call took by the store's times read just before and just after it in other calls widens both edges by it, since a step back on either side of the call moves the call's time past one edge.
+- A check that reads as due what an earlier call made due at once first passes this much time.
+- Bounds within one call stay exact.
+
+</details>
 
 The PostgreSQL store's adapter, [PostgresConformanceStore](https://github.com/Dotfinity/bellhop/blob/main/tests/integration/Bellhop.PostgreSql.Integration.Tests/TestSupport/PostgresConformanceStore.cs), does all of this with the server's clock, on the public API only.
 
 ## One class per suite
 
-The suite comes in areas. Run an area by deriving a sealed test class from its suite and creating the store in `CreateStoreAsync`; every test of the class then runs on a store of its own:
+The suite comes in areas. Run an area by deriving a sealed test class from its suite and creating the store in `CreateStoreAsync`. Every test of the class then runs on a store of its own:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Conformance/MyStoreBatchTests.cs#batch-suite -->
 ```csharp
@@ -133,7 +165,13 @@ public sealed class MyStoreBatchTests : BatchConformance
 }
 ```
 
-Derive one for each of the 27 suites, also those whose capability the store leaves out. `ConformanceStore` and `StoreConformance` are in `Bellhop.Storage.Conformance`; the suites are in its area namespaces: `Jobs`, `Batches`, `Recurring`, `Notifications` and `Operations` (API keys, launches, node samples, tags and throttle keys). A class may add the store's own tests after the suite's.
+Derive one for each of the 27 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
+
+`ConformanceStore` and `StoreConformance` are in `Bellhop.Storage.Conformance`. The suites are in its area namespaces: `Jobs`, `Batches`, `Recurring`, `Notifications` and `Operations` (API keys, launches, node samples, tags and throttle keys).
+
+xUnit runs the classes in parallel, and each test opens its own store, with `OpenNodeAsync`'s stores beside it. A store whose server allows few connections limits that with `maxParallelThreads` in the project's `xunit.runner.json`. Bellhop's own run of the packages on PostgreSQL runs eight classes at a time.
+
+### What each suite proves
 
 | Suite | What it proves |
 |---|---|
@@ -168,8 +206,6 @@ Derive one for each of the 27 suites, also those whose capability the store leav
 | `ThrottleKeyConformance` | Every key with a setting or a processing holder is listed ordinally by key with its settings, its holders of every namespace counted, the namespace's own listed by id, and the namespace's enqueued jobs waiting for it and since when the longest has. |
 | `UniqueKeyConformance` | Creates, reschedules and requeues with one key from several nodes at once leave exactly one active job holding it, and the key is free again once that job finishes. |
 
-xUnit runs the classes in parallel, and each test opens its own store, with `OpenNodeAsync`'s stores beside it. A store whose server allows few connections limits that with `maxParallelThreads` in the project's `xunit.runner.json`; Bellhop's own run of the packages on PostgreSQL runs eight classes at a time.
-
 ## Capabilities a store may leave out
 
 A store reports what it can do beyond the operations every store has in `GetCapabilitiesAsync`. It may leave out any of the four:
@@ -179,7 +215,12 @@ A store reports what it can do beyond the operations every store has in `GetCapa
 - `ResultStorage`: keeping the results of jobs that produce one.
 - `Namespaces`: keeping jobs, recurring jobs and nodes per namespace.
 
-The suite reads the capabilities before each test that needs one. A test that needs a capability the store does not report is skipped, and the skip names the store and the capability, for example: `MyJobStore does not report StoreCapabilities.ResultStorage, so it keeps no job result for the result checks to read.` A test of what a store without a capability does is skipped for a store that reports it. So the classes for `ResultConformance` and `NamespaceConformance` stay in the project; a store without those capabilities sees their tests skipped, not failed. Read the skip reasons once: each should name a capability the store leaves out on purpose.
+The suite reads the capabilities before each test that needs one, and skips the tests that do not apply:
+
+- A test that needs a capability the store does not report is skipped. The skip names the store and the capability, for example: `MyJobStore does not report StoreCapabilities.ResultStorage, so it keeps no job result for the result checks to read.`
+- A test of what a store without a capability does is skipped for a store that reports it.
+
+So the classes for `ResultConformance` and `NamespaceConformance` stay in the project; a store without those capabilities sees their tests skipped, not failed. Read the skip reasons once: each should name a capability the store leaves out on purpose.
 
 ## Race and random sizes
 
