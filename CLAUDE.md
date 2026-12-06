@@ -139,6 +139,8 @@ because everything downstream inherits it.
   ids: node events 1000s, job events 2000s). A new event takes a free id in its
   range; `LogCatalogueTests` fails on a clash.
 - The cancellation parameter is named `ct`.
+- Every private field is `_camelCase`, consts and statics included (`_store`, `_maxLength`); IDE1006
+  fails the build. Code samples in the docs pages follow it too.
 - Analyzers: the SDK's, plus Microsoft.VisualStudio.Threading.Analyzers, Meziantou.Analyzer
   and Roslynator.Analyzers for every project. A rule that doesn't fit is turned off in
   `.editorconfig` with a one-line reason; a `#pragma` covers one deliberate case and says why.

@@ -25,11 +25,12 @@ dotnet_style_namespace_match_folder = true
 dotnet_diagnostic.IDE0130.severity = warning
 dotnet_naming_rule.private_fields_underscore.symbols = private_fields
 dotnet_naming_rule.private_fields_underscore.style = underscore_camel
-dotnet_naming_rule.private_fields_underscore.severity = warning
+dotnet_naming_rule.private_fields_underscore.severity = error
 dotnet_naming_symbols.private_fields.applicable_kinds = field
 dotnet_naming_symbols.private_fields.applicable_accessibilities = private
 dotnet_naming_style.underscore_camel.capitalization = camel_case
 dotnet_naming_style.underscore_camel.required_prefix = _
+dotnet_diagnostic.IDE1006.severity = error
 
 # Microsoft.VisualStudio.Threading.Analyzers. Bellhop has no main thread and no JoinableTaskFactory.
 # Awaiting a task that another method started deadlocks only under a JoinableTaskFactory.
