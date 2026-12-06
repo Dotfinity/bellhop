@@ -1,6 +1,6 @@
 # Concepts
 
-What Bellhop guarantees, and what it leaves to your handlers. Each section names the tests that prove the behaviour it describes, under [tests/unit/Bellhop.Unit.Tests](../tests/unit/Bellhop.Unit.Tests) and [tests/integration/Bellhop.Integration.Tests](../tests/integration/Bellhop.Integration.Tests).
+What Bellhop guarantees, and what it leaves to your handlers. Each section names the tests that prove the behaviour it describes, under [tests/unit/Bellhop.Unit.Tests](https://github.com/Dotfinity/bellhop/tree/main/tests/unit/Bellhop.Unit.Tests) and [tests/integration/Bellhop.Integration.Tests](https://github.com/Dotfinity/bellhop/tree/main/tests/integration/Bellhop.Integration.Tests).
 
 ## At-least-once delivery
 
