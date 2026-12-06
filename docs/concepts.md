@@ -164,7 +164,7 @@ decimal? price = job?.State == JobState.Succeeded ? await jobs.GetResultAsync<de
 
 A job can be created inside the application's own database transaction, so it exists exactly when the data saved with it does.
 
-- On the PostgreSQL store, pass the open transaction as `EnqueueOptions.Transaction` to `EnqueueAsync` or `ScheduleAsync`.
+- On the PostgreSQL, SQL Server and SQLite stores, pass the open transaction as `EnqueueOptions.Transaction` to `EnqueueAsync` or `ScheduleAsync`. [SQLite](sql-stores.md#creating-a-job-in-your-own-sqlite-transaction) and [SQL Server](sql-stores.md#creating-a-job-in-your-own-sql-server-transaction) each have notes of their own.
 - With the Bellhop.EntityFrameworkCore package, `dbContext.EnqueueAsync(job)` uses the context's current transaction.
 
 The job and its history are written in that transaction: no worker sees or claims the job until it commits, and a rollback leaves nothing. Bellhop never commits, rolls back or disposes the transaction.
