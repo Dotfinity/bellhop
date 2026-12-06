@@ -16,7 +16,7 @@ Bellhop is a background-job and scheduling library for .NET 10 and later. It is 
 
 ## Install
 
-Bellhop runs on .NET 10 and later. Add the core package and the package of the store that keeps your jobs, and the dashboard if you want it:
+Bellhop runs on .NET 10 and later, with packages built for .NET 10 and .NET 11. Add the core package and the package of the store that keeps your jobs, and the dashboard if you want it:
 
 ```bash
 dotnet add package Bellhop --prerelease

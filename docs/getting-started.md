@@ -2,7 +2,7 @@
 
 In five minutes you will have a web application that runs background jobs in its own process, keeps them in PostgreSQL and shows them on a dashboard: a fire-and-forget job, a delayed one and a recurring one.
 
-You need the .NET 10 SDK and a PostgreSQL database whose user may create a schema. Bellhop's SQL uses nothing newer than PostgreSQL 12.
+You need the .NET 10 SDK or later and a PostgreSQL database whose user may create a schema. Bellhop's SQL uses nothing newer than PostgreSQL 12.
 
 ## Create the project
 

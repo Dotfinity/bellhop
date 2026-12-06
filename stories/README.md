@@ -9,7 +9,7 @@ The tables below are generated. A story's status lives on the `Status:` line of 
 Every story honours these. Each is owned by the story that puts its check in place.
 
 <!-- refiner-stories:begin standing -->
-- **TECH-1** (owned by ST-001): Every Bellhop package shall target .NET 8 and .NET 10 (both LTS).
+- **TECH-1** (owned by ST-001): Every Bellhop package shall target .NET 10 (LTS) and .NET 11.
 - **TECH-2** (owned by ST-001): No Bellhop package shall target .NET Framework.
 - **TECH-3** (owned by ST-001): The core package shall be safe for IL trimming.
 - **TECH-8** (owned by ST-001): The core package shall depend only on the BCL and Microsoft.Extensions.* abstractions.
@@ -146,6 +146,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 112 | [ST-112 Record the namespace changes and move the release baseline](completed/m2-1-0/112-folders-close-out.md) | m2-1-0 | M2 | ST-106, ST-107, ST-108, ST-109, ST-110, ST-111 | 47 | done (2026-12-05) |
 | 113 | [ST-113 Add third-party code analyzers](completed/m2-1-0/113-third-party-analyzers.md) | m2-1-0 | M2 | — | 47 | done (2026-12-05) |
 | 114 | [ST-114 Split the test projects by kind](completed/m2-1-0/114-split-tests-by-kind.md) | m2-1-0 | M2 | — | 47 | done (2026-12-06) |
+| 115 | [ST-115 Target .NET 11 alongside .NET 10](completed/m2-1-0/115-net11-target.md) | m2-1-0 | M2 | — | 47 | done (2026-12-06) |
 <!-- refiner-stories:end order -->
 
 ## Deferred

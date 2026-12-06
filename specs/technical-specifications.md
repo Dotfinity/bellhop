@@ -5,12 +5,12 @@ Format: refiner-tech/1
 ## TECH-1 — Target frameworks
 
 - **Area:** runtime
-- **Statement:** Every Bellhop package shall target .NET 8 and .NET 10 (both LTS).
-- **Version:** net8.0, net10.0
+- **Statement:** Every Bellhop package shall target .NET 10 (LTS) and .NET 11.
+- **Version:** net10.0, net11.0
 - **Applies to:** system
 - **Strength:** must
 - **Status:** approved
-- **Source:** requirements.md §5 NFR-1 — "Targets: net8.0 and net10.0 (both LTS)."
+- **Source:** requirements.md §5 NFR-1 — "Targets: net8.0 and net10.0 (both LTS)." Amended by the owner on 2026-12-06 (ST-115): .NET 8 reached end of support on 2026-11-10 and .NET 11 shipped in November 2026.
 
 ## TECH-2 — No .NET Framework
 

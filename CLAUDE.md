@@ -109,7 +109,7 @@ because everything downstream inherits it.
 # Mechanics
 
 ## Project
-- Stack: C# on .NET 10 (the only target; .NET 8 reached end of support on 2026-11-10), xUnit v3 on Microsoft.Testing.Platform, AwesomeAssertions.
+- Stack: C# on .NET 10 and .NET 11 (the packages target net10.0 and net11.0, built with the .NET 11 SDK; .NET 8 reached end of support on 2026-11-10), xUnit v3 on Microsoft.Testing.Platform, AwesomeAssertions.
 - Build: `dotnet build Bellhop.slnx` (warnings are errors; the core has trim analysis on).
 - Test: `dotnet test --solution Bellhop.slnx`; filter with `-- --filter-trait "Req=TECH-1"`.
 - Tests are split by kind into `tests/unit/` (a type or the in-memory store, no host, socket,
