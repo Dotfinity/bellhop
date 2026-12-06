@@ -42,7 +42,7 @@ The gate fails while `ui/dist.sha256` does not match the sources. Pin every npm 
 
 ## Releasing
 
-A maintainer releases by pushing the tag `v<version>`, for the version `src/Directory.Build.props` declares, on a commit of main whose CI run has passed; a release (no suffix) first dates its entry in `CHANGELOG.md`. `.github/workflows/release.yml` then builds, checks and packs the packages on GitHub Actions, pushes them to nuget.org once a reviewer of the `nuget` environment approves, and creates the GitHub release from the changelog entry, as a pre-release when the version has a suffix. Packages are never published from a workstation: only a CI build keeps local paths out of the symbols.
+A maintainer releases by pushing the tag `v<version>`, for the version `src/Directory.Build.props` declares, on a commit of main whose CI run has passed; a release (no suffix) first dates its entry in `CHANGELOG.md`. `.github/workflows/release.yml` then builds, checks and packs the packages on GitHub Actions, pushes them to nuget.org with trusted publishing (a short-lived key exchanged for the run's OIDC token, so no API key is stored) once a reviewer of the `nuget` environment approves, and creates the GitHub release from the changelog entry, as a pre-release when the version has a suffix. Packages are never published from a workstation: only a CI build keeps local paths out of the symbols.
 
 ## Issues
 

@@ -118,10 +118,13 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # The owner can require a reviewer for this environment, which holds NUGET_API_KEY.
+    # The owner can require a reviewer for this environment. It holds NUGET_USER, and the nuget.org trusted publishing
+    # policy names it along with this workflow file, so renaming either breaks the publish.
     environment: nuget
     permissions:
       actions: read
+      # id-token: write to exchange the job's OIDC token for a short-lived nuget.org API key.
+      id-token: write
     steps:
       - name: Set up the SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -135,16 +138,28 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: gh run download "$GITHUB_RUN_ID" --name release --dir release
 
+      - name: Check the nuget environment names the nuget.org user
+        env:
+          NUGET_USER: ${{ vars.NUGET_USER }}
+        run: |
+          if [ -z "$NUGET_USER" ]; then
+            echo "::error::The nuget environment has no NUGET_USER variable: set it to the nuget.org profile name that owns the trusted publishing policy."
+            exit 1
+          fi
+
+      # Trusted publishing: no stored API key, the key it returns expires after an hour.
+      - name: Log in to nuget.org
+        id: nuget-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
+
       # Every .nupkg, then every .snupkg on its own, so a rerun after a partial push still sends the symbols of a
       # package nuget.org already has. --skip-duplicate makes a rerun safe.
       - name: Push the packages and symbols
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
-          if [ -z "$NUGET_API_KEY" ]; then
-            echo "::error::The nuget environment has no NUGET_API_KEY secret."
-            exit 1
-          fi
           dotnet nuget push "release/packages/*.nupkg" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate --no-symbols
           dotnet nuget push "release/packages/*.snupkg" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
 
