@@ -2,6 +2,8 @@
 
 The dashboard is protected by your application's ASP.NET Core authorization; there is no Bellhop authorization filter to write. A team without an identity provider can protect it with [basic authentication](#basic-authentication) against users kept in configuration instead.
 
+This page covers the view and operate levels and the rules that grant them, basic authentication, and API keys for scripts.
+
 ## One authorization requirement
 
 With an authorization requirement, such as `.RequireAuthorization("Admins")`, the users it accepts can view every page and operate: trigger, pause and edit recurring jobs, requeue dead letters, and pause and resume queues.
@@ -28,7 +30,7 @@ app.MapBellhopDashboard("/jobs").RequirePermissionPolicies("JobsViewers", "JobsO
 
 ## Roles and claims
 
-Roles and claims grant the levels without writing policies (`DashboardPermission` is in `Bellhop.Dashboard.Security`). Here Support views and Admins operate:
+With roles and claims you grant the levels without writing policies (`DashboardPermission` is in `Bellhop.Dashboard.Security`). Here Support views and Admins operate:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/DashboardAccess.cs#dashboard-roles -->
 ```csharp
@@ -52,7 +54,7 @@ app.MapBellhopDashboard("/jobs")
 
 ## A dashboard with no authorization requirement
 
-Outside Development the application does not start with a dashboard that has no authorization requirement, such as `.RequireAuthorization(...)` or `.RequireBasicAuth()`, unless you call `.AllowAnonymous()`, which lets anonymous requests view it but never operate. A dashboard protected only by the host's fallback policy can be viewed, never operated.
+Outside Development the application does not start with a dashboard that has no authorization requirement, such as `.RequireAuthorization(...)` or `.RequireBasicAuth()`, unless you call `.AllowAnonymous()`. That call lets anonymous requests view the dashboard but never operate. A dashboard protected only by the host's fallback policy can be viewed, never operated.
 
 In Development, a dashboard with no requirement is open:
 
@@ -69,7 +71,7 @@ View shows every job's arguments, parameters and failure stack traces. Allow ano
 
 ## Live-update connections
 
-Every page holds a Server-Sent Events stream open for live updates, and a job's page and the nodes page hold a second one, so an open tab holds one connection, or two on those pages. Browsers allow only six connections to one origin over HTTP/1.1, so serve the dashboard over HTTP/2 (Kestrel and most proxies do over HTTPS) if operators keep many tabs open.
+Every page holds a Server-Sent Events stream open for live updates, and a job's page and the nodes page hold a second one. So an open tab holds one connection, or two on those pages. Browsers allow only six connections to one origin over HTTP/1.1, so serve the dashboard over HTTP/2 (Kestrel and most proxies do over HTTPS) if users keep many tabs open.
 
 ## Basic authentication
 
@@ -107,14 +109,18 @@ The node reads the users from the `Bellhop:Dashboard:BasicAuth` section when it 
 
 A user has a name, a hash and a permission.
 
-- **Name.** The name is what the user signs in with, matched exactly, and what the audit log records for the user's actions. It is 1 to 64 ASCII letters, digits, `.`, `_`, `-` and `@`, starting with a letter or digit, with no two names differing only in case, and neither `anonymous` nor `unnamed`.
+- **Name.** The name is what the user signs in with, matched exactly, and what the audit log records for the user's actions. It is 1 to 64 ASCII letters, digits, `.`, `_`, `-` and `@`, and starts with a letter or digit. No two names may differ only in case, and a name is neither `anonymous` nor `unnamed`.
 - **Permission.** The permission is `View` or `Operate`. A user given none can only view. Where no user can operate, the node warns when it starts (event 3025) unless the dashboard is `.ReadOnly()`.
 
 The application does not start without users, or with a user whose name or permission is not valid.
 
 ### Password hashes
 
-Make each hash with `DashboardPasswordHash.Create` from the Bellhop.Dashboard package. A .NET 10 file-based program does it: save these lines as `hash-password.cs`, with `#:package Bellhop.Dashboard@*-*` as its first line, run `dotnet run hash-password.cs`, and type the password. The terminal shows it as you type, but it stays out of the shell's history.
+Make each hash with `DashboardPasswordHash.Create` from the Bellhop.Dashboard package. A .NET 10 file-based program does it:
+
+1. Save the lines below as `hash-password.cs`, with `#:package Bellhop.Dashboard@*-*` as its first line.
+2. Run `dotnet run hash-password.cs`.
+3. Type the password, then press Enter. The terminal shows the password as you type, but it stays out of the shell's history.
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/DashboardAccess.cs#dashboard-password-hash -->
 ```csharp
@@ -148,7 +154,7 @@ What is counted:
 - A name and password that cannot be read count against the address.
 - IPv6 addresses are counted by their /64 prefix, which one host usually holds whole.
 
-The node logs each lockout as event 3023, naming the user, or the address; never a name that is no user's, which may be a mistyped password.
+The node logs each lockout as event 3023, naming the user or the address. It never logs a name that is no user's, which may be a mistyped password.
 
 Anyone who knows a user's name can lock the user out this way for a while; API keys keep working.
 
@@ -170,7 +176,7 @@ Each node tracks up to 100,000 names and as many addresses. When either is full 
 
 ### Refused sign-ins
 
-Every refused sign-in gets the same answer: 401 with the challenge `WWW-Authenticate: Basic realm="Bellhop dashboard", charset="UTF-8"`, so a browser asks for the name and password again, whether the name is unknown, the password wrong or the user locked out. Event 3003, at Debug, says why.
+Every refused sign-in gets the same answer, whether the name is unknown, the password wrong or the user locked out: 401 with the challenge `WWW-Authenticate: Basic realm="Bellhop dashboard", charset="UTF-8"`. A browser then asks for the name and password again. Event 3003, at Debug, says why.
 
 A user with view permission who tries to operate is answered 403.
 
@@ -178,11 +184,11 @@ A user with view permission who tries to operate is answered 403.
 
 There is no sign-out: the browser keeps the name and password until it is closed.
 
-Checking a password costs a few hundred milliseconds of CPU, so the node remembers a password it verified for 5 minutes, as a keyed digest in memory, and a browser's further requests do not pay it again.
+Checking a password costs a few hundred milliseconds of CPU. So the node remembers a password it verified for 5 minutes, as a keyed digest in memory, and a browser's further requests do not pay that cost again.
 
 ### Basic authentication and the other rules
 
-Basic authentication is the dashboard's only authorization requirement:
+Basic authentication counts as an authorization requirement, and it is the only one the dashboard then takes:
 
 - Outside Development the application starts with it.
 - In Development it does not open the dashboard to anonymous requests.
@@ -203,19 +209,20 @@ app.MapBellhopDashboard("/jobs")
     .RequireApiKey();
 ```
 
-> **`.RequireApiKey()` protects nothing.** It adds a way in for scripts; requests without a key are judged exactly as before, so outside Development the dashboard still needs an authorization requirement, such as `.RequireBasicAuth()`, or `.AllowAnonymous()`.
+> **`.RequireApiKey()` protects nothing.** It adds a way in for scripts, and requests without a key are judged exactly as before. So outside Development the dashboard still needs an authorization requirement, such as `.RequireBasicAuth()`, or `.AllowAnonymous()`.
 
 ### Creating a key
 
-An Admin opens **API keys** and gives the key:
+An operator creates a key on the dashboard:
 
-- a name (lowercase letters, digits, `.`, `_` and `-`, up to 64 characters);
-- a scope, view or operate;
-- an expiry: 90 days unless another date, or never, is chosen.
+1. Open **API keys**.
+2. Give the key a name: lowercase letters, digits, `.`, `_` and `-`, up to 64 characters.
+3. Choose its scope, view or operate.
+4. Choose its expiry: 90 days unless you choose another date, or never.
+5. Create the key. The dashboard shows it once, as `bellhop_` and 64 hexadecimal digits.
+6. Store the key in the script's secret store at once. The dashboard keeps only its SHA-256 hash and cannot show the key again.
 
-The dashboard shows the key once, `bellhop_` and 64 hexadecimal digits. Store it in the script's secret store at once, as the dashboard keeps only its SHA-256 hash and cannot show it again.
-
-The JSON API does the same with `POST /jobs/api/keys/create`, and `POST /jobs/api/keys/revoke` revokes one.
+The JSON API does the same with `POST {path}/api/keys/create`, and `POST {path}/api/keys/revoke` revokes one. Here `{path}` is the path the dashboard is mapped at, `/jobs` in these examples.
 
 ### Using a key
 
@@ -238,9 +245,9 @@ A `.ReadOnly()` dashboard refuses every operate action to keys too. Without `.Re
 
 ### Revoked and expired keys
 
-A revoked or expired key, or one never issued, is answered 401 from the moment it is revoked or its expiry passes, on every node: each request with a key reads it from the store, with nothing cached.
+A revoked or expired key, or one never issued, is answered 401. That holds on every node from the moment the key is revoked or its expiry passes: each request with a key reads it from the store, with nothing cached.
 
-A live-update stream (`GET /jobs/api/events`) opened with a key ends at the key's expiry. One open when the key is revoked ends at its next reconnect, within 5 minutes, as a stream does after a sign-out.
+A live-update stream (`GET {path}/api/events`) opened with a key ends at the key's expiry. One open when the key is revoked ends at its next reconnect, within 5 minutes, as a stream does after a sign-out.
 
 Failed keys are never counted and a key is never locked out; a key's 256 random bits are what makes guessing one infeasible.
 
@@ -262,3 +269,10 @@ Restoring the store from a backup brings back the keys as they were then: a key 
 A Redis flush removes every key.
 
 </details>
+
+## Next steps
+
+- [The dashboard](dashboard.md): its pages and the JSON API behind them.
+- [Masking sensitive values](masking.md): hiding `[Sensitive]` payload members from the dashboard and the captured log.
+- [Option reference](options.md): the basic authentication options and their defaults.
+- [Event ids](event-ids.md): the dashboard's log events, such as 3016 and 3023.

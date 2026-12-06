@@ -1,6 +1,8 @@
 # The dashboard
 
-The dashboard's pages and the JSON API behind them: its lists, the job page, the nodes page, the tags and throttles pages, launching jobs, and recurring jobs. Who may view and operate the dashboard is on the [access rules](dashboard-access.md) page.
+This page covers the dashboard's pages and the JSON API behind them: its lists, the job page, the nodes page, the tags and throttles pages, launching jobs, and recurring jobs. Who may view and operate the dashboard is on the [access rules](dashboard-access.md) page.
+
+In the JSON API's addresses, `{path}` is the path the dashboard is mapped at, `/jobs` in these examples.
 
 ## The dashboard's lists
 
@@ -8,29 +10,29 @@ Every list the dashboard shows is read a page at a time, so a page costs the sam
 
 | List | JSON API | One page |
 |---|---|---|
-| Jobs and dead letters | `GET /jobs/api/jobs` | `limit`, 1 to 100, 50 by default |
-| Recurring jobs | `GET /jobs/api/recurring` | 100 |
-| A recurring job's occurrences | `GET /jobs/api/recurring/history` | the newest 50, not paged further |
-| Queues | `GET /jobs/api/queues` | 100 |
-| Nodes | `GET /jobs/api/nodes` and its stream, `GET /jobs/api/nodes/events` | 25 |
-| Worker nodes on the overview | `GET /jobs/api/overview` | the first 25 by id of those with a heartbeat in the last 24 hours |
-| Tags | `GET /jobs/api/tags` | 100 |
-| Throttles | `GET /jobs/api/throttles` | 100 |
-| API keys | `GET /jobs/api/keys` | 100 |
-| Launches | `GET /jobs/api/launches` | the newest 100, not paged further |
-| Notification deliveries | `GET /jobs/api/notifications` | the newest 50, and the newest 50 failed |
+| Jobs and dead letters | `GET {path}/api/jobs` | `limit`, 1 to 100, 50 by default |
+| Recurring jobs | `GET {path}/api/recurring` | 100 |
+| A recurring job's occurrences | `GET {path}/api/recurring/history` | the newest 50, not paged further |
+| Queues | `GET {path}/api/queues` | 100 |
+| Nodes | `GET {path}/api/nodes` and its stream, `GET {path}/api/nodes/events` | 25 |
+| Worker nodes on the overview | `GET {path}/api/overview` | the first 25 by id of those with a heartbeat in the last 24 hours |
+| Tags | `GET {path}/api/tags` | 100 |
+| Throttles | `GET {path}/api/throttles` | 100 |
+| API keys | `GET {path}/api/keys` | 100 |
+| Launches | `GET {path}/api/launches` | the newest 100, not paged further |
+| Notification deliveries | `GET {path}/api/notifications` | the newest 50, and the newest 50 failed |
 
 ### Paging
 
 - A paged answer carries `next`. Pass it as `after` to read the following page; it is `null` on the last one.
 - The pages have **First page** and **Next page** links, and the page's `after` in their address.
-- A record kept while a client pages through is listed once; one added or removed meanwhile may or may not be.
+- A record kept while a client pages through is listed once. There is no guarantee for one added or removed meanwhile: it can be listed or left out.
 - The API keys page reads only the keys created on its own dashboard, so no page or `next` names another dashboard's key.
 - The nodes page reads only the nodes seen in its 24 hours, so a page is never short while more follow.
 
-### A creation time range given alone
+### Filtering the jobs list by creation time alone
 
-A page of the jobs list walks the index of one filter it gives and stops once the page is full, except for a creation time range given alone.
+A page of the jobs list walks the index of one filter it gives and stops once the page is full. A creation time range given alone is the exception.
 
 On PostgreSQL, SQL Server and SQLite such a page reads every job created in the range, below the page's `after`, and sorts them, however few it shows. A day's range reads that day's jobs. A broad one, such as everything created before yesterday, reads nearly the whole table, again for each page.
 
@@ -54,7 +56,7 @@ The search box above the captured log shows only the lines that contain its text
 
 It runs in the page, over every captured line of the job, including the lines that arrive while it is open. The page holds the log whole (a log is at most `CapturedLogLimit`, 256 KB by default).
 
-Lines are masked before they leave the server, so searching for a `[Sensitive]` value finds nothing.
+Lines are masked before they leave the server, so searching for a [`[Sensitive]`](masking.md) value finds nothing.
 
 ### Progress
 
@@ -104,7 +106,7 @@ These cases show no link and log an event:
 | The function throws, or the payload cannot be read | 3017 |
 | The URL is not http or https, depends on a `[Sensitive]` member, or contains text equal to the value of one | 3018, which never quotes the URL |
 
-The rest of the page is shown either way. A link is computed on every view of a job's page, so each event is a warning the first time for a job type and cause, and again at most once a minute, and at Debug in between.
+The rest of the page is shown either way. A link is computed on every view of a job's page. So each event is a warning the first time for a job type and cause and again at most once a minute, and is logged at Debug in between.
 
 The node that serves the dashboard reads the payload, so it must register the job type with `AddBellhop`, also when it runs no worker. `AddJobLink` throws:
 
@@ -125,7 +127,7 @@ Running the function twice fails closed:
 - A function that reads a `[Sensitive]` member for anything, even its length in a guard, shows no link (event 3018).
 - A URL that changes from call to call, such as one with a nonce or a timestamp, is never shown.
 - Side effects of the function run twice.
-- When the function throws, event 3017 logs only the exception's type, as its message could quote a `[Sensitive]` value.
+- When the function throws, event 3017 logs only the exception's type, because its message could quote a `[Sensitive]` value.
 - A job that cannot be read without its `[Sensitive]` members, such as one whose member is `required`, shows no link (event 3018).
 - The URL is also searched for the text of each `[Sensitive]` value, so a short value, such as a two-digit number, refuses a URL that holds the same digits by chance.
 - Where the function branches on a `[Sensitive]` member, whether a link shows can tell a viewer whether that member holds its default.
@@ -172,9 +174,9 @@ At the defaults the store keeps about 40,000 samples per node, a row each on the
 
 ### The tags page
 
-The **Tags** page lists each tag a stored job carries, 100 at a time, with how many jobs carry it, how many of those succeeded and how many failed, meaning were dead-lettered. A job awaiting a retry, a cancelled job and a job in any other state count in neither. A `key:value` tag is one tag. Selecting a tag opens the jobs list filtered by it.
+The **Tags** page lists each [tag](concepts.md#tags-and-correlation-ids) a stored job carries, 100 at a time, with how many jobs carry it, how many of those succeeded and how many failed, meaning were dead-lettered. A job awaiting a retry, a cancelled job and a job in any other state count in neither. A `key:value` tag is one tag. Selecting a tag opens the jobs list filtered by it.
 
-The counts are read when the page opens, after each of its actions and on **Refresh**, not live as jobs change, since a read counts the outcomes of every job of the page's tags. They are over the jobs still stored, so deleting jobs and retention lower them.
+The counts are read when the page opens, after each of its actions and on **Refresh**. They are not live as jobs change, since a read counts the outcomes of every job of the page's tags. They cover the jobs still stored, so deleting jobs and retention lower them.
 
 ### Bulk actions by tag
 
@@ -195,11 +197,11 @@ A run cut off midway leaves each job whole or untouched, and running it again is
 - a store failure as `TaggedJobsActionFailed` (2487, Error);
 - a client that went away or the host stopping as `TaggedJobsActionStopped` (2488, Warning).
 
-The JSON API does the same with `POST /jobs/api/tags/requeue`, `cancel` and `delete`.
+The JSON API does the same with `POST {path}/api/tags/requeue`, `cancel` and `delete`.
 
 ### The throttles page
 
-The **Throttles** page lists each key with a concurrency Max or a rate limit, and each concurrency key a processing job holds, 100 at a time. For each key it shows:
+The **Throttles** page lists each [throttle](concepts.md#throttles) key with a concurrency Max or a rate limit, and each concurrency key a processing job holds, 100 at a time. For each key it shows:
 
 - its Max and its rate limit;
 - how many jobs of every namespace on the store hold it;
@@ -208,7 +210,7 @@ The **Throttles** page lists each key with a concurrency Max or a rate limit, an
 
 No history of past waits is kept.
 
-The page follows the jobs live at most every 15 seconds, as each read counts every listed key's holders and waiting jobs. A limit changed from it shows at once.
+The page follows the jobs live at most every 15 seconds, since each read counts every listed key's holders and waiting jobs. A limit changed from it shows at once.
 
 A concurrency key with no setting and no holder is not listed, however many jobs wait for it: set its Max from the form below the list.
 
@@ -223,14 +225,14 @@ On SQL Server, the read passes over the jobs other sessions lock at that moment 
 
 ### Changing a limit
 
-An operator sets or removes a key's Max or rate limit, which `IThrottleManager` stores, so it holds for the next claim on every node and through restarts and redeploys until it is changed again. Jobs already running are never stopped by a lower limit.
+An operator sets or removes a key's Max or rate limit, which `IThrottleManager` stores. So it holds for the next claim on every node, and through restarts and redeploys, until it is changed again. Jobs already running are never stopped by a lower limit.
 
 An application that sets the limit in code when it starts overwrites it, and on Redis a store reset loses it.
 
 The JSON API takes:
 
-- `POST /jobs/api/throttles/max` with `{ "key": "reports", "max": 3 }` (`null` removes it);
-- `POST /jobs/api/throttles/rate` with `{ "key": "mail", "limit": 100, "window": "00:01:00", "kind": "sliding" }` (only the key removes it).
+- `POST {path}/api/throttles/max` with `{ "key": "reports", "max": 3 }` (`null` removes it);
+- `POST {path}/api/throttles/rate` with `{ "key": "mail", "limit": 100, "window": "00:01:00", "kind": "sliding" }` (only the key removes it).
 
 ## Launching jobs
 
@@ -238,7 +240,7 @@ The dashboard's **Launch** page creates a job of any type the node serving the d
 
 Launching is an operate action: a viewer sees the page but cannot launch, and a `.ReadOnly()` dashboard refuses every launch.
 
-A node that maps only the dashboard launches too, since the dashboard writes through the store and a worker on the same store runs the job. It must still register the job type, as the form is built from it.
+A node that maps only the dashboard launches too, since the dashboard writes through the store and a worker on the same store runs the job. It must still register the job type, because the form is built from it.
 
 ### The form
 
@@ -283,7 +285,7 @@ The member's type gives the field its shape:
 | A collection | items to add and remove |
 | A dictionary, or a shape the form cannot show | a JSON field |
 
-The schema is the type's JSON schema (draft 2020-12), from the System.Text.Json metadata of the node's serializer, at `GET /jobs/api/launch`. With a `JsonSerializerContext`, include every job type in it: a type it leaves out is launched from JSON text (Debug event 3019).
+The schema is the type's JSON schema (draft 2020-12), from the System.Text.Json metadata of the node's serializer, at `GET {path}/api/launch`. With a `JsonSerializerContext`, include every job type in it: a type it leaves out is launched from JSON text (Debug event 3019).
 
 ### Ways to launch
 
@@ -291,13 +293,13 @@ An operator chooses how to launch:
 
 - **Run now** enqueues the job.
 - **Schedule for** schedules it for a date and a time in an IANA time zone, such as `Europe/Berlin`, or `UTC`. A time the zone skips at a daylight-saving change runs at the end of the gap, and a time it repeats at its first instance, as recurring jobs read them. A time that is not later than now is refused: choose Run now instead.
-- **Make recurring** adds a runtime-defined recurring job with a name, a schedule (a cron expression, or `@every` and an interval), and UTC or local time in a zone. Every policy takes its default, and the next run is computed from now. The schedule's next five runs show while it is typed (see [the schedule preview](#recurring-jobs-in-the-dashboard)). A name already used in code, configuration or at runtime is refused, and nothing changes. Edit, pause and trigger the job from the recurring page.
+- **Make recurring** adds a runtime-defined recurring job with a name, a schedule (a cron expression, or `@every` and an interval), and UTC or local time in a zone. Every policy takes its default, and the next run is computed from now. The schedule's next five runs show while it is typed (see [the schedule preview](#the-schedule-preview)). A name already used in code, configuration or at runtime is refused, and nothing changes. Edit, pause and trigger the job from the recurring page.
 
 ### What the server checks
 
 The server decides. It reads the payload with the node's serializer and checks every DataAnnotations rule before anything is created: on each field, in nested records, in the items of collections and in the values of dictionaries.
 
-So a script that posts to `POST /jobs/api/launch` directly gets the same answer as the page: 400 with `errors`, each refused field's path with why, and nothing created.
+So a script that posts to `POST {path}/api/launch` directly gets the same answer as the page: 400 with `errors`, each refused field's path with why, and nothing created.
 
 The check has limits:
 
@@ -320,13 +322,13 @@ No answer or log message quotes a value of the payload:
 
 - Where a rule, a label or a collection throws while the payload is checked, the answer is 400 with a fixed text, logged as warning 3021.
 - Where the node's serializer throws over a payload, the answer is 400 with a fixed text, warning 3021 names the exception's type, and Debug event 3022 carries the exception, whose message could quote the payload.
-- A refusal by the core or the application's enqueue middleware (`NotValid`) is logged the same way, as its message could also quote a value.
+- A refusal by the core or the application's enqueue middleware (`NotValid`) is logged the same way, because its message could also quote a value.
 
 </details>
 
 ### Launching from a script
 
-A script launches with an operate API key:
+A script launches by sending `POST {path}/api/launch` with an operate [API key](dashboard-access.md#api-keys-for-scripts):
 
 ```json
 { "jobName": "send-report", "mode": "schedule", "date": "2026-12-24", "time": "09:00", "timeZone": "Europe/Berlin",
@@ -349,9 +351,9 @@ The page lists the newest 100 launches, with who launched which job or recurring
 
 When the store cannot record a launch, the launch is made all the same, the answer says it was not recorded, and the node logs warning 3020.
 
-### A replaced client or manager
+### Applications that replace the client or a manager
 
-Launches, and the tags page's requeue, cancel and delete, always go through Bellhop's own client and recurring job manager. An application that registers its own `IJobClient` or `IRecurringJobManager`, such as a decorator that applies a policy, is not called for a launch or a bulk action by tag. Put such a policy in enqueue middleware, which Run now and Schedule for run, or in the payload's validation rules.
+Launches, and the tags page's requeue, cancel and delete, always go through Bellhop's own client and recurring job manager. Where an application registers its own `IJobClient` or `IRecurringJobManager`, such as a decorator that applies a policy, that replacement is not called for a launch or a bulk action by tag. Put such a policy in enqueue middleware, which Run now and Schedule for run, or in the payload's validation rules.
 
 The dashboard's other actions use the application's replacement where it registers one:
 
@@ -390,22 +392,22 @@ The path is on the dashboard's origin: it starts with `/`, not `//`, and holds n
 
 > **Serve the module from the application, never from a place users can upload to.** The dashboard's content security policy runs scripts from its own origin only, and the module runs with the operator's rights.
 
-The rules still hold: the editor's payload goes through the same `POST /jobs/api/launch`, which the server checks as any other.
+The rules still hold: the editor's payload goes through the same `POST {path}/api/launch`, which the server checks as any other.
 
 ## Recurring jobs in the dashboard
 
-The **Recurring** page lists the recurring jobs, 100 at a time by name, each with its schedule and time zone, its next five runs in that zone, its last outcome, and its misfire policy, overlap policy and validity window. Operators trigger, pause, resume and edit a job from it. Each job's name links to the job's own page, which reads the job by its name alone.
+The **Recurring** page lists the recurring jobs, 100 at a time by name. Each shows its schedule and time zone, its next five runs in that zone, its last outcome, and its [misfire policy](concepts.md#misfire), [overlap policy](concepts.md#overlap) and [validity window](concepts.md#validity-windows). Operators trigger, pause, resume and edit a job from it. Each job's name links to the job's own page, which reads the job by its name alone.
 
 Both pages read the store again as the overview changes.
 
 ### The schedule preview
 
-While an operator types a schedule into a job's edit form, or into Make recurring on the Launch page, its next five runs show under the fields, in the chosen zone with that zone's offset at each run, so a daylight-saving change shows.
+While an operator types a schedule into a job's edit form, or into Make recurring on the Launch page, its next five runs show under the fields. Each run is in the chosen zone with that zone's offset at that run, so a daylight-saving change shows.
 
 The server computes them once the form has not changed for 300 ms, the way adding or editing the job computes its next run. So the preview is what saving a new or changed schedule would store. An edit that keeps the schedule keeps the stored next run instead.
 
 - **Now** is the store's clock, the one saving reads, not the browser's.
-- **The validity window** of the job being edited trims the preview, as the scheduler creates no occurrence outside it. Make recurring adds a job without a window, so its preview has none.
+- **The validity window** of the job being edited trims the preview, because the scheduler creates no occurrence outside it. Make recurring adds a job without a window, so its preview has none.
 - **A refused schedule**, an expression that does not read or local time without a valid IANA zone, shows the explanation saving would answer with, and no run. The preview never stops a save: the server checks what is saved again.
 - **Fewer runs** show when the schedule or the window has fewer left, and "The schedule has no further run." when it has none.
 
@@ -436,9 +438,16 @@ On Redis each refresh of the page reads only the newest 50 occurrences, through 
 
 ### The JSON API for recurring jobs
 
-A script can call the JSON API behind both pages with a view API key. The OpenAPI document at `/jobs/api/openapi.json` describes each call.
+A script can call the JSON API behind both pages with a view API key. The OpenAPI document at `{path}/api/openapi.json` describes each call.
 
-- `GET /jobs/api/recurring/preview?schedule=…&timeMode=utc|local&timeZone=…&name=…` answers `timeZone` and up to five `occurrences` in that zone's offset. A refused query or schedule is 400 with the explanation in `detail`. `name`, optional, names the stored job whose window trims the runs, and is 404 when no such job is stored.
-- `GET /jobs/api/recurring/job?name=…` answers one job as the list shows each, read by its name alone, and 404 when no job with the name is stored.
-- `GET /jobs/api/recurring/history?name=…` answers the job's last 50 occurrences, newest first. The job need not be stored any more. Each occurrence has its `state`, `scheduledFor`, `jobId`, `skipReason`, its job's `jobState`, an `outcome` (`succeeded`, `deadLettered`, `cancelled`, `unfinished`, `jobRemoved`, `waiting` or `skipped`), the attempt's `startedAt` and `endedAt`, and `durationSeconds`.
-- `GET /jobs/api/recurring?after=…` answers a page of 100 jobs and the `next` page's `after`, and gives each job's `misfirePolicy`, `maxRunAllOccurrences`, `overlapPolicy`, `maxQueuedOccurrences`, `activeFrom` and `activeUntil` too.
+- `GET {path}/api/recurring/preview?schedule=…&timeMode=utc|local&timeZone=…&name=…` answers `timeZone` and up to five `occurrences` in that zone's offset. A refused query or schedule is 400 with the explanation in `detail`. `name`, optional, names the stored job whose window trims the runs, and is 404 when no such job is stored.
+- `GET {path}/api/recurring/job?name=…` answers one job as the list shows each, read by its name alone, and 404 when no job with the name is stored.
+- `GET {path}/api/recurring/history?name=…` answers the job's last 50 occurrences, newest first. The job need not be stored any more. Each occurrence has its `state`, `scheduledFor`, `jobId`, `skipReason`, its job's `jobState`, an `outcome` (`succeeded`, `deadLettered`, `cancelled`, `unfinished`, `jobRemoved`, `waiting` or `skipped`), the attempt's `startedAt` and `endedAt`, and `durationSeconds`.
+- `GET {path}/api/recurring?after=…` answers a page of 100 jobs and the `next` page's `after`, and gives each job's `misfirePolicy`, `maxRunAllOccurrences`, `overlapPolicy`, `maxQueuedOccurrences`, `activeFrom` and `activeUntil` too.
+
+## Next steps
+
+- [The dashboard's access rules](dashboard-access.md): who may view and operate, and API keys for scripts.
+- [Masking sensitive values](masking.md): what `[Sensitive]` hides on the job page and in the captured log.
+- [Concepts](concepts.md): tags, throttles and the recurring job policies these pages show.
+- [Alerts](alerts.md): the rules and deliveries behind the Notifications page.

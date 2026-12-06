@@ -10,3 +10,4 @@ What to set up before Bellhop runs in production, a page for each part:
 - [After a Redis reset](redis-reset.md): how a reset is detected, what it may have lost and how to acknowledge it.
 - [Alerts](alerts.md): notification rules, channels, cooldowns, templates and delivery.
 - [Prometheus](prometheus.md) and [event ids](event-ids.md): the metrics to export and the log events to filter and alert on.
+- [Option reference](options.md): every option of every package, with its default and when to change it.

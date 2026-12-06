@@ -4,7 +4,7 @@ Where the PostgreSQL, SQLite and SQL Server stores keep Bellhop's tables, how ea
 
 ## PostgreSQL
 
-Bellhop keeps its tables in a schema of its own, `bellhop` by default, and nothing outside it. `UsePostgres(connectionString, options => options.Schema = "jobs")` changes the name.
+The PostgreSQL store (`dotnet add package Bellhop.PostgreSql --prerelease`, then `bellhop.UsePostgres(connectionString)`) keeps its tables in a schema of its own, `bellhop` by default, and nothing outside it. `UsePostgres(connectionString, options => options.Schema = "jobs")` changes the name.
 
 ### Schema, migration and permissions
 
@@ -22,9 +22,9 @@ Migrating needs the right to create objects in the schema as well.
 
 - The connection string comes from configuration, never from code: user secrets while you develop, your host's secret store or environment variables in production. Bellhop never logs it.
 - Bellhop's SQL uses nothing newer than PostgreSQL 12, and it is tested on PostgreSQL 18.
-- The store wakes idle nodes through `LISTEN`/`NOTIFY` on its own connection. `UseRedisNotifications` (Bellhop.Redis) adds wake-ups through Redis, as the SQL Server section describes. It is meant for stores without their own, but works here too.
+- The store wakes idle nodes through `LISTEN`/`NOTIFY` on its own connection. `UseRedisNotifications` (Bellhop.Redis) adds wake-ups through Redis, as [Waking nodes through Redis](#waking-nodes-through-redis) describes. It is meant for stores without their own, but works here too.
 
-Leave the database's `default_transaction_isolation` at `read committed`, PostgreSQL's default. A continuation is resolved by a second statement in its parent's write, which must see a continuation added while that write waited. Under `repeatable read` it would not, and the continuation would keep awaiting. A batch is moved the same way, by a statement that must see the other members that finished while its member's write waited for the batch.
+Leave the database's `default_transaction_isolation` at `read committed`, PostgreSQL's default. A [continuation](concepts.md#continuations-and-chains) is resolved by a second statement in its parent's write, which must see a continuation added while that write waited. Under `repeatable read` it would not, and the continuation would keep awaiting. A [batch](concepts.md#batches) is moved the same way, by a statement that must see the other members that finished while its member's write waited for the batch.
 
 ### Upgrading PostgreSQL from an earlier release
 
@@ -52,7 +52,7 @@ A node of the release before keeps working on the new schema, with limits. Upgra
 - create batches (`CreateBatchAsync`);
 - rely on the dashboard's tag and correlation-id filters.
 
-To keep a dead-letter from being alerted twice, upgrade the nodes with the alerts registration in one step, or take the registration off the nodes of the release before first.
+To keep a dead letter from being alerted twice, upgrade the nodes with the alerts registration in one step, or take the registration off the nodes of the release before first.
 
 <details markdown="1">
 <summary>What a node of the release before does on the new schema</summary>
@@ -66,7 +66,7 @@ To keep a dead-letter from being alerted twice, upgrade the nodes with the alert
 - **API keys, node samples and launches (versions 17, 18 and 19).** It never reads or writes a key, a sample or a launch.
 - **Indexes (version 20).** It keeps working on them.
 
-While a node of the release before holds the notification lease, it alerts only the dead-letters it made itself, from its own memory, and its deliveries mark no event delivered. The lease can then move to a node of this release whose `DeadLettered` rule is already recorded. That node alerts the same dead-letter again:
+While a node of the release before holds the notification lease, it alerts only the dead letters it made itself, from its own memory, and its deliveries mark no event delivered. The lease can then move to a node of this release whose `DeadLettered` rule is already recorded. That node alerts the same dead letter again:
 
 - suppressed, while the earlier delivery's subject cooldown is open;
 - as a second alert, once that cooldown has ended or the delivery failed.
@@ -125,7 +125,7 @@ To apply the tables by hand instead, turn `Bellhop:AutoMigrate` off and run the 
 
 ### Creating a job in your own SQLite transaction
 
-Creating a job in your own transaction works with a `SqliteTransaction` on the same file (`connection.BeginTransaction()`, which takes the write lock at once).
+[Creating a job in your own transaction](concepts.md#enqueueing-inside-the-applications-transaction) works with a `SqliteTransaction` on the same file (`connection.BeginTransaction()`, which takes the write lock at once).
 
 - While that transaction is open the node's own writes wait for it, up to the connection string's `Default Timeout` (30 seconds by default), then fail and are retried at the next poll. Keep such transactions short.
 - A job id returned inside a transaction that rolls back names no job, and SQLite may give it to the next job created.
@@ -142,7 +142,7 @@ With `Bellhop:AutoMigrate` off, apply the tables up to version 4 before you star
 - **Version 4** adds the dashboard's launches.
 - **Version 5** adds indexes of the jobs, the job transitions, the nodes, the recurring jobs and the API keys and changes no table.
 
-A node of the release before keeps working on versions 2, 3 and 4, as it never reads or writes a key, a sample or a launch. It keeps working on version 5 too.
+A node of the release before keeps working on versions 2, 3 and 4, because it never reads or writes a key, a sample or a launch. It keeps working on version 5 too.
 
 </details>
 
@@ -187,7 +187,7 @@ With `bellhop.UseRedisNotifications(redisConnectionString)` from the Bellhop.Red
 - SQL Server stays the only source of truth: Bellhop never reads or writes a key on Redis, only publishes and subscribes.
 - A store call never waits for its publish or fails because of Redis.
 - While Redis is down the nodes poll SQL Server at `PollInterval`, as without it. The host starts when Redis is unavailable.
-- A job created in your own transaction publishes nothing, as Bellhop does not see your commit: the next poll finds it. An application that enqueues only inside its own transactions therefore gains nothing from this mode: its jobs are found at the next poll, within `PollInterval`, as without Redis.
+- A job created in your own transaction publishes nothing, because Bellhop does not see your commit: the next poll finds it. An application that enqueues only inside its own transactions therefore gains nothing from this mode: its jobs are found at the next poll, within `PollInterval`, as without Redis.
 
 [Notifications for SQL stores](redis-key-layout.md#notifications-for-sql-stores) in the Redis key layout lists the channels.
 
@@ -245,7 +245,7 @@ Building the indexes of version 5 blocks writes to `jobs` and `job_transitions`.
 - **Version 4** adds the dashboard's launches.
 - **Version 5** adds indexes of `jobs`, `job_transitions`, `nodes` and `api_keys` and changes no table.
 
-A node of the release before keeps working on versions 2, 3 and 4, as it never reads or writes a key, a sample or a launch. It keeps working on version 5 too.
+A node of the release before keeps working on versions 2, 3 and 4, because it never reads or writes a key, a sample or a launch. It keeps working on version 5 too.
 
 </details>
 
@@ -306,10 +306,17 @@ Moving an application into a namespace starts it on an empty one: its jobs and r
 On PostgreSQL, SQL Server and SQLite a namespace is a column of the same tables.
 
 - A sweep of one namespace (promotion, unroutable marking, the scheduling lag) reads past the due or waiting jobs of the others in the same index.
-- Promotion's look for its next due job reads past the others' jobs that are due within the next `PollInterval`.
+- When promotion looks for its next due job, it reads past the others' jobs that are due within the next `PollInterval`.
 
 A namespace with a large backlog and no running node therefore slows the others' sweeps.
 
 Retention cleanup likewise walks every namespace's finished jobs older than its cutoff, so it reads past the others' that a longer retention keeps or that no worker of theirs has removed.
 
 Redis keeps each namespace's scheduled and retry jobs in sets of their own, so its promotion reads no other namespace's jobs.
+
+## Next steps
+
+- [The Redis store](redis.md): the supported servers, what the store can lose, and the durable servers.
+- [Option reference](options.md): each store's options, and `Bellhop:AutoMigrate`.
+- [Upgrading](upgrading/README.md): what an upgrade between releases needs.
+- [Health checks](health-checks.md): what the readiness check reports while the store does not answer.

@@ -1,20 +1,24 @@
 # Prometheus
 
-Bellhop emits its metrics through a .NET `Meter` named `Bellhop` and needs no exporter of its own. With the standard OpenTelemetry SDK and its Prometheus exporter, the setup is two lines of application code. Add the packages:
+Bellhop emits its metrics through a .NET `Meter` named `Bellhop` and needs no exporter of its own. This page covers exporting them to Prometheus, the metrics Bellhop exports, and what to know about queue depth and labels when you query them.
+
+## Setting up the exporter
+
+With the standard OpenTelemetry SDK and its Prometheus exporter, the setup is two lines of application code. Add the packages:
 
 ```bash
 dotnet add package OpenTelemetry.Extensions.Hosting
 dotnet add package OpenTelemetry.Exporter.Prometheus.AspNetCore --prerelease
 ```
 
-Where you register services:
+Add the meter and the exporter where you register services:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Prometheus/PrometheusSetup.cs#prometheus-metrics -->
 ```csharp
 builder.Services.AddOpenTelemetry().WithMetrics(metrics => metrics.AddMeter("Bellhop").AddPrometheusExporter());
 ```
 
-and once the application is built:
+Map the scraping endpoint once the application is built:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Prometheus/PrometheusSetup.cs#prometheus-endpoint -->
 ```csharp
@@ -47,8 +51,14 @@ The exporter is OpenTelemetry's own package, still published as a beta; Bellhop 
 
 Job metrics carry the queue as `messaging_destination_name` and the job's name as `bellhop_job_name`.
 
-## Things to know
+## Queue depth and label cardinality
 
 - Aggregate queue depth with `max`, not `sum`. Every node reports the same count from the store, so `sum` multiplies it by the number of nodes: `max by (messaging_destination_name) (bellhop_queue_depth)`.
 - Queue depth is read from the store at most once per `PollInterval` per node, and only while something scrapes the node, so a scrape shows the depths of the previous read. On PostgreSQL the read counts the enqueued rows, so it costs more as the backlog grows.
 - Labels are the queue and the job name, so the number of series grows with your queues and job types. Do not name queues from user input.
+
+## Next steps
+
+- [Event ids](event-ids.md): the log events to filter and alert on.
+- [Alerts](alerts.md): notification rules, and the failed-deliveries metric to alert on.
+- [Health checks](health-checks.md): the readiness check, and when scheduling lag makes a node Degraded.
