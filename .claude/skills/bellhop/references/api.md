@@ -209,6 +209,33 @@ var batch = await jobs.CreateBatchAsync(
 A parent's result is not passed to its continuation: put the ids it needs in its own payload, or
 read the parent's result with `GetResultAsync<T>(ctx.ParentId!, ct)`.
 
+A continuation waits through its parent's retries. One added to a parent that has already
+finished is decided at once, as if the parent had just finished; one added to a parent id no
+stored job has (never existed, deleted, or removed by retention) throws `ParentJobNotFoundException`.
+An `OnSuccess` continuation of a dead-lettered parent keeps awaiting, as the parent can be requeued.
+
+**Repeating "enqueue, then continue".** A parent can have any number of continuations, and
+`ContinueWithAsync` does not know yours is a repeat. When the code runs twice for the same order,
+the second `EnqueueAsync` returns the first job's id with `WasDuplicate` set, and a plain second
+`ContinueWithAsync` on that id stores a second receipt job. Give the continuation a unique key of
+its own, so the repeat creates nothing while the first is still active:
+
+```csharp
+var charge = await jobs.EnqueueAsync(new ChargeOrder(orderId), new EnqueueOptions { UniqueKey = $"charge-order:{orderId}" }, ct);
+var receipt = await jobs.ContinueWithAsync(
+    charge.JobId,
+    new SendReceipt(orderId),
+    ContinuationCondition.OnSuccess,
+    new EnqueueOptions { UniqueKey = $"send-receipt:{orderId}" },
+    ct);
+```
+
+Do not skip the continuation because `charge.WasDuplicate` is true: the first caller may have
+failed between its two calls, and the receipt would then never be created. A unique key is held
+only while its job is active, so a repeat after both jobs have finished creates and runs them
+again; the handlers' own idempotency is what covers that. To store parent and continuation
+together or not at all, use `ChainAsync`.
+
 Upgrade every node before first using continuations, chains or batches: an older node cannot run them.
 
 ## Results and waiting

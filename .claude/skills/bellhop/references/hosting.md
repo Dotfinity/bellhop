@@ -136,6 +136,22 @@ The same in configuration:
 
 `app.MapBellhopDashboard("/jobs")` returns a builder; chain the access rule onto it.
 
+Every rule but basic auth relies on the application's own authentication and on
+`AddAuthorization`. If the application already signs users in, use that and add nothing. If it has
+no authentication at all, either use `.RequireBasicAuth()`, which needs none, or add a scheme
+first; with cookies that is:
+
+```csharp
+// The cookie's challenge sends a signed-out visitor of the dashboard to the LoginPath.
+services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options => options.LoginPath = SignInPath);
+```
+
+(`using Microsoft.AspNetCore.Authentication.Cookies;`. `SignInPath` is the application's sign-in
+page, which the application must provide; `docs/getting-started.md` has a Development-only
+stand-in.) A minimal-hosting `WebApplication` adds the authentication and authorization middleware
+itself once these services are registered.
+
 Use the application's policies, one for viewing and one for operating:
 
 ```csharp
@@ -150,7 +166,9 @@ builder.Services.AddAuthorization(options =>
 app.MapBellhopDashboard("/jobs").RequirePermissionPolicies("JobsViewers", "JobsOperators");
 ```
 
-Or grant by role directly (`using Bellhop.Dashboard.Security;`):
+Or grant by role directly (`using Bellhop.Dashboard.Security;`). This and `.RequireApiKey()` still
+need `builder.Services.AddAuthorization();`, with no policies of your own, or the application
+refuses to start:
 
 ```csharp
 app.MapBellhopDashboard("/jobs")
