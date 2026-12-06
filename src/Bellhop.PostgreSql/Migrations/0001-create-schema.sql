@@ -1,7 +1,15 @@
 -- Every statement is idempotent, so applying this migration again leaves the schema unchanged.
 -- Enums are stored as their numeric value in integer columns, and durations as .NET ticks in bigint columns.
 
-CREATE SCHEMA IF NOT EXISTS {schema};
+-- CREATE SCHEMA checks the CREATE privilege on the database before IF NOT EXISTS, so it runs only when the schema is
+-- missing: a role that owns a schema a DBA created for it migrates without that privilege.
+DO $create_schema$
+BEGIN
+    IF pg_catalog.to_regnamespace('{schema}') IS NULL THEN
+        CREATE SCHEMA IF NOT EXISTS {schema};
+    END IF;
+END
+$create_schema$;
 
 -- One row: the schema version and the store-wide maintenance pause.
 CREATE TABLE IF NOT EXISTS {schema}.store_state (

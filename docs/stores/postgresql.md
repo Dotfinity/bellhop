@@ -22,7 +22,17 @@ With `Bellhop:AutoMigrate` off, the nodes' role needs no more than:
 - `SELECT`, `INSERT`, `UPDATE` and `DELETE` on its tables;
 - `USAGE` on its sequences, which give jobs their ids, enqueue order and lease tokens.
 
-Migrating needs the right to create objects in the schema as well.
+Migrating needs the right to create objects in the schema as well. Owning the schema gives that, and nothing on the database is needed beyond `CONNECT`, so the nodes' role needs no `CREATE` on the database. To run the nodes with such a role:
+
+1. Have a DBA create the schema once, owned by the role, under the name the nodes use (`bellhop` unless `Schema` says otherwise):
+
+   ```
+   CREATE SCHEMA bellhop AUTHORIZATION app_role;
+   ```
+
+2. Start the nodes with `Bellhop:AutoMigrate` on, or apply the script from `BellhopSchema.GetScript` signed in as the role. Either creates and upgrades the tables inside the schema.
+
+The first migration creates the schema only when it is missing, and creating it needs `CREATE` on the database.
 
 ## Connection and server settings
 

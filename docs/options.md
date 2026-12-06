@@ -185,7 +185,7 @@ Package Bellhop.PostgreSql, set in `UsePostgres`.
 
 | Option | Default | When to change it |
 |---|---|---|
-| `Schema` | `bellhop` | When the database already has a schema of that name, or your conventions name schemas otherwise. Every node that shares the store sets the same. |
+| `Schema` | `bellhop` | When the database already has a schema of that name, or your conventions name schemas otherwise. Every node that shares the store sets the same. A DBA may create the schema beforehand, owned by the nodes' role, which then needs no `CREATE` on the database: see [Schema, migration and permissions](stores/postgresql.md#schema-migration-and-permissions). |
 
 ## SQL Server: `SqlServerStoreOptions`
 

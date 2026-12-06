@@ -52,7 +52,9 @@ Read the connection string from configuration (user secrets, environment, a secr
 a literal in code.
 
 **Schema.** With `AutoMigrate` on (the default), the first node to start creates or upgrades the
-schema under a lock; the database user needs the right to create it. When a DBA applies changes,
+schema under a lock; the database user needs the right to create it. On PostgreSQL a schema a DBA
+created beforehand (`CREATE SCHEMA bellhop AUTHORIZATION app_role`) is enough: its owner migrates
+without `CREATE` on the database. When a DBA applies changes,
 set `Bellhop:AutoMigrate` to `false` and hand over the script from
 `BellhopSchema.GetScript(BellhopSchema.Postgres, fromVersion)` (namespace `Bellhop.PostgreSql.Schema`,
 and likewise for the other SQL stores). Do not write EF Core migrations for Bellhop's tables.
