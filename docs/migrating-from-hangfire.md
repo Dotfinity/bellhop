@@ -53,18 +53,20 @@ public sealed class UserRegistration(IJobClient jobs)
 }
 ```
 
-The job's name, `send-welcome-email`, is what the store keeps, so renaming or moving the class does not strand the jobs already stored. The analyzers warn about a job type without `[JobName]`.
+The job's name, `send-welcome-email`, is what the store keeps, so renaming or moving the class does not strand the jobs already stored. The [analyzers](diagnostics.md) warn about a job type without `[JobName]`.
 
 Keep a job's arguments small: identifiers rather than whole entities, as with Hangfire.
 
 ## A delayed job
+
+In Hangfire, `Schedule` takes the call and a delay:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/Before/Scheduling.cs#hangfire-schedule -->
 ```csharp
 var jobId = jobs.Schedule<IEmailSender>(sender => sender.SendFollowUpAsync(userId, CancellationToken.None), TimeSpan.FromDays(3));
 ```
 
-becomes:
+In Bellhop, `ScheduleAsync` takes the job and the delay:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/After/Scheduling.cs#bellhop-schedule -->
 ```csharp
@@ -75,7 +77,7 @@ var result = await jobs.ScheduleAsync(new SendFollowUpEmail(userId), TimeSpan.Fr
 
 ## A recurring job
 
-A recurring job that Hangfire adds at startup:
+Hangfire adds a recurring job at startup:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/Before/RecurringJobs.cs#hangfire-recurring -->
 ```csharp
@@ -86,7 +88,7 @@ recurringJobs.AddOrUpdate<IReportBuilder>(
     new RecurringJobOptions { TimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Sofia") });
 ```
 
-is declared on its job type in Bellhop, with its handler beside it:
+In Bellhop the recurring job is declared on its job type, with its handler beside it:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/After/NightlyReport.cs#bellhop-recurring -->
 ```csharp
@@ -95,16 +97,18 @@ is declared on its job type in Bellhop, with its handler beside it:
 public sealed record NightlyReport : IJob;
 ```
 
-The time zone is an IANA id, and the schedule is a cron expression; `Cron.Daily(3)` is `0 3 * * *`. Recurring jobs can also be declared with `AddRecurring` or in the `Bellhop:RecurringJobs` configuration section, as the [concepts](concepts.md#recurring-jobs-in-configuration) page shows.
+The time zone is an IANA id, and the schedule is a cron expression; `Cron.Daily(3)` is `0 3 * * *`. Recurring jobs can also be declared with `AddRecurring` or in the `Bellhop:RecurringJobs` configuration section, as [recurring jobs in configuration](concepts.md#recurring-jobs-in-configuration) shows.
 
-Removing the declaration replaces Hangfire's `RemoveIfExists`: what happens to a recurring job that no running node declares any more is its `OrphanPolicy`.
+Removing the declaration replaces Hangfire's `RemoveIfExists`. The job's `OrphanPolicy` says what happens to a recurring job that no running node declares any more.
 
 Bellhop also decides what to do with:
 
-- runs missed while no node was up (`MisfirePolicy`);
-- a run that falls due while the previous one is still running (`OverlapPolicy`, which skips it by default).
+- runs missed while no node was up (`MisfirePolicy`, see [misfire](concepts.md#misfire));
+- a run that falls due while the previous one is still running (`OverlapPolicy`, which skips it by default, see [overlap](concepts.md#overlap)).
 
 ## Continuations
+
+In Hangfire, a continuation is a call that names its parent's id:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/Before/Continuations.cs#hangfire-continuation -->
 ```csharp
@@ -112,7 +116,7 @@ var provisionId = jobs.Enqueue<IAccountProvisioner>(accounts => accounts.Provisi
 var welcomeId = jobs.ContinueJobWith<IEmailSender>(provisionId, sender => sender.SendWelcomeAsync(userId, CancellationToken.None));
 ```
 
-becomes:
+In Bellhop it is a job that names its parent's id and a condition:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/After/Continuations.cs#bellhop-continuation -->
 ```csharp
@@ -122,11 +126,11 @@ var welcome = await jobs.ContinueWithAsync(provision.JobId, new SendWelcomeEmail
 
 Hangfire runs a continuation once its parent succeeds by default. In Bellhop the condition is given with each call, and `OnFailure` and `OnCompletion` are the others.
 
-`ChainAsync` creates a whole chain in one call, and `CreateBatchAsync` groups jobs into a batch with continuations of its own.
+`ChainAsync` creates a whole [chain](concepts.md#continuations-and-chains) in one call, and `CreateBatchAsync` groups jobs into a [batch](concepts.md#batches) with continuations of its own.
 
 ## Retries, queues and concurrency
 
-Hangfire's attributes on a service method:
+Hangfire puts its attributes on a service method:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/Before/IInvoiceExporter.cs#hangfire-attributes -->
 ```csharp
@@ -139,7 +143,7 @@ public interface IInvoiceExporter
 }
 ```
 
-become attributes on the job type:
+In Bellhop they become attributes on the job type:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/After/ExportInvoices.cs#bellhop-attributes -->
 ```csharp
@@ -160,17 +164,17 @@ A job out of attempts is dead-lettered: kept for 30 days, shown on the dashboard
 
 ### Queues
 
-`[Queue]` moves from the method to the job type. The worker lists the queues it drains, and claims from them in that order: a queue only while every queue before it has nothing to claim, unless the worker gives them weights.
+`[Queue]` moves from the method to the job type. The worker lists the queues it drains and claims from them in that order: from a queue only while every queue before it has nothing to claim. A worker that gives its queues weights claims from them in proportion instead.
 
 ### Concurrency
 
-`[DisableConcurrentExecution]` takes a lock while the job runs, and a second run waits for it up to its timeout, then fails. A concurrency key does the same without a lock and without a timeout: a job whose key is held stays enqueued, and is claimed once the running one ends.
+`[DisableConcurrentExecution]` takes a lock while the job runs, and a second run waits for it up to its timeout, then fails. A [concurrency key](concepts.md#throttles) does the same without a lock and without a timeout: a job whose key is held stays enqueued, and is claimed once the running one ends.
 
 The key's limit is 1 unless the application sets another through `IThrottleManager`. A key can carry a job's argument, as `[Concurrency("export:{CustomerId}")]` does, to keep one customer's jobs apart from the others'.
 
 ## Timeouts and cancellation
 
-Hangfire gives a job no timeout. Bellhop gives every attempt one: 5 minutes by default (`Bellhop:DefaultJobTimeout`). After that the handler's token is cancelled and the attempt fails with reason Timeout. A handler that ignores its token is abandoned 30 seconds later.
+Hangfire gives a job no timeout. Bellhop gives every attempt a [timeout](concepts.md#timeouts): 5 minutes by default (`Bellhop:DefaultJobTimeout`). After that the handler's token is cancelled and the attempt fails with reason Timeout. A handler that ignores its token is abandoned 30 seconds later.
 
 > **Give each job type that can run longer a `[Timeout]` of its own before you move it.** Otherwise its runs will start to fail at five minutes.
 
@@ -180,11 +184,11 @@ The handler's `ct` is cancelled:
 - when an operator cancels the job;
 - when the host stops and `Bellhop:ShutdownTimeout` (30 seconds) has passed with the handler still running. That handler's job is then handed back to run again.
 
-Pass `ct` to every call the handler makes, where a Hangfire job takes a `CancellationToken` argument that Hangfire fills in itself.
+Pass `ct` to every call the handler makes. A Hangfire job takes a `CancellationToken` argument instead, which Hangfire fills in itself.
 
 ## Registration and the dashboard
 
-Hangfire's storage, server and dashboard registrations are replaced by one `AddBellhop` call, with the store, the jobs and the worker, and the dashboard is mapped as an endpoint:
+One `AddBellhop` call, with the store, the jobs and the worker, replaces Hangfire's storage, server and dashboard registrations. The dashboard is mapped as an endpoint:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Migration/After/Registration.cs#bellhop-registration -->
 ```csharp
@@ -210,4 +214,8 @@ Bellhop keeps its tables in a schema of its own, `bellhop` by default, so it can
 - Handlers must stay idempotent. Both libraries run a job at least once: after a crash, a job may run again. Bellhop's unique keys stop a second job being created for the same work; they do not stop one job from running twice.
 - Remove Hangfire once its dashboard shows no enqueued, scheduled, processing or recurring jobs.
 
-Where to go next: [getting started](getting-started.md) for a whole application, [concepts](concepts.md) for each feature named here, and the [option reference](options.md) for every setting and its default.
+## Next steps
+
+- [Getting started](getting-started.md): a whole application, from `dotnet new web`.
+- [Concepts](concepts.md): each feature named here.
+- [Option reference](options.md): every setting and its default.

@@ -1,12 +1,14 @@
 # Recipes
 
-Bellhop ships no plugins for these; each is a short sample you copy into your application and own. They compile against Bellhop's public API in this repository's build, under [snippets/Bellhop.Docs.Snippets/Recipes](https://github.com/Dotfinity/bellhop/tree/main/docs/snippets/Bellhop.Docs.Snippets/Recipes).
+This page has four recipes: a distributed lock taken from a handler, a `[Lock]` attribute with its middleware, a Mediator bridge and a carbon-aware schedule. Bellhop ships no plugins for them; each is a short sample you copy into your application and own.
+
+The samples compile against Bellhop's public API in this repository's build. Their sources are in [the Recipes folder of the docs snippets](https://github.com/Dotfinity/bellhop/tree/main/docs/snippets/Bellhop.Docs.Snippets/Recipes).
 
 ## A distributed lock from a handler
 
 Bellhop needs no lock for itself: every claim, retry and recurring decision is one atomic step in the job store, and no Bellhop package references a lock library.
 
-Your handler may still need one for a resource of its own, such as a folder other services write too. Use any `IDistributedLockProvider` from the [DistributedLock](https://github.com/madelson/DistributedLock) family (MIT), for example `PostgresDistributedSynchronizationProvider` from DistributedLock.Postgres, registered in dependency injection:
+Your handler may still need one for a resource of its own, such as a folder that other services also write to. Use any `IDistributedLockProvider` from the [DistributedLock](https://github.com/madelson/DistributedLock) family (MIT), for example `PostgresDistributedSynchronizationProvider` from DistributedLock.Postgres, registered in dependency injection:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/ExportInvoices.cs#lock-from-handler -->
 ```csharp
@@ -35,6 +37,10 @@ The lock makes runs that overlap wait for each other; it does not make a job run
 
 Some teams prefer to declare locks on the job, as Hangfire's `[DisableConcurrentExecution]` did. That needs two pieces: an attribute, and execution middleware that takes the lock around the handler.
 
+When all you need is one job of a kind running at a time, a [concurrency key](concepts.md#throttles) does it without a lock.
+
+The attribute:
+
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/LockAttribute.cs#lock-attribute -->
 ```csharp
 /// <summary>Runs every job of this type while holding the named distributed lock.</summary>
@@ -49,6 +55,8 @@ public sealed class LockAttribute(string name) : Attribute
     public int TimeoutSeconds { get; init; } = 30;
 }
 ```
+
+The middleware, which takes the lock for a job type that carries the attribute and passes every other job straight on:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/LockMiddleware.cs#lock-middleware -->
 ```csharp
@@ -70,13 +78,15 @@ public sealed class LockMiddleware(IDistributedLockProvider locks) : IJobMiddlew
 }
 ```
 
-Register it for the job types that carry the attribute only, so no other job pays for it:
+Register it only for the job types that carry the attribute, so no other job pays for it:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/LockRegistration.cs#lock-registration -->
 ```csharp
 // Register an IDistributedLockProvider from the DistributedLock family, such as DistributedLock.Postgres, too.
 builder.Services.AddBellhop(bellhop => bellhop.UseMiddleware<LockMiddleware>(jobType => jobType.IsDefined(typeof(LockAttribute), inherit: false)));
 ```
+
+Then put the attribute on a job type:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/RebuildReports.cs#lock-usage -->
 ```csharp
@@ -93,6 +103,8 @@ Run [Mediator](https://github.com/martinothamar/Mediator) requests as background
 
 This compiles against Mediator 3.0.2, which is MIT-licensed. If you use MediatR, the bridge is the same against MediatR's `ISender` and `IBaseRequest`; MediatR 13 and later need a commercial licence for many uses.
 
+The request and its Mediator handler:
+
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/SendInvoice.cs#mediator-request -->
 ```csharp
 [JobName("send-invoice")]
@@ -107,6 +119,8 @@ public sealed class SendInvoiceHandler(IInvoiceMailer mailer) : IRequestHandler<
     }
 }
 ```
+
+The bridge, and the placeholder handler that Bellhop needs before it registers a job type:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/MediatorBridge.cs#mediator-bridge -->
 ```csharp
@@ -149,7 +163,7 @@ Enqueue the request like any job, `jobs.EnqueueAsync(new SendInvoice(invoiceId))
 
 Run flexible work when the grid is cleanest, with an `ISchedule` of your own.
 
-A schedule must give every node the same instants, so it may not read the clock or call a forecast service while it computes. This one reads a fixed daily profile instead, the typical carbon intensity of each local hour that grid operators publish, and runs once a day at the cleanest hour of a window:
+A schedule must give every node the same instants, so it may not read the clock or call a forecast service while it computes. This one reads a fixed daily profile instead: the typical carbon intensity of each local hour, which grid operators publish. It runs once a day at the cleanest hour of a window:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/CarbonAwareSchedule.cs#carbon-aware-schedule -->
 ```csharp
@@ -225,6 +239,8 @@ public sealed class CarbonAwareSchedule : ISchedule
 }
 ```
 
+Give the schedule to a recurring job:
+
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Recipes/CarbonAwareRegistration.cs#carbon-aware-registration -->
 ```csharp
 bellhop.AddRecurring<RecalculateRecommendations>(
@@ -235,4 +251,11 @@ bellhop.AddRecurring<RecalculateRecommendations>(
 
 The stored definition records the schedule by its `ToString()`, which includes the profile, so a node that starts with a new profile updates the recurring job. To follow a live forecast, load a new profile when the application starts or redeploys; the schedule itself stays deterministic.
 
-While a rolling deploy changes the profile, nodes on the old and the new profile can pick different hours, so that day the job may run at both. Change the profile away from the window, or accept the extra run, which an idempotent handler makes harmless.
+While a rolling deploy changes the profile, nodes on the old and the new profile can pick different hours, so that day the job may run at both. Change the profile at a time away from the window, or accept the extra run, which an idempotent handler makes harmless.
+
+## Next steps
+
+- [At-least-once delivery](concepts.md#at-least-once-delivery): why the work in each recipe must stay idempotent.
+- [Throttles](concepts.md#throttles): concurrency keys and rate limits, which hold jobs back without a lock.
+- [Time zones](concepts.md#time-zones): how a recurring schedule follows a local clock.
+- [Samples](https://github.com/Dotfinity/bellhop/blob/main/samples/README.md): whole projects that build with the code.

@@ -1,6 +1,6 @@
 # Concepts
 
-What Bellhop guarantees, and what it leaves to your handlers. Read this page after [getting started](getting-started.md), before you rely on when and how often a job runs.
+This page says what Bellhop guarantees and what it leaves to your handlers. Read it after [getting started](getting-started.md), before you rely on when and how often a job runs.
 
 The sections come in six groups:
 
@@ -17,7 +17,7 @@ Two features have pages of their own: [HTTP jobs](http-jobs.md) and [masking sen
 
 Bellhop runs every job at least once, and sometimes more than once. A job's handler can start again when:
 
-- the node running it crashed or lost the store, and another worker recovers the job once its lease has expired (see [Leases](#leases-and-the-duplicate-window));
+- the node running it crashed or lost the store, and another worker recovers the job once its lease has expired (see [leases and the duplicate window](#leases-and-the-duplicate-window));
 - the handler threw, or ran past its timeout, and the job is retried;
 - the host shut down while the handler was still running after `ShutdownTimeout` (30 seconds), and the job was handed back for another node to run.
 
@@ -42,15 +42,15 @@ A node that has lost a job's lease does not stop its handler, and the handler's 
 
 ## Leases and the duplicate window
 
-A worker that claims a job holds a lease on it for `LeaseDuration`, **60 seconds** by default. It renews the lease every third of that, every 20 seconds, for as long as the handler runs, so a long job never loses its lease while its node is alive and reaches the store.
+A worker that claims a job holds a lease on it for `LeaseDuration`, **60 seconds** by default. It renews the lease every third of that, every 20 seconds, for as long as the handler runs. So a long job never loses its lease while its node is alive and reaches the store.
 
-When a node stops renewing, because it crashed or cannot reach the store, any worker node recovers the job once the lease has expired by the store's clock, within one `PollInterval` (1 second) after that. The job goes back to enqueued at once, with no retry wait, and the interrupted run counts as one of its attempts. At its last attempt it is dead-lettered instead.
+A node stops renewing when it has crashed or cannot reach the store. Any worker node then recovers the job once the lease has expired by the store's clock, within one `PollInterval` (1 second) after that. The job goes back to enqueued at once, with no retry wait, and the interrupted run counts as one of its attempts. At its last attempt it is dead-lettered instead, as [retries](#retries) describes.
 
 **The duplicate window is the lease length**, 60 seconds by default. A job whose node is lost can start again on another node as soon as its lease has run out, so two runs of one job can begin up to `LeaseDuration` apart. A shorter lease recovers crashed jobs sooner but renews more often. Set it with `Bellhop:LeaseDuration` (from 1 second to 1 day).
 
 ## Retries
 
-A job has 5 attempts by default, the first included. After a handler throws, the job waits 10 seconds, 1 minute, 5 minutes and 30 minutes before its next attempts, each wait varied by up to 20%, and is dead-lettered after its last. Throw `PermanentJobFailureException` to dead-letter it at once.
+A job has 5 attempts by default, the first included. After a handler throws, the job waits 10 seconds, 1 minute, 5 minutes and 30 minutes before its next attempts, each wait varied by up to 20%. After its last attempt it is dead-lettered: it runs no more unless it is requeued. Throw `PermanentJobFailureException` to dead-letter it at once.
 
 Failures, timeouts and recovered runs all use up the same attempts. Set `MaxAttempts` and `RetryDelays` per call, with `ConfigureJob`, with `[Retry]` or globally.
 
@@ -60,7 +60,7 @@ Failures, timeouts and recovered runs all use up the same attempts. Set `MaxAtte
 
 When the timeout passes, the handler's cancellation token is signalled. A handler that honours it fails the attempt with reason Timeout, and the job is retried or dead-lettered like any failure.
 
-A handler that ignores its token is abandoned after `TimeoutGracePeriod`, 30 seconds: the attempt fails the same way and its worker slot is freed, but the handler keeps running in the process and whatever it does later is ignored. So pass `ct` on to everything a handler awaits.
+A handler that ignores its token is abandoned after `TimeoutGracePeriod`, 30 seconds. The attempt fails the same way and its worker slot is freed, but the handler keeps running in the process, and whatever it does later is ignored. So pass `ct` on to everything a handler awaits.
 
 Set a job type's timeout with an attribute, in seconds:
 
@@ -71,14 +71,14 @@ Set a job type's timeout with an attribute, in seconds:
 public sealed record RebuildSearchIndex : IJob;
 ```
 
-or for one job when you create it:
+Set one job's timeout when you create it:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/Timeouts.cs#timeout-per-enqueue -->
 ```csharp
 await jobs.EnqueueAsync(new RebuildSearchIndex(), new EnqueueOptions { Timeout = TimeSpan.FromHours(2) }, ct);
 ```
 
-or for every job that sets none:
+Set the timeout of every job that has none of its own:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/Timeouts.cs#timeout-default -->
 ```csharp
@@ -89,7 +89,7 @@ The call's timeout wins over `ConfigureJob`, which wins over the attribute, whic
 
 ## Unique keys
 
-A unique key stops the same work from being created twice. While a job holding a key is active (scheduled, enqueued, processing, awaiting, failed and waiting for its retry, or unroutable), a call with that key creates nothing, whatever the job's name or queue:
+A unique key stops the same work from being created twice. A job holding a key is active while it is scheduled, enqueued, processing, awaiting, failed and waiting for its retry, or unroutable. While it is active, a call with that key creates nothing, whatever the job's name or queue:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/UniqueKeys.cs#unique-key -->
 ```csharp
@@ -119,23 +119,23 @@ var quotes = await jobs.EnqueueManyAsync(parcelsPerOrder.Select(parcels => new Q
 
 ### All or none, in one round-trip
 
-Every job is checked and serialized before the store is reached, so one that `EnqueueAsync` would refuse, such as a payload over `PayloadHardLimit`, fails the whole call with nothing stored. The store then writes every job in one step: no reader or worker sees part of a call, and jobs of equal priority are claimed in the call's order.
+Every job is checked and serialized before the store is reached. One that `EnqueueAsync` would refuse, such as a payload over `PayloadHardLimit`, fails the whole call with nothing stored. The store then writes every job in one step: no reader or worker sees part of a call, and jobs of equal priority are claimed in the call's order.
 
 A call that fails because the store failed or did not answer may have stored all of its jobs, never only some. A store may limit one call's size (PostgreSQL takes at most 1 GB of payloads in one statement), so split very large sets into several calls.
 
 ### Duplicates in a bulk call
 
-- Under `Ignore`, a job whose unique key an active job holds is not created: its result is the holder's id with `WasDuplicate` set, and the rest of the call is stored. `ReplaceSchedule` does the same, as it has nothing to move when nothing is scheduled.
+- Under `Ignore`, a job whose unique key an active job holds is not created: its result is the holder's id with `WasDuplicate` set, and the rest of the call is stored. `ReplaceSchedule` does the same, because it has nothing to move when nothing is scheduled.
 - Under `Error` the whole call is refused with `DuplicateJobException` and stores none of its jobs.
 - Two jobs of one call may not have the same key.
 
-Under inline execution the call runs every job it created, in its order.
+Under [inline execution](testing.md#inline-execution), a testing mode that runs each job inside the enqueue call, the call runs every job it created, in its order.
 
 ### Results
 
 A job declared as `IJob<TResult>` keeps what its handler returns. The result is serialized when the job succeeds and stored in the same write, so `GetResultAsync<T>` reads it on any node from the moment the job reads as succeeded.
 
-A result larger than `ResultSizeLimit`, 1 MB (1,048,576 bytes of its UTF-8 JSON) by default, is not stored: the job still succeeds, keeps only the mark that its result was dropped, and a warning (event 2201, `JobResultDroppedForSize`) gives the size and the limit.
+A result larger than `ResultSizeLimit` is not stored. The limit is 1 MB (1,048,576 bytes of the result's UTF-8 JSON) by default. The job still succeeds and keeps only the mark that its result was dropped, and a warning (event 2201, `JobResultDroppedForSize`) gives the size and the limit.
 
 A result is part of its job: it goes when the job is deleted or removed by retention, a requeue clears it, and the next success replaces it.
 
@@ -151,7 +151,7 @@ All three are `InvalidOperationException`s, so one catch takes them all. On a st
 
 ### Waiting
 
-`WaitForCompletionAsync` returns the job once it has succeeded, been dead-lettered or been cancelled, or as it reads when the timeout passes, so its `State` tells a finish from a timeout. Null means no job has the id. A failed attempt that will be retried does not end the wait. A job that finishes on the waiting node ends it at once; one that finishes on another node is seen within one `PollInterval`:
+`WaitForCompletionAsync` returns the job once it has succeeded, been dead-lettered or been cancelled. When the timeout passes first, it returns the job as it reads then, so its `State` tells a finish from a timeout. Null means no job has the id. A failed attempt that will be retried does not end the wait. A job that finishes on the waiting node ends it at once; one that finishes on another node is seen within one `PollInterval`:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/ShippingQuotes.cs#wait-and-read -->
 ```csharp
@@ -182,7 +182,7 @@ Writing in your transaction has consequences:
 - Any database error inside the transaction aborts it, as PostgreSQL does, and the application rolls it back.
 - The application's database role needs USAGE on the Bellhop schema, SELECT, INSERT and UPDATE on its `jobs` and `job_transitions` tables, and USAGE on its sequences. Without them the write fails and aborts the transaction.
 - The job wakes workers with a NOTIFY sent on commit, so the transaction cannot be prepared for two-phase commit.
-- A unique key's holder is not locked while the transaction is open, but `ReplaceSchedule` moving a scheduled holder's time holds that job's row until the transaction ends.
+- A unique key's holder is not locked while the transaction is open. The exception is `ReplaceSchedule`: moving a scheduled holder's time holds that job's row until the transaction ends.
 
 ## Tags and correlation ids
 
@@ -198,7 +198,7 @@ A job gets its tags from four places, all kept:
 The rules for tags:
 
 - A tag given twice is kept once, and a job carries at most 20.
-- A tag that is empty, has more than one `:`, an empty key or value, white space at either end or next to the `:`, or a control character fails the call with `ArgumentException`, and nothing is stored.
+- A malformed tag fails the call with `ArgumentException`, and nothing is stored. A tag is malformed when it is empty, has more than one `:`, has an empty key or value, has white space at either end or next to the `:`, or holds a control character.
 - A job's tags are stored and indexed in the same write as the job, kept by a requeue, and removed with the job. A handler's tag is stored and indexed at once and kept whatever the attempt's outcome.
 - Enqueue middleware does not run for jobs Bellhop creates itself, such as recurring occurrences, which carry their job type's `[Tag]` tags only. Continuations, chain steps and batch jobs get only their own tags, never their parent's.
 
@@ -217,7 +217,7 @@ Any other job captures one when it is created, from the first source that has on
 3. the trace id of the caller's current `Activity`;
 4. a new random id of the same shape.
 
-A source that gives a value that is too long, padded or holds a control character is skipped with warning 2280, which never logs the value.
+A source whose value is too long, is padded or holds a control character is skipped with warning 2280, which never logs the value.
 
 Nothing can change a job's correlation id after it is created, so a handler cannot rewrite it: it is a field of the job, not a parameter. The handler reads it as `ctx.CorrelationId`, and the dashboard's jobs list filters by it.
 
@@ -240,21 +240,23 @@ The condition says which outcome releases it:
 | `OnFailure` | the parent's dead-lettering |
 | `OnCompletion` | either |
 
-A failed attempt that will be retried is no outcome, so a continuation waits through its parent's retries. When the outcome does not match the condition:
+A failed attempt that will be retried does not count as an outcome, so a continuation waits through its parent's retries. When the outcome does not match the condition:
 
 - An `OnFailure` continuation of a parent that succeeds is cancelled, with reason `ConditionNotMet`.
 - An `OnSuccess` continuation of a dead-lettered parent keeps awaiting, since the parent can still be requeued and succeed.
 - Cancelling a parent cancels every continuation below it, whatever the condition.
 
-The continuation is decided in the same store write as the parent's outcome, so no one sees the parent finished while the continuation still awaits. One added to a parent that has already finished is decided at once. Adding one to a parent id that no stored job has, because it never existed or was deleted or removed by retention, throws `ParentJobNotFoundException`, a `JobNotFoundException` whose `JobId` is the parent's, and stores nothing.
+The continuation is decided in the same store write as the parent's outcome, so no one sees the parent finished while the continuation still awaits. One added to a parent that has already finished is decided at once.
 
-`ChainAsync` stores a run of jobs in one step: the first is enqueued, and each later one is an `OnSuccess` continuation of the one before it, so either the whole chain exists or none of it does. A dead-lettered step holds the rest of the chain until it is requeued and succeeds. A cancelled step cancels the rest.
+Adding a continuation to a parent id that no stored job has throws `ParentJobNotFoundException` and stores nothing. No stored job has the id when the parent never existed, was deleted or was removed by retention. The exception is a `JobNotFoundException` whose `JobId` is the parent's.
+
+`ChainAsync` stores a run of jobs in one step, so either the whole chain exists or none of it does. The first job is enqueued, and each later one is an `OnSuccess` continuation of the one before it. A dead-lettered step holds the rest of the chain until it is requeued and succeeds. A cancelled step cancels the rest.
 
 A parent that is requeued and finishes again releases nothing a second time, and does not bring back the continuations cancelled with it: create those again.
 
 ## Batches
 
-A batch is a named group of jobs that `CreateBatchAsync` stores in one step, together with its batch continuations, jobs that wait for the whole group instead of one job:
+A batch is a named group of jobs that `CreateBatchAsync` stores in one step, together with its batch continuations. A batch continuation is a job that waits for the whole group instead of one job:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/Batches.cs#batch -->
 ```csharp
@@ -268,7 +270,7 @@ var batch = await jobs.CreateBatchAsync(
 
 - Either the batch, every member and every continuation are stored, or none of them is, and no worker claims a member before the rest is stored.
 - A batch is complete at creation: no job can be added to it later, and neither can a continuation.
-- Its members are enqueued at once. Each one's `JobContext.BatchId`, and its `JobInfo.BatchId`, name the batch, and so do its continuations'.
+- Its members are enqueued at once. Each member's `JobContext.BatchId` and `JobInfo.BatchId` name the batch, and so do those of the batch's continuations.
 - `GetBatchAsync` reads the batch's state.
 - A name is a label, not a key: two batches may share one.
 - A batch with no jobs is refused with `ArgumentException`.
@@ -281,7 +283,7 @@ var batch = await jobs.CreateBatchAsync(
 | `Succeeded` | when every member has succeeded |
 | `Completed` | when every member has succeeded, been dead-lettered, been cancelled or been deleted, and at least one did not succeed |
 
-A deleted member counts as finished and not succeeded. A failed attempt that will be retried is no finish.
+A deleted member counts as finished and not succeeded. A failed attempt that will be retried does not count as finished.
 
 `Completed` is not final: when the members that did not succeed are requeued and succeed, the batch is upgraded to `Succeeded`. `Succeeded` is final: a member requeued and finishing again changes nothing.
 
@@ -296,15 +298,22 @@ Each is enqueued at most once, and one an operator cancelled stays cancelled. `C
 
 ### Duplicates in a batch
 
-A job of a batch whose unique key an active job holds makes the whole call fail with `DuplicateJobException` under `Error`, storing nothing. Under any other policy it is not created and is no member: its result is the holder's id with `WasDuplicate` set, and the batch waits only for the members it created. A batch none of whose members was created is stored succeeded, and its continuations enqueued.
+When an active job holds the unique key of one of a batch's jobs:
+
+- Under `Error` the whole call fails with `DuplicateJobException` and stores nothing.
+- Under any other policy that job is not created and is not a member. Its result is the holder's id with `WasDuplicate` set, and the batch waits only for the members it created.
+
+A batch none of whose members was created is stored succeeded, and its continuations are enqueued.
 
 ### Deleting and retention
 
 Deleting a job, or removing it by retention, cancels every continuation still awaiting it, with reason `ParentRemoved`, and the ones below those with `ParentCancelled`.
 
-Retention keeps every member of a batch that is open or completed, so the batch can still finish or be upgraded. Once a batch is completed or succeeded and every member still stored is past its state's retention, measured from when it last finished, the batch is removed together with those members, in one step, and its awaiting continuations are cancelled with reason `BatchRemoved`. Requeuing a member postpones the removal; a deleted member does not hold it back.
+Retention keeps every member of a batch that is open or completed, so the batch can still finish or be upgraded. A batch is removed once it is completed or succeeded and every member still stored is past its state's retention, measured from when it last finished. The batch and those members are removed in one step, and its awaiting continuations are cancelled with reason `BatchRemoved`. Requeuing a member postpones the removal; a deleted member does not hold it back.
 
-Under inline execution the call that creates a batch runs its members, then the batch continuations the last of them releases. On PostgreSQL, upgrade every node before creating batches (see [PostgreSQL](sql-stores.md#postgresql)).
+Under inline execution the call that creates a batch runs its members, then the batch continuations the last of them releases.
+
+On PostgreSQL, upgrade every node before creating batches, as [the PostgreSQL store](sql-stores.md#postgresql) explains.
 
 ## Throttles
 
@@ -322,7 +331,7 @@ By default a worker drains its queues in strict order. Give it `QueueWeights` to
 
 ## Captured logs and progress
 
-Bellhop keeps with the job every line written during a handler's run through the application's logger factory, whether through `ctx.Logger` or an `ILogger<T>` injected into the handler or its services. A line is kept when its level is at least `CapturedLogLevel` (Information by default) and the application's filter rules let it through. The lines still reach every other logging provider.
+Bellhop keeps with the job every line a handler's run writes through the application's logger factory, whether through `ctx.Logger` or an `ILogger<T>` injected into the handler or its services. A line is kept when its level is at least `CapturedLogLevel` (Information by default) and the application's filter rules let it through. The lines still reach every other logging provider.
 
 A line keeps its time, level, category, message, structured properties, exception and attempt; `ctx.Logger`'s category is the handler type's full name. Lines are stored as the run writes them, and all of them before the attempt's outcome is.
 
@@ -331,7 +340,7 @@ Turn capture off for one job type with `[CaptureLogs(false)]` or `ConfigureJob<T
 The limits of a job's log:
 
 - It is one log across the job's attempts and holds at most `CapturedLogLimit` bytes (256 KB by default). The first lines are kept, and the first line that does not fit ends the log with a truncation mark. Each attempt that finds the log full logs event 2292 once.
-- A line that cannot be read, as its formatter or a value's `ToString` throws, is kept in its place as a line that names only the exception's type.
+- A line that cannot be read, because its formatter or a value's `ToString` throws, is kept in its place as a line that names only the exception's type.
 - Lines are taken until the run has disposed its services, so a task the handler leaves running is captured only until then.
 
 ### Scope properties and filter rules
@@ -340,13 +349,13 @@ Every line written during a handler carries the scope properties `JobId`, `JobNa
 
 Capture is the logging provider with the alias `BellhopJobLogs`, so ordinary filter rules apply to it alone, such as `Logging:BellhopJobLogs:LogLevel:System.Net.Http = Warning`.
 
-> **Capture needs the logger factory's scopes.** It reads the job from them, so an application that replaces the logger factory, such as Serilog's `UseSerilog` or `AddSerilog` without `writeToProviders`, or turns scopes off, captures nothing.
+> **Capture needs the logger factory's scopes.** It reads the job from them. So an application captures nothing when it turns scopes off or replaces the logger factory, as Serilog's `UseSerilog` or `AddSerilog` does without `writeToProviders`.
 
 ### Progress
 
 A handler reports progress with `ctx.ReportProgressAsync(fraction, message)`, and the job stores the latest report. Once the handler has returned, a report it did not await that is still waiting to be written is dropped, so it never lands after the attempt's outcome.
 
-The dashboard's job detail page shows the job's log, grouped by attempt and with a notice where it was cut, and its latest progress; its JSON API gives them as the job's `log` and `progress`. While the page is open it streams new lines and progress as they are stored, and searches the log. The jobs list shows each job's progress bar. See [The job page](dashboard.md#the-job-page).
+The dashboard's job detail page shows the job's log, grouped by attempt and with a notice where it was cut, and its latest progress. Its JSON API gives them as the job's `log` and `progress`. While the page is open it streams new lines and progress as they are stored, and searches the log. The jobs list shows each job's progress bar. See [the job page](dashboard.md#the-job-page).
 
 ### Sensitive payload members
 
@@ -356,15 +365,15 @@ A payload member marked `[Sensitive]` is masked with `***` in the job's captured
 
 A recurring job misfires when its due instants pass while no worker could trigger it: every node was down, or busy past the instant.
 
-An instant the trigger reaches no more than `MisfireThreshold` (60 seconds) after it is on time and runs, whatever the policy and however many other instants are due with it. One reached later is missed. A worker wakes for each instant of a job it triggers, even one sooner than `PollInterval`, so on a frequent schedule each pass usually finds one instant due.
+An instant is on time when the trigger reaches it no more than `MisfireThreshold` (60 seconds) after it. An on-time instant runs, whatever the policy and however many other instants are due with it. One reached later is missed. A worker wakes for each instant of a job it triggers, even one sooner than `PollInterval`, so on a frequent schedule each pass usually finds one instant due.
 
-There is no limit on how far back the trigger looks: after downtime of any length, the first trigger catches up according to the job's `MisfirePolicy`:
+There is no limit on how far back the trigger looks. After downtime of any length, the first trigger catches up according to the job's `MisfirePolicy`:
 
 - `RunOnce`, the default: one run stands in for all the missed ones, the first on-time run or, when none is on time, a run for the newest due instant.
 - `Skip`: missed instants are dropped; only on-time instants run.
-- `RunAll`: one run for each of the newest due instants, up to `MaxRunAllOccurrences`, 1 by default, up to 1000. On-time instants count toward it, and all run even beyond it.
+- `RunAll`: one run for each of the newest due instants, up to `MaxRunAllOccurrences` (1 by default, at most 1000). On-time instants count towards it, and all run even beyond it.
 
-`RunAll` with the default maximum of 1 runs only once, and its catch-up runs overlap each other, so the default overlap policy (`Skip`, below) would skip all but the first. For one run per missed hour, raise both limits:
+`RunAll` with the default maximum of 1 runs only once. Its catch-up runs also overlap each other, so the default [overlap](#overlap) policy, `Skip`, would skip all but the first. For one run per missed hour, raise both limits:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/HourlyRollup.cs#misfire-run-all -->
 ```csharp
@@ -390,7 +399,7 @@ Every decision is one atomic step in the store, so it holds however many nodes t
 
 A recurring schedule runs in UTC unless you ask for local time: `TimeMode.Local` with an IANA time zone id, such as `Europe/Berlin`. The machine's own time zone is never used, so every node computes the same instants.
 
-Windows ids such as `W. Europe Standard Time` are refused on every platform, as is a zone given in UTC mode, so a forgotten `TimeMode.Local` cannot silently run in UTC. In code:
+Windows ids such as `W. Europe Standard Time` are refused on every platform, as is a zone given in UTC mode, so a forgotten `TimeMode.Local` cannot silently run in UTC. To set a zone in code:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/RecurringTimeZones.cs#time-zone-in-code -->
 ```csharp
@@ -399,16 +408,16 @@ bellhop.AddRecurring<NightlyReport>("nightly-report", "0 2 * * *", options: new 
 
 When the clocks change, a cron schedule in local time behaves like this:
 
-- A time the clocks skip over runs once, at the first moment after the gap: a 02:30 job runs at 03:00 on the night the clocks go forward, and several skipped times in one gap give one run.
+- A time the clocks skip over runs once, at the first moment after the gap: a 02:30 job runs at 03:00 on the night the clocks go forward. Several skipped times in one gap give one run.
 - A time the clocks pass twice runs once, at its first instance: an hourly job does not run again in the repeated hour.
 
-An interval schedule (`@every 01:00:00`) ignores time zones and clock changes: it runs at whole multiples of the interval counted from 1970-01-01 00:00 UTC, so an hourly interval does run twice in the repeated local hour.
+An interval schedule (`@every 01:00:00`) ignores time zones and clock changes. It runs at whole multiples of the interval counted from 1970-01-01 00:00 UTC, so an hourly interval does run twice in the repeated local hour.
 
 ## Validity windows
 
 A recurring job can be limited to a validity window: `ActiveFrom` and `ActiveUntil`, instants in whole seconds, both included, either of them optional.
 
-Outside the window the schedule's instants are not occurrences of the job at all: none is created on schedule, none is recorded as missed, and the job's next run is its first instant in the window, or none once the window has ended. The job itself stays as it is, and widening the window later brings it back. In code:
+Outside the window the schedule's instants are not occurrences of the job at all: none is created on schedule and none is recorded as missed. The job's next run is its first instant in the window, or none once the window has ended. The job itself stays as it is, and widening the window later brings it back. To set a window in code:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/RecurringWindows.cs#validity-window -->
 ```csharp
@@ -419,15 +428,15 @@ bellhop.AddRecurring<NightlyReport>("year-end-report", "0 2 * * *", options: new
 });
 ```
 
-The same options set a window through `IRecurringJobManager`, and configuration sets one too (below).
+The same options set a window through `IRecurringJobManager`, and [configuration](#recurring-jobs-in-configuration) sets one too.
 
-- An instant is in the window by its due time, so an instant inside it that a late trigger reaches after the window has ended is caught up as the misfire policy says. Use `Skip` for no run after `ActiveUntil` at all.
+- An instant is in the window by its due time. So an instant inside it that a late trigger reaches after the window has ended is caught up as the [misfire](#misfire) policy says. Use `Skip` for no run after `ActiveUntil` at all.
 - Triggering a job now is never limited by its window.
 - Changing a window counts as changing the schedule: the next run is computed again from now.
 
 ## Recurring jobs in configuration
 
-Recurring jobs can also be declared in configuration section `Bellhop:RecurringJobs`, one entry per job, named by its key:
+Recurring jobs can also be declared in the configuration section `Bellhop:RecurringJobs`, one entry per job, named by its key:
 
 ```json
 {
@@ -464,15 +473,15 @@ The section is read through `IOptionsMonitor`, so a reload applies without a res
 - A reload that changes no recurring job, such as another setting's, does nothing.
 - A reload the store fails to take is applied at a later pass.
 
-A reload with an invalid entry is not applied at all: the node keeps every job it declared before and logs `RecurringConfigurationRefused` (event 2173) once, and again only when the problems change. It tries the reload again at every pass, so one refused only because a runtime-defined job holds a name is applied once that job is removed. At start, the same invalid entry fails the start, naming the job.
+A reload with an invalid entry is not applied at all. The node keeps every job it declared before and logs `RecurringConfigurationRefused` (event 2173) once, and again only when the problems change. It tries the reload again at every pass, so one refused only because a runtime-defined job holds a name is applied once that job is removed. At start, the same invalid entry fails the start, naming the job.
 
 ## Namespaces
 
-Several applications can share one store, each in a namespace of its own, named by `Bellhop:Namespace` (`default` unless set; 1 to 32 lowercase letters, digits or underscores, starting with a letter). Every node of one application sets the same namespace.
+Several applications can share one store, each in a namespace of its own, named by `Bellhop:Namespace`. The name is `default` unless set, and is 1 to 32 lowercase letters, digits or underscores, starting with a letter. Every node of one application sets the same namespace.
 
 What a namespace keeps to itself:
 
-- **Jobs.** A node sees and claims only its namespace's jobs, even when another application has a handler for the same job name on the same queue, and even while that application has no node running: its jobs wait for their own nodes. Their continuations, batches, results and index entries go with them. The client and the dashboard answer another namespace's job id exactly as an id that was never created.
+- **Jobs.** A node sees and claims only its namespace's jobs, even when another application has a handler for the same job name on the same queue. That holds while the other application has no node running too: its jobs wait for their own nodes. Their continuations, batches, results and index entries go with them. The client and the dashboard answer another namespace's job id exactly as an id that was never created.
 - **Unique keys.** A key is held once per namespace, so two applications can each hold `charge-order:42`.
 - **Recurring jobs.** Only a namespace's own nodes trigger, judge and orphan its recurring jobs, and their occurrences are jobs of that namespace.
 - **Nodes.** Unroutable marking, `MinNodesAlive` and the dashboard count only the namespace's nodes.
@@ -485,6 +494,9 @@ What every namespace of the store shares, by name:
 
 The `IJobStore` and `IJobIndex` services, and every client and manager, work in the node's namespace. Jobs stored before an application set a namespace are the default namespace's; changing an application's namespace moves it to an empty one.
 
-## HTTP jobs
+## Next steps
 
-An HTTP job sends one request when it runs, and its response decides the job. [HTTP jobs](http-jobs.md) covers registering them, the payload, the outbound rules and the stored response.
+- [Testing your jobs](testing.md): the Bellhop.Testing harness, which runs jobs in a test on a fake clock.
+- [Running in production](production.md): where to start before you deploy.
+- [The dashboard](dashboard.md): its pages, launching jobs and managing recurring jobs.
+- [Option reference](options.md): every option with its default and when to change it.

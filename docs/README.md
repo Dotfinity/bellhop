@@ -4,7 +4,7 @@
 
 Bellhop is a background-job and scheduling library for .NET 10 and later. You write a job as a plain record and its handler as an ordinary class. Bellhop stores the job, runs it on whichever node is free, retries it when it fails, and shows you all of it on a dashboard that sits behind your application's own authorization.
 
-It is MIT licensed with no paid tier, and what Hangfire users install as plugins (dashboard authorization, per-job logs, throttling, a launch page, alerts, HTTP jobs) ships with it.
+It is MIT licensed with no paid tier. What Hangfire users install as plugins (dashboard authorization, per-job logs, throttling, a launch page, alerts, HTTP jobs) ships with it.
 
 **[Get started in five minutes](getting-started.md)** · [Concepts](concepts.md) · [Source on GitHub](https://github.com/Dotfinity/bellhop)
 
@@ -28,7 +28,7 @@ public sealed class SendWelcomeEmailHandler(IEmailSender email) : IJobHandler<Se
 }
 ```
 
-Then `await jobs.EnqueueAsync(new SendWelcomeEmail(user.Id));` from any class that takes `IJobClient`.
+To run it, call `await jobs.EnqueueAsync(new SendWelcomeEmail(user.Id));` from any class that takes `IJobClient`.
 
 The job's name is its identity, so renaming the class is safe. The handler is built by dependency injection like any other service. There are no expression trees to serialize and no method names kept as strings.
 
@@ -41,9 +41,9 @@ The job's name is its identity, so renaming the class is safe. The handler is bu
 - **Defaults that need no tuning.** Adaptive polling, push notifications where the store supports them, paced cleanup, and a startup summary that tells you what is running.
 - **Nothing fails silently.** Every failure is logged with a stable event id, and OpenTelemetry traces and metrics, health checks and alert rules come with the library.
 - **Made to be tested.** `Bellhop.Testing` runs jobs inline with a fake clock, and everything resolves from dependency injection, so tests never fight global state.
-- **MIT, all of it.** No paid tier and no runtime license checks, for every package and every future version.
+- **MIT, all of it.** No paid tier and no runtime licence checks, for every package and every future version.
 
-Coming from Hangfire? The [migration guide](migrating-from-hangfire.md) shows each Hangfire call and the Bellhop code it becomes.
+If you are coming from Hangfire, the [migration guide](migrating-from-hangfire.md) shows each Hangfire call and the Bellhop code it becomes.
 
 ## Install
 
@@ -67,7 +67,7 @@ dotnet add package Bellhop.Dashboard --prerelease     # optional
 - [Masking sensitive values](masking.md): `[Sensitive]` payload members and where their values are hidden.
 - [Recipes](recipes.md): locks, a `[Lock]` middleware, a Mediator bridge and a carbon-aware schedule, as samples you copy instead of packages you install.
 - [Samples](https://github.com/Dotfinity/bellhop/blob/main/samples/README.md): a web app, a worker service, multi-tenancy, transactional enqueue and tests, each a project that builds with the code.
-- [Testing your jobs](testing.md): the Bellhop.Testing harness.
+- [Testing your jobs](testing.md): the Bellhop.Testing harness, its fake clock and inline execution.
 - [Migrating from Hangfire](migrating-from-hangfire.md): each Hangfire call and the Bellhop code it becomes.
 
 ### Run it in production

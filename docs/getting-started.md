@@ -1,6 +1,6 @@
 # Getting started
 
-In five minutes you will have a web application that runs background jobs in its own process, keeps them in PostgreSQL and shows them on a dashboard: a fire-and-forget job, a delayed one and a recurring one.
+In five minutes you will have a web application that runs background jobs in its own process, keeps them in PostgreSQL and shows them on a dashboard. It has three jobs: a fire-and-forget job, a delayed one and a recurring one.
 
 You need the .NET 10 SDK or later and a PostgreSQL database whose user may create a schema. Bellhop's SQL uses nothing newer than PostgreSQL 12.
 
@@ -19,7 +19,7 @@ The connection string stays out of your source: user secrets while you develop, 
 
 Each file below goes in `MyApp/`, at the path named above it. Create the folders as you go.
 
-## Program.cs
+## Add Bellhop to the application
 
 Replace the template's `Program.cs` with:
 
@@ -53,9 +53,9 @@ That is Bellhop's whole setup:
 
 `AddApplicationServices` and `MapApplicationEndpoints` are your application's own. A new project needs them, and [the rest of your application](#the-rest-of-your-application) shows them. In an application you already have, leave them out.
 
-The dashboard at `/jobs` uses your application's own authorization. `RequireAuthorization("Admins")` lets in the users the `Admins` policy accepts, here users in the Admins role, signed in by your application's authentication (here a cookie, below). See [the dashboard's access rules](dashboard-access.md) for view and operate permissions.
+The dashboard at `/jobs` uses your application's own authorization. `RequireAuthorization("Admins")` lets in the users the `Admins` policy accepts: here, users in the Admins role. Your application's authentication signs them in, with a cookie in this example, which [the rest of your application](#the-rest-of-your-application) sets up. See [the dashboard's access rules](dashboard-access.md) for view and operate permissions.
 
-Outside Development the application does not start with a dashboard that has no authorization requirement, and it does not start with a requirement but no `AddAuthorization`.
+Outside Development the application does not start in two cases: the dashboard has no authorization requirement, or it has one and the application has no `AddAuthorization`.
 
 The dashboard line is optional; leave it out and jobs run the same.
 
@@ -297,7 +297,7 @@ A signed-in user outside the Admins role is sent to `/Account/AccessDenied`, the
 dotnet run
 ```
 
-On its first start the node creates the `bellhop` schema in your database and logs a summary of what it runs: the store and schema version, the worker's queues, the jobs and recurring jobs, and the dashboard's access rules.
+On its first start the node creates the `bellhop` schema in your database. It logs a summary of what it runs: the store and schema version, the worker's queues, the jobs and recurring jobs, and the dashboard's access rules.
 
 The application logs the address it listens on, such as `Now listening on: http://localhost:5123`. Use your port below.
 
@@ -313,8 +313,8 @@ Then open `http://localhost:<port>/jobs` in a browser. Signed out, it sends you 
 
 Things you did not have to do: create a database schema by hand, choose polling intervals, write an authorization filter class, configure a serializer, register a hosted service, or pin package versions.
 
-## Next
+## Next steps
 
-- [Concepts](concepts.md): what Bellhop guarantees, and why your handlers should be idempotent
-- [Testing your jobs](testing.md)
-- [Running in production](production.md)
+- [Concepts](concepts.md): what Bellhop guarantees, and why your handlers should be idempotent.
+- [Testing your jobs](testing.md): a test of these jobs, on the Bellhop.Testing harness.
+- [Running in production](production.md): where to start before you deploy.
