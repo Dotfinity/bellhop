@@ -305,21 +305,7 @@ internal sealed class NotificationSender(
     };
 
     // A quoted name can make a reason longer than a store keeps; the cut never splits a surrogate pair.
-    private static string Limit(string reason)
-    {
-        if (reason.Length <= NotificationDeliveryUpdate.MaxErrorLength)
-        {
-            return reason;
-        }
-
-        var cut = NotificationDeliveryUpdate.MaxErrorLength - 1;
-        if (char.IsHighSurrogate(reason[cut - 1]))
-        {
-            cut--;
-        }
-
-        return string.Concat(reason.AsSpan(0, cut), "…");
-    }
+    private static string Limit(string reason) => StoreText.Truncate(reason, NotificationDeliveryUpdate.MaxErrorLength, "…");
 
     /// <summary>The channel as logs and the metric name it: its name and type, and its host at most.</summary>
     private sealed record Target(string Name, string MetricName, string Type, string Host);

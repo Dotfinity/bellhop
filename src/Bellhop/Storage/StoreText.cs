@@ -29,25 +29,15 @@ internal static class StoreText
             return $"The text is {text.Length} characters long; at most {maxLength} are allowed.";
         }
 
-        for (var i = 0; i < text.Length; i++)
+        var at = FindUnstorable(text, 0);
+        if (at < 0)
         {
-            var c = text[i];
-            if (c == '\0')
-            {
-                return $"The text holds a NUL character at position {i}.";
-            }
-
-            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
-            {
-                i++;
-            }
-            else if (char.IsSurrogate(c))
-            {
-                return $"The text holds an unpaired surrogate at position {i}.";
-            }
+            return null;
         }
 
-        return null;
+        return text[at] == '\0'
+            ? $"The text holds a NUL character at position {at}."
+            : $"The text holds an unpaired surrogate at position {at}.";
     }
 
     /// <summary>
@@ -72,6 +62,26 @@ internal static class StoreText
                 at = FindUnstorable(source, at + 1);
             }
         });
+    }
+
+    /// <summary>
+    /// The text cut to at most <paramref name="maxLength"/> characters, the last of them <paramref name="suffix"/>, never
+    /// between the halves of a surrogate pair; the same instance when it fits.
+    /// </summary>
+    public static string Truncate(string text, int maxLength, string suffix = "")
+    {
+        if (text.Length <= maxLength)
+        {
+            return text;
+        }
+
+        var keep = maxLength - suffix.Length;
+        if (char.IsHighSurrogate(text[keep - 1]))
+        {
+            keep--;
+        }
+
+        return string.Concat(text.AsSpan(0, keep), suffix);
     }
 
     /// <summary>The position of the first NUL character or unpaired surrogate at or after <paramref name="start"/>; -1 when none.</summary>

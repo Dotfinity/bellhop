@@ -192,19 +192,7 @@ internal sealed class ProgressWriter(
         }
 
         // Repaired: a value that is half of a surrogate pair would leave the other half unpaired.
-        var masked = StoreText.Repair(masker.Mask(message));
-        if (masked.Length <= JobProgress.MaxMessageLength)
-        {
-            return masked;
-        }
-
-        var keep = JobProgress.MaxMessageLength;
-        if (char.IsHighSurrogate(masked[keep - 1]))
-        {
-            keep--;
-        }
-
-        return masked[..keep];
+        return StoreText.Truncate(StoreText.Repair(masker.Mask(message)), JobProgress.MaxMessageLength);
     }
 
     private void Complete(TaskCompletionSource written, bool cancelled)

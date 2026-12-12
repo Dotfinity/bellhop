@@ -1,4 +1,3 @@
-using System.Text;
 using Bellhop.Serialization;
 
 namespace Bellhop.Storage;
@@ -93,33 +92,5 @@ public sealed class JobFailure
     }
 
     /// <summary>Replaces what no store can keep with U+FFFD and shortens the text to the limit, without splitting a pair.</summary>
-    private static string Fit(string text, int maxLength)
-    {
-        var fitted = new StringBuilder(Math.Min(text.Length, maxLength));
-        for (var i = 0; i < text.Length; i++)
-        {
-            var c = text[i];
-            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
-            {
-                fitted.Append(c).Append(text[++i]);
-            }
-            else
-            {
-                fitted.Append(c == '\0' || char.IsSurrogate(c) ? '\uFFFD' : c);
-            }
-        }
-
-        if (fitted.Length <= maxLength)
-        {
-            return fitted.ToString();
-        }
-
-        var keep = maxLength - _truncated.Length;
-        if (char.IsHighSurrogate(fitted[keep - 1]))
-        {
-            keep--;
-        }
-
-        return fitted.ToString(0, keep) + _truncated;
-    }
+    private static string Fit(string text, int maxLength) => StoreText.Truncate(StoreText.Repair(text), maxLength, _truncated);
 }
