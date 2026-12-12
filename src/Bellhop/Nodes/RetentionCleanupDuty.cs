@@ -133,14 +133,7 @@ internal sealed class RetentionCleanupDuty(
                 BellhopLog.RetentionCleanupFailed(logger, ++failedRuns, Interval, Removed, exception);
             }
 
-            try
-            {
-                await Task.Delay(Interval, time, stopping).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-            {
-                return;
-            }
+            await Task.Delay(Interval, time, stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 

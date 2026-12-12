@@ -135,14 +135,7 @@ internal sealed class LeaseRecoveryDuty(
                 continue;
             }
 
-            try
-            {
-                await Task.Delay(interval, time, stopping).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-            {
-                return;
-            }
+            await Task.Delay(interval, time, stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 

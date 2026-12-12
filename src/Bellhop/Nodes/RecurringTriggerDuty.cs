@@ -129,14 +129,7 @@ internal sealed class RecurringTriggerDuty(
             // A failed pass has no next due instant, so it waits PollInterval.
             var wait = passesAtOnce >= MaxPassesAtOnce ? interval : DueWait.For(pass.NextDueAt - time.GetUtcNow(), interval);
             passesAtOnce = 0;
-            try
-            {
-                await Task.Delay(wait, time, stopping).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-            {
-                return;
-            }
+            await Task.Delay(wait, time, stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 }

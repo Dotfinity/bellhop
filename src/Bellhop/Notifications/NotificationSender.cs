@@ -140,14 +140,7 @@ internal sealed class NotificationSender(
                 }
             }
 
-            try
-            {
-                await Task.Delay(PollInterval, time, stopping).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-            {
-                return;
-            }
+            await Task.Delay(PollInterval, time, stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 

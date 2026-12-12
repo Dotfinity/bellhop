@@ -176,16 +176,9 @@ internal sealed class PromotionDuty(
                 continue;
             }
 
-            try
-            {
-                var wait = DueWait.For(nextDueIn, interval);
-                waited = wait < floor ? floor : wait;
-                await Task.Delay(waited.Value, time, stopping).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-            {
-                return;
-            }
+            var wait = DueWait.For(nextDueIn, interval);
+            waited = wait < floor ? floor : wait;
+            await Task.Delay(waited.Value, time, stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 
