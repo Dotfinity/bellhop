@@ -4,8 +4,9 @@ namespace Bellhop.Docs.Tests.TestSupport;
 internal static class Repository
 {
     // Not documentation of Bellhop: the stories and specs are the plan and the requirements, research.md surveys other
-    // libraries, and the dashboard's ui folder holds its front-end sources and their dependencies.
-    private static readonly string[] _notPages = ["stories/", "specs/", ".claude/", "artifacts/", "src/Bellhop.Dashboard/ui/", "research.md"];
+    // libraries, the dashboard's ui folder holds its front-end sources and their dependencies, and sonar-report.md is
+    // eng/sonar.sh's output.
+    private static readonly string[] _notPages = ["stories/", "specs/", ".claude/", "artifacts/", "src/Bellhop.Dashboard/ui/", "research.md", "sonar-report.md"];
 
     private static readonly string[] _buildOutput = ["bin", "obj", "node_modules"];
 

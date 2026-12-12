@@ -29,6 +29,11 @@
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
 
+  <!-- Coverage for eng/sonar.sh, which measures the unit tests only; it is off unless that script turns it on. -->
+  <ItemGroup Condition="'$(IsBellhopTestProject)' == 'true' And $(MSBuildProjectDirectory.Replace('\', '/').Contains('/tests/unit/'))">
+    <PackageReference Include="coverlet.MTP" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(IsBellhopTestProject)' == 'true'">
     <Using Include="AwesomeAssertions" />
     <Using Include="Xunit" />

@@ -359,3 +359,7 @@ specs/model/**/*.md
 # Zensical docs site output and cache.
 site/
 .cache/
+
+# Local SonarQube analysis (eng/sonar.sh)
+.sonarqube/
+sonar-report.md

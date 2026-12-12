@@ -37,6 +37,8 @@
     <PackageVersion Include="Npgsql" Version="10.0.3" />
     <PackageVersion Include="StackExchange.Redis" Version="3.4.35" />
     <PackageVersion Include="xunit.v3" Version="4.0.3" />
+    <!-- Unit tests only: coverage for eng/sonar.sh, active only when that script asks for it. MIT. -->
+    <PackageVersion Include="coverlet.MTP" Version="10.1.1" />
     <!-- The conformance package references the library parts of xUnit v3, not the runner: a store's own test project
          brings the runner. -->
     <PackageVersion Include="xunit.v3.assert" Version="4.0.3" />
