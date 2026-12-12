@@ -14,7 +14,7 @@ work=artifacts/sonar
 token_file="$work/token"
 password_file="$work/admin-password"
 scanner=artifacts/tools/dotnet-sonarscanner
-mkdir -p "$work"
+mkdir -p -m 700 "$work"
 
 echo "== SonarQube server"
 if [ -z "$(docker ps -aq --filter "name=^${container}$")" ]; then
@@ -65,7 +65,7 @@ if ! token_valid; then
   fi
   response=$(curl -sf -u "admin:$password" -X POST "$url/api/user_tokens/generate" \
     --data-urlencode "name=bellhop-sonar-$(date +%s)" --data-urlencode type=USER_TOKEN)
-  sed -n 's/.*"token":"\([^"]*\)".*/\1/p' <<< "$response" > "$token_file"
+  (umask 077 && sed -n 's/.*"token":"\([^"]*\)".*/\1/p' <<< "$response" > "$token_file")
   token_valid || { echo "SonarQube returned no usable token: $response" >&2; exit 1; }
 fi
 token=$(cat "$token_file")
