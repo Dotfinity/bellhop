@@ -39,6 +39,10 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
 - **On PostgreSQL, a role that owns its schema migrates without `CREATE` on the database.** PostgreSQL checks that privilege for `CREATE SCHEMA IF NOT EXISTS` even when the schema exists, so in 1.0.0-rc.1 a node, or the script from `BellhopSchema.GetScript`, failed with 42501 on a schema a DBA had created for the nodes' role. The first migration now creates the schema only when it is missing. [The PostgreSQL store](docs/stores/postgresql.md#schema-migration-and-permissions) describes the setup.
 - **On SQL Server, a node stalled inside a write no longer holds up the other nodes.** With READ_COMMITTED_SNAPSHOT off, a node paused in the middle of a job's success write, for example by a long GC pause or a frozen VM, kept its locks. The other nodes' lease recovery, claims, recurring triggers, promotion and retention then waited on those locks until their commands timed out. The store's statements now seek only the rows they need, so only the stalled job's own rows wait. A claim at a queue's or concurrency key's limit counts a job whose finishing write is still open as already finished.
 
+### Security
+
+- **The packages ask for the .NET 10.0.16 libraries, which fix CVE-2026-128145, a .NET denial of service.** The Microsoft.Extensions, ASP.NET Core and EF Core dependencies move from 10.0.15 to 10.0.16. `Bellhop.SqlServer` also declares `Microsoft.Bcl.Cryptography` 10.0.16, because Microsoft.Data.SqlClient 8.0.0 asks only for 10.0.15. The runtime is patched separately: run on .NET 10.0.16 or 11.0.1 or later.
+
 ### Known limitations
 
 - **The Redis store keeps one store-wide hash tag.** A Redis Cluster gives it failover, not write scaling. Every key shares one hash slot so that every transition stays one Cluster-safe script. Sharding by queue was deferred until after 1.0.
