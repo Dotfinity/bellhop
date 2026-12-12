@@ -169,12 +169,7 @@ internal sealed class JobClient(
     /// <summary>Waits until <paramref name="signalled"/> completes or <paramref name="wait"/> passes on the node's clock.</summary>
     private async Task WaitForSignalAsync(Task signalled, TimeSpan wait, CancellationToken ct)
     {
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var delay = Task.Delay(wait, time, stop.Token);
-        await Task.WhenAny(signalled, delay).ConfigureAwait(false);
-
-        // Ends the delay's timer when the signal came first.
-        await stop.CancelAsync().ConfigureAwait(false);
+        await signalled.WaitAsync(wait, time, ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         ct.ThrowIfCancellationRequested();
     }
 

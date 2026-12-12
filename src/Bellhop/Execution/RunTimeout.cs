@@ -78,21 +78,14 @@ internal sealed class RunTimeout : IDisposable
         }
 
         signalled();
-        try
+        await execution.WaitAsync(GracePeriod, _time).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (execution.IsCompleted)
         {
-            await execution.WaitAsync(GracePeriod, _time).ConfigureAwait(false);
             return true;
         }
-        catch (TimeoutException)
-        {
-            if (execution.IsCompleted)
-            {
-                return true;
-            }
 
-            _abandoned = execution;
-            return false;
-        }
+        _abandoned = execution;
+        return false;
     }
 
     /// <summary>
