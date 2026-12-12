@@ -20,7 +20,7 @@ CI runs only the unit tests on a pull request. A maintainer runs the integration
 
 The tests are split by kind: `tests/unit` needs nothing but the SDK, `tests/integration` starts hosts and needs Docker for the database and Redis servers, and `tests/e2e` drives a browser (an installed Chrome or Edge), the packed packages and separate processes. While you work, run the kind that covers your change, for example `bash eng/test-kind.sh unit`; `bash eng/gate.sh --kind unit` does the same after the gate's build and pack.
 
-For a SonarQube view of the code, `bash eng/sonar.sh` starts a local SonarQube server in Docker, analyses the solution with the unit tests' coverage and writes a summary to `sonar-report.md`; the full analysis is at http://localhost:9000. The first run sets the server's admin password to `SONAR_ADMIN_PASSWORD`, or to a generated one it keeps in `artifacts/sonar/admin-password`.
+For a SonarQube view of the code, `bash eng/sonar.sh` starts a local SonarQube server in Docker, analyses the solution with the unit tests' coverage and writes a summary to `sonar-report.md`; the full analysis is at http://localhost:12900. The first run sets the server's admin password to `SONAR_ADMIN_PASSWORD`, or to a generated one it keeps in `artifacts/sonar/admin-password`.
 
 Every package under `src/` is a first-party package, and the gate holds each one to these rules:
 

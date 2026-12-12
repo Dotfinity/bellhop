@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Runs a SonarQube analysis of the solution, with the unit tests' coverage, against a local SonarQube Community server
 # in Docker, then writes sonar-report.md. The server keeps its data in Docker volumes between runs; the UI is at
-# http://localhost:9000 (sign in as admin).
+# http://localhost:12900 (sign in as admin).
 # The first run replaces the server's default admin password with SONAR_ADMIN_PASSWORD, or with a generated one kept
 # in artifacts/sonar/admin-password, and caches an analysis token in artifacts/sonar/token for later runs.
 # Usage: eng/sonar.sh
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-url="${SONAR_HOST_URL:-http://localhost:9000}"
+url="${SONAR_HOST_URL:-http://localhost:12900}"
 container=bellhop-sonarqube
 work=artifacts/sonar
 token_file="$work/token"
@@ -19,7 +19,7 @@ mkdir -p -m 700 "$work"
 echo "== SonarQube server"
 if [ -z "$(docker ps -aq --filter "name=^${container}$")" ]; then
   # The Elasticsearch bootstrap checks want a vm.max_map_count Docker Desktop doesn't set; a local server can skip them.
-  docker run -d --name "$container" -p 127.0.0.1:9000:9000 \
+  docker run -d --name "$container" -p 127.0.0.1:12900:9000 \
     -e SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true \
     -v bellhop-sonarqube-data:/opt/sonarqube/data \
     -v bellhop-sonarqube-extensions:/opt/sonarqube/extensions \

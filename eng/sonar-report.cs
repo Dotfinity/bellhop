@@ -17,7 +17,7 @@ if (args.Length != 1)
     return 2;
 }
 
-var host = Environment.GetEnvironmentVariable("SONAR_HOST_URL") ?? "http://localhost:9000";
+var host = Environment.GetEnvironmentVariable("SONAR_HOST_URL") ?? "http://localhost:12900";
 var token = Environment.GetEnvironmentVariable("SONAR_TOKEN");
 if (string.IsNullOrEmpty(token))
 {

@@ -131,7 +131,7 @@ because everything downstream inherits it.
   metadata, dependencies or public types change. Run the gate once the change is complete.
 - Gate: `bash eng/gate.sh` runs CI's sequence (audit, build, pack) and every test with the package checks; `--kind unit|integration|e2e` runs one kind. Run it before every commit, not on every iteration. CI runs only the unit tests on a push or pull request; the integration, e2e, acceptance and compatibility tests run on a manual run of the CI workflow (Actions → CI → Run workflow) that ticks them.
 - Static analysis: `bash eng/sonar.sh` runs a SonarQube analysis with the unit tests' coverage against a local
-  server in Docker (UI at http://localhost:9000) and writes `sonar-report.md`; on demand, not part of the gate.
+  server in Docker (UI at http://localhost:12900) and writes `sonar-report.md`; on demand, not part of the gate.
 - Packages: every project under `src/` is a first-party package and must pass the package checks in `tests/unit/Bellhop.Packaging.Unit.Tests` and `tests/e2e/Bellhop.Packaging.E2E.Tests`. Package versions live in `Directory.Packages.props`.
 
 ## Conventions
