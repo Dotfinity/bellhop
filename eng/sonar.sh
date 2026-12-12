@@ -19,7 +19,7 @@ mkdir -p -m 700 "$work"
 echo "== SonarQube server"
 if [ -z "$(docker ps -aq --filter "name=^${container}$")" ]; then
   # The Elasticsearch bootstrap checks want a vm.max_map_count Docker Desktop doesn't set; a local server can skip them.
-  docker run -d --name "$container" -p 9000:9000 \
+  docker run -d --name "$container" -p 127.0.0.1:9000:9000 \
     -e SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true \
     -v bellhop-sonarqube-data:/opt/sonarqube/data \
     -v bellhop-sonarqube-extensions:/opt/sonarqube/extensions \
