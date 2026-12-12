@@ -23,14 +23,13 @@ public sealed class SnippetSyncTests
 
     [Fact]
     [Trait("Req", "NFR-28")]
-    public void ThePagesChecked_IncludeTheReadmes_AndEveryDocsPage()
+    public void ThePagesChecked_AreEveryDocsPage_AndTheReadmes()
     {
         var docs = Directory.GetFiles(Path.Combine(Repository.Root, "docs"), "*.md", SearchOption.AllDirectories)
             .Select(path => "docs/" + Path.GetRelativePath(Path.Combine(Repository.Root, "docs"), path).Replace(Path.DirectorySeparatorChar, '/'))
             .Where(path => !path.Split('/').Any(part => part is "bin" or "obj"));
 
-        Repository.Pages.Should().Contain(["README.md", "src/PACKAGE.md", "CONTRIBUTING.md", .. docs]);
-        Repository.Pages.Should().NotContain(page => page.StartsWith("stories/", StringComparison.Ordinal) || page.StartsWith("specs/", StringComparison.Ordinal) || page == "research.md");
+        Repository.Pages.Should().BeEquivalentTo(["README.md", "src/PACKAGE.md", .. docs]);
         Repository.Pages.Select(Repository.Read).SelectMany(DocSnippets.ReadBlocks).Count(block => block.Marker is not null)
             .Should().BeGreaterThan(20, "the pages show their code from snippets, so a reader that found none is broken");
     }

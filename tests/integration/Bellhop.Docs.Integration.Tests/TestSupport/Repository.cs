@@ -3,23 +3,24 @@ namespace Bellhop.Docs.Tests.TestSupport;
 /// <summary>The repository the tests run in, and the documentation pages in it.</summary>
 internal static class Repository
 {
-    // Not documentation of Bellhop: the stories and specs are the plan and the requirements, research.md surveys other
-    // libraries, the dashboard's ui folder holds its front-end sources and their dependencies, and sonar-report.md is
-    // eng/sonar.sh's output.
-    private static readonly string[] _notPages = ["stories/", "specs/", ".claude/", "artifacts/", "src/Bellhop.Dashboard/ui/", "research.md", "sonar-report.md"];
+    // Beside the docs site, the pages readers copy code from: the repository's front page and the README every package
+    // shows on NuGet.
+    private static readonly string[] _rootPages = ["README.md", "src/PACKAGE.md"];
 
     private static readonly string[] _buildOutput = ["bin", "obj", "node_modules"];
 
     public static string Root { get; } = FindRoot();
 
     /// <summary>
-    /// Every documentation page, as a path relative to <see cref="Root"/> with forward slashes: every Markdown file in
-    /// the repository but those that are not documentation of Bellhop.
+    /// Every documentation page, as a path relative to <see cref="Root"/> with forward slashes: every Markdown file under
+    /// docs, the repository's README and the packages' README. Other Markdown in the tree, such as stories or working
+    /// notes, is not documentation of Bellhop.
     /// </summary>
     public static IReadOnlyList<string> Pages { get; } =
-        [.. Directory.GetFiles(Root, "*.md", SearchOption.AllDirectories)
+        [.. Directory.GetFiles(Path.Combine(Root, "docs"), "*.md", SearchOption.AllDirectories)
             .Select(Relative)
-            .Where(path => !_notPages.Any(excluded => path.StartsWith(excluded, StringComparison.Ordinal)) && !IsBuildOutput(path))
+            .Where(path => !IsBuildOutput(path))
+            .Concat(_rootPages)
             .Order(StringComparer.Ordinal)];
 
     /// <summary>The C# files under <paramref name="directory"/>, relative to the root, build output left out.</summary>
