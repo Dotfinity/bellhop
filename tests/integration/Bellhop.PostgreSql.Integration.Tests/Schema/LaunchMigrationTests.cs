@@ -44,7 +44,7 @@ public sealed class LaunchMigrationTests(PostgresServer server)
 
         var id = await store.RecordLaunchAsync(Launch(old), keep: 10, Ct);
         (await store.GetLaunchesAsync(10, Ct)).Should().ContainSingle().Which.Should().BeEquivalentTo(
-            new { Id = id, Kind = LaunchKind.RunNow, JobName = "PlainJob", JobId = old, LaunchedBy = "operator", _launchedAt },
+            new { Id = id, Kind = LaunchKind.RunNow, JobName = "PlainJob", JobId = old, LaunchedBy = "operator", LaunchedAt = _launchedAt },
             "a launch naming the job of the release before is recorded and read back");
         (await store.ForNamespace("billing").GetLaunchesAsync(10, Ct)).Should().BeEmpty("another namespace lists none of the default's launches");
         (await store.ForNamespace("billing").RecordLaunchAsync(Launch(old), keep: 1, Ct)).Should().BeGreaterThan(id);

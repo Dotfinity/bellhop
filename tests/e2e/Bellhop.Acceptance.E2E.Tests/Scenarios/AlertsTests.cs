@@ -169,8 +169,8 @@ public sealed partial class AlertsTests(DemoApps apps)
 
     private static string Settings(Uri server)
     {
-        var rules = _deadLetterRules.ToDictionary(r => r.Rule, r => (object)new { Trigger = "DeadLettered", r.Channel, _template });
-        rules[_lostRule] = new { Trigger = "NodeLost", Channel = "webhook", _template };
+        var rules = _deadLetterRules.ToDictionary(r => r.Rule, r => (object)new { Trigger = "DeadLettered", r.Channel, Template = _template });
+        rules[_lostRule] = new { Trigger = "NodeLost", Channel = "webhook", Template = _template };
         return JsonSerializer.Serialize(new
         {
             Bellhop = new
