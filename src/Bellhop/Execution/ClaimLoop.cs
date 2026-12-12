@@ -463,7 +463,7 @@ internal sealed class ClaimLoop(
             : run.HandlerWasCalled ? "threw OperationCanceledException at shutdown"
             : "was stopped by the shutdown before its handler was called";
         BellhopLog.RequestedCancellationDone(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, ending);
-        await events.CancelledAsync(EventOf(job), stopping).ConfigureAwait(false);
+        await events.CancelledAsync(JobEvent.Of(job, node.Id), stopping).ConfigureAwait(false);
         await continuations.ReportAsync(resolved, stopping).ConfigureAwait(false);
         return true;
     }
@@ -685,7 +685,7 @@ internal sealed class ClaimLoop(
                 try
                 {
                     // After the heartbeat started, so a slow observer cannot let the lease run out.
-                    await events.StartedAsync(EventOf(job), stopping).ConfigureAwait(false);
+                    await events.StartedAsync(JobEvent.Of(job, node.Id), stopping).ConfigureAwait(false);
                     if (timeout.ShutdownSignalled)
                     {
                         // The shutdown came before the handler started, so it never runs here: the check settles the job.
@@ -976,7 +976,7 @@ internal sealed class ClaimLoop(
             ResultWrites.ReportDropped(logger, job, written, options.Value.ResultSizeLimit);
             BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
             metrics.Succeeded(job);
-            await events.SucceededAsync(EventOf(job), stopping).ConfigureAwait(false);
+            await events.SucceededAsync(JobEvent.Of(job, node.Id), stopping).ConfigureAwait(false);
             await continuations.ReportAsync(succeeded.Continuations, stopping).ConfigureAwait(false);
         }
     }
@@ -1027,7 +1027,7 @@ internal sealed class ClaimLoop(
             lease,
             stopping).ConfigureAwait(false);
 
-        var jobEvent = EventOf(job, exception);
+        var jobEvent = JobEvent.Of(job, node.Id, exception);
         switch (recorded?.State)
         {
             case JobState.Failed:
@@ -1082,7 +1082,7 @@ internal sealed class ClaimLoop(
         if (recorded is { } cancelled)
         {
             BellhopLog.RequestedCancellationDone(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, ending);
-            await events.CancelledAsync(EventOf(job, exception), stopping).ConfigureAwait(false);
+            await events.CancelledAsync(JobEvent.Of(job, node.Id, exception), stopping).ConfigureAwait(false);
             await continuations.ReportAsync(cancelled.Continuations, stopping).ConfigureAwait(false);
         }
     }
@@ -1232,9 +1232,6 @@ internal sealed class ClaimLoop(
         WriteRenewal.Renewed => "the write still failed when the lease, renewed once for it, ran out again",
         _ => "the write still failed when the lease ran out again, after a renewal for it that failed too",
     };
-
-    private JobEvent EventOf(JobInfo job, Exception? exception = null) =>
-        new() { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = node.Id, Exception = exception };
 
     /// <summary>
     /// Whether an earlier try whose answer was lost had written the outcome, since repeating that write is refused. Each

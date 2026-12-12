@@ -222,7 +222,7 @@ internal sealed class JobClient(
         {
             BellhopLog.JobCancelled(logger, job.Id, job.Name, cancellation.PreviousState, identity.Id);
             await events.CancelledAsync(
-                new JobEvent { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = identity.Id }, ct).ConfigureAwait(false);
+                JobEvent.Of(job, identity.Id), ct).ConfigureAwait(false);
             await continuations.ReportAsync(cancellation.Continuations, ct).ConfigureAwait(false);
         }
         else if (cancellation.Changed)

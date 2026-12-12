@@ -157,7 +157,7 @@ internal sealed class LeaseRecoveryDuty(
         var raised = new List<Task>();
         foreach (var job in recovered)
         {
-            var jobEvent = EventOf(job);
+            var jobEvent = JobEvent.Of(job, node.Id);
             metrics.Interrupted(job);
             switch (job.State)
             {
@@ -213,7 +213,4 @@ internal sealed class LeaseRecoveryDuty(
             TaskScheduler.Default);
         return raise;
     }
-
-    private JobEvent EventOf(JobInfo job) =>
-        new() { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = node.Id };
 }

@@ -132,7 +132,7 @@ internal sealed class RecurringOccurrences(
                 BellhopLog.RecurringOccurrenceStarted(logger, occurrence.Id, occurrence.RecurringJobName, occurrence.ScheduledFor, job.Id, job.Name);
                 metrics.Enqueued(job.Name, job.Queue);
                 await events.EnqueuedAsync(
-                    new JobEvent { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = identity.Id }, ct).ConfigureAwait(false);
+                    JobEvent.Of(job, identity.Id), ct).ConfigureAwait(false);
                 break;
             case RecurringOccurrenceState.Started:
                 throw new InvalidOperationException(
@@ -180,6 +180,6 @@ internal sealed class RecurringOccurrences(
         }
 
         await events.CancelledAsync(
-            new JobEvent { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = identity.Id }, ct).ConfigureAwait(false);
+            JobEvent.Of(job, identity.Id), ct).ConfigureAwait(false);
     }
 }

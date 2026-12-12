@@ -26,4 +26,8 @@ public sealed class JobEvent
     /// or cancelled because its handler honoured the cancellation.
     /// </summary>
     public Exception? Exception { get; init; }
+
+    /// <summary>Creates the event of a transition of <paramref name="job"/>, made by <paramref name="node"/>.</summary>
+    internal static JobEvent Of(JobInfo job, string node, Exception? exception = null) =>
+        new() { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = node, Exception = exception };
 }

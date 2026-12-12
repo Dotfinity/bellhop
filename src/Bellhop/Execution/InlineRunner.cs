@@ -337,7 +337,7 @@ internal sealed class InlineRunner(
         var activity = tracing.StartProcess(job, stored);
         try
         {
-            await events.StartedAsync(EventOf(job), ct).ConfigureAwait(false);
+            await events.StartedAsync(JobEvent.Of(job, node.Id), ct).ConfigureAwait(false);
             var started = time.GetTimestamp();
             var outcome = await executor.ExecuteAsync(store, claimed, activity?.Context ?? stored, jobScope, ct).ConfigureAwait(false);
             var duration = time.GetElapsedTime(started);
@@ -408,7 +408,7 @@ internal sealed class InlineRunner(
 
         BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
         metrics.Succeeded(job);
-        await events.SucceededAsync(EventOf(job), ct).ConfigureAwait(false);
+        await events.SucceededAsync(JobEvent.Of(job, node.Id), ct).ConfigureAwait(false);
         await continuations.ReportAsync(resolved, ct).ConfigureAwait(false);
         return resolved;
     }
@@ -424,7 +424,7 @@ internal sealed class InlineRunner(
     {
         var job = claimed.Job;
         var failure = JobFailure.From(exception, masker);
-        var jobEvent = EventOf(job, exception);
+        var jobEvent = JobEvent.Of(job, node.Id, exception);
         if (await store.MarkJobFailedAsync(
             job.Id, claimed.LeaseToken, node.Id, failure, verdict.Delay, verdict.Reason, parameters, CancellationToken.None).ConfigureAwait(false)
             is { } marked)
@@ -480,13 +480,10 @@ internal sealed class InlineRunner(
         }
 
         BellhopLog.RequestedCancellationDone(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, ending);
-        await events.CancelledAsync(EventOf(job, exception), ct).ConfigureAwait(false);
+        await events.CancelledAsync(JobEvent.Of(job, node.Id, exception), ct).ConfigureAwait(false);
         await continuations.ReportAsync(resolved, ct).ConfigureAwait(false);
         return resolved;
     }
-
-    private JobEvent EventOf(JobInfo job, Exception? exception = null) =>
-        new() { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = node.Id, Exception = exception };
 
     /// <summary>
     /// A job to claim and run, which the call created or a run released, or, with <paramref name="TakesDeferred"/>, the
