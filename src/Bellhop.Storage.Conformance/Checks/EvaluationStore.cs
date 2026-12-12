@@ -9,9 +9,9 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// <summary>
 /// A store under the rule-evaluation checks (<see cref="NotificationEvaluationStoreChecks"/>,
 /// <see cref="NotificationConditionStoreChecks"/>), which run the same on every store. Jobs, recurring jobs and nodes are
-/// driven through the store's own members; each store adds only how its time passes, how it is opened in another
-/// namespace, and what it needs before an evaluation can see every write made so far. The view owns the
-/// <see cref="ConformanceStore"/> and disposes it.
+/// driven through the store's own members; the <see cref="ConformanceStore"/> adds only how its time passes, how it is
+/// opened in another namespace, and what it needs before an evaluation can see every write made so far. The view owns
+/// it and disposes it.
 /// </summary>
 internal sealed class EvaluationStore(ConformanceStore conformance) : IAsyncDisposable
 {

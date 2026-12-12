@@ -304,7 +304,7 @@ internal sealed class NotificationSender(
         _ => "failed",
     };
 
-    // A quoted name can make a reason longer than a store keeps; the cut never splits a surrogate pair.
+    // A quoted name can make a reason longer than a store keeps.
     private static string Limit(string reason) => StoreText.Truncate(reason, NotificationDeliveryUpdate.MaxErrorLength, "…");
 
     /// <summary>The channel as logs and the metric name it: its name and type, and its host at most.</summary>

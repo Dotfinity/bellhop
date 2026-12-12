@@ -5,9 +5,9 @@ namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// A store under the jobs-list checks of <see cref="QueryJobsChecks"/>, which run the same on every store. Jobs are put
-/// into their states through the store's own operations; each store writes only what none of them sets: the creation
-/// time a check asks for, and the Unroutable and Awaiting states, which no single call ends in. The view owns the
-/// <see cref="ConformanceStore"/> and disposes it.
+/// into their states through the store's own operations; what none of them sets is written through the
+/// <see cref="ConformanceStore"/>: the creation time a check asks for, and the Unroutable and Awaiting states, which no
+/// single call ends in. The view owns the <see cref="ConformanceStore"/> and disposes it.
 /// </summary>
 internal sealed class QueryStore(ConformanceStore conformance) : IAsyncDisposable
 {

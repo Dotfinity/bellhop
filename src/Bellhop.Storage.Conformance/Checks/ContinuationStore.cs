@@ -5,9 +5,9 @@ namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// A store under the continuation checks of <see cref="ContinuationStoreChecks"/>, which run the same on every store.
-/// Jobs are put into their states through the store's own operations; each store writes only what no call can do by
-/// itself: the Unroutable state, a lease that has ended, and a finished job old enough for retention. The view owns the
-/// <see cref="ConformanceStore"/> and disposes it.
+/// Jobs are put into their states through the store's own operations; what no call can do by itself is written through
+/// the <see cref="ConformanceStore"/>: the Unroutable state, a lease that has ended, and a finished job old enough for
+/// retention. The view owns the <see cref="ConformanceStore"/> and disposes it.
 /// </summary>
 internal sealed class ContinuationStore(ConformanceStore conformance) : IAsyncDisposable
 {
@@ -81,7 +81,10 @@ internal sealed class ContinuationStore(ConformanceStore conformance) : IAsyncDi
     /// <summary>Moves the store's time on by <paramref name="time"/> for every job it holds, as if that much time had passed.</summary>
     public Task PassTimeAsync(TimeSpan time) => conformance.PassTimeAsync(time, Ct);
 
-    /// <summary>Every job the store holds, read from the store's own data rather than through a query.</summary>
+    /// <summary>
+    /// Every job of the default namespace, in the order they were created, read from the store's own data rather than
+    /// through a query.
+    /// </summary>
     public Task<IReadOnlyList<JobInfo>> AllJobsAsync() => conformance.ReadAllJobsAsync(Ct);
 
     public ValueTask DisposeAsync() => conformance.DisposeAsync();
