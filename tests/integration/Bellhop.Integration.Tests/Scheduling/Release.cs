@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Bellhop.Events;
 using Bellhop.Execution;
 using Bellhop.Hosting;
@@ -72,7 +73,8 @@ internal sealed class Release(params (string Name, ISchedule Schedule, PlainJob?
         node.Running(store);
         var metrics = new BellhopMetrics(
             new QueueDepths(node, new FakeTimeProvider(), options, factory.CreateLogger<QueueDepths>()),
-            new ListenerFailures(factory.CreateLogger<ListenerFailures>()));
+            new ListenerFailures(factory.CreateLogger<ListenerFailures>()),
+            new ServiceCollection().AddMetrics().BuildServiceProvider().GetRequiredService<IMeterFactory>());
         var occurrences = new RecurringOccurrences(
             registry, payloads, identity, misses.Events, metrics,
             new CorrelationCapture(new ServiceCollection().BuildServiceProvider(), options, factory.CreateLogger<CorrelationCapture>()),

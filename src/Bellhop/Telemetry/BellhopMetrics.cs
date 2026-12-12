@@ -5,9 +5,8 @@ using Bellhop.Jobs;
 namespace Bellhop.Telemetry;
 
 /// <summary>
-/// The instruments of one Bellhop instance, on its own meter named "Bellhop": created by the host's IMeterFactory when
-/// it has one, so a listener tells two instances in a process apart by <see cref="Meter.Scope"/>, and owned and
-/// disposed here otherwise.
+/// The instruments of one Bellhop instance, on its own meter named "Bellhop", created and disposed by the
+/// IMeterFactory, so a listener tells two instances in a process apart by <see cref="Meter.Scope"/>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -26,7 +25,7 @@ namespace Bellhop.Telemetry;
 /// job goes on.
 /// </para>
 /// </remarks>
-internal sealed class BellhopMetrics : IDisposable
+internal sealed class BellhopMetrics
 {
     // From 5 ms to 2 hours: jobs run from milliseconds to hours, and wait from nothing to an outage's length.
     private static readonly InstrumentAdvice<double> _secondsAdvice = new()
@@ -35,7 +34,6 @@ internal sealed class BellhopMetrics : IDisposable
     };
 
     private readonly Meter _meter;
-    private readonly bool _ownsMeter;
     private readonly Counter<long> _enqueued;
     private readonly Counter<long> _started;
     private readonly Counter<long> _succeeded;
@@ -51,7 +49,7 @@ internal sealed class BellhopMetrics : IDisposable
     private readonly ListenerFailures _failures;
     private Func<int>? _running;
 
-    public BellhopMetrics(QueueDepths depths, ListenerFailures failures, IMeterFactory? meterFactory = null)
+    public BellhopMetrics(QueueDepths depths, ListenerFailures failures, IMeterFactory meterFactory)
     {
         _depths = depths;
         _failures = failures;
@@ -60,8 +58,7 @@ internal sealed class BellhopMetrics : IDisposable
             Version = typeof(BellhopMetrics).Assembly.GetName().Version?.ToString(),
             TelemetrySchemaUrl = TelemetryNames.SchemaUrl,
         };
-        _ownsMeter = meterFactory is null;
-        _meter = meterFactory?.Create(options) ?? new Meter(options);
+        _meter = meterFactory.Create(options);
 
         _enqueued = Counter("bellhop.jobs.enqueued", "Jobs this node created: enqueued, scheduled, or started as a recurring occurrence.");
         _started = Counter("bellhop.jobs.started", "Attempts this node claimed to run.");
@@ -154,14 +151,6 @@ internal sealed class BellhopMetrics : IDisposable
             }
 
             Record(_duration, duration, tags);
-        }
-    }
-
-    public void Dispose()
-    {
-        if (_ownsMeter)
-        {
-            _meter.Dispose();
         }
     }
 

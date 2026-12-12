@@ -85,6 +85,7 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton<ListenerFailures>();
         services.TryAddSingleton<BellhopTracing>();
         services.TryAddSingleton<QueueDepths>();
+        services.AddMetrics();
         services.TryAddSingleton<BellhopMetrics>();
 
         // Captures the lines written during job runs. The application's logger factory creates it, so it takes no services;
