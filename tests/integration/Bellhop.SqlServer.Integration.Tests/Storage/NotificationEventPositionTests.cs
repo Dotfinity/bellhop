@@ -21,7 +21,7 @@ public sealed class NotificationEventPositionTests(SqlServerServer server)
     [Trait("Req", "TECH-40")]
     public async Task ADeadLetterRecordedBeforeAVersionStarts_WhoseRowsAreUpdatedAfter_IsNotAlertedByIt(bool readCommittedSnapshot)
     {
-        await using var s = new ConformanceEvaluationStore(await SqlServerConformanceStore.CreateAsync(server, readCommittedSnapshot: readCommittedSnapshot));
+        await using var s = new EvaluationStore(await SqlServerConformanceStore.CreateAsync(server, readCommittedSnapshot: readCommittedSnapshot));
         var lease = await s.LeaseAsync();
         var before = await EvaluationStore.DeadLetterAsync(s.Store);
         await s.StartAsync(lease, DeadLetters());
@@ -43,7 +43,7 @@ public sealed class NotificationEventPositionTests(SqlServerServer server)
     [Trait("Req", "TECH-40")]
     public async Task AFailedAttemptRecordedBeforeAVersionStarts_WhoseRowsAreUpdatedAfter_IsNotAlertedByIt(bool readCommittedSnapshot)
     {
-        await using var s = new ConformanceEvaluationStore(await SqlServerConformanceStore.CreateAsync(server, readCommittedSnapshot: readCommittedSnapshot));
+        await using var s = new EvaluationStore(await SqlServerConformanceStore.CreateAsync(server, readCommittedSnapshot: readCommittedSnapshot));
         var lease = await s.LeaseAsync();
         var rule = Failures(1);
         var before = await EvaluationStore.CreateAsync(s.Store, EvaluationStore.Job(maxAttempts: 5));

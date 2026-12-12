@@ -6,9 +6,10 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// <summary>
 /// A store under the continuation checks of <see cref="ContinuationStoreChecks"/>, which run the same on every store.
 /// Jobs are put into their states through the store's own operations; each store writes only what no call can do by
-/// itself: the Unroutable state, a lease that has ended, and a finished job old enough for retention.
+/// itself: the Unroutable state, a lease that has ended, and a finished job old enough for retention. The view owns the
+/// <see cref="ConformanceStore"/> and disposes it.
 /// </summary>
-internal abstract class ContinuationStore : IAsyncDisposable
+internal sealed class ContinuationStore(ConformanceStore conformance) : IAsyncDisposable
 {
     /// <summary>The queue the parents are created in.</summary>
     public const string ParentQueue = "parents";
@@ -27,9 +28,12 @@ internal abstract class ContinuationStore : IAsyncDisposable
 
     public static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
-    public abstract IJobStore Store { get; }
+    /// <summary>The store under test, for what a check needs beyond the view.</summary>
+    public ConformanceStore Conformance => conformance;
 
-    protected static CancellationToken Ct => TestContext.Current.CancellationToken;
+    public IJobStore Store => conformance.Store;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>A parent, in <see cref="ParentQueue"/>.</summary>
     public static NewJob Parent(int maxAttempts = 5, TimeSpan? delay = null, JobId? parentId = null, string? uniqueKey = null) =>
@@ -44,45 +48,43 @@ internal abstract class ContinuationStore : IAsyncDisposable
     public static JobClaim ChildClaim(string node = "node-b") => new(node, [ChildQueue], [Name], Lease);
 
     /// <summary>Writes the job straight into <see cref="JobState.Unroutable"/>, which no single call ends in.</summary>
-    public abstract Task<JobId> InsertUnroutableAsync(NewJob job);
+    public async Task<JobId> InsertUnroutableAsync(NewJob job)
+    {
+        var id = (await Store.CreateJobAsync(job, Client, Ct)).JobId;
+        await conformance.SetJobStateAsync(id, JobState.Unroutable, Ct);
+        return id;
+    }
 
     /// <summary>Makes the lease of the processing job end before the store's current time, so recovery takes it back.</summary>
-    public abstract Task ExpireLeaseAsync(JobId id);
+    public Task ExpireLeaseAsync(JobId id) => conformance.ExpireLeaseAsync(id, Ct);
 
     /// <summary>
     /// Makes the finished job's latest transition at least <paramref name="age"/> old by the store's clock. A store may
     /// age other jobs with it; the checks rely only on this one.
     /// </summary>
-    public abstract Task AgeAsync(JobId id, TimeSpan age);
+    public Task AgeAsync(JobId id, TimeSpan age) => conformance.AgeAsync(id, age, Ct);
 
     /// <summary>
     /// Moves the enqueued job, which must be the only enqueued job in the store, to <see cref="JobState.Unroutable"/>
-    /// through MarkUnroutableJobsAsync, as the node "sweeper", by making it older than UnroutableAfter. A store whose
-    /// checks need it overrides this.
+    /// through MarkUnroutableJobsAsync, as the node "sweeper", by making it older than UnroutableAfter.
     /// </summary>
-    public virtual Task MakeUnroutableAsync(JobId id) =>
-        throw new NotSupportedException($"{GetType().Name} cannot yet make an enqueued job unroutable; override {nameof(MakeUnroutableAsync)}.");
-
-    /// <summary>
-    /// Moves the store's time on by <paramref name="time"/> for every job it holds, as if that much time had passed. A
-    /// store whose checks need it overrides this.
-    /// </summary>
-    public virtual Task PassTimeAsync(TimeSpan time) =>
-        throw new NotSupportedException($"{GetType().Name} cannot yet pass time; override {nameof(PassTimeAsync)}.");
-
-    /// <summary>Every job the store holds, in the order they were created.</summary>
-    public virtual async Task<IReadOnlyList<JobInfo>> AllJobsAsync()
+    public async Task MakeUnroutableAsync(JobId id)
     {
-        var jobs = new List<JobInfo>();
-        foreach (var id in (await AllIdsAsync()).OrderBy(id => id.Value, StringComparer.Ordinal))
-        {
-            jobs.Add(await JobAsync(id));
-        }
-
-        return jobs;
+        // Two minutes outlast both the minute the job may wait and the minute after which a silent node counts as gone, so
+        // no live node lists its name.
+        await conformance.PassTimeAsync(TimeSpan.FromMinutes(2), Ct);
+        var minute = TimeSpan.FromMinutes(1);
+        var marked = await Store.MarkUnroutableJobsAsync(minute, minute, 100, "sweeper", Ct);
+        marked.Select(job => job.Id).Should().Equal([id], "job {0} is the only enqueued job", id);
     }
 
-    public abstract ValueTask DisposeAsync();
+    /// <summary>Moves the store's time on by <paramref name="time"/> for every job it holds, as if that much time had passed.</summary>
+    public Task PassTimeAsync(TimeSpan time) => conformance.PassTimeAsync(time, Ct);
+
+    /// <summary>Every job the store holds, read from the store's own data rather than through a query.</summary>
+    public Task<IReadOnlyList<JobInfo>> AllJobsAsync() => conformance.ReadAllJobsAsync(Ct);
+
+    public ValueTask DisposeAsync() => conformance.DisposeAsync();
 
     /// <summary>
     /// Creates a parent in <see cref="ParentQueue"/> and moves it into <paramref name="state"/>: a scheduled one is due a

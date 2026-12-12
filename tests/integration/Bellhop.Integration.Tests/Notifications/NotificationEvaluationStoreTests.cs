@@ -24,7 +24,7 @@ public sealed class NotificationEvaluationStoreTests : NotificationEvaluationCon
     public async Task AnEventWhoseDeliveryCannotBeCreated_IsNotMarked_SoALaterEvaluationAlertsIt()
     {
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceEvaluationStore(memory);
+        var s = new EvaluationStore(memory);
         memory.Clock.SetUtcNow(DateTimeOffset.MaxValue - TimeSpan.FromDays(10));
         var lease = await s.LeaseAsync();
         await s.StartAsync(lease, DeadLetters());
@@ -47,7 +47,7 @@ public sealed class NotificationEvaluationStoreTests : NotificationEvaluationCon
     public async Task AnOccurrenceStartedLate_IsAlertedOnlyWhenItsLatenessIsMoreThanTheTolerance_ToTheTick(int ticksPastTolerance, bool alerted)
     {
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceEvaluationStore(memory);
+        var s = new EvaluationStore(memory);
         var lease = await s.LeaseAsync();
         var late = Late(TimeSpan.FromMinutes(5));
         await s.StartAsync(lease, late);
@@ -67,7 +67,7 @@ public sealed class NotificationEvaluationStoreTests : NotificationEvaluationCon
     public async Task ANextRunPastDue_FiresAsNotStartedOnlyWhenItIsMoreThanTheToleranceAgo_ToTheTick(int ticksPastTolerance, bool alerted)
     {
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceEvaluationStore(memory);
+        var s = new EvaluationStore(memory);
         var lease = await s.LeaseAsync();
         var late = Late(TimeSpan.FromMinutes(5));
         await s.StartAsync(lease, late);
@@ -87,7 +87,7 @@ public sealed class NotificationEvaluationStoreTests : NotificationEvaluationCon
     public async Task ANode_IsLostOnceExactlyNodeLostAfterHasPassedSinceItsHeartbeat_ToTheTick(int ticksFromNodeLostAfter, bool lost)
     {
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceEvaluationStore(memory);
+        var s = new EvaluationStore(memory);
         var lease = await s.LeaseAsync();
         var nodeLostAfter = TimeSpan.FromMinutes(5);
         await s.StartAsync(lease, LostNodes(), nodeLostAfter);
@@ -107,7 +107,7 @@ public sealed class NotificationEvaluationStoreTests : NotificationEvaluationCon
     public async Task AThrottleKey_IsStarvedOnlyOnceItsJobHasWaitedMoreThanTheTolerance_ToTheTick(int ticksPastTolerance, bool starved)
     {
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceEvaluationStore(memory);
+        var s = new EvaluationStore(memory);
         var lease = await s.LeaseAsync();
         var rule = Starved(TimeSpan.FromMinutes(1));
         await ClaimAsync(s.Store, await CreateAsync(s.Store, Job(concurrencyKey: "k")));
@@ -127,7 +127,7 @@ public sealed class NotificationEvaluationStoreTests : NotificationEvaluationCon
     public async Task AFailure_CountsTowardsTheRateOnlyWhileItIsLessThanTheWindowOld_ToTheTick(int ticksFromWindow, bool counted)
     {
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceEvaluationStore(memory);
+        var s = new EvaluationStore(memory);
         var lease = await s.LeaseAsync();
         var rule = Rate(0.5, TimeSpan.FromMinutes(10));
         await DeadLetterAsync(s.Store, "edge");
@@ -147,7 +147,7 @@ public sealed class NotificationEvaluationStoreTests : NotificationEvaluationCon
     public async Task AFailureRate_CountsTheAttemptsEndedBeforeTheRulesFirstEvaluation_AsTheJobsHistoriesHoldThem()
     {
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceEvaluationStore(memory);
+        var s = new EvaluationStore(memory);
         var lease = await s.LeaseAsync();
         await EndAttemptsAsync(s.Store, "earlier", failed: 2, succeeded: 1);
 

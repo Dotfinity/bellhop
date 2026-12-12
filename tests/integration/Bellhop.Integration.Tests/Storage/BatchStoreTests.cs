@@ -23,7 +23,7 @@ public sealed class BatchStoreTests : BatchConformance
     {
         // No store operation makes a member scheduled or awaiting, so it is written directly.
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceContinuationStore(memory);
+        var s = new ContinuationStore(memory);
         var creation = await s.Store.CreateBatchAsync(
             new NewBatch(BatchName, [Member()], [new NewBatchContinuation(ContinuationStore.Child(), ContinuationCondition.OnBatchCompleted)]),
             ContinuationStore.Client,
@@ -43,7 +43,7 @@ public sealed class BatchStoreTests : BatchConformance
     public async Task AnOpenBatch_IsNeverRemoved_EvenWithNoMemberLeftStored()
     {
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceContinuationStore(memory);
+        var s = new ContinuationStore(memory);
         var creation = await s.Store.CreateBatchAsync(new NewBatch(BatchName, [Member()], []), ContinuationStore.Client, Ct);
         memory.Store.RemoveForTest(creation.Members[0].JobId).Should().BeTrue();
         memory.Clock.Advance(TimeSpan.FromDays(3650));
@@ -59,7 +59,7 @@ public sealed class BatchStoreTests : BatchConformance
     public async Task ARemovedBatch_TakesItsMembersCapturedLogsWithIt_AndLeavesTheOthersLogs()
     {
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceContinuationStore(memory);
+        var s = new ContinuationStore(memory);
         var creation = await s.Store.CreateBatchAsync(new NewBatch(BatchName, [Member(), Member()], []), ContinuationStore.Client, Ct);
         var (bystander, bystanderRun) = await s.ProcessingAsync();
         await CapturedLog.AppendAsync(s.Store, bystander, bystanderRun.LeaseToken, "the bystander runs");

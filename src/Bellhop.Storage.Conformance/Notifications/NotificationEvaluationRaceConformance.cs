@@ -53,7 +53,7 @@ public abstract class NotificationEvaluationRaceConformance : StoreConformance
             }
 
             await NotificationEvaluationRaceChecks.EvaluationsAtOnce_DeliverEachEventOnce_AndStartAVersionOnceAsync(
-                new ConformanceEvaluationStore(store), stores, RaceRoundCount);
+                new EvaluationStore(store), stores, RaceRoundCount);
         });
 
     /// <summary>Seeded random runs of lease handovers, pauses, crashes and rule edits deliver each event once per rule name, and everything a version owes once it is configured for good.</summary>

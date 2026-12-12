@@ -100,15 +100,15 @@ public abstract class StoreConformance
 
     /// <summary>Runs a continuation check on a store of its own, once it reports every capability given.</summary>
     private protected Task ContinuationCheckAsync(Func<ContinuationStore, Task> check, params StoreCapabilities[] needs) =>
-        StoreCheckAsync(store => check(new ConformanceContinuationStore(store)), needs);
+        StoreCheckAsync(store => check(new ContinuationStore(store)), needs);
 
     /// <summary>Runs a jobs-list check on a store of its own.</summary>
     private protected Task QueryCheckAsync(Func<QueryStore, Task> check) =>
-        StoreCheckAsync(store => check(new ConformanceQueryStore(store)));
+        StoreCheckAsync(store => check(new QueryStore(store)));
 
     /// <summary>Runs a rule-evaluation check on a store of its own, once it reports every capability given.</summary>
     private protected Task EvaluationCheckAsync(Func<EvaluationStore, Task> check, params StoreCapabilities[] needs) =>
-        StoreCheckAsync(store => check(new ConformanceEvaluationStore(store)), needs);
+        StoreCheckAsync(store => check(new EvaluationStore(store)), needs);
 
     /// <summary>Opens <paramref name="count"/> stores of the default namespace, the first <see cref="ConformanceStore.Store"/>.</summary>
     private protected static async Task<IReadOnlyList<IJobStore>> NodesAsync(ConformanceStore store, int count)

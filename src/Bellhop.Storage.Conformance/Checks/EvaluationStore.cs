@@ -10,9 +10,10 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// A store under the rule-evaluation checks (<see cref="NotificationEvaluationStoreChecks"/>,
 /// <see cref="NotificationConditionStoreChecks"/>), which run the same on every store. Jobs, recurring jobs and nodes are
 /// driven through the store's own members; each store adds only how its time passes, how it is opened in another
-/// namespace, and what it needs before an evaluation can see every write made so far.
+/// namespace, and what it needs before an evaluation can see every write made so far. The view owns the
+/// <see cref="ConformanceStore"/> and disposes it.
 /// </summary>
-internal abstract class EvaluationStore : IAsyncDisposable
+internal sealed class EvaluationStore(ConformanceStore conformance) : IAsyncDisposable
 {
     /// <summary>The job name every job is created with, unless a check names its own.</summary>
     public const string Name = "PlainJob";
@@ -33,32 +34,35 @@ internal abstract class EvaluationStore : IAsyncDisposable
 
     private static readonly TimeSpan _longJobLease = TimeSpan.FromDays(2);
 
-    /// <summary>The store in the default namespace.</summary>
-    public abstract IJobStore Store { get; }
+    /// <summary>The store under test, for what a check needs beyond the view.</summary>
+    public ConformanceStore Conformance => conformance;
 
-    protected static CancellationToken Ct => TestContext.Current.CancellationToken;
+    /// <summary>The store in the default namespace.</summary>
+    public IJobStore Store => conformance.Store;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>The store bound to <paramref name="namespaceName"/>, on the same storage.</summary>
-    public abstract Task<IJobStore> NamespaceAsync(string namespaceName);
+    public Task<IJobStore> NamespaceAsync(string namespaceName) => conformance.ForNamespaceAsync(namespaceName, Ct);
 
     /// <summary>
     /// Lets at least <paramref name="time"/> of the store's time pass for everything it holds, and less than a second more.
     /// </summary>
-    public abstract Task PassTimeAsync(TimeSpan time);
+    public Task PassTimeAsync(TimeSpan time) => conformance.PassTimeAsync(time, Ct);
 
     /// <summary>
     /// Drops every stored occurrence of the default namespace's recurring job, keeping their jobs, as no member of the
     /// store does: what a rule finds when an occurrence it would judge is gone.
     /// </summary>
-    public abstract Task RemoveOccurrencesAsync(string recurringName);
+    public Task RemoveOccurrencesAsync(string recurringName) => conformance.RemoveOccurrencesAsync(recurringName, Ct);
 
     /// <summary>
-    /// Waits until an evaluation can see every write the store committed before this call. A store that positions events
-    /// by what has ended (PostgreSQL's transaction horizon) overrides it; one that sees them at once does nothing.
+    /// Waits until an evaluation can see every write the store committed before this call, as
+    /// <see cref="ConformanceStore.SettleAsync"/> does.
     /// </summary>
-    public virtual Task SettleAsync() => Task.CompletedTask;
+    public Task SettleAsync() => conformance.SettleAsync(Ct);
 
-    public abstract ValueTask DisposeAsync();
+    public ValueTask DisposeAsync() => conformance.DisposeAsync();
 
     /// <summary>Takes the notification lease for <paramref name="node"/>; it must be free.</summary>
     public async Task<NotificationLease> LeaseAsync(string node = "a1", TimeSpan? duration = null)

@@ -22,7 +22,7 @@ public sealed class GetResultTests
     {
         var memory = new InMemoryConformanceStore();
         var node = await JobNode.StartAsync(new ObservedStore(memory.Store) { Capabilities = capabilities }, configure: b => b.AddResultJobs());
-        return (new ConformanceContinuationStore(memory), node);
+        return (new ContinuationStore(memory), node);
     }
 
     private static async Task<JobId> SucceededWithAsync(ContinuationStore jobs, StoredResult result)

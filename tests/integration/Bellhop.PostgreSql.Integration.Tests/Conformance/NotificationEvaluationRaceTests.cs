@@ -26,7 +26,7 @@ public sealed class NotificationEvaluationRaceTests(PostgresServer server) : Not
     public async Task AnEventInATransactionStillOpenWhenALaterOneCommitted_IsNotPassed_AndBothAreAlertedInTheirOrderOnceItCommits()
     {
         await using var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var s = new ConformanceEvaluationStore(postgres);
+        var s = new EvaluationStore(postgres);
         var lease = await s.LeaseAsync();
         var rule = NotificationEvaluationStoreChecks.DeadLetters();
         await s.StartAsync(lease, rule);
@@ -53,7 +53,7 @@ public sealed class NotificationEvaluationRaceTests(PostgresServer server) : Not
     public async Task AVersionThatStartsWhileAnEventsTransactionIsOpen_OwesThatEvent_ButNotOneCommittedBeforeItsStart()
     {
         await using var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var s = new ConformanceEvaluationStore(postgres);
+        var s = new EvaluationStore(postgres);
         var lease = await s.LeaseAsync();
         var rule = NotificationEvaluationStoreChecks.DeadLetters();
         await EvaluationStore.DeadLetterAsync(s.Store);

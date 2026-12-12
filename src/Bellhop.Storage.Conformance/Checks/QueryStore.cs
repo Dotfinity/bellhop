@@ -6,9 +6,10 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// <summary>
 /// A store under the jobs-list checks of <see cref="QueryJobsChecks"/>, which run the same on every store. Jobs are put
 /// into their states through the store's own operations; each store writes only what none of them sets: the creation
-/// time a check asks for, and the Unroutable and Awaiting states, which no single call ends in.
+/// time a check asks for, and the Unroutable and Awaiting states, which no single call ends in. The view owns the
+/// <see cref="ConformanceStore"/> and disposes it.
 /// </summary>
-internal abstract class QueryStore : IAsyncDisposable
+internal sealed class QueryStore(ConformanceStore conformance) : IAsyncDisposable
 {
     public const string Payload = "{\"To\":\"p1\"}";
 
@@ -18,9 +19,12 @@ internal abstract class QueryStore : IAsyncDisposable
 
     private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
-    public abstract IJobStore Store { get; }
+    /// <summary>The store under test, for what a check needs beyond the view.</summary>
+    public ConformanceStore Conformance => conformance;
 
-    protected static CancellationToken Ct => TestContext.Current.CancellationToken;
+    public IJobStore Store => conformance.Store;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>
     /// Creates a job created at <paramref name="createdAt"/> (<see cref="ConformanceTime.Start"/> when null) and moves it into
@@ -86,16 +90,26 @@ internal abstract class QueryStore : IAsyncDisposable
     }
 
     /// <summary>Every job the store holds, read from the store's own data rather than through a query.</summary>
-    public abstract Task<IReadOnlyList<JobInfo>> AllJobsAsync();
+    public Task<IReadOnlyList<JobInfo>> AllJobsAsync() => conformance.ReadAllJobsAsync(Ct);
 
     /// <summary>Lets <paramref name="time"/> of the store's time pass, as <see cref="ConformanceStore.PassTimeAsync"/> does.</summary>
-    public abstract Task PassTimeAsync(TimeSpan time);
+    public Task PassTimeAsync(TimeSpan time) => conformance.PassTimeAsync(time, Ct);
 
-    public abstract ValueTask DisposeAsync();
+    public ValueTask DisposeAsync() => conformance.DisposeAsync();
 
-    /// <summary>Creates the job through the store, as created at <paramref name="createdAt"/>.</summary>
-    protected abstract Task<JobId> CreateAtAsync(NewJob job, DateTimeOffset createdAt);
+    /// <summary>Creates the job through the store, then gives it <paramref name="createdAt"/> as its creation time.</summary>
+    private async Task<JobId> CreateAtAsync(NewJob job, DateTimeOffset createdAt)
+    {
+        var id = (await Store.CreateJobAsync(job, "client", Ct)).JobId;
+        await conformance.SetJobCreatedAtAsync(id, createdAt, Ct);
+        return id;
+    }
 
-    /// <summary>Writes the job straight into <paramref name="state"/>, as created at <paramref name="createdAt"/>.</summary>
-    protected abstract Task<JobId> InsertAsync(NewJob job, JobState state, DateTimeOffset createdAt);
+    /// <summary>Creates the job as created at <paramref name="createdAt"/>, then writes it straight into <paramref name="state"/>.</summary>
+    private async Task<JobId> InsertAsync(NewJob job, JobState state, DateTimeOffset createdAt)
+    {
+        var id = await CreateAtAsync(job, createdAt);
+        await conformance.SetJobStateAsync(id, state, Ct);
+        return id;
+    }
 }

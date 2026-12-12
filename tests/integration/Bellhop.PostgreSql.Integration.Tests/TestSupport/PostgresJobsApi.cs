@@ -12,7 +12,7 @@ internal sealed class PostgresJobsApi : JobsApi
     private readonly PostgresConformanceStore _postgres;
     private readonly DashboardHost _host;
 
-    private PostgresJobsApi(PostgresConformanceStore postgres, ConformanceQueryStore jobs, DashboardHost host)
+    private PostgresJobsApi(PostgresConformanceStore postgres, QueryStore jobs, DashboardHost host)
         : base(jobs, host.Client, DashboardHost.Path)
     {
         _postgres = postgres;
@@ -23,7 +23,7 @@ internal sealed class PostgresJobsApi : JobsApi
     public static async Task RunAsync(PostgresServer server, Func<JobsApi, Task> check)
     {
         var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var jobs = new ConformanceQueryStore(postgres);
+        var jobs = new QueryStore(postgres);
         DashboardHost host;
         try
         {

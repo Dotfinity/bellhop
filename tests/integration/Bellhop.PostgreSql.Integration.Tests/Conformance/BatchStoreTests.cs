@@ -24,7 +24,7 @@ public sealed class BatchStoreTests(PostgresServer server) : BatchConformance
     {
         // No store operation makes a member scheduled or awaiting, so it is written directly.
         await using var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var s = new ConformanceContinuationStore(postgres);
+        var s = new ContinuationStore(postgres);
         var creation = await s.Store.CreateBatchAsync(
             new NewBatch(BatchName, [Member(), Member()], [new NewBatchContinuation(ContinuationStore.Child(), ContinuationCondition.OnBatchCompleted)]),
             ContinuationStore.Client,
@@ -47,7 +47,7 @@ public sealed class BatchStoreTests(PostgresServer server) : BatchConformance
     public async Task AnOpenBatch_IsNeverRemoved_EvenWithNoMemberLeftStored()
     {
         await using var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var s = new ConformanceContinuationStore(postgres);
+        var s = new ContinuationStore(postgres);
         var creation = await s.Store.CreateBatchAsync(new NewBatch(BatchName, [Member()], []), ContinuationStore.Client, Ct);
         await postgres.Db.ExecuteAsync($"DELETE FROM bellhop.jobs WHERE id = {PostgresJobs.Number(creation.Members[0].JobId)}");
         var second = TimeSpan.FromSeconds(1);
@@ -65,7 +65,7 @@ public sealed class BatchStoreTests(PostgresServer server) : BatchConformance
     {
         const int size = 2_000;
         await using var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var s = new ConformanceContinuationStore(postgres);
+        var s = new ContinuationStore(postgres);
         var creation = await s.Store.CreateBatchAsync(
             new NewBatch(BatchName, [.. Enumerable.Range(0, size).Select(_ => Member())], [new NewBatchContinuation(ContinuationStore.Child(), ContinuationCondition.OnBatchSucceeded)]),
             ContinuationStore.Client,

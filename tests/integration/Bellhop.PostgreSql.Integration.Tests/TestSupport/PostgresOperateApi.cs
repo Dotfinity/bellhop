@@ -13,7 +13,7 @@ internal sealed class PostgresOperateApi : OperateApi
     private readonly PostgresConformanceStore _postgres;
     private readonly DashboardHost _host;
 
-    private PostgresOperateApi(PostgresConformanceStore postgres, ConformanceQueryStore jobs, DashboardHost host)
+    private PostgresOperateApi(PostgresConformanceStore postgres, QueryStore jobs, DashboardHost host)
         : base(jobs, host.Client)
     {
         _postgres = postgres;
@@ -31,7 +31,7 @@ internal sealed class PostgresOperateApi : OperateApi
     public static async Task<PostgresOperateApi> StartAsync(PostgresServer server)
     {
         var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var jobs = new ConformanceQueryStore(postgres);
+        var jobs = new QueryStore(postgres);
         try
         {
             var host = await DashboardHost.StartAsync(

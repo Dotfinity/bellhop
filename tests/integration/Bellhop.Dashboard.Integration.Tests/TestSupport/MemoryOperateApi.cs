@@ -13,10 +13,10 @@ namespace Bellhop.Dashboard.Tests.TestSupport;
 internal sealed class MemoryOperateApi : OperateApi
 {
     private readonly TestApp _app;
-    private readonly ConformanceQueryStore _jobs;
+    private readonly QueryStore _jobs;
     private readonly InMemoryConformanceStore _memory;
 
-    private MemoryOperateApi(TestApp app, InMemoryConformanceStore memory, ConformanceQueryStore jobs)
+    private MemoryOperateApi(TestApp app, InMemoryConformanceStore memory, QueryStore jobs)
         : base(jobs, app.Client)
     {
         _app = app;
@@ -35,7 +35,7 @@ internal sealed class MemoryOperateApi : OperateApi
     public static async Task<MemoryOperateApi> StartAsync()
     {
         var memory = new InMemoryConformanceStore();
-        var jobs = new ConformanceQueryStore(memory);
+        var jobs = new QueryStore(memory);
         var app = TestApp.Create(
             "Production",
             Map,

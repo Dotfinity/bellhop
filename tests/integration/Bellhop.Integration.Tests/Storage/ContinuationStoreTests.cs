@@ -22,7 +22,7 @@ public sealed class ContinuationStoreTests : ContinuationConformance
     {
         const int length = 5_000;
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceContinuationStore(memory);
+        var s = new ContinuationStore(memory);
         var steps = await s.Store.CreateChainAsync([.. Enumerable.Range(0, length).Select(_ => ContinuationStore.Child())], "client", Ct);
 
         var cancellation = await s.Store.CancelJobAsync(steps[0].JobId, "operator", Ct);
@@ -36,7 +36,7 @@ public sealed class ContinuationStoreTests : ContinuationConformance
     public async Task AContinuationInsertedForATest_IsResolvedByItsParentsOutcome_AsOneTheStoreCreated()
     {
         var memory = new InMemoryConformanceStore();
-        var s = new ConformanceContinuationStore(memory);
+        var s = new ContinuationStore(memory);
         var (parent, claim) = await s.ProcessingAsync();
         var inserted = memory.Store.InsertForTest(ContinuationStore.Child(parent), JobState.Awaiting, condition: ContinuationCondition.OnCompletion);
 

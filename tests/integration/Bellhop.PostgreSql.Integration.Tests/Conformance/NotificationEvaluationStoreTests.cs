@@ -19,7 +19,7 @@ public sealed class NotificationEvaluationStoreTests(PostgresServer server) : No
     public async Task AFailureRate_CountsOnlyTheAttemptsThatEndedAfterTheStoresFirstEvaluationOfOne()
     {
         await using var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var s = new ConformanceEvaluationStore(postgres);
+        var s = new EvaluationStore(postgres);
         var lease = await s.LeaseAsync();
         await NotificationConditionStoreChecks.EndAttemptsAsync(s.Store, "earlier", failed: 2, succeeded: 1);
 

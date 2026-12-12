@@ -23,7 +23,7 @@ public sealed class QueryJobsStoreTests(PostgresServer server) : QueryJobsConfor
     {
         var ct = TestContext.Current.CancellationToken;
         await using var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var s = new ConformanceQueryStore(postgres);
+        var s = new QueryStore(postgres);
         var parent = await s.CreateAsync(JobState.Succeeded, parameters: new Dictionary<string, string> { ["step"] = "2" });
         var child = await s.CreateAsync(parentId: parent);
         await s.Store.AddAsync(child, IJobIndex.TagIndex, "vip", ct);

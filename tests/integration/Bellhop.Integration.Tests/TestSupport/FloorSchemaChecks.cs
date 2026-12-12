@@ -33,7 +33,7 @@ internal static class FloorSchemaChecks
     public static async Task EveryCleanupAndDashboardRead_GivesItsResults_OnTheOldestSchemaTheStoreAcceptsAsync(ConformanceStore conformance)
     {
         var store = conformance.Store;
-        var s = new ConformanceContinuationStore(conformance);
+        var s = new ContinuationStore(conformance);
         var schema = await store.GetSchemaAsync(Ct);
         schema.StoredVersion.Should().Be(schema.MinimumVersion, "the database is migrated to the store's floor alone")
             .And.BeLessThan(schema.ExpectedVersion, "a later migration exists, so its indexes are missing");

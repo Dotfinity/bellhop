@@ -18,7 +18,7 @@ public sealed class NotificationEvaluationLogTests(PostgresServer server)
         var logs = new CapturingLoggerProvider();
         using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
         await using var postgres = await PostgresConformanceStore.CreateAsync(server, factory);
-        var s = new ConformanceEvaluationStore(postgres);
+        var s = new EvaluationStore(postgres);
         var lease = await s.LeaseAsync();
         var rules = new[] { NotificationEvaluationStoreChecks.DeadLetters(), NotificationEvaluationStoreChecks.DeadLetters("other") };
         foreach (var rule in rules)
@@ -55,7 +55,7 @@ public sealed class NotificationEvaluationLogTests(PostgresServer server)
         var logs = new CapturingLoggerProvider();
         using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
         await using var postgres = await PostgresConformanceStore.CreateAsync(server, factory);
-        var s = new ConformanceEvaluationStore(postgres);
+        var s = new EvaluationStore(postgres);
         var lease = await s.LeaseAsync();
         var rule = NotificationConditionStoreChecks.Rate(0.5, TimeSpan.FromMinutes(30));
         (await s.EvaluateAsync(lease, rule)).Deliveries.Should().BeEmpty("the counting starts here");

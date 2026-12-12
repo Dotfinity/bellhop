@@ -22,7 +22,7 @@ public sealed class ContinuationStoreTests(PostgresServer server) : Continuation
     {
         const int length = 300;
         await using var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var s = new ConformanceContinuationStore(postgres);
+        var s = new ContinuationStore(postgres);
         var steps = await s.Store.CreateChainAsync([.. Enumerable.Range(0, length).Select(_ => ContinuationStore.Child())], ContinuationStore.Client, Ct);
 
         var cancellation = await s.Store.CancelJobAsync(steps[0].JobId, "operator", Ct);
@@ -39,7 +39,7 @@ public sealed class ContinuationStoreTests(PostgresServer server) : Continuation
     public async Task Retention_RemovesTheFinishedParentsAndContinuations_InBatches_KeepsTheEnqueuedOnes_AndCancelsTheAwaitingOnes()
     {
         await using var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var s = new ConformanceContinuationStore(postgres);
+        var s = new ContinuationStore(postgres);
         var succeeded = await s.CreateAsync(JobState.Succeeded);
         var released = (await s.AddAsync(succeeded, ContinuationCondition.OnSuccess))!.JobId;
         var notMet = (await s.AddAsync(succeeded, ContinuationCondition.OnFailure))!.JobId;

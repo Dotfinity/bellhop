@@ -22,7 +22,7 @@ public sealed class JobLogStoreTests(PostgresServer server) : JobLogConformance
         const int MaxAppends = 10;
 
         await using var postgres = await PostgresConformanceStore.CreateAsync(server);
-        var s = new ConformanceContinuationStore(postgres);
+        var s = new ContinuationStore(postgres);
         var (id, claim) = await s.ProcessingAsync();
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
