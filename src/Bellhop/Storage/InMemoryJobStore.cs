@@ -4738,7 +4738,7 @@ public sealed class InMemoryJobStore : IJobStore
             TimeProvider = timeProvider;
         }
 
-        public object Gate { get; } = new();
+        public Lock Gate { get; } = new();
 
         public TimeProvider TimeProvider { get; }
 
