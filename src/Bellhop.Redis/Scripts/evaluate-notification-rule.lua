@@ -63,7 +63,7 @@ if ARGV[3] == 'events' then
     if stored then
       return { 0, {}, 0 }
     end
-    local version = string.format('%.0f', redis.call('HINCRBY', KEYS[1], 'versions', 1))
+    local version = int(redis.call('HINCRBY', KEYS[1], 'versions', 1))
     local present = redis.call('HGET', KEYS[1], 'events') or '0'
     redis.call('HSET', KEYS[15], ARGV[4], version .. ':' .. present .. ':' .. present .. ':' .. ARGV[10] .. ':')
     p = p + 1

@@ -42,7 +42,7 @@ function create.store(r, jk, ek, id, score, state)
   for t = 1, tonumber(ARGV[f]) do
     local tag = ARGV[f + 2 + t]
     if not redis.call('ZSCORE', KEYS[tk], tag) then
-      redis.call('ZADD', KEYS[tk], string.format('%.0f', redis.call('INCR', KEYS[ck])), tag)
+      redis.call('ZADD', KEYS[tk], int(redis.call('INCR', KEYS[ck])), tag)
     end
   end
   f = f + 3 + tonumber(ARGV[f])
@@ -61,7 +61,7 @@ function create.enqueue(r, jk, id)
   local qk = tonumber(ARGV[r + 5])
   redis.call('HSET', KEYS[jk], 'enqueued', now)
   redis.call('RPUSH', KEYS[place], id)
-  redis.call('ZADD', KEYS[pk], string.format('%.0f', -tonumber(ARGV[r + 1])), ARGV[r + 1])
+  redis.call('ZADD', KEYS[pk], int(-tonumber(ARGV[r + 1])), ARGV[r + 1])
   redis.call('ZADD', KEYS[qk], now, id)
   local w = createQueuesAt(r)
   local wc = tonumber(ARGV[w + 2])

@@ -39,10 +39,6 @@
 -- resolved}: moved holds, for each job whose run it ended, {id} and, for 'recover', {id, fields and values}; resolved
 -- holds the jobs and the batches the ends resolved, each as {id, fields and values}.
 
-local function int(n)
-  return string.format('%.0f', n)
-end
-
 local now = ARGV[1]
 local count = tonumber(ARGV[2])
 local expiry = { ['3'] = ARGV[3], ['6'] = ARGV[4], ['5'] = ARGV[5] }

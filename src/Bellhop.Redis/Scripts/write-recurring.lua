@@ -81,7 +81,7 @@ redis.call('ZREM', KEYS[dk], name)
 redis.call('DEL', KEYS[jk])
 local version = ''
 if ARGV[15] == '1' then
-  version = string.format('%.0f', redis.call('INCR', KEYS[vk]))
+  version = int(redis.call('INCR', KEYS[vk]))
   local f = 24 + decisions
   for _ = 1, tonumber(ARGV[f]) do
     redis.call('HSET', KEYS[jk], ARGV[f + 1], ARGV[f + 2])
@@ -118,7 +118,7 @@ if m > 0 then
   local ik = tonumber(ARGV[m + 1])
   local tk = tonumber(ARGV[m + 2])
   local ok = tonumber(ARGV[m + 3])
-  local id = string.format('%.0f', redis.call('INCR', KEYS[sk]))
+  local id = int(redis.call('INCR', KEYS[sk]))
   local occurrences = {}
   for i = 1, tonumber(ARGV[m + 5]) do
     local d = replies[i]

@@ -16,16 +16,12 @@
 
 local notify = { sep = string.char(0) }
 
-local function notifyInt(n)
-  return string.format('%.0f', n)
-end
-
 -- A text packed as the store's RedisText.Pack packs one: its length as .NET counts it, in UTF-16 code units, a colon
 -- and the text. That is a unit per byte that begins a character, and one more per four-byte character.
 local function notifyPack(text)
   local _, continuing = string.gsub(text, '[\128-\191]', '')
   local _, astral = string.gsub(text, '[\240-\247]', '')
-  return notifyInt(#text - continuing + astral) .. ':' .. text
+  return int(#text - continuing + astral) .. ':' .. text
 end
 
 -- The parts of a record, split at its colons.
@@ -136,22 +132,22 @@ function notify.fire(rule, subject, ends, cap, node)
   end
   if capped then
     local id = notify.create(rule, subject, '2', 'c', node, '')
-    c[4] = notifyInt(tonumber(c[4]) + 1)
+    c[4] = int(tonumber(c[4]) + 1)
     if not redis.call('HGET', KEYS[12], cid .. ':c:' .. subject) then
-      c[5] = notifyInt(tonumber(c[5]) + 1)
+      c[5] = int(tonumber(c[5]) + 1)
       redis.call('HSET', KEYS[12], cid .. ':c:' .. subject, c[5], cid .. ':s:' .. c[5], subject)
     end
     notifyWriteCooldown(cid, c)
     return id
   end
   if not cid then
-    cid = notifyInt(redis.call('HINCRBY', KEYS[1], 'cooldowns', 1))
+    cid = int(redis.call('HINCRBY', KEYS[1], 'cooldowns', 1))
     c = { ends, '0', '0', '0', '0' }
     redis.call('HSET', KEYS[12], 'rule:' .. rule, cid, cid .. ':rule', rule)
     redis.call('ZADD', KEYS[13], ends, cid)
   end
-  c[2] = notifyInt(tonumber(c[2]) + 1)
-  c[3] = notifyInt(tonumber(c[3]) + 1)
+  c[2] = int(tonumber(c[2]) + 1)
+  c[3] = int(tonumber(c[3]) + 1)
   notifyWriteCooldown(cid, c)
   local id = notify.create(rule, subject, '0', '', node, cid)
   redis.call('HSET', KEYS[10], field, id .. ':' .. ends)
@@ -182,7 +178,7 @@ function notify.update(id, d, state, attempts, node, next, hasError, error)
     local record = redis.call('HGET', KEYS[12], d[7])
     if record then
       local c = notifySplit(record)
-      c[3] = notifyInt(tonumber(c[3]) - 1)
+      c[3] = int(tonumber(c[3]) - 1)
       notifyWriteCooldown(d[7], c)
     end
   end

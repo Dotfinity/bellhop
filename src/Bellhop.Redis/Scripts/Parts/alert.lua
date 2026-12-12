@@ -9,10 +9,6 @@
 
 local alert = { cap = 100000 }
 
-local function alertInt(n)
-  return string.format('%.0f', n)
-end
-
 -- Reads the alert block at ARGV position a.
 function alert.read(a)
   alert.nk = tonumber(ARGV[a])
@@ -26,7 +22,7 @@ function alert.log(lk, rk, rest)
     return
   end
   local nk = alert.nk
-  local position = alertInt(redis.call('HINCRBY', KEYS[nk], 'events', 1))
+  local position = int(redis.call('HINCRBY', KEYS[nk], 'events', 1))
   redis.call('ZADD', KEYS[lk], position, position .. ':' .. alert.namespace .. ':' .. rest)
   if redis.call('ZCARD', KEYS[lk]) > alert.cap then
     redis.call('ZPOPMIN', KEYS[lk])
@@ -60,8 +56,8 @@ function alert.count(tk, ck, name, failed, oldest)
   if failed then
     failures = failures + 1
   end
-  local at = alertInt(minute)
-  local counts = alertInt(attempts) .. ':' .. alertInt(failures)
+  local at = int(minute)
+  local counts = int(attempts) .. ':' .. int(failures)
   redis.call('ZREMRANGEBYSCORE', KEYS[ck], at, at)
   redis.call('ZADD', KEYS[ck], at, at .. ':' .. counts)
   redis.call('HSET', KEYS[tk], name, counts .. ':' .. at)

@@ -11,10 +11,6 @@
 -- key, '0' for a key it lacks.
 -- Returns the ids of the jobs it moved, in the order given.
 
-local function int(n)
-  return string.format('%.0f', n)
-end
-
 local now = ARGV[1]
 local ek = tonumber(ARGV[2])
 local qk = tonumber(ARGV[3])

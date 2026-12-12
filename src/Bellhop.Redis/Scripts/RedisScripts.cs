@@ -194,6 +194,8 @@ internal static class RedisScripts
 
     private static RedisScript Load(string name, bool spansStoreWideKeys = false, params string[] parts)
     {
+        // Every script begins with the common part, before the parts it uses.
+        parts = ["common", .. parts];
         var source = string.Concat(parts.Select(part => Read($"Bellhop.Redis.ScriptParts.{part}.lua"))) + Read($"Bellhop.Redis.Scripts.{name}.lua");
         return new RedisScript(name, source, spansStoreWideKeys, [.. parts]);
     }

@@ -116,7 +116,7 @@ local function resolveMove(i, to, reason)
     redis.call('ZADD', KEYS[ik], seq, node.id)
     redis.call('HSET', KEYS[jk], 'enqueued', g.now)
     redis.call('RPUSH', KEYS[rk], node.id)
-    redis.call('ZADD', KEYS[pk], string.format('%.0f', -tonumber(node.priority)), node.priority)
+    redis.call('ZADD', KEYS[pk], int(-tonumber(node.priority)), node.priority)
     redis.call('ZADD', KEYS[qk], g.now, node.id)
     local wc = node.wc
     local wr = node.wr

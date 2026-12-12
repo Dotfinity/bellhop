@@ -9,10 +9,6 @@
 -- Returns 'NOTHELD' when the run does not hold the job, changing nothing; 'TRUNCATED' when the log is marked, whether
 -- this call marked it or it already was; 'APPENDED' otherwise.
 
-local function int(n)
-  return string.format('%.0f', n)
-end
-
 local mark = 'truncated'
 local fields = redis.call('HMGET', KEYS[1], 'state', 'lease-token', 'log-size')
 if fields[1] ~= '2' or fields[2] ~= ARGV[2] then

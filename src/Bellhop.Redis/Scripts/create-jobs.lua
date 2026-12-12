@@ -47,10 +47,6 @@
 -- otherwise, per job in order, 'c', the state and ':' with the new job's id, 'd:' and the id of the job holding its
 -- key, or 'r:' and the id of the scheduled holder whose time it moved; then, for a batch, its id and its state.
 
-local function int(n)
-  return string.format('%.0f', n)
-end
-
 -- Scheduled, Enqueued, Processing, Failed, Awaiting and Unroutable jobs hold their unique keys.
 local active = { ['0'] = true, ['1'] = true, ['2'] = true, ['4'] = true, ['7'] = true, ['8'] = true }
 

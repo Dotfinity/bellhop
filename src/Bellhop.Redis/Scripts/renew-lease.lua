@@ -22,7 +22,7 @@ if current > renewed then
   renewed = current
 end
 
-renewed = string.format('%.0f', renewed)
+renewed = int(renewed)
 redis.call('HSET', KEYS[1], 'lease-expires', renewed)
 redis.call('ZADD', KEYS[2], renewed, ARGV[2])
 return { g, renewed }

@@ -9,10 +9,6 @@
 
 local generation = {}
 
-local function genInt(n)
-  return string.format('%.0f', n)
-end
-
 -- Reads the marker, replacing a missing or older one for a worker. Returns {marker, reconciling, last-reset, wrote},
 -- each '' when absent; wrote is 'initialised' for the first marker of a node that saw none (the lowest value, 0),
 -- 'reset' for a marker replaced by the call's time, or by one more than the value seen when the server's clock is
@@ -34,7 +30,7 @@ function generation.read()
       if value <= tonumber(seen) then
         value = tonumber(seen) + 1
       end
-      value = genInt(value)
+      value = int(value)
       redis.call('HSET', KEYS[gk], 'marker', value, 'reconciling', value, 'last-reset', value)
       redis.call('HSET', KEYS[rk], 'state', 'unacknowledged', 'reset', value)
       redis.call('HDEL', KEYS[rk], 'acknowledged-at')

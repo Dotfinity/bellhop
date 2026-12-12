@@ -15,7 +15,7 @@ if ARGV[2] == 'add' then
   redis.call('ZADD', KEYS[1], ARGV[4], ARGV[3])
   redis.call('SADD', KEYS[2], ARGV[5])
   if tagged and not redis.call('ZSCORE', KEYS[3], ARGV[7]) then
-    redis.call('ZADD', KEYS[3], string.format('%.0f', redis.call('INCR', KEYS[4])), ARGV[7])
+    redis.call('ZADD', KEYS[3], int(redis.call('INCR', KEYS[4])), ARGV[7])
   end
   return 1
 end

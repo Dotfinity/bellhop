@@ -18,10 +18,6 @@
 -- {'REQUEUED', 'REFUSED' or 'HELD', the state it was in, its fields and values as the call left it, the holder's id for
 -- 'HELD'}.
 
-local function int(n)
-  return string.format('%.0f', n)
-end
-
 -- Every key the script writes anew is the job's own, so these loops are bounded by the job's size, not the store's.
 local function withoutExpiryHash(key)
   if redis.call('PTTL', KEYS[key]) > 0 then

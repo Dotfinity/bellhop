@@ -19,10 +19,6 @@
 -- claimed; otherwise none for 'next', and for 'id' the first refusal of 'RECONCILING', while the generation marker is
 -- missing or flagged as reconciling, 'NOT_ENQUEUED', 'CONTROLS', 'KEY_HELD' and 'RATE_REACHED'.
 
-local function int(n)
-  return string.format('%.0f', n)
-end
-
 local now = tonumber(ARGV[1])
 local mode = ARGV[2]
 local node = ARGV[3]

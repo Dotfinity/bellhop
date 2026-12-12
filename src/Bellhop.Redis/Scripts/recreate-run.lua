@@ -57,10 +57,6 @@
 -- cancellation}: {} when it cancelled no holder, or {the holder's id, the reply of cancel.job}; for 'outcome', the
 -- minimal record's fields and values.
 
-local function int(n)
-  return string.format('%.0f', n)
-end
-
 local now = ARGV[1]
 local id = ARGV[3]
 local jk = tonumber(ARGV[7])

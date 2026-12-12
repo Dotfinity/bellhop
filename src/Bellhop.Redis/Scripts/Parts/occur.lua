@@ -161,7 +161,7 @@ local function occurStart(id, scheduled, r, cancellations)
   local qk = g.jobSequence
   local seq = occurNext(qk)
   local job = string.format('%019d', seq) .. g.suffix
-  local score = string.format('%.0f', seq)
+  local score = int(seq)
   local jk = g.first + 4 * (seq - g.base - 1)
   local hk = jk + 1
   local ek = jk + 2
@@ -171,7 +171,7 @@ local function occurStart(id, scheduled, r, cancellations)
   redis.call('ZADD', KEYS[ik], score, job)
   create.enqueue(r, jk, job)
   redis.call('RPUSH', KEYS[hk], '1:1' .. ARGV[r + 11] .. '~')
-  local lateness = string.format('%.0f', tonumber(ARGV[1]) - tonumber(scheduled))
+  local lateness = int(tonumber(ARGV[1]) - tonumber(scheduled))
   alert.log(tonumber(ARGV[g.alertBlock + 2]), tonumber(ARGV[g.alertBlock + 3]), job .. ':' .. id .. ':' .. lateness .. ':' .. g.name)
   occurWake(g.channel)
   occurWake(ARGV[r + 12])
@@ -216,7 +216,7 @@ function occur.decide(d)
   end
   local sk = g.sk
   local ok = g.ok
-  local id = string.format('%.0f', occurNext(sk))
+  local id = int(occurNext(sk))
   local ik = g.ik
   redis.call('ZADD', KEYS[ik], id, id)
   if policy == '2' or policy == '3' or not occurBlocked(tonumber(id)) then

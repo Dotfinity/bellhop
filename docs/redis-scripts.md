@@ -69,6 +69,8 @@ Code several scripts share is a part under `src/Bellhop.Redis/Scripts/Parts`, em
 <details markdown="1">
 <summary>Each part, and the scripts that begin with it</summary>
 
+Every script begins with `Parts/common.lua`, before any other part. It defines `int`, which formats a number as the decimal string every number is stored and returned in.
+
 A script that uses several of these parts begins with them in this order:
 
 1. `Parts/generation.lua` reads the generation marker. It comes first in `claim-job`, `renew-lease`, `end-runs`, `write-recurring`, `decide-occurrences`, `generation` and `recreate-run`.

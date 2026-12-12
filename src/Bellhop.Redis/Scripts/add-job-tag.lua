@@ -20,6 +20,6 @@ redis.call('HSET', KEYS[1], 'tags', ARGV[4])
 redis.call('ZADD', KEYS[2], fields[4], ARGV[5])
 redis.call('SADD', KEYS[3], ARGV[6])
 if not redis.call('ZSCORE', KEYS[4], ARGV[7]) then
-  redis.call('ZADD', KEYS[4], string.format('%.0f', redis.call('INCR', KEYS[5])), ARGV[7])
+  redis.call('ZADD', KEYS[4], int(redis.call('INCR', KEYS[5])), ARGV[7])
 end
 return 1

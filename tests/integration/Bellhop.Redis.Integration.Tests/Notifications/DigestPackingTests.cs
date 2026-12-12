@@ -24,7 +24,10 @@ public sealed class DigestPackingTests(RedisServer server) : RedisTest(server)
     [MemberData(nameof(Subjects))]
     public async Task ASubjectPackedByTheNotificationScripts_UnpacksAsItWasWritten(string subject)
     {
-        var part = await File.ReadAllTextAsync(Path.Combine(RepositoryFiles.ScriptsDirectory, "Parts", "notify.lua"), Ct);
+        // After the common part, as every script begins with it.
+        var parts = Path.Combine(RepositoryFiles.ScriptsDirectory, "Parts");
+        var part = await File.ReadAllTextAsync(Path.Combine(parts, "common.lua"), Ct)
+            + await File.ReadAllTextAsync(Path.Combine(parts, "notify.lua"), Ct);
 
         var packed = (string?)await Server.AdminDatabase.ScriptEvaluateAsync(
             part + "\nreturn notifyPack(ARGV[1]) .. notifyPack(ARGV[2])", null, ["3", subject]);
