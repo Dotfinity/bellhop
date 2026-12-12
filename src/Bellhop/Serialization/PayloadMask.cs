@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -63,29 +64,9 @@ internal sealed class PayloadMask
             return payload;
         }
 
-        if (_root is null)
-        {
-            return UnreadablePayload;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(payload);
-            using var output = new MemoryStream();
-
-            // Relaxed, as for an HTTP job's payload: the dashboard writes this text as a JSON string value, which escapes it
-            // again for its own context.
-            using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
-            {
-                WriteMasked(writer, document.RootElement, Start());
-            }
-
-            return Encoding.UTF8.GetString(output.GetBuffer(), 0, (int)output.Length);
-        }
-        catch (JsonException)
-        {
-            return UnreadablePayload;
-        }
+        // Relaxed, as for an HTTP job's payload: the dashboard writes this text as a JSON string value, which escapes it
+        // again for its own context.
+        return TryRewrite(payload, remove: false, JavaScriptEncoder.UnsafeRelaxedJsonEscaping, out var masked) ? masked : UnreadablePayload;
     }
 
     /// <summary>
@@ -97,37 +78,13 @@ internal sealed class PayloadMask
     public bool TryRemoveSensitive(string payload, [NotNullWhen(true)] out string? withoutSensitive)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        withoutSensitive = null;
         if (IsEmpty)
         {
             withoutSensitive = payload;
             return true;
         }
 
-        if (_root is null)
-        {
-            return false;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(payload);
-            using var output = new MemoryStream();
-            using (var writer = new Utf8JsonWriter(output))
-            {
-                if (!TryWriteWithout(writer, document.RootElement, Start()))
-                {
-                    return false;
-                }
-            }
-
-            withoutSensitive = Encoding.UTF8.GetString(output.GetBuffer(), 0, (int)output.Length);
-            return true;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
+        return TryRewrite(payload, remove: true, encoder: null, out withoutSensitive);
     }
 
     /// <summary>
@@ -142,8 +99,7 @@ internal sealed class PayloadMask
     }
 
     /// <summary>The masker of the payload's sensitive values; null when there is none.</summary>
-    public SensitiveValueMasker? MaskerFor(string payload) =>
-        SensitiveValues(payload) is { Count: > 0 } values ? new SensitiveValueMasker(values) : null;
+    public SensitiveValueMasker? MaskerFor(string payload) => TryGetMasker(payload, out var masker) ? masker : null;
 
     /// <summary>
     /// The masker of the payload's sensitive values, null when there is none to mask; false when the payload may hold
@@ -189,57 +145,45 @@ internal sealed class PayloadMask
         return nodes;
     }
 
-    private static void WriteMasked(Utf8JsonWriter writer, JsonElement element, List<PayloadMaskNode> nodes)
+    /// <summary>
+    /// The payload rewritten as <see cref="MaskJson"/> or, with <paramref name="remove"/>, as <see cref="TryRemoveSensitive"/>
+    /// rewrites it; false when the type or the payload cannot be read, or a value cannot be left out.
+    /// </summary>
+    private bool TryRewrite(string payload, bool remove, JavaScriptEncoder? encoder, [NotNullWhen(true)] out string? rewritten)
     {
-        if (nodes.Count == 0)
+        rewritten = null;
+        if (_root is null)
         {
-            element.WriteTo(writer);
-            return;
+            return false;
         }
 
-        if (!Fits(element, nodes))
+        try
         {
-            WriteMask(writer, element);
-            return;
+            using var document = JsonDocument.Parse(payload);
+            var output = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Encoder = encoder }))
+            {
+                if (!Rewrite(writer, document.RootElement, Start(), remove))
+                {
+                    return false;
+                }
+            }
+
+            rewritten = Encoding.UTF8.GetString(output.WrittenSpan);
+            return true;
         }
-
-        switch (element.ValueKind)
+        catch (JsonException)
         {
-            case JsonValueKind.Object:
-                writer.WriteStartObject();
-                foreach (var property in element.EnumerateObject())
-                {
-                    writer.WritePropertyName(property.Name);
-                    if (IsSensitive(nodes, property.Name))
-                    {
-                        WriteMask(writer, property.Value);
-                    }
-                    else
-                    {
-                        WriteMasked(writer, property.Value, MembersOf(nodes, property.Name));
-                    }
-                }
-
-                writer.WriteEndObject();
-                break;
-            case JsonValueKind.Array:
-                var items = ItemsOf(nodes, JsonTypeInfoKind.Enumerable);
-                writer.WriteStartArray();
-                foreach (var item in element.EnumerateArray())
-                {
-                    WriteMasked(writer, item, items);
-                }
-
-                writer.WriteEndArray();
-                break;
-            default:
-                element.WriteTo(writer);
-                break;
+            return false;
         }
     }
 
-    // Walks as WriteMasked does; where that masks a whole value, nothing can be left out member by member.
-    private static bool TryWriteWithout(Utf8JsonWriter writer, JsonElement element, List<PayloadMaskNode> nodes)
+    /// <summary>
+    /// Writes the value with each sensitive member's value masked, or with <paramref name="remove"/> left out, name and
+    /// value. A value whose shape none of its types can have is masked whole; removal fails on it, as only the whole value
+    /// could be left out.
+    /// </summary>
+    private static bool Rewrite(Utf8JsonWriter writer, JsonElement element, List<PayloadMaskNode> nodes, bool remove)
     {
         if (nodes.Count == 0)
         {
@@ -249,7 +193,13 @@ internal sealed class PayloadMask
 
         if (!Fits(element, nodes))
         {
-            return false;
+            if (remove)
+            {
+                return false;
+            }
+
+            WriteMask(writer, element);
+            return true;
         }
 
         switch (element.ValueKind)
@@ -258,13 +208,18 @@ internal sealed class PayloadMask
                 writer.WriteStartObject();
                 foreach (var property in element.EnumerateObject())
                 {
-                    if (IsSensitive(nodes, property.Name))
+                    var sensitive = IsSensitive(nodes, property.Name);
+                    if (sensitive && remove)
                     {
                         continue;
                     }
 
                     writer.WritePropertyName(property.Name);
-                    if (!TryWriteWithout(writer, property.Value, MembersOf(nodes, property.Name)))
+                    if (sensitive)
+                    {
+                        WriteMask(writer, property.Value);
+                    }
+                    else if (!Rewrite(writer, property.Value, MembersOf(nodes, property.Name), remove))
                     {
                         return false;
                     }
@@ -277,7 +232,7 @@ internal sealed class PayloadMask
                 writer.WriteStartArray();
                 foreach (var item in element.EnumerateArray())
                 {
-                    if (!TryWriteWithout(writer, item, items))
+                    if (!Rewrite(writer, item, items, remove))
                     {
                         return false;
                     }
