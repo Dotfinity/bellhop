@@ -25,12 +25,9 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     // Longer is almost always the bare-number trap ("30" is 30 days), and a timer cannot wait past about 49 days.
     private static readonly TimeSpan _maxPollInterval = TimeSpan.FromDays(1);
 
-    // Shorter than a store round trip, renewals could not keep up; longer has the same traps as PollInterval.
-    private static readonly TimeSpan _minLeaseDuration = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan _maxLeaseDuration = TimeSpan.FromDays(1);
-
-    // NodeLostAfter and UnroutableAfter: shorter would outpace the heartbeats; longer has PollInterval's traps. The
-    // health check's windows and lag threshold share the bounds: below a second they would judge single store calls.
+    // NodeLostAfter and UnroutableAfter: shorter would outpace the heartbeats; LeaseDuration: shorter than a store round
+    // trip, renewals could not keep up. Longer has PollInterval's traps. The health check's windows and lag threshold
+    // share the bounds: below a second they would judge single store calls.
     private static readonly TimeSpan _minWait = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan _maxWait = TimeSpan.FromDays(1);
 
@@ -65,19 +62,9 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 "A bare number is read as days: write 00:00:30 for 30 seconds.");
         }
 
-        const string lease = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.LeaseDuration)}";
-        if (options.LeaseDuration < _minLeaseDuration)
+        if (FindWaitProblem(nameof(BellhopOptions.LeaseDuration), options.LeaseDuration, "00:01:00", "60 seconds", "60-second") is { } lease)
         {
-            return ValidateOptionsResult.Fail(
-                $"{lease} is {options.LeaseDuration.ToString("c", CultureInfo.InvariantCulture)}; it must be at least 1 second. " +
-                "Set a duration such as 00:01:00, or remove it for the 60-second default.");
-        }
-
-        if (options.LeaseDuration > _maxLeaseDuration)
-        {
-            return ValidateOptionsResult.Fail(
-                $"{lease} is {options.LeaseDuration.ToString("c", CultureInfo.InvariantCulture)}; it must be at most 1 day. " +
-                "A bare number is read as days: write 00:01:00 for 60 seconds.");
+            return ValidateOptionsResult.Fail(lease);
         }
 
         if (FindWaitProblem(nameof(BellhopOptions.NodeLostAfter), options.NodeLostAfter) is { } nodeLost)
@@ -204,7 +191,7 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
             return ValidateOptionsResult.Fail(sampleInterval);
         }
 
-        if (FindSampleRetentionProblem(options.NodeSampleRetention) is { } sampleRetention)
+        if (FindRetentionProblem(nameof(BellhopOptions.NodeSampleRetention), options.NodeSampleRetention, "7", minReason: "") is { } sampleRetention)
         {
             return ValidateOptionsResult.Fail(sampleRetention);
         }
@@ -251,34 +238,23 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
         return FindHealthProblem(options) is { } health ? ValidateOptionsResult.Fail(health) : ValidateOptionsResult.Success;
     }
 
-    /// <summary>Why a retention of at least 1 minute and at most 3,650 days is not valid; null when it is.</summary>
-    private static string? FindRetentionProblem(string option, TimeSpan value, string defaultDays)
+    /// <summary>
+    /// Why a retention of at least 1 minute and at most 3,650 days is not valid; null when it is. <paramref name="minReason"/>
+    /// follows the minimum in the message.
+    /// </summary>
+    private static string? FindRetentionProblem(
+        string option, TimeSpan value, string defaultDays, string minReason = ", so a finished job can still be read")
     {
         var name = $"{BellhopOptions.SectionName}:{option}";
         var text = value.ToString("c", CultureInfo.InvariantCulture);
         if (value < _minRetention)
         {
-            return $"{name} is {text}; it must be at least 1 minute, so a finished job can still be read. " +
+            return $"{name} is {text}; it must be at least 1 minute{minReason}. " +
                 $"Give a number of days such as {defaultDays}, or remove it for the {defaultDays}-day default.";
         }
 
         return value > _maxRetention
             ? $"{name} is {text}; it must be at most 3650 days. Give a number of days such as {defaultDays}, or remove it for the {defaultDays}-day default."
-            : null;
-    }
-
-    /// <summary>Why a node sample retention of at least 1 minute and at most 3,650 days is not valid; null when it is.</summary>
-    private static string? FindSampleRetentionProblem(TimeSpan value)
-    {
-        var name = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.NodeSampleRetention)}";
-        var text = value.ToString("c", CultureInfo.InvariantCulture);
-        if (value < _minRetention)
-        {
-            return $"{name} is {text}; it must be at least 1 minute. Give a number of days such as 7, or remove it for the 7-day default.";
-        }
-
-        return value > _maxRetention
-            ? $"{name} is {text}; it must be at most 3650 days. Give a number of days such as 7, or remove it for the 7-day default."
             : null;
     }
 
