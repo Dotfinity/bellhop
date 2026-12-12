@@ -251,7 +251,9 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
                 {
                     var generation = _generation;
                     current = new Check(generation, Task.Run(() => CheckAsync(multiplexer, generation), CancellationToken.None));
-                    ObserveFailure(current.Task);
+
+                    // A check whose callers all stopped waiting has no one to see its failure; the next call checks again.
+                    current.Task.ObserveFailure();
                     _check = current;
                 }
 
@@ -651,14 +653,6 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
         server.Family?.DurabilityAdvice is { } flag
             ? $"To keep every acknowledged write, {flag}."
             : "Bellhop knows no setting of this server that keeps every acknowledged write.";
-
-    // A check whose callers all stopped waiting has no one to see its failure; the next call checks again.
-    private static void ObserveFailure(Task<CheckedConnection?> check) =>
-        _ = check.ContinueWith(
-            static task => _ = task.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
 
     /// <summary>What an overtaken check found on its connection, and whether it already logged it.</summary>
     private sealed record Candidate(CheckedConnection Connection, DetectedServer Server, bool Logged);

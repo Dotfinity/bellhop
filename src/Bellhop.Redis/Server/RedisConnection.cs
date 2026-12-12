@@ -130,7 +130,10 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
                 // eviction policy and memory with them. Only the store's own code sends on this multiplexer.
                 configuration.AllowAdmin = true;
                 _connecting = ConnectionMultiplexer.ConnectAsync(configuration);
-                ObserveFailure(_connecting);
+
+                // A caller whose ct ended its wait, or a dispose during the connect, leaves no one to await a connect
+                // that then fails; the next call reports the failure of its own connect.
+                _connecting.ObserveFailure();
             }
 
             connecting = _connecting;
@@ -194,15 +197,6 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
             return _borrowed is null ? connecting : null;
         }
     }
-
-    // A caller whose ct ended its wait, or a dispose during the connect, leaves no one to await a connect that then
-    // fails; the next call reports the failure of its own connect, so this one's is only marked as observed.
-    private static void ObserveFailure(Task<ConnectionMultiplexer> connecting) =>
-        _ = connecting.ContinueWith(
-            static task => _ = task.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
 
     // A connect still running when the store is disposed would otherwise leave its multiplexer, and its sockets, open.
     private static void DisposeWhenConnected(Task<ConnectionMultiplexer> connecting) =>

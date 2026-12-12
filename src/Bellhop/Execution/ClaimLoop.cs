@@ -613,11 +613,7 @@ internal sealed class ClaimLoop(
         await waiting.CancelAsync().ConfigureAwait(false);
 
         // The wait that lost ends cancelled; a failure it ends with instead is no news.
-        _ = work.ContinueWith(
-            static ended => _ = ended.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+        work.ObserveFailure();
         stopping.ThrowIfCancellationRequested();
     }
 

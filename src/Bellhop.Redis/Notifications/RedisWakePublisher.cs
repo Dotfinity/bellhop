@@ -159,11 +159,7 @@ internal sealed class RedisWakePublisher : IAsyncDisposable, IDisposable
             var publish = multiplexer.GetSubscriber().PublishAsync(channel, _message);
 
             // Abandoned when the publisher is disposed during it; its failure then reaches no one.
-            _ = publish.ContinueWith(
-                static task => _ = task.Exception,
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+            publish.ObserveFailure();
             await publish.WaitAsync(_stopping.Token).ConfigureAwait(false);
         }
         catch (Exception exception)

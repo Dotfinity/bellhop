@@ -386,13 +386,14 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
         {
             // The wake-ups end otherwise only for ct, which ends the inner store's wait too, or at their disposal, which is
             // no news: the inner store's wait decides, so a cancelled call always ends as cancelled.
-            Observe(wakeups);
+            wakeups.ObserveFailure();
             await inner.ConfigureAwait(false);
             return;
         }
 
         await either.CancelAsync().ConfigureAwait(false);
-        Observe(first == inner ? wakeups : inner);
+        // The wait that lost ends cancelled; no one reads how.
+        (first == inner ? wakeups : inner).ObserveFailure();
         await first.ConfigureAwait(false);
     }
 
@@ -707,12 +708,4 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
             return Task.FromException(exception);
         }
     }
-
-    /// <summary>Marks the failure of a wait whose outcome no one reads as observed.</summary>
-    private static void Observe(Task wait) =>
-        _ = wait.ContinueWith(
-            static ended => _ = ended.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
 }
