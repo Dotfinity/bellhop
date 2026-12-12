@@ -33,38 +33,26 @@ internal sealed class RedisJobRecord
     public string? this[string field] => _fields.GetValueOrDefault(field);
 
     /// <summary>The job of an HGETALL reply, or null when the reply is empty: the hash does not exist.</summary>
-    public static RedisJobRecord? From(string id, HashEntry[] entries)
-    {
-        if (entries.Length == 0)
-        {
-            return null;
-        }
-
-        var fields = new Dictionary<string, string>(entries.Length, StringComparer.Ordinal);
-        foreach (var entry in entries)
-        {
-            fields[(string)entry.Name!] = (string)entry.Value!;
-        }
-
-        return new RedisJobRecord(id, fields);
-    }
+    public static RedisJobRecord? From(string id, HashEntry[] entries) =>
+        entries.Length == 0 ? null : new RedisJobRecord(id, entries.ToStringDictionary());
 
     /// <summary>The job of a script's reply that is an HGETALL's flat list of fields and values; null when it is empty.</summary>
     public static RedisJobRecord? From(string id, RedisResult reply)
     {
         var values = (RedisResult[]?)reply ?? [];
-        if (values.Length == 0)
-        {
-            return null;
-        }
+        return values.Length == 0 ? null : new RedisJobRecord(id, FieldsOf(values));
+    }
 
+    /// <summary>The fields of an HGETALL's flat list of fields and values, by name.</summary>
+    public static Dictionary<string, string> FieldsOf(RedisResult[] values)
+    {
         var fields = new Dictionary<string, string>(values.Length / 2, StringComparer.Ordinal);
         for (var i = 0; i + 1 < values.Length; i += 2)
         {
             fields[(string)values[i]!] = (string)values[i + 1]!;
         }
 
-        return new RedisJobRecord(id, fields);
+        return fields;
     }
 
     /// <summary>The job of an HMGET reply: the values of <paramref name="fields"/>, in order; null when the hash has no state.</summary>

@@ -102,7 +102,7 @@ internal sealed partial class RedisJobStore
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var fields = (await database.HashGetAllAsync(_keys.Result(jobId.Value)).ConfigureAwait(false))
-            .ToDictionary(e => (string)e.Name!, e => (string)e.Value!, StringComparer.Ordinal);
+            .ToStringDictionary();
         if (!fields.TryGetValue("size", out var size))
         {
             return null;

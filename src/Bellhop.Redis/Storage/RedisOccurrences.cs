@@ -62,7 +62,7 @@ internal static class RedisOccurrences
             return null;
         }
 
-        var values = entries.ToDictionary(e => (string)e.Name!, e => (string)e.Value!, StringComparer.Ordinal);
+        var values = entries.ToStringDictionary();
         return new RecurringJobOutcome
         {
             Kind = (RecurringJobOutcomeKind)RedisText.ParseInteger(values["kind"]),

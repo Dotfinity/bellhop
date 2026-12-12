@@ -190,7 +190,7 @@ internal sealed partial class RedisJobStore
         var records = new List<NodeRecord>(nodes.Count);
         for (var i = 0; i < nodes.Count; i++)
         {
-            var fields = (await reads[i].ConfigureAwait(false)).ToDictionary(e => (string)e.Name!, e => (string)e.Value!, StringComparer.Ordinal);
+            var fields = (await reads[i].ConfigureAwait(false)).ToStringDictionary();
             if (!fields.TryGetValue(NodeFields.Heartbeat, out var text))
             {
                 continue;

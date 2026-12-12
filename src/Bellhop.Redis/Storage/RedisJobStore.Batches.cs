@@ -82,23 +82,13 @@ internal sealed partial class RedisJobStore
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var fields = await database.HashGetAllAsync(_keys.Batch(batchId)).ConfigureAwait(false);
-        return fields.Length == 0 ? null : BatchRecord(batchId, fields.ToDictionary(e => (string)e.Name!, e => (string)e.Value!, StringComparer.Ordinal));
+        return fields.Length == 0 ? null : BatchRecord(batchId, fields.ToStringDictionary());
     }
 
     private static char PolicyOf(NewJob job) => job.DuplicatePolicy == DuplicatePolicy.Error ? 'e' : 'i';
 
     /// <summary>A batch from a script's reply that is an HGETALL's flat list of its hash's fields and values.</summary>
-    private static BatchInfo BatchRecord(string id, RedisResult reply)
-    {
-        var values = (RedisResult[])reply!;
-        var fields = new Dictionary<string, string>(values.Length / 2, StringComparer.Ordinal);
-        for (var i = 0; i + 1 < values.Length; i += 2)
-        {
-            fields[(string)values[i]!] = (string)values[i + 1]!;
-        }
-
-        return BatchRecord(id, fields);
-    }
+    private static BatchInfo BatchRecord(string id, RedisResult reply) => BatchRecord(id, RedisJobRecord.FieldsOf((RedisResult[])reply!));
 
     private static BatchInfo BatchRecord(string id, Dictionary<string, string> fields) => new()
     {

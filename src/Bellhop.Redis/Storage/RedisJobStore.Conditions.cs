@@ -87,7 +87,7 @@ internal sealed partial class RedisJobStore
     private async Task AddStarvedKeysAsync(IDatabase database, IReadOnlyList<string> namespaces, SortedSet<string> subjects, NotificationRule rule, long now)
     {
         var controls = (await database.HashGetAllAsync(_keys.Processing).ConfigureAwait(false))
-            .ToDictionary(e => (string)e.Name!, e => (string)e.Value!, StringComparer.Ordinal);
+            .ToStringDictionary();
         if (controls.GetValueOrDefault(ControlFields.Maintenance) == "1")
         {
             return;
@@ -99,7 +99,7 @@ internal sealed partial class RedisJobStore
             .Select(field => field[pausedPrefix.Length..])
             .ToHashSet(StringComparer.Ordinal);
         var throttles = (await database.HashGetAllAsync(_keys.Throttles).ConfigureAwait(false))
-            .ToDictionary(e => (string)e.Name!, e => (string)e.Value!, StringComparer.Ordinal);
+            .ToStringDictionary();
         var held = (await database.SetMembersAsync(_keys.HeldConcurrencyKeys).ConfigureAwait(false)).Select(k => (string)k!).ToList();
         var running = held.Select(key => database.StringGetAsync(_keys.Concurrency(key))).ToList();
 
