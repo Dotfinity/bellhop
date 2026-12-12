@@ -161,44 +161,25 @@ internal sealed class RetentionCleanupDuty(
             }
         }
 
-        await RemoveMissesAsync(store, settings, stopping).ConfigureAwait(false);
-        await RemoveNodeSamplesAsync(store, settings, stopping).ConfigureAwait(false);
+        await RemoveInBatchesAsync(
+            ct => store.RemoveExpiredRecurringMissesAsync(settings.RetentionDeadLettered, BatchSize, ct),
+            removed => BellhopLog.RecurringMissesRemoved(logger, removed, settings.RetentionDeadLettered),
+            stopping).ConfigureAwait(false);
+
+        // A sample's time is its node's clock, so its age is judged by this node's clock, not the store's.
+        var before = time.GetUtcNow() - settings.NodeSampleRetention;
+        await RemoveInBatchesAsync(
+            ct => store.RemoveNodeSamplesAsync(before, BatchSize, ct),
+            removed => BellhopLog.NodeSamplesRemoved(logger, removed, settings.NodeSampleRetention),
+            stopping).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Removes the node metrics samples taken more than NodeSampleRetention ago, in batches. A sample's time is its
-    /// node's clock, so the age is judged by this node's clock, not the store's.
+    /// Calls <paramref name="removeBatch"/> until it removes fewer than <see cref="BatchSize"/>, pausing between batches,
+    /// and passes the total removed to <paramref name="logRemoved"/> when it is above 0, also for a stop part-way.
     /// </summary>
-    private async Task RemoveNodeSamplesAsync(IJobStore store, BellhopOptions settings, CancellationToken stopping)
-    {
-        var before = time.GetUtcNow() - settings.NodeSampleRetention;
-        var removed = 0;
-        try
-        {
-            while (true)
-            {
-                // Not cancelled by stopping, as for the misses, so a batch the store removed is always counted.
-                var batch = await store.RemoveNodeSamplesAsync(before, BatchSize, CancellationToken.None).ConfigureAwait(false);
-                removed += batch;
-                if (batch < BatchSize)
-                {
-                    break;
-                }
-
-                await Task.Delay(BatchPause, time, stopping).ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            if (removed > 0)
-            {
-                BellhopLog.NodeSamplesRemoved(logger, removed, settings.NodeSampleRetention);
-            }
-        }
-    }
-
-    /// <summary>Removes the records of missed recurring instants kept as long as dead letters, in batches.</summary>
-    private async Task RemoveMissesAsync(IJobStore store, BellhopOptions settings, CancellationToken stopping)
+    private async Task RemoveInBatchesAsync(
+        Func<CancellationToken, Task<int>> removeBatch, Action<int> logRemoved, CancellationToken stopping)
     {
         var removed = 0;
         try
@@ -206,8 +187,7 @@ internal sealed class RetentionCleanupDuty(
             while (true)
             {
                 // Not cancelled by stopping, as for the jobs, so a batch the store removed is always counted.
-                var batch = await store.RemoveExpiredRecurringMissesAsync(settings.RetentionDeadLettered, BatchSize, CancellationToken.None)
-                    .ConfigureAwait(false);
+                var batch = await removeBatch(CancellationToken.None).ConfigureAwait(false);
                 removed += batch;
                 if (batch < BatchSize)
                 {
@@ -221,7 +201,7 @@ internal sealed class RetentionCleanupDuty(
         {
             if (removed > 0)
             {
-                BellhopLog.RecurringMissesRemoved(logger, removed, settings.RetentionDeadLettered);
+                logRemoved(removed);
             }
         }
     }
