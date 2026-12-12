@@ -88,7 +88,7 @@ internal sealed class InlineRunner(
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     // Per concurrency key, the jobs refused because it was held, in the order they were refused. Only under the gate.
-    private readonly Dictionary<string, LinkedList<InlineWork>> _deferred = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Queue<InlineWork>> _deferred = new(StringComparer.Ordinal);
 
     private readonly AsyncLocal<int> _depth = new();
 
@@ -234,10 +234,10 @@ internal sealed class InlineRunner(
                 var key = job.ConcurrencyKey!;
                 if (!_deferred.TryGetValue(key, out var waiting))
                 {
-                    _deferred[key] = waiting = new LinkedList<InlineWork>();
+                    _deferred[key] = waiting = new Queue<InlineWork>();
                 }
 
-                waiting.AddLast(job);
+                waiting.Enqueue(job);
             }
 
             return claim;
@@ -263,15 +263,14 @@ internal sealed class InlineRunner(
                 return null;
             }
 
-            while (waiting.First is { } next)
+            while (waiting.TryPeek(out var job))
             {
                 ct.ThrowIfCancellationRequested();
-                var job = next.Value;
                 var claim = await ClaimByIdAsync(store, job, ct).ConfigureAwait(false);
                 switch (claim.Outcome)
                 {
                     case JobClaimByIdOutcome.Claimed:
-                        waiting.RemoveFirst();
+                        waiting.Dequeue();
                         if (waiting.Count == 0)
                         {
                             _deferred.Remove(key);
@@ -290,7 +289,7 @@ internal sealed class InlineRunner(
                 }
 
                 // Left enqueued for a worker or a drain, or not enqueued any more: claimed, cancelled or deleted since.
-                waiting.RemoveFirst();
+                waiting.Dequeue();
             }
 
             _deferred.Remove(key);
