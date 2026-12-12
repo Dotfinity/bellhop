@@ -25,7 +25,7 @@ internal static class PayloadMetadata
     public static bool IsSensitive(JsonPropertyInfo property)
     {
         ArgumentNullException.ThrowIfNull(property);
-        return IsMarked(property.AttributeProvider) || IsMarked(property.AssociatedParameter?.AttributeProvider);
+        return Attributes<SensitiveAttribute>(property).Any();
     }
 
     /// <summary>
@@ -55,15 +55,7 @@ internal static class PayloadMetadata
         return options;
     }
 
-    // Through Attribute, which looks up overridden properties' bases too; a PropertyInfo's own IsDefined ignores inherit.
-    private static bool IsMarked(ICustomAttributeProvider? provider) => provider switch
-    {
-        null => false,
-        MemberInfo member => Attribute.IsDefined(member, typeof(SensitiveAttribute), inherit: true),
-        ParameterInfo parameter => Attribute.IsDefined(parameter, typeof(SensitiveAttribute), inherit: true),
-        _ => provider.IsDefined(typeof(SensitiveAttribute), inherit: true),
-    };
-
+    // Through Attribute, which looks up overridden properties' bases too; a PropertyInfo's own attributes ignore inherit.
     private static IEnumerable<T> AttributesOf<T>(ICustomAttributeProvider? provider)
         where T : Attribute => provider switch
     {
