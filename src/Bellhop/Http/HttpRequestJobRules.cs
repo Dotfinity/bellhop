@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Frozen;
 using System.Net.Http.Headers;
 using Bellhop.Execution;
@@ -20,8 +21,12 @@ internal static class HttpRequestJobRules
     private static readonly FrozenSet<string> _methods =
         FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
 
-    // The headers that carry credentials, which only a named HttpClient registration may add, by canonical name.
-    private static readonly FrozenDictionary<string, string> _credentialHeaders = Canonical("Authorization", "Proxy-Authorization", "Cookie");
+    /// <summary>The headers that carry credentials, which only a named HttpClient registration may add, by canonical name.</summary>
+    public static readonly FrozenDictionary<string, string> CredentialHeaders = Canonical("Authorization", "Proxy-Authorization", "Cookie");
+
+    // RFC 9110's tchar: the characters a token, such as a header name, may hold.
+    private static readonly SearchValues<char> _tokenCharacters =
+        SearchValues.Create("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
 
     // Each would let a payload change what the request is rather than what it says: Host could reach another virtual
     // host behind an allowed address, and the framing headers belong to the client.
@@ -60,7 +65,7 @@ internal static class HttpRequestJobRules
 
         foreach (var name in job.Headers?.Keys ?? [])
         {
-            if (name is not null && _credentialHeaders.TryGetValue(name, out var header))
+            if (name is not null && CredentialHeaders.TryGetValue(name, out var header))
             {
                 return $"It sets the {header} header, which carries credentials. Credentials are never taken from a job's " +
                     $"payload: {RegistrationAdvice("set the header")}";
@@ -187,9 +192,8 @@ internal static class HttpRequestJobRules
         $"{what} on a named HttpClient registration (services.AddHttpClient(name)...UseForBellhopHttpJobs()) and reference " +
         $"it with {nameof(HttpRequestJob.ClientName)}.";
 
-    // RFC 9110's token: the characters a header name may hold.
-    private static bool IsToken(string name) =>
-        name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-.^_`|~".Contains(c, StringComparison.Ordinal));
+    /// <summary>Whether the text is an RFC 9110 token, as a header name is: one or more tchar characters.</summary>
+    public static bool IsToken(string text) => text.Length > 0 && !text.AsSpan().ContainsAnyExcept(_tokenCharacters);
 
     // RFC 9110's field value, without the obsolete octets above ASCII.
     private static bool IsValueCharacter(char c) => c is '\t' or (>= ' ' and <= '~');

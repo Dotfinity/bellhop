@@ -25,7 +25,7 @@ internal static class HttpJobMasking
 
     /// <summary>The headers masked whatever the job names: those that carry credentials, sent or received.</summary>
     public static readonly FrozenSet<string> AlwaysMasked =
-        FrozenSet.Create(StringComparer.OrdinalIgnoreCase, "Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie");
+        HttpRequestJobRules.CredentialHeaders.Keys.Append("Set-Cookie").ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Whether a header's value is masked for a job that names <paramref name="sensitive"/>.</summary>
     public static bool IsMasked(string name, IReadOnlySet<string> sensitive) => AlwaysMasked.Contains(name) || sensitive.Contains(name);

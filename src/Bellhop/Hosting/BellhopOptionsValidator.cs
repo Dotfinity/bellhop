@@ -241,7 +241,7 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
             return ValidateOptionsResult.Fail(deliveriesPerCooldown);
         }
 
-        if (options.CorrelationIdHeader is { } header && !IsHeaderName(header))
+        if (options.CorrelationIdHeader is { } header && !HttpRequestJobRules.IsToken(header))
         {
             return ValidateOptionsResult.Fail(
                 $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.CorrelationIdHeader)} is not a header name: a name is one " +
@@ -249,25 +249,6 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
         }
 
         return FindHealthProblem(options) is { } health ? ValidateOptionsResult.Fail(health) : ValidateOptionsResult.Success;
-    }
-
-    /// <summary>Whether the text is an HTTP header name: a token of RFC 9110's tchar characters.</summary>
-    private static bool IsHeaderName(string text)
-    {
-        if (text.Length == 0)
-        {
-            return false;
-        }
-
-        foreach (var c in text)
-        {
-            if (!char.IsAsciiLetterOrDigit(c) && !"!#$%&'*+-.^_`|~".Contains(c, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /// <summary>Why a retention of at least 1 minute and at most 3,650 days is not valid; null when it is.</summary>
