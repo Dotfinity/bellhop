@@ -4167,7 +4167,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             var (id, scheduledFor) = await InsertOccurrenceAsync(
                 connection, transaction, name, RecurringOccurrenceState.Started, skipReason: null, occurrence.ScheduledFor, job: null, now, ct).ConfigureAwait(false);
             var started = await StartAsync(connection, transaction, id, occurrence.Job, open, node, now, cancellations, ct).ConfigureAwait(false);
-            return new OccurrenceDecision(Occurrence(id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
+            return new OccurrenceDecision(RecurringRules.Occurrence(id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
         }
 
         if (occurrence.OverlapPolicy == OverlapPolicy.Queue &&
@@ -4175,13 +4175,13 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         {
             var (waiting, waitingFor) = await InsertOccurrenceAsync(
                 connection, transaction, name, RecurringOccurrenceState.Waiting, skipReason: null, occurrence.ScheduledFor, occurrence.Job, now, ct).ConfigureAwait(false);
-            return new OccurrenceDecision(Occurrence(waiting, name, RecurringOccurrenceState.Waiting, waitingFor, null, null), job: null, cancellations: []);
+            return new OccurrenceDecision(RecurringRules.Occurrence(waiting, name, RecurringOccurrenceState.Waiting, waitingFor, null, null), job: null, cancellations: []);
         }
 
         var reason = occurrence.OverlapPolicy == OverlapPolicy.Queue ? RecurringOccurrenceSkipReason.QueueFull : RecurringOccurrenceSkipReason.Overlap;
         var (skipped, skippedFor) = await InsertOccurrenceAsync(
             connection, transaction, name, RecurringOccurrenceState.Skipped, reason, occurrence.ScheduledFor, job: null, now, ct).ConfigureAwait(false);
-        return new OccurrenceDecision(Occurrence(skipped, name, RecurringOccurrenceState.Skipped, skippedFor, null, reason), job: null, cancellations: []);
+        return new OccurrenceDecision(RecurringRules.Occurrence(skipped, name, RecurringOccurrenceState.Skipped, skippedFor, null, reason), job: null, cancellations: []);
     }
 
     /// <summary>
@@ -4233,7 +4233,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         var cancellations = new List<JobCancellation>();
         var started = await StartAsync(connection, transaction, first.Id, job, earlier, node, at, cancellations, ct).ConfigureAwait(false);
         return new OccurrenceDecision(
-            Occurrence(first.Id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
+            RecurringRules.Occurrence(first.Id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
     }
 
     /// <summary>
@@ -4345,7 +4345,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         AddTime(command.Parameters, "at", at);
         return await ReadAllAsync(
             command,
-            reader => Occurrence(reader.GetInt64(0), name, RecurringOccurrenceState.Skipped, ReadTime(reader, 1), null, reason),
+            reader => RecurringRules.Occurrence(reader.GetInt64(0), name, RecurringOccurrenceState.Skipped, ReadTime(reader, 1), null, reason),
             ct).ConfigureAwait(false);
     }
 
@@ -4401,7 +4401,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         var occurrences = new RecurringOccurrence[ids.Length];
         for (var i = 0; i < ids.Length; i++)
         {
-            occurrences[i] = Occurrence(
+            occurrences[i] = RecurringRules.Occurrence(
                 ids[i]!.Value,
                 name,
                 (RecurringOccurrenceState)states[i]!.Value,
@@ -4423,17 +4423,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             Occurrences = occurrences,
         };
     }
-
-    private static RecurringOccurrence Occurrence(
-        long id, string name, RecurringOccurrenceState state, DateTimeOffset scheduledFor, JobId? jobId, RecurringOccurrenceSkipReason? skipReason) => new()
-    {
-        Id = id,
-        RecurringJobName = name,
-        State = state,
-        ScheduledFor = scheduledFor,
-        JobId = jobId,
-        SkipReason = skipReason,
-    };
 
     private static void AddRecurringJob(SqlParameterCollection parameters, RecurringJobRecord job)
     {
@@ -4473,11 +4462,4 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// </summary>
     private readonly record struct StoredJobPlan(
         NewJob Job, JobState State, JobTransitionReason Reason, ContinuationCondition? Condition, string? ParentId, long? Continues);
-
-    /// <summary>An occurrence that a new one of its name may find in the way or supersede, with its job's state.</summary>
-    private sealed record OpenOccurrence(long Id, RecurringOccurrenceState State, long? JobId, JobState? JobState)
-    {
-        /// <summary>Waiting, or started with an unfinished job: an Unroutable one holds nothing back.</summary>
-        public bool IsInTheWay => State == RecurringOccurrenceState.Waiting || (JobState is { } state && state != Jobs.JobState.Unroutable);
-    }
 }

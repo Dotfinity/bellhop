@@ -1414,7 +1414,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             Add(command.Parameters, "name", SqliteType.Text, recurringJobName);
             return await ReadAllAsync(
                 command,
-                r => Occurrence(
+                r => RecurringRules.Occurrence(
                     r.GetInt64(0),
                     recurringJobName,
                     (RecurringOccurrenceState)r.GetInt32(1),
@@ -1441,7 +1441,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                 command,
                 r => new RecurringOccurrenceRun
                 {
-                    Occurrence = Occurrence(
+                    Occurrence = RecurringRules.Occurrence(
                         r.GetInt64(0),
                         recurringJobName,
                         (RecurringOccurrenceState)r.GetInt32(1),
@@ -3808,7 +3808,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             var id = await InsertOccurrenceAsync(scope, name, RecurringOccurrenceState.Started, skipReason: null, scheduledFor, job: null, ct)
                 .ConfigureAwait(false);
             var started = await StartAsync(scope, id, occurrence.Job, open, node, cancellations, ct).ConfigureAwait(false);
-            return new OccurrenceDecision(Occurrence(id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
+            return new OccurrenceDecision(RecurringRules.Occurrence(id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
         }
 
         if (occurrence.OverlapPolicy == OverlapPolicy.Queue &&
@@ -3816,12 +3816,12 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         {
             var waiting = await InsertOccurrenceAsync(scope, name, RecurringOccurrenceState.Waiting, skipReason: null, scheduledFor, occurrence.Job, ct)
                 .ConfigureAwait(false);
-            return new OccurrenceDecision(Occurrence(waiting, name, RecurringOccurrenceState.Waiting, scheduledFor, null, null), job: null, cancellations: []);
+            return new OccurrenceDecision(RecurringRules.Occurrence(waiting, name, RecurringOccurrenceState.Waiting, scheduledFor, null, null), job: null, cancellations: []);
         }
 
         var reason = occurrence.OverlapPolicy == OverlapPolicy.Queue ? RecurringOccurrenceSkipReason.QueueFull : RecurringOccurrenceSkipReason.Overlap;
         var skipped = await InsertOccurrenceAsync(scope, name, RecurringOccurrenceState.Skipped, reason, scheduledFor, job: null, ct).ConfigureAwait(false);
-        return new OccurrenceDecision(Occurrence(skipped, name, RecurringOccurrenceState.Skipped, scheduledFor, null, reason), job: null, cancellations: []);
+        return new OccurrenceDecision(RecurringRules.Occurrence(skipped, name, RecurringOccurrenceState.Skipped, scheduledFor, null, reason), job: null, cancellations: []);
     }
 
     /// <summary>Starts the name's earliest waiting occurrence when none created before it is in the way; null when it must wait on.</summary>
@@ -3869,7 +3869,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         var cancellations = new List<JobCancellation>();
         var started = await StartAsync(scope, first.Id, job, earlier, node, cancellations, ct).ConfigureAwait(false);
         return new OccurrenceDecision(
-            Occurrence(first.Id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
+            RecurringRules.Occurrence(first.Id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
     }
 
     /// <summary>
@@ -3988,7 +3988,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
         var last = waiting[^1];
         await RecordSkipOutcomeAsync(scope, name, last.Id, last.ScheduledFor, reason, ct).ConfigureAwait(false);
-        return [.. waiting.Select(o => Occurrence(o.Id, name, RecurringOccurrenceState.Skipped, o.ScheduledFor, null, reason))];
+        return [.. waiting.Select(o => RecurringRules.Occurrence(o.Id, name, RecurringOccurrenceState.Skipped, o.ScheduledFor, null, reason))];
     }
 
     /// <summary>Records the instants a write missed, with the occurrences it created for them as it decided them.</summary>
@@ -4036,7 +4036,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         var occurrences = new RecurringOccurrence[ids.Length];
         for (var i = 0; i < ids.Length; i++)
         {
-            occurrences[i] = Occurrence(
+            occurrences[i] = RecurringRules.Occurrence(
                 ids[i]!.Value,
                 name,
                 (RecurringOccurrenceState)states[i]!.Value,
@@ -4058,17 +4058,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             Occurrences = occurrences,
         };
     }
-
-    private static RecurringOccurrence Occurrence(
-        long id, string name, RecurringOccurrenceState state, DateTimeOffset scheduledFor, JobId? jobId, RecurringOccurrenceSkipReason? skipReason) => new()
-    {
-        Id = id,
-        RecurringJobName = name,
-        State = state,
-        ScheduledFor = scheduledFor,
-        JobId = jobId,
-        SkipReason = skipReason,
-    };
 
     private static void AddRecurringJob(SqliteParameterCollection parameters, RecurringJobRecord job)
     {
@@ -4130,13 +4119,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     /// <summary>A throttle key's settings as its row holds them; both null when it has no row.</summary>
     private readonly record struct ThrottleRow(int? ConcurrencyKeyMax, RateLimit? RateLimit);
-
-    /// <summary>An occurrence that a new one of its name may find in the way or supersede, with its job's state.</summary>
-    private sealed record OpenOccurrence(long Id, RecurringOccurrenceState State, long? JobId, JobState? JobState)
-    {
-        /// <summary>Waiting, or started with an unfinished job: an Unroutable one holds nothing back.</summary>
-        public bool IsInTheWay => State == RecurringOccurrenceState.Waiting || (JobState is { } state && state != Jobs.JobState.Unroutable);
-    }
 
     /// <summary>
     /// One write's connection, transaction and time: the store's clock read once, after the write lock was taken, which

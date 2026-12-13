@@ -3678,7 +3678,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             var (id, scheduledFor) = await InsertOccurrenceAsync(
                 connection, transaction, name, RecurringOccurrenceState.Started, skipReason: null, occurrence.ScheduledFor, job: null, ct).ConfigureAwait(false);
             var started = await StartAsync(connection, transaction, id, occurrence.Job, open, node, cancellations, ct).ConfigureAwait(false);
-            return new OccurrenceDecision(Occurrence(id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
+            return new OccurrenceDecision(RecurringRules.Occurrence(id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
         }
 
         if (occurrence.OverlapPolicy == OverlapPolicy.Queue &&
@@ -3686,13 +3686,13 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         {
             var (waiting, at) = await InsertOccurrenceAsync(
                 connection, transaction, name, RecurringOccurrenceState.Waiting, skipReason: null, occurrence.ScheduledFor, occurrence.Job, ct).ConfigureAwait(false);
-            return new OccurrenceDecision(Occurrence(waiting, name, RecurringOccurrenceState.Waiting, at, null, null), job: null, cancellations: []);
+            return new OccurrenceDecision(RecurringRules.Occurrence(waiting, name, RecurringOccurrenceState.Waiting, at, null, null), job: null, cancellations: []);
         }
 
         var reason = occurrence.OverlapPolicy == OverlapPolicy.Queue ? RecurringOccurrenceSkipReason.QueueFull : RecurringOccurrenceSkipReason.Overlap;
         var (skipped, skippedFor) = await InsertOccurrenceAsync(
             connection, transaction, name, RecurringOccurrenceState.Skipped, reason, occurrence.ScheduledFor, job: null, ct).ConfigureAwait(false);
-        return new OccurrenceDecision(Occurrence(skipped, name, RecurringOccurrenceState.Skipped, skippedFor, null, reason), job: null, cancellations: []);
+        return new OccurrenceDecision(RecurringRules.Occurrence(skipped, name, RecurringOccurrenceState.Skipped, skippedFor, null, reason), job: null, cancellations: []);
     }
 
     /// <summary>
@@ -3744,7 +3744,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var cancellations = new List<JobCancellation>();
         var started = await StartAsync(connection, transaction, first.Id, job, earlier, node, cancellations, ct).ConfigureAwait(false);
         return new OccurrenceDecision(
-            Occurrence(first.Id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
+            RecurringRules.Occurrence(first.Id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
     }
 
     /// <summary>
@@ -3828,7 +3828,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         return await ReadAllAsync(
             command,
-            reader => Occurrence(reader.GetInt64(0), name, RecurringOccurrenceState.Skipped, reader.GetFieldValue<DateTimeOffset>(1), null, reason),
+            reader => RecurringRules.Occurrence(reader.GetInt64(0), name, RecurringOccurrenceState.Skipped, reader.GetFieldValue<DateTimeOffset>(1), null, reason),
             ct).ConfigureAwait(false);
     }
 
@@ -3882,7 +3882,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var occurrences = new RecurringOccurrence[ids.Length];
         for (var i = 0; i < ids.Length; i++)
         {
-            occurrences[i] = Occurrence(
+            occurrences[i] = RecurringRules.Occurrence(
                 ids[i], name, (RecurringOccurrenceState)states[i], times[i], jobs[i] is { } job ? SqlStoreIds.ToJobId(job) : null,
                 reasons[i] is { } reason ? (RecurringOccurrenceSkipReason)reason : null);
         }
@@ -3900,17 +3900,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             Occurrences = occurrences,
         };
     }
-
-    private static RecurringOccurrence Occurrence(
-        long id, string name, RecurringOccurrenceState state, DateTimeOffset scheduledFor, JobId? jobId, RecurringOccurrenceSkipReason? skipReason) => new()
-    {
-        Id = id,
-        RecurringJobName = name,
-        State = state,
-        ScheduledFor = scheduledFor,
-        JobId = jobId,
-        SkipReason = skipReason,
-    };
 
     private static void AddOccurrenceJob(NpgsqlParameterCollection parameters, NewJob job)
     {
@@ -3973,11 +3962,4 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <summary>A throttle key's settings as its row holds them; both null when it has no row.</summary>
     private readonly record struct ThrottleRow(int? ConcurrencyKeyMax, RateLimit? RateLimit);
-
-    /// <summary>An occurrence that a new one of its name may find in the way or supersede, with its job's state.</summary>
-    private sealed record OpenOccurrence(long Id, RecurringOccurrenceState State, long? JobId, JobState? JobState)
-    {
-        /// <summary>Waiting, or started with an unfinished job: an Unroutable one holds nothing back.</summary>
-        public bool IsInTheWay => State == RecurringOccurrenceState.Waiting || (JobState is { } state && state != Jobs.JobState.Unroutable);
-    }
 }
