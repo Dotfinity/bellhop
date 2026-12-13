@@ -775,13 +775,7 @@ internal sealed class JobClient(
         }
 
         // Only once the whole answer is known to keep the contract, so no event names a job the store did not keep.
-        for (var i = 0; i < prepared.Count; i++)
-        {
-            if (!results[i].WasDuplicate)
-            {
-                await CreatedAsync(prepared[i], results[i].JobId, inApplicationTransaction: false, ct).ConfigureAwait(false);
-            }
-        }
+        await ReportCreatedAsync(prepared, results, ct).ConfigureAwait(false);
 
         return (new BatchResult(creation.BatchId!, memberResults, results.Skip(members.Count).ToList()), state);
     }
@@ -989,13 +983,7 @@ internal sealed class JobClient(
             results.Add(ResolveDuplicate(job, creation, hasTime: false) ?? new EnqueueResult(creation.JobId, WasDuplicate: false));
         }
 
-        for (var i = 0; i < prepared.Count; i++)
-        {
-            if (!results[i].WasDuplicate)
-            {
-                await CreatedAsync(prepared[i], results[i].JobId, inApplicationTransaction: false, ct).ConfigureAwait(false);
-            }
-        }
+        await ReportCreatedAsync(prepared, results, ct).ConfigureAwait(false);
 
         return results;
     }
@@ -1225,13 +1213,7 @@ internal sealed class JobClient(
         }
 
         // Only once the whole answer is known to keep the contract, so no event names a job the store did not keep.
-        for (var i = 0; i < prepared.Count; i++)
-        {
-            if (!results[i].WasDuplicate)
-            {
-                await CreatedAsync(prepared[i], results[i].JobId, inApplicationTransaction: false, ct).ConfigureAwait(false);
-            }
-        }
+        await ReportCreatedAsync(prepared, results, ct).ConfigureAwait(false);
 
         return (results, creations.Select(creation => creation.State).ToList());
     }
@@ -1395,6 +1377,18 @@ internal sealed class JobClient(
                 return new EnqueueResult(id, WasDuplicate: true);
             default:
                 return null;
+        }
+    }
+
+    /// <summary>Reports each job of a multi-job call that the store created, not one it found already there.</summary>
+    private async Task ReportCreatedAsync(List<PreparedJob> prepared, List<EnqueueResult> results, CancellationToken ct)
+    {
+        for (var i = 0; i < prepared.Count; i++)
+        {
+            if (!results[i].WasDuplicate)
+            {
+                await CreatedAsync(prepared[i], results[i].JobId, inApplicationTransaction: false, ct).ConfigureAwait(false);
+            }
         }
     }
 
