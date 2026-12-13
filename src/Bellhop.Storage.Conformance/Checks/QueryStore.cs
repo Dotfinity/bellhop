@@ -17,8 +17,6 @@ internal sealed class QueryStore(ConformanceStore conformance) : IAsyncDisposabl
 
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
 
-    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
-
     /// <summary>The store under test, for what a check needs beyond the view.</summary>
     public ConformanceStore Conformance => conformance;
 
@@ -69,19 +67,7 @@ internal sealed class QueryStore(ConformanceStore conformance) : IAsyncDisposabl
                 (await Store.CancelJobAsync(id, "operator", Ct))!.Changed.Should().BeTrue();
                 break;
             default:
-                var claimed = (await Store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
-                claimed.Should().NotBeNull("the job is enqueued");
-                var ended = state switch
-                {
-                    JobState.Processing => true,
-                    JobState.Succeeded => await Store.MarkJobSucceededAsync(id, claimed.LeaseToken, Node, parameters, Ct) is not null,
-                    JobState.Failed => await Store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, Node, _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, parameters, Ct) is not null,
-                    JobState.DeadLettered => await Store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, Node, _failure, null, JobTransitionReason.AttemptsExhausted, parameters, Ct) is not null,
-                    _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
-                };
-                ended.Should().BeTrue();
+                await ConformanceJobs.EndRunAsync(Store, await ConformanceJobs.ClaimByIdAsync(Store, id, Node, Lease), state, Node, parameters);
                 break;
         }
 

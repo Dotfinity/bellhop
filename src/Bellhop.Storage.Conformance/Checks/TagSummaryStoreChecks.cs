@@ -60,18 +60,7 @@ internal static class TagSummaryStoreChecks
                 break;
             default:
                 id = (await store.CreateJobAsync(Tagged(tags, maxAttempts: state == JobState.DeadLettered ? 1 : 5), ContinuationStore.Client, Ct)).JobId;
-                var token = (await s.ClaimAsync(id)).LeaseToken;
-                var ended = state switch
-                {
-                    JobState.Processing => true,
-                    JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "runner", null, Ct) is not null,
-                    JobState.Failed => await store.MarkJobFailedAsync(
-                        id, token, "runner", ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
-                    JobState.DeadLettered => await store.MarkJobFailedAsync(
-                        id, token, "runner", ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
-                    _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
-                };
-                ended.Should().BeTrue();
+                await ConformanceJobs.EndRunAsync(store, await s.ClaimAsync(id), state, "runner");
                 break;
         }
 

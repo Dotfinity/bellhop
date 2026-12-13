@@ -42,8 +42,6 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
 
     private static readonly TimeSpan _retention = TimeSpan.FromHours(1);
 
-    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
-
     private readonly List<Tracked> _batches = [];
     private readonly List<JobId> _ever = [new JobId("no-such-job")];
     private readonly Dictionary<JobId, string> _claims = [];
@@ -327,10 +325,10 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
                 await Store.MarkJobSucceededAsync(id, token, "runner", null, Ct);
                 return "succeed";
             case 3:
-                await Store.MarkJobFailedAsync(id, token, "runner", _failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed, null, Ct);
+                await Store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed, null, Ct);
                 return "fail and retry";
             case 4:
-                await Store.MarkJobFailedAsync(id, token, "runner", _failure, null, random.Pick(_deadLetterReasons), null, Ct);
+                await Store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, null, random.Pick(_deadLetterReasons), null, Ct);
                 return "dead-letter";
             default:
                 await Store.CancelJobAsync(id, "operator", Ct);

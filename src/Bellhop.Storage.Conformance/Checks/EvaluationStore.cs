@@ -30,7 +30,7 @@ internal sealed class EvaluationStore(ConformanceStore conformance) : IAsyncDisp
     /// <summary>The job lease of a claim that a check lets end, and of every other claim one that outlives the check.</summary>
     public static readonly TimeSpan ShortJobLease = TimeSpan.FromMinutes(1);
 
-    public static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    public static readonly JobFailure Failure = ConformanceJobs.Failure;
 
     private static readonly TimeSpan _longJobLease = TimeSpan.FromDays(2);
 
@@ -112,12 +112,8 @@ internal sealed class EvaluationStore(ConformanceStore conformance) : IAsyncDisp
         (await store.CreateJobAsync(job ?? Job(), "client", Ct)).JobId;
 
     /// <summary>Claims the enqueued job by its id, under a job lease that outlives the check unless one is given.</summary>
-    public static async Task<ClaimedJob> ClaimAsync(IJobStore store, JobId id, TimeSpan? lease = null)
-    {
-        var claimed = (await store.ClaimJobByIdAsync(id, Runner, lease ?? _longJobLease, Ct)).Claimed;
-        claimed.Should().NotBeNull("job {0} is enqueued", id);
-        return claimed!;
-    }
+    public static Task<ClaimedJob> ClaimAsync(IJobStore store, JobId id, TimeSpan? lease = null) =>
+        ConformanceJobs.ClaimByIdAsync(store, id, Runner, lease ?? _longJobLease);
 
     /// <summary>Creates a job with one attempt, claims it and fails it, which dead-letters it.</summary>
     public static async Task<JobId> DeadLetterAsync(IJobStore store, string name = Name)

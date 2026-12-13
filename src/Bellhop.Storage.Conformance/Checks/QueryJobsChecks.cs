@@ -14,7 +14,6 @@ internal static class QueryJobsChecks
 
     private static readonly JobQuery _any = new();
     private static readonly TimeSpan _microsecond = TimeSpan.FromMicroseconds(1);
-    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
     private static readonly Comparer<JobId> _ordinal = Comparer<JobId>.Create((x, y) => string.CompareOrdinal(x.Value, y.Value));
 
     private static readonly ImmutableArray<string> _names = ["PlainJob", "send-email", "Send-Email", "send-email-v2"];
@@ -320,7 +319,7 @@ internal static class QueryJobsChecks
         run = await ClaimAsync(s, retried);
         (await s.Store.SetJobProgressAsync(retried, run.LeaseToken, 0.9, "attempt 1", Ct)).Should().BeTrue();
         (await s.Store.MarkJobFailedAsync(
-            retried, run.LeaseToken, QueryStore.Node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+            retried, run.LeaseToken, QueryStore.Node, ConformanceJobs.Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         await s.PassTimeAsync(TimeSpan.FromSeconds(1));
         (await s.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Contain(retried, "its retry is due once time passes");
         run = await ClaimAsync(s, retried);
@@ -470,12 +469,7 @@ internal static class QueryJobsChecks
         }
     }
 
-    private static async Task<ClaimedJob> ClaimAsync(QueryStore s, JobId id)
-    {
-        var claimed = (await s.Store.ClaimJobByIdAsync(id, QueryStore.Node, QueryStore.Lease, Ct)).Claimed;
-        claimed.Should().NotBeNull("{0} is enqueued", id);
-        return claimed!;
-    }
+    private static Task<ClaimedJob> ClaimAsync(QueryStore s, JobId id) => ConformanceJobs.ClaimByIdAsync(s.Store, id, QueryStore.Node, QueryStore.Lease);
 
     private static async Task<IReadOnlyList<JobId>> ReadIdsAsync(IJobStore store, JobQuery query) =>
         (await store.QueryJobsAsync(query, new JobIndexPage(JobIndexPage.MaxSize), Ct)).Select(j => j.Id).ToList();

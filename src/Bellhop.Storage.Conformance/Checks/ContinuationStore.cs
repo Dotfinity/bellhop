@@ -26,7 +26,7 @@ internal sealed class ContinuationStore(ConformanceStore conformance) : IAsyncDi
 
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
 
-    public static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+    public static readonly JobFailure Failure = ConformanceJobs.Failure;
 
     /// <summary>The store under test, for what a check needs beyond the view.</summary>
     public ConformanceStore Conformance => conformance;
@@ -120,17 +120,7 @@ internal sealed class ContinuationStore(ConformanceStore conformance) : IAsyncDi
             default:
                 var (processing, claimed) = await ProcessingAsync(state == JobState.DeadLettered ? 1 : maxAttempts, uniqueKey);
                 id = processing;
-                var ended = state switch
-                {
-                    JobState.Processing => true,
-                    JobState.Succeeded => await Store.MarkJobSucceededAsync(id, claimed.LeaseToken, "runner", null, Ct) is not null,
-                    JobState.Failed => await Store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, "runner", Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
-                    JobState.DeadLettered => await Store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, "runner", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
-                    _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
-                };
-                ended.Should().BeTrue();
+                await ConformanceJobs.EndRunAsync(Store, claimed, state, "runner");
                 break;
         }
 
@@ -146,12 +136,7 @@ internal sealed class ContinuationStore(ConformanceStore conformance) : IAsyncDi
     }
 
     /// <summary>Claims an enqueued job by its id, as the node "runner".</summary>
-    public async Task<ClaimedJob> ClaimAsync(JobId id)
-    {
-        var claimed = (await Store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed;
-        claimed.Should().NotBeNull("job {0} is enqueued", id);
-        return claimed!;
-    }
+    public Task<ClaimedJob> ClaimAsync(JobId id) => ConformanceJobs.ClaimByIdAsync(Store, id, "runner", Lease);
 
     /// <summary>Adds a continuation of <paramref name="parentId"/> through the store, as the client node.</summary>
     public Task<JobCreation?> AddAsync(

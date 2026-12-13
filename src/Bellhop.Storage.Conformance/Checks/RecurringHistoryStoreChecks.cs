@@ -32,8 +32,6 @@ internal static class RecurringHistoryStoreChecks
 
     private static readonly TimeSpan _step = TimeSpan.FromMinutes(1);
 
-    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public static async Task TheRead_GivesTheNewestOccurrencesNewestFirst_AtMostMaxCountAsync(IJobStore store)
@@ -254,12 +252,12 @@ internal static class RecurringHistoryStoreChecks
         var deadId = deadLettered.Job!.Id;
         token = await ClaimAsync(store, deadId);
         await conformance.PassTimeAsync(_step, Ct);
-        (await store.MarkJobFailedAsync(deadId, token, _runner, _failure, TimeSpan.FromSeconds(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(deadId, token, _runner, ConformanceJobs.Failure, TimeSpan.FromSeconds(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         await conformance.PassTimeAsync(_step, Ct);
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), _node, Ct)).Promoted.Should().Contain(deadId, "its retry is due");
         token = await ClaimAsync(store, deadId);
         await conformance.PassTimeAsync(_step, Ct);
-        (await store.MarkJobFailedAsync(deadId, token, _runner, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(deadId, token, _runner, ConformanceJobs.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         made.Add(deadLettered.Occurrence.Id, ("dead-lettered after a retry", RecurringOccurrenceState.Started, null, JobState.DeadLettered, 2));
 
         var cancelledBefore = await CreateAsync(store, Name, OverlapPolicy.Allow);
@@ -371,12 +369,7 @@ internal static class RecurringHistoryStoreChecks
         }
     }
 
-    private static async Task<string> ClaimAsync(IJobStore store, JobId id)
-    {
-        var claim = (await store.ClaimJobByIdAsync(id, _runner, _lease, Ct)).Claimed;
-        claim.Should().NotBeNull("job {0} is enqueued", id);
-        return claim!.LeaseToken;
-    }
+    private static async Task<string> ClaimAsync(IJobStore store, JobId id) => (await ConformanceJobs.ClaimByIdAsync(store, id, _runner, _lease)).LeaseToken;
 
     private static async Task AddAsync(IJobStore store, string name)
     {

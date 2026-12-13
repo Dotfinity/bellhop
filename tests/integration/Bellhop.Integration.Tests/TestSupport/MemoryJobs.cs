@@ -12,8 +12,6 @@ internal static class MemoryJobs
 {
     public static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
 
-    public static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
-
     private static readonly TimeSpan _fiveMinutes = TimeSpan.FromMinutes(5);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -52,17 +50,7 @@ internal static class MemoryJobs
             default:
                 var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", [queue], ["PlainJob"], Lease), Ct))!;
                 claimed.Job.Id.Should().Be(id);
-                var ended = state switch
-                {
-                    JobState.Processing => true,
-                    JobState.Succeeded => await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct) is not null,
-                    JobState.Failed => await store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, "node-a", Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
-                    JobState.DeadLettered => await store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, "node-a", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
-                    _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
-                };
-                ended.Should().BeTrue();
+                await ConformanceJobs.EndRunAsync(store, claimed, state, "node-a");
                 break;
         }
 

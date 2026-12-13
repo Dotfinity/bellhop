@@ -21,8 +21,6 @@ internal static class UniqueKeyRaceChecks
 
     private static readonly TimeSpan _lease = TimeSpan.FromMinutes(10);
 
-    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
-
     private static readonly ImmutableArray<DuplicatePolicy> _policies = [DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -149,7 +147,7 @@ internal static class UniqueKeyRaceChecks
                 break;
             case 2:
                 var claim = (await store.ClaimJobByIdAsync(holder, "runner", _lease, Ct)).Claimed!;
-                (await store.MarkJobFailedAsync(holder, claim.LeaseToken, "runner", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+                (await store.MarkJobFailedAsync(holder, claim.LeaseToken, "runner", ConformanceJobs.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
                     .Should().NotBeNull();
                 break;
             default:

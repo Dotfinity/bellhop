@@ -16,8 +16,6 @@ internal static class ParameterChecks
 
     private static readonly TimeSpan _lease = TimeSpan.FromMinutes(10);
 
-    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>Parameters as an enqueue sets them: values of several JSON kinds, a non-ASCII one, and the longest key.</summary>
@@ -116,7 +114,7 @@ internal static class ParameterChecks
         foreach (var parameters in unkeepable)
         {
             await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(id, token, "runner", parameters, Ct)).Should().ThrowAsync<ArgumentException>();
-            await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", _failure, null, JobTransitionReason.PermanentFailure, parameters, Ct))
+            await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, null, JobTransitionReason.PermanentFailure, parameters, Ct))
                 .Should().ThrowAsync<ArgumentException>();
             await FluentActions.Awaiting(() => store.MarkJobCancelledAsync(id, token, "runner", null, parameters, Ct)).Should().ThrowAsync<ArgumentException>();
         }
@@ -130,8 +128,8 @@ internal static class ParameterChecks
         object? ended = outcome switch
         {
             "succeeded" => await store.MarkJobSucceededAsync(id, token, "runner", given, Ct),
-            "retried" => await store.MarkJobFailedAsync(id, token, "runner", _failure, TimeSpan.Zero, JobTransitionReason.Failed, given, Ct),
-            "dead-lettered" => await store.MarkJobFailedAsync(id, token, "runner", _failure, null, JobTransitionReason.AttemptsExhausted, given, Ct),
+            "retried" => await store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, TimeSpan.Zero, JobTransitionReason.Failed, given, Ct),
+            "dead-lettered" => await store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, null, JobTransitionReason.AttemptsExhausted, given, Ct),
             "cancelled" => await CancelAsync(store, id, token, given),
             _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Not an outcome of a run."),
         };

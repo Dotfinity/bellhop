@@ -21,8 +21,6 @@ internal static class ClaimRaceChecks
     /// <summary>A lease no check outlasts, so a claim's lease ends only when a check ends it.</summary>
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
 
-    private static readonly JobFailure _failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public static NewJob Job(int maxAttempts = 5) => new(Name, "{}", Queue, maxAttempts: maxAttempts);
@@ -216,8 +214,8 @@ internal static class ClaimRaceChecks
         List<(string Write, Func<JobId, string, Task<bool>> Accepted)> writes =
         [
             ("succeed", async (id, old) => await store.MarkJobSucceededAsync(id, old, "runner", null, Ct) is not null),
-            ("retry", async (id, old) => await store.MarkJobFailedAsync(id, old, "runner", _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct) is not null),
-            ("dead-letter", async (id, old) => await store.MarkJobFailedAsync(id, old, "runner", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null),
+            ("retry", async (id, old) => await store.MarkJobFailedAsync(id, old, "runner", ConformanceJobs.Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct) is not null),
+            ("dead-letter", async (id, old) => await store.MarkJobFailedAsync(id, old, "runner", ConformanceJobs.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null),
             ("cancel", async (id, old) => await store.MarkJobCancelledAsync(id, old, "runner", null, null, Ct) is not null),
             ("release", (id, old) => store.ReleaseJobAsync(id, old, "runner", Ct)),
             ("set progress", (id, old) => store.SetJobProgressAsync(id, old, 0.5, "half way", Ct)),
@@ -265,9 +263,9 @@ internal static class ClaimRaceChecks
     {
         (await store.RenewLeaseAsync(id, token, Lease, Ct)).Should().BeNull("the old token cannot renew: {0}", because);
         (await store.MarkJobSucceededAsync(id, token, "runner", null, Ct)).Should().BeNull("the old token cannot complete: {0}", because);
-        (await store.MarkJobFailedAsync(id, token, "runner", _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct))
+        (await store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct))
             .Should().BeNull("the old token cannot retry: {0}", because);
-        (await store.MarkJobFailedAsync(id, token, "runner", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+        (await store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
             .Should().BeNull("the old token cannot dead-letter: {0}", because);
         (await store.ReleaseJobAsync(id, token, "runner", Ct)).Should().BeFalse("the old token cannot release: {0}", because);
     }

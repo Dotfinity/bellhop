@@ -121,7 +121,7 @@ public sealed class NamespaceClaimRaceTests
                     0 => await store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, node, null, Ct) is not null,
                     1 => await store.ReleaseJobAsync(run.Job.Id, run.LeaseToken, node, Ct),
                     _ => await store.MarkJobFailedAsync(
-                        run.Job.Id, run.LeaseToken, node, MemoryJobs.Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct) is not null,
+                        run.Job.Id, run.LeaseToken, node, ConformanceJobs.Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct) is not null,
                 };
                 if (!ended)
                 {

@@ -13,7 +13,7 @@ public sealed class JobCountsStoreTests
     private static readonly TimeSpan _lease = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan _window = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan _tick = TimeSpan.FromTicks(1);
-    private static readonly JobFailure _failure = MemoryJobs.Failure;
+    private static readonly JobFailure _failure = ConformanceJobs.Failure;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
