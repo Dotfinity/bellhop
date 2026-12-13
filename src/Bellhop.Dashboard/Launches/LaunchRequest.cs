@@ -1,7 +1,6 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Text.Json;
 using Bellhop.Dashboard.Endpoints;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
@@ -9,10 +8,10 @@ using Bellhop.Storage;
 namespace Bellhop.Dashboard.Launches;
 
 /// <summary>
-/// The body of <c>POST {path}/api/launch</c>, read with JsonDocument, which needs no reflection: the job type's name, the
-/// payload as JSON text, the mode, and the mode's own properties, strings all, and the instant a schedule launch names.
-/// A null value is taken as not given. A problem names the property and why, and never quotes what was sent, except a
-/// time zone id the node does not know, checked for control characters and length first, as a recurring edit's is.
+/// The body of <c>POST {path}/api/launch</c>, read as an action's body is: the job type's name, the payload as JSON
+/// text, the mode, and the mode's own properties, strings all, and the instant a schedule launch names. A null value is
+/// taken as not given. A problem names the property and why, and never quotes what was sent, except a time zone id the
+/// node does not know, checked for control characters and length first, as a recurring edit's is.
 /// </summary>
 /// <param name="JobName">The name of the job type to launch.</param>
 /// <param name="Payload">The payload's JSON; <c>{}</c> when the request sent none.</param>
@@ -43,98 +42,39 @@ internal sealed record LaunchRequest(
 
     /// <summary>Reads <paramref name="json"/> into <paramref name="request"/>.</summary>
     /// <returns>Why the body is refused; null when it is read.</returns>
-    public static string? FindProblem(ReadOnlyMemory<byte> json, out LaunchRequest? request)
+    public static string? FindProblem(ReadOnlySpan<byte> json, out LaunchRequest? request)
     {
         request = null;
-        var notAnObject = $"The body is not a JSON object of a launch's properties: {string.Join(", ", Properties)}.";
-        JsonDocument document;
-        try
+        if (DashboardRequestBody.FindProblem(json, "a launch", Properties, [], ["payload"], out var values, out _) is { } problem)
         {
-            document = JsonDocument.Parse(json);
-        }
-        catch (JsonException)
-        {
-            return notAnObject;
+            return problem;
         }
 
-        using (document)
+        // Whether it is an object is the payload's own error, at its root; its JSON text starts with its first token.
+        var payload = values.Remove("payload", out var raw) ? raw : "{}";
+        if (!values.Remove("jobName", out var jobName))
         {
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return notAnObject;
-            }
-
-            var values = new Dictionary<string, string>(StringComparer.Ordinal);
-            var payload = "{}";
-            var payloadIsObject = true;
-            var given = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var property in document.RootElement.EnumerateObject())
-            {
-                var name = property.Name;
-                if (!Properties.Contains(name, StringComparer.Ordinal))
-                {
-                    return $"The body has a property a launch does not take; it takes only {string.Join(", ", Properties)}.";
-                }
-
-                if (!given.Add(name))
-                {
-                    return $"The body gives {name} more than once; give it at most once.";
-                }
-
-                var value = property.Value;
-                if (value.ValueKind == JsonValueKind.Null)
-                {
-                    continue;
-                }
-
-                if (name == "payload")
-                {
-                    // Whether it is an object is the payload's own error, at its root.
-                    payload = value.GetRawText();
-                    payloadIsObject = value.ValueKind == JsonValueKind.Object;
-                    continue;
-                }
-
-                if (value.ValueKind != JsonValueKind.String)
-                {
-                    return $"The body's {name} is not a string.";
-                }
-
-                try
-                {
-                    values[name] = value.GetString()!;
-                }
-                catch (InvalidOperationException)
-                {
-                    // An escape that is not valid UTF-16, such as a lone surrogate.
-                    return notAnObject;
-                }
-            }
-
-            if (!values.Remove("jobName", out var jobName))
-            {
-                return "The body has no jobName; give the name of a job type registered on this node.";
-            }
-
-            if (!values.Remove("mode", out var mode))
-            {
-                return "The body has no mode; give now, schedule or recurring.";
-            }
-
-            if (!ModeProperties.TryGetValue(mode, out var taken))
-            {
-                return "The body's mode is not now, schedule or recurring.";
-            }
-
-            if (values.Keys.FirstOrDefault(k => !taken.Contains(k, StringComparer.Ordinal)) is { } other)
-            {
-                return $"The body gives {other}, which the mode {mode} does not take; " +
-                    (taken.IsEmpty ? "it takes only jobName, payload and mode." : $"besides jobName, payload and mode it takes only {string.Join(", ", taken)}.");
-            }
-
-            request = new LaunchRequest(jobName, payload, payloadIsObject, mode, values);
-            return null;
+            return "The body has no jobName; give the name of a job type registered on this node.";
         }
+
+        if (!values.Remove("mode", out var mode))
+        {
+            return "The body has no mode; give now, schedule or recurring.";
+        }
+
+        if (!ModeProperties.TryGetValue(mode, out var taken))
+        {
+            return "The body's mode is not now, schedule or recurring.";
+        }
+
+        if (values.Keys.FirstOrDefault(k => !taken.Contains(k, StringComparer.Ordinal)) is { } other)
+        {
+            return $"The body gives {other}, which the mode {mode} does not take; " +
+                (taken.IsEmpty ? "it takes only jobName, payload and mode." : $"besides jobName, payload and mode it takes only {string.Join(", ", taken)}.");
+        }
+
+        request = new LaunchRequest(jobName, payload, payload.StartsWith('{'), mode, values);
+        return null;
     }
 
     /// <summary>

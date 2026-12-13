@@ -6,9 +6,9 @@ using Microsoft.AspNetCore.Http;
 namespace Bellhop.Dashboard.Endpoints;
 
 /// <summary>
-/// The JSON body of an operate action: one object whose properties are strings, whole numbers where the action says so,
-/// or null, read with Utf8JsonReader, which needs no reflection. A problem names the property and why, and never quotes
-/// what was sent.
+/// The JSON body of an operate action or a launch: one object whose properties are strings, whole numbers where the
+/// action says so, any JSON value where the caller says so, or null, read with Utf8JsonReader, which needs no
+/// reflection. A problem names the property and why, and never quotes what was sent.
 /// </summary>
 internal static class DashboardRequestBody
 {
@@ -16,6 +16,8 @@ internal static class DashboardRequestBody
     public const int MaxBytes = 16 * 1024;
 
     public const string TooLarge = "The body is larger than 16 KiB, the most an action takes.";
+
+    private const string _thisAction = "this action";
 
     /// <summary>
     /// The body, or null when it is larger than <paramref name="maxBytes"/>; what lies past the limit is not read. The
@@ -56,7 +58,7 @@ internal static class DashboardRequestBody
     /// <returns>Why the body is refused; null when it is read.</returns>
     public static string? FindProblem(
         ReadOnlySpan<byte> json, ImmutableArray<string> properties, ImmutableArray<string> numbers, out Dictionary<string, string> values) =>
-        FindProblem(json, properties, numbers, out values, out _);
+        FindProblem(json, _thisAction, properties, numbers, [], out values, out _);
 
     /// <summary>
     /// Reads the body as <see cref="FindProblem(ReadOnlySpan{byte}, ImmutableArray{string}, ImmutableArray{string}, out Dictionary{string, string})"/>
@@ -69,10 +71,33 @@ internal static class DashboardRequestBody
         ImmutableArray<string> properties,
         ImmutableArray<string> numbers,
         out Dictionary<string, string> values,
+        out HashSet<string> given) =>
+        FindProblem(json, _thisAction, properties, numbers, [], out values, out given);
+
+    /// <summary>
+    /// Reads the body as <see cref="FindProblem(ReadOnlySpan{byte}, ImmutableArray{string}, ImmutableArray{string}, out Dictionary{string, string}, out HashSet{string})"/>
+    /// does, for a body of <paramref name="subject"/>, where one of <paramref name="rawJson"/> is any JSON value, kept
+    /// as its JSON text for the caller to read.
+    /// </summary>
+    /// <param name="json">The body.</param>
+    /// <param name="subject">What the body is of, as a problem names it, such as "a launch".</param>
+    /// <param name="properties">Every property the body takes.</param>
+    /// <param name="numbers">The properties that are JSON numbers.</param>
+    /// <param name="rawJson">The properties that are any JSON value.</param>
+    /// <param name="values">Each property given with a value, by its name.</param>
+    /// <param name="given">Each property the body has, those given as null included.</param>
+    /// <returns>Why the body is refused; null when it is read.</returns>
+    public static string? FindProblem(
+        ReadOnlySpan<byte> json,
+        string subject,
+        ImmutableArray<string> properties,
+        ImmutableArray<string> numbers,
+        ImmutableArray<string> rawJson,
+        out Dictionary<string, string> values,
         out HashSet<string> given)
     {
         values = new Dictionary<string, string>(StringComparer.Ordinal);
-        var notAnObject = $"The body is not a JSON object of this action's properties: {string.Join(", ", properties)}.";
+        var notAnObject = $"The body is not a JSON object of {subject}'s properties: {string.Join(", ", properties)}.";
         given = new HashSet<string>(StringComparer.Ordinal);
         var reader = new Utf8JsonReader(json);
         try
@@ -87,7 +112,7 @@ internal static class DashboardRequestBody
                 var name = reader.GetString() ?? string.Empty;
                 if (!properties.Contains(name, StringComparer.Ordinal))
                 {
-                    return $"The body has a property this action does not take; it takes only {string.Join(", ", properties)}.";
+                    return $"The body has a property {subject} does not take; it takes only {string.Join(", ", properties)}.";
                 }
 
                 if (!given.Add(name))
@@ -96,6 +121,19 @@ internal static class DashboardRequestBody
                 }
 
                 reader.Read();
+                if (rawJson.Contains(name, StringComparer.Ordinal))
+                {
+                    if (reader.TokenType != JsonTokenType.Null)
+                    {
+                        // A value's first token starts at its first byte, a string's at its opening quote.
+                        var start = (int)reader.TokenStartIndex;
+                        reader.Skip();
+                        values[name] = Encoding.UTF8.GetString(json[start..(int)reader.BytesConsumed]);
+                    }
+
+                    continue;
+                }
+
                 var number = numbers.Contains(name, StringComparer.Ordinal);
                 switch (reader.TokenType)
                 {
