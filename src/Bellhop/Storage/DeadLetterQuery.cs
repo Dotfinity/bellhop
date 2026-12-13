@@ -26,41 +26,10 @@ public sealed class DeadLetterQuery
         DateTimeOffset? deadLetteredFrom = null,
         DateTimeOffset? deadLetteredBefore = null)
     {
-        if (names is not null)
-        {
-            if (names.Count == 0)
-            {
-                throw new ArgumentException("The names are empty, so no job could match; pass null for any name.", nameof(names));
-            }
-
-            foreach (var name in names)
-            {
-                ArgumentNullException.ThrowIfNull(name, nameof(names));
-                if (NewJob.FindIdentifierProblem(name, NewJob.MaxNameLength) is { } problem)
-                {
-                    throw new ArgumentException($"A name is not one every store keeps. {problem}", nameof(names));
-                }
-            }
-
-            Names = [.. names];
-        }
-
-        if (queue is not null && NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } queueProblem)
-        {
-            throw new ArgumentException($"The queue is not one every store keeps. {queueProblem}", nameof(queue));
-        }
-
-        if (tag is not null && StoreText.FindProblem(tag, IJobIndex.MaxValueLength, allowBlank: true) is { } tagProblem)
-        {
-            throw new ArgumentException($"The tag is not a value the index keeps. {tagProblem}", nameof(tag));
-        }
-
-        if (deadLetteredFrom >= deadLetteredBefore)
-        {
-            throw new ArgumentException(
-                $"The time range starts at {deadLetteredFrom:O}, which is not earlier than its end {deadLetteredBefore:O}, so no job could match.",
-                nameof(deadLetteredFrom));
-        }
+        Names = JobFilterRules.RequireNames(names, nameof(names));
+        JobFilterRules.RequireQueue(queue, nameof(queue));
+        JobFilterRules.RequireTag(tag, nameof(tag));
+        JobFilterRules.RequireRange(deadLetteredFrom, deadLetteredBefore, nameof(deadLetteredFrom));
 
         Queue = queue;
         Tag = tag;

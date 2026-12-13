@@ -43,35 +43,9 @@ public sealed class JobQuery
             throw new ArgumentOutOfRangeException(nameof(state), "The state is not a defined job state.");
         }
 
-        if (names is not null)
-        {
-            if (names.Count == 0)
-            {
-                throw new ArgumentException("The names are empty, so no job could match; pass null for any name.", nameof(names));
-            }
-
-            foreach (var name in names)
-            {
-                ArgumentNullException.ThrowIfNull(name, nameof(names));
-                if (NewJob.FindIdentifierProblem(name, NewJob.MaxNameLength) is { } problem)
-                {
-                    throw new ArgumentException($"A name is not one every store keeps. {problem}", nameof(names));
-                }
-            }
-
-            Names = [.. names];
-        }
-
-        if (queue is not null && NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } queueProblem)
-        {
-            throw new ArgumentException($"The queue is not one every store keeps. {queueProblem}", nameof(queue));
-        }
-
-        if (tag is not null && StoreText.FindProblem(tag, IJobIndex.MaxValueLength, allowBlank: true) is { } tagProblem)
-        {
-            throw new ArgumentException($"The tag is not a value the index keeps. {tagProblem}", nameof(tag));
-        }
-
+        Names = JobFilterRules.RequireNames(names, nameof(names));
+        JobFilterRules.RequireQueue(queue, nameof(queue));
+        JobFilterRules.RequireTag(tag, nameof(tag));
         if (correlationId is not null
             && StoreText.FindProblem(correlationId, IJobIndex.MaxValueLength, allowBlank: true) is { } correlationProblem)
         {
@@ -79,12 +53,7 @@ public sealed class JobQuery
                 $"The correlation id is not a value the index keeps. {correlationProblem}", nameof(correlationId));
         }
 
-        if (createdFrom >= createdBefore)
-        {
-            throw new ArgumentException(
-                $"The time range starts at {createdFrom:O}, which is not earlier than its end {createdBefore:O}, so no job could match.",
-                nameof(createdFrom));
-        }
+        JobFilterRules.RequireRange(createdFrom, createdBefore, nameof(createdFrom));
 
         State = state;
         Queue = queue;
