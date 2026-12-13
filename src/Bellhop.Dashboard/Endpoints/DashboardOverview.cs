@@ -104,14 +104,10 @@ internal sealed class DashboardOverview(
         catch (Exception exception)
         {
             // Only one read runs at a time, so the streak has one owner.
-            if (_failures.Failed())
-            {
-                DashboardLog.OverviewReadFailed(logger, _display, _failures.Count, exception);
-            }
-            else
-            {
-                DashboardLog.OverviewReadStillFailing(logger, _display, _failures.Count, exception);
-            }
+            _failures.Log(
+                exception,
+                (count, e) => DashboardLog.OverviewReadFailed(logger, _display, count, e),
+                (count, e) => DashboardLog.OverviewReadStillFailing(logger, _display, count, e));
 
             lock (_gate)
             {

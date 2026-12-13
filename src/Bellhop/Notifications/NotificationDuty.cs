@@ -140,14 +140,10 @@ internal sealed class NotificationDuty(
             }
             catch (Exception exception)
             {
-                if (failures.Failed())
-                {
-                    BellhopLog.NotificationCheckFailed(logger, failures.Count, Interval, exception);
-                }
-                else
-                {
-                    BellhopLog.NotificationCheckStillFailing(logger, failures.Count, Interval, exception);
-                }
+                failures.Log(
+                    exception,
+                    (count, e) => BellhopLog.NotificationCheckFailed(logger, count, Interval, e),
+                    (count, e) => BellhopLog.NotificationCheckStillFailing(logger, count, Interval, e));
             }
 
             await Task.Delay(Interval, time, stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -324,14 +320,10 @@ internal sealed class NotificationDuty(
                 _ruleFailures.Add(evaluation.Rule.Name, streak = new FailureStreak(time));
             }
 
-            if (streak.Failed())
-            {
-                BellhopLog.NotificationRuleEvaluationFailed(logger, rule, streak.Count, exception);
-            }
-            else
-            {
-                BellhopLog.NotificationRuleEvaluationStillFailing(logger, rule, streak.Count, exception);
-            }
+            streak.Log(
+                exception,
+                (count, e) => BellhopLog.NotificationRuleEvaluationFailed(logger, rule, count, e),
+                (count, e) => BellhopLog.NotificationRuleEvaluationStillFailing(logger, rule, count, e));
 
             return true;
         }

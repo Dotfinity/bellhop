@@ -84,14 +84,10 @@ internal sealed class RecurringTriggerDuty(
             }
             catch (Exception exception)
             {
-                if (failures.Failed())
-                {
-                    BellhopLog.RecurringTriggerFailed(logger, failures.Count, interval, exception);
-                }
-                else
-                {
-                    BellhopLog.RecurringTriggerStillFailing(logger, failures.Count, interval, exception);
-                }
+                failures.Log(
+                    exception,
+                    (count, e) => BellhopLog.RecurringTriggerFailed(logger, count, interval, e),
+                    (count, e) => BellhopLog.RecurringTriggerStillFailing(logger, count, interval, e));
             }
 
             if (pass.RunAgain && ++passesAtOnce < MaxPassesAtOnce)

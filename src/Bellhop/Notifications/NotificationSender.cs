@@ -91,14 +91,10 @@ internal sealed class NotificationSender(
                 catch (Exception exception)
                 {
                     due = [];
-                    if (failures.Failed())
-                    {
-                        BellhopLog.NotificationSendingFailed(logger, failures.Count, PollInterval, exception);
-                    }
-                    else
-                    {
-                        BellhopLog.NotificationSendingStillFailing(logger, failures.Count, PollInterval, exception);
-                    }
+                    failures.Log(
+                        exception,
+                        (count, e) => BellhopLog.NotificationSendingFailed(logger, count, PollInterval, e),
+                        (count, e) => BellhopLog.NotificationSendingStillFailing(logger, count, PollInterval, e));
                 }
 
                 if (due.Count > 0)

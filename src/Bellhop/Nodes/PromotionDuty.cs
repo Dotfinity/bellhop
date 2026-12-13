@@ -99,14 +99,10 @@ internal sealed class PromotionDuty(
             catch (Exception exception)
             {
                 health.Promotion.PassFailed();
-                if (failures.Failed())
-                {
-                    BellhopLog.PromotionFailed(logger, failures.Count, interval, exception);
-                }
-                else
-                {
-                    BellhopLog.PromotionStillFailing(logger, failures.Count, interval, exception);
-                }
+                failures.Log(
+                    exception,
+                    (count, e) => BellhopLog.PromotionFailed(logger, count, interval, e),
+                    (count, e) => BellhopLog.PromotionStillFailing(logger, count, interval, e));
             }
 
             // A whole PollInterval's wait is enough on its own: an idle node's timer may fire a little before the
@@ -132,14 +128,10 @@ internal sealed class PromotionDuty(
                 }
                 catch (Exception exception)
                 {
-                    if (occurrenceFailures.Failed())
-                    {
-                        BellhopLog.WaitingOccurrencesStartFailed(logger, occurrenceFailures.Count, interval, exception);
-                    }
-                    else
-                    {
-                        BellhopLog.WaitingOccurrencesStillFailing(logger, occurrenceFailures.Count, interval, exception);
-                    }
+                    occurrenceFailures.Log(
+                        exception,
+                        (count, e) => BellhopLog.WaitingOccurrencesStartFailed(logger, count, interval, e),
+                        (count, e) => BellhopLog.WaitingOccurrencesStillFailing(logger, count, interval, e));
                 }
             }
 

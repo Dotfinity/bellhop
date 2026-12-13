@@ -53,14 +53,10 @@ internal sealed class CancellationWatch(IJobStore store, NodeIdentity node, Time
             }
             catch (Exception exception)
             {
-                if (failures.Failed())
-                {
-                    BellhopLog.CancellationCheckFailed(logger, failures.Count, interval, exception);
-                }
-                else
-                {
-                    BellhopLog.CancellationCheckStillFailing(logger, failures.Count, interval, exception);
-                }
+                failures.Log(
+                    exception,
+                    (count, e) => BellhopLog.CancellationCheckFailed(logger, count, interval, e),
+                    (count, e) => BellhopLog.CancellationCheckStillFailing(logger, count, interval, e));
             }
         }
     }

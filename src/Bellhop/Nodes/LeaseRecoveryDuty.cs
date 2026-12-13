@@ -97,14 +97,10 @@ internal sealed class LeaseRecoveryDuty(
             catch (Exception exception)
             {
                 health.Recovery.PassFailed();
-                if (failures.Failed())
-                {
-                    BellhopLog.LeaseRecoveryFailed(logger, failures.Count, interval, exception);
-                }
-                else
-                {
-                    BellhopLog.LeaseRecoveryStillFailing(logger, failures.Count, interval, exception);
-                }
+                failures.Log(
+                    exception,
+                    (count, e) => BellhopLog.LeaseRecoveryFailed(logger, count, interval, e),
+                    (count, e) => BellhopLog.LeaseRecoveryStillFailing(logger, count, interval, e));
             }
 
             if (fullBatch)

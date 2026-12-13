@@ -91,14 +91,10 @@ internal sealed class NodeSampler(IOptions<BellhopOptions> options, NodeIdentity
             }
             catch (Exception exception)
             {
-                if (failures.Failed())
-                {
-                    BellhopLog.NodeSampleWriteFailed(logger, failures.Count, interval, exception);
-                }
-                else
-                {
-                    BellhopLog.NodeSampleWriteStillFailing(logger, failures.Count, interval, exception);
-                }
+                failures.Log(
+                    exception,
+                    (count, e) => BellhopLog.NodeSampleWriteFailed(logger, count, interval, e),
+                    (count, e) => BellhopLog.NodeSampleWriteStillFailing(logger, count, interval, e));
             }
         }
     }

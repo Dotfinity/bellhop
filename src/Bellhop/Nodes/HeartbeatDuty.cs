@@ -137,14 +137,10 @@ internal sealed class HeartbeatDuty(
             }
             catch (Exception exception)
             {
-                if (reconcileFailures.Failed())
-                {
-                    BellhopLog.RecurringReconciliationFailed(logger, reconcileFailures.Count, interval, exception);
-                }
-                else
-                {
-                    BellhopLog.RecurringReconciliationStillFailing(logger, reconcileFailures.Count, interval, exception);
-                }
+                reconcileFailures.Log(
+                    exception,
+                    (count, e) => BellhopLog.RecurringReconciliationFailed(logger, count, interval, e),
+                    (count, e) => BellhopLog.RecurringReconciliationStillFailing(logger, count, interval, e));
             }
 
             try
@@ -170,14 +166,10 @@ internal sealed class HeartbeatDuty(
             }
             catch (Exception exception)
             {
-                if (heartbeatFailures.Failed())
-                {
-                    BellhopLog.NodeHeartbeatFailed(logger, heartbeatFailures.Count, interval, settings.NodeLostAfter, exception);
-                }
-                else
-                {
-                    BellhopLog.NodeHeartbeatStillFailing(logger, heartbeatFailures.Count, interval, exception);
-                }
+                heartbeatFailures.Log(
+                    exception,
+                    (count, e) => BellhopLog.NodeHeartbeatFailed(logger, count, interval, settings.NodeLostAfter, e),
+                    (count, e) => BellhopLog.NodeHeartbeatStillFailing(logger, count, interval, e));
             }
 
             var fullBatch = false;
@@ -197,14 +189,10 @@ internal sealed class HeartbeatDuty(
                 }
                 catch (Exception exception)
                 {
-                    if (returnFailures.Failed())
-                    {
-                        BellhopLog.UnroutableReturnFailed(logger, returnFailures.Count, interval, exception);
-                    }
-                    else
-                    {
-                        BellhopLog.UnroutableReturnStillFailing(logger, returnFailures.Count, interval, exception);
-                    }
+                    returnFailures.Log(
+                        exception,
+                        (count, e) => BellhopLog.UnroutableReturnFailed(logger, count, interval, e),
+                        (count, e) => BellhopLog.UnroutableReturnStillFailing(logger, count, interval, e));
                 }
 
                 try
@@ -221,14 +209,10 @@ internal sealed class HeartbeatDuty(
                 }
                 catch (Exception exception)
                 {
-                    if (sweepFailures.Failed())
-                    {
-                        BellhopLog.UnroutableSweepFailed(logger, sweepFailures.Count, interval, exception);
-                    }
-                    else
-                    {
-                        BellhopLog.UnroutableSweepStillFailing(logger, sweepFailures.Count, interval, exception);
-                    }
+                    sweepFailures.Log(
+                        exception,
+                        (count, e) => BellhopLog.UnroutableSweepFailed(logger, count, interval, e),
+                        (count, e) => BellhopLog.UnroutableSweepStillFailing(logger, count, interval, e));
                 }
 
                 try
@@ -253,14 +237,10 @@ internal sealed class HeartbeatDuty(
                         reseeding?.Reseeded(pass);
                     }
 
-                    if (reconcileFailures.Failed())
-                    {
-                        BellhopLog.RecurringReconciliationFailed(logger, reconcileFailures.Count, interval, exception);
-                    }
-                    else
-                    {
-                        BellhopLog.RecurringReconciliationStillFailing(logger, reconcileFailures.Count, interval, exception);
-                    }
+                    reconcileFailures.Log(
+                        exception,
+                        (count, e) => BellhopLog.RecurringReconciliationFailed(logger, count, interval, e),
+                        (count, e) => BellhopLog.RecurringReconciliationStillFailing(logger, count, interval, e));
                 }
             }
 

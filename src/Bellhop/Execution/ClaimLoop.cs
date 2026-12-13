@@ -523,14 +523,10 @@ internal sealed class ClaimLoop(
             catch (Exception exception)
             {
                 health.Claims.PassFailed();
-                if (failures.Failed())
-                {
-                    BellhopLog.ClaimFailed(logger, failures.Count, interval, exception);
-                }
-                else
-                {
-                    BellhopLog.ClaimStillFailing(logger, failures.Count, interval, exception);
-                }
+                failures.Log(
+                    exception,
+                    (count, e) => BellhopLog.ClaimFailed(logger, count, interval, e),
+                    (count, e) => BellhopLog.ClaimStillFailing(logger, count, interval, e));
             }
 
             if (claimed is null)

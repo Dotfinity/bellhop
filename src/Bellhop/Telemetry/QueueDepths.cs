@@ -114,14 +114,10 @@ internal sealed class QueueDepths(NodeStore node, TimeProvider time, IOptions<Be
         }
         catch (Exception exception)
         {
-            if (_failures.Failed())
-            {
-                BellhopLog.QueueDepthReadFailed(logger, _failures.Count, exception);
-            }
-            else
-            {
-                BellhopLog.QueueDepthReadStillFailing(logger, _failures.Count, exception);
-            }
+            _failures.Log(
+                exception,
+                (count, e) => BellhopLog.QueueDepthReadFailed(logger, count, e),
+                (count, e) => BellhopLog.QueueDepthReadStillFailing(logger, count, e));
         }
         finally
         {
