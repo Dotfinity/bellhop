@@ -25,41 +25,20 @@ namespace Bellhop.Nodes;
 /// </remarks>
 internal sealed class NodeSampler(IOptions<BellhopOptions> options, NodeIdentity node, TimeProvider time, ILogger<NodeSampler> logger) : IDisposable
 {
-    private StopSignal? _stopping;
-    private Task? _loop;
+    private readonly DutyLoop _loop = new();
 
     /// <summary>Starts sampling, on a node that is running; <paramref name="worker"/> is null on a node without the worker.</summary>
     public void Start(IJobStore store, BellhopWorker? worker)
     {
         ArgumentNullException.ThrowIfNull(store);
-        if (_loop is not null)
-        {
-            return;
-        }
-
-        var stopping = _stopping = new StopSignal();
-        _loop = Task.Run(() => SampleAsync(store, worker, stopping.Token), CancellationToken.None);
+        _loop.Start(stopping => SampleAsync(store, worker, stopping));
     }
 
     /// <summary>Stops sampling and waits for a write under way, which is cancelled, to end.</summary>
-    public async Task StopAsync(CancellationToken ct)
-    {
-        if (Volatile.Read(ref _loop) is not { } loop || Volatile.Read(ref _stopping) is not { } stopping)
-        {
-            return;
-        }
-
-        await stopping.SignalAsync().ConfigureAwait(false);
-        await loop.WaitAsync(ct).ConfigureAwait(false);
-        if (Interlocked.CompareExchange(ref _loop, null, loop) == loop)
-        {
-            Interlocked.CompareExchange(ref _stopping, null, stopping);
-            stopping.Dispose();
-        }
-    }
+    public Task StopAsync(CancellationToken ct) => _loop.StopAsync(ct);
 
     /// <summary>Ends sampling the host disposes without stopping it first.</summary>
-    public void Dispose() => Volatile.Read(ref _stopping)?.Dispose();
+    public void Dispose() => _loop.Dispose();
 
     // The loop never faults: a stop that awaits it must not throw in place of the drain's own outcome.
     private async Task SampleAsync(IJobStore store, BellhopWorker? worker, CancellationToken stopping)

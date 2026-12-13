@@ -53,12 +53,11 @@ internal sealed class HeartbeatDuty(
     /// <summary>The longest the record of a clean stop may take: a slow store must not hold up the node's stop.</summary>
     public static readonly TimeSpan StoreCallLimit = TimeSpan.FromSeconds(5);
 
-    private StopSignal? _stopping;
-    private Task? _loop;
+    private readonly DutyLoop _loop = new();
     private IJobStore? _store;
 
     /// <summary>Whether the duty is running, or not started yet: false once its loop has ended or faulted.</summary>
-    public bool IsAlive => Volatile.Read(ref _loop) is not { IsCompleted: true };
+    public bool IsAlive => _loop.IsAlive;
 
     /// <summary>How often the node sends a heartbeat: LeaseDuration / 3, or NodeLostAfter / 3 when that is shorter.</summary>
     public static TimeSpan IntervalFor(BellhopOptions options)
@@ -71,15 +70,11 @@ internal sealed class HeartbeatDuty(
     public void Start(IJobStore store)
     {
         ArgumentNullException.ThrowIfNull(store);
-        if (_loop is not null)
-        {
-            return;
-        }
-
         var heartbeat = Heartbeat();
-        _store = store;
-        var stopping = _stopping = new StopSignal();
-        _loop = Task.Run(() => RunAsync(store, heartbeat, stopping.Token), CancellationToken.None);
+        if (_loop.Start(stopping => RunAsync(store, heartbeat, stopping)))
+        {
+            _store = store;
+        }
     }
 
     /// <summary>
@@ -89,14 +84,7 @@ internal sealed class HeartbeatDuty(
     /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
-        if (Volatile.Read(ref _loop) is not { } loop || Volatile.Read(ref _stopping) is not { } stopping)
-        {
-            return;
-        }
-
-        await stopping.SignalAsync().ConfigureAwait(false);
-        await loop.WaitAsync(ct).ConfigureAwait(false);
-        if (Ended(loop, stopping) && _store is { } store)
+        if (await _loop.StopAsync(ct).ConfigureAwait(false) && _store is { } store)
         {
             await RecordStoppedAsync(store, ct).ConfigureAwait(false);
         }
@@ -105,20 +93,7 @@ internal sealed class HeartbeatDuty(
     private NodeHeartbeat Heartbeat() => new(node.Id, jobs.HandledNames(), recurring.Hashes());
 
     /// <summary>Ends a duty the host disposes without stopping it first, or while a stop is still running.</summary>
-    public void Dispose() => Volatile.Read(ref _stopping)?.Dispose();
-
-    // Only the first stop to see the loop end clears it, so a later start runs a new loop.
-    private bool Ended(Task loop, StopSignal stopping)
-    {
-        if (Interlocked.CompareExchange(ref _loop, null, loop) != loop)
-        {
-            return false;
-        }
-
-        Interlocked.CompareExchange(ref _stopping, null, stopping);
-        stopping.Dispose();
-        return true;
-    }
+    public void Dispose() => _loop.Dispose();
 
     private async Task RecordStoppedAsync(IJobStore store, CancellationToken ct)
     {

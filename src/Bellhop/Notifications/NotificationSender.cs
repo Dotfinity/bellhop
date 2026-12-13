@@ -49,45 +49,24 @@ internal sealed class NotificationSender(
     private const string _unknownChannel = "(unknown)";
     private const string _noHost = "(none)";
 
-    private StopSignal? _stopping;
-    private Task? _loop;
+    private readonly DutyLoop _loop = new();
 
     /// <summary>Starts sending; <paramref name="heldLease"/> gives the lease the duty holds now, null while it holds none.</summary>
     public void Start(IJobStore store, Func<NotificationLease?> heldLease)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(heldLease);
-        if (_loop is not null)
-        {
-            return;
-        }
-
-        var stopping = _stopping = new StopSignal();
-        _loop = Task.Run(() => RunAsync(store, heldLease, stopping.Token), CancellationToken.None);
+        _loop.Start(stopping => RunAsync(store, heldLease, stopping));
     }
 
     /// <summary>
     /// Stops sending and waits for the sends in progress to end: a send the stop cancels records no outcome and stays as
     /// claimed; an outcome already known is written, waiting at most <see cref="NotificationDuty.StoreCallLimit"/>.
     /// </summary>
-    public async Task StopAsync(CancellationToken ct)
-    {
-        if (Volatile.Read(ref _loop) is not { } loop || Volatile.Read(ref _stopping) is not { } stopping)
-        {
-            return;
-        }
-
-        await stopping.SignalAsync().ConfigureAwait(false);
-        await loop.WaitAsync(ct).ConfigureAwait(false);
-        if (Interlocked.CompareExchange(ref _loop, null, loop) == loop)
-        {
-            Interlocked.CompareExchange(ref _stopping, null, stopping);
-            stopping.Dispose();
-        }
-    }
+    public Task StopAsync(CancellationToken ct) => _loop.StopAsync(ct);
 
     /// <summary>Ends a sender the host disposes without stopping it first.</summary>
-    public void Dispose() => Volatile.Read(ref _stopping)?.Dispose();
+    public void Dispose() => _loop.Dispose();
 
     private async Task RunAsync(IJobStore store, Func<NotificationLease?> heldLease, CancellationToken stopping)
     {

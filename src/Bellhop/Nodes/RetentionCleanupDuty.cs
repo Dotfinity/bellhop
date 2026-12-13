@@ -54,8 +54,7 @@ internal sealed class RetentionCleanupDuty(
     /// <summary>How long a run waits after a full batch before it asks for the next.</summary>
     public static readonly TimeSpan BatchPause = TimeSpan.FromSeconds(1);
 
-    private StopSignal? _stopping;
-    private Task? _loop;
+    private readonly DutyLoop _loop = new();
 
     // What the run in progress has removed, for its log entries. Only the loop touches them.
     private int _succeeded;
@@ -64,50 +63,24 @@ internal sealed class RetentionCleanupDuty(
     private int _batches;
 
     /// <summary>Whether the duty is running, or not started yet: false once its loop has ended or faulted.</summary>
-    public bool IsAlive => Volatile.Read(ref _loop) is not { IsCompleted: true };
+    public bool IsAlive => _loop.IsAlive;
 
     private int Removed => _succeeded + _cancelled + _deadLettered;
 
     public void Start(IJobStore store)
     {
         ArgumentNullException.ThrowIfNull(store);
-        if (_loop is not null)
-        {
-            return;
-        }
-
-        var stopping = _stopping = new StopSignal();
-        _loop = Task.Run(() => RunAsync(store, stopping.Token), CancellationToken.None);
+        _loop.Start(stopping => RunAsync(store, stopping));
     }
 
     /// <summary>
     /// Stops the duty and waits for the store call in progress, if any, to end. A second stop, made while the first is
     /// still waiting, waits for the same call.
     /// </summary>
-    public async Task StopAsync(CancellationToken ct)
-    {
-        if (Volatile.Read(ref _loop) is not { } loop || Volatile.Read(ref _stopping) is not { } stopping)
-        {
-            return;
-        }
-
-        await stopping.SignalAsync().ConfigureAwait(false);
-        await loop.WaitAsync(ct).ConfigureAwait(false);
-        Ended(loop, stopping);
-    }
+    public Task StopAsync(CancellationToken ct) => _loop.StopAsync(ct);
 
     /// <summary>Ends a duty the host disposes without stopping it first, or while a stop is still running.</summary>
-    public void Dispose() => Volatile.Read(ref _stopping)?.Dispose();
-
-    // Only the first stop to see the loop end clears it, so a later start runs a new loop.
-    private void Ended(Task loop, StopSignal stopping)
-    {
-        if (Interlocked.CompareExchange(ref _loop, null, loop) == loop)
-        {
-            Interlocked.CompareExchange(ref _stopping, null, stopping);
-            stopping.Dispose();
-        }
-    }
+    public void Dispose() => _loop.Dispose();
 
     private async Task RunAsync(IJobStore store, CancellationToken stopping)
     {

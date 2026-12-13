@@ -67,8 +67,7 @@ internal sealed class NotificationDuty(
     /// <summary>The most evaluations of one rule in a pass, while the store finds more to fire.</summary>
     public const int MaxEvaluationsPerRule = 10;
 
-    private StopSignal? _stopping;
-    private Task? _loop;
+    private readonly DutyLoop _loop = new();
     private IJobStore? _store;
 
     // The lease this node holds, and the rules it published under it. Only the loop writes them while it runs; the
@@ -99,15 +98,11 @@ internal sealed class NotificationDuty(
     public void Start(IJobStore store)
     {
         ArgumentNullException.ThrowIfNull(store);
-        if (_loop is not null)
+        if (_loop.Start(stopping => RunAsync(store, stopping)))
         {
-            return;
+            _store = store;
+            sender.Start(store, () => HeldLease);
         }
-
-        _store = store;
-        var stopping = _stopping = new StopSignal();
-        _loop = Task.Run(() => RunAsync(store, stopping.Token), CancellationToken.None);
-        sender.Start(store, () => HeldLease);
     }
 
     /// <summary>
@@ -117,23 +112,14 @@ internal sealed class NotificationDuty(
     /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
-        if (Volatile.Read(ref _loop) is not { } loop || Volatile.Read(ref _stopping) is not { } stopping)
+        if (await _loop.StopAsync(ct, alongside: sender.StopAsync).ConfigureAwait(false) && _store is { } store)
         {
-            return;
-        }
-
-        await stopping.SignalAsync().ConfigureAwait(false);
-        await Task.WhenAll(loop.WaitAsync(ct), sender.StopAsync(ct)).ConfigureAwait(false);
-        if (Interlocked.CompareExchange(ref _loop, null, loop) == loop)
-        {
-            Interlocked.CompareExchange(ref _stopping, null, stopping);
-            stopping.Dispose();
-            await ReleaseAsync("because it is stopping", ct).ConfigureAwait(false);
+            await ReleaseAsync(store, "because it is stopping", ct).ConfigureAwait(false);
         }
     }
 
     /// <summary>Ends a duty the host disposes without stopping it first, or while a stop is still running.</summary>
-    public void Dispose() => Volatile.Read(ref _stopping)?.Dispose();
+    public void Dispose() => _loop.Dispose();
 
     private async Task RunAsync(IJobStore store, CancellationToken stopping)
     {
@@ -180,7 +166,7 @@ internal sealed class NotificationDuty(
             if (_lease is { } held)
             {
                 await store.PublishNotificationRulesAsync(held.Token, [], stopping).ConfigureAwait(false);
-                await ReleaseAsync("because it has no notification rules", stopping).ConfigureAwait(false);
+                await ReleaseAsync(store, "because it has no notification rules", stopping).ConfigureAwait(false);
             }
 
             return;
@@ -413,9 +399,9 @@ internal sealed class NotificationDuty(
         BellhopLog.NotificationLeaseLost(logger);
     }
 
-    private async Task ReleaseAsync(string reason, CancellationToken ct)
+    private async Task ReleaseAsync(IJobStore store, string reason, CancellationToken ct)
     {
-        if (_lease is not { } lease || _store is not { } store)
+        if (_lease is not { } lease)
         {
             return;
         }
