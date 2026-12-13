@@ -60,8 +60,6 @@ namespace Bellhop.PostgreSql.Storage;
 /// </remarks>
 internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposable
 {
-    private const int _idLength = 19;
-
     // A statement that loses a race on the unique index to a write it could not see is run again; after this many, the
     // key is changing faster than the store can decide, and the call fails. The count is per call, so a bulk call of many
     // contended keys shares it among them.
@@ -370,12 +368,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
             if (row.Created is { } created)
             {
-                return new JobCreation(ToJobId(created), JobCreationOutcome.Created);
+                return new JobCreation(SqlStoreIds.ToJobId(created), JobCreationOutcome.Created);
             }
 
             if (row.Holder is { } holder)
             {
-                return new JobCreation(ToJobId(holder), row.Rescheduled ? JobCreationOutcome.Rescheduled : JobCreationOutcome.Duplicate);
+                return new JobCreation(SqlStoreIds.ToJobId(holder), row.Rescheduled ? JobCreationOutcome.Rescheduled : JobCreationOutcome.Duplicate);
             }
         }
 
@@ -488,7 +486,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             {
                 // Only a job with a unique key has a holder, so the refused job has one.
                 var refused = jobs[(int)ordinal - 1];
-                throw new DuplicateJobException(refused.Name, refused.UniqueKey!, ToJobId(refusedHolder));
+                throw new DuplicateJobException(refused.Name, refused.UniqueKey!, SqlStoreIds.ToJobId(refusedHolder));
             }
 
             var creations = new JobCreation[jobs.Count];
@@ -496,8 +494,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             {
                 creations[index] = rows[index] switch
                 {
-                    { Created: { } created } => new JobCreation(ToJobId(created), JobCreationOutcome.Created),
-                    { Holder: { } holder } => new JobCreation(ToJobId(holder), JobCreationOutcome.Duplicate),
+                    { Created: { } created } => new JobCreation(SqlStoreIds.ToJobId(created), JobCreationOutcome.Created),
+                    { Holder: { } holder } => new JobCreation(SqlStoreIds.ToJobId(holder), JobCreationOutcome.Duplicate),
                     _ => throw new InvalidOperationException(
                         "A statement of the Bellhop PostgreSQL store neither created a job nor named the holder of its key; " +
                         "the schema may have been changed by hand."),
@@ -515,7 +513,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -546,7 +544,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         {
             if (!reader.IsDBNull(0))
             {
-                promoted.Add(ToJobId(reader.GetInt64(0)));
+                promoted.Add(SqlStoreIds.ToJobId(reader.GetInt64(0)));
             }
             else if (!reader.IsDBNull(2))
             {
@@ -635,7 +633,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(leaseToken);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -648,7 +646,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             command,
             static reader => (reader.GetBoolean(0), reader.IsDBNull(1) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(1)),
             ct).ConfigureAwait(false);
-        return fits ? renewed : throw LeasePastLatestTime(nameof(leaseDuration), leaseDuration);
+        return fits ? renewed : throw StoreArguments.LeasePastLatestTime(nameof(leaseDuration), leaseDuration);
     }
 
     /// <inheritdoc/>
@@ -681,7 +679,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -705,7 +703,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         JobTransition.RequireNode(node, nameof(node));
         var (keys, values) = SplitParameters(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -762,7 +760,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         var (keys, values) = SplitParameters(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -802,7 +800,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -836,7 +834,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             moved = await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
         }
 
-        var finished = moved.Where(static job => job.State != JobState.Enqueued).Select(static job => ToId(job.Id)).ToArray();
+        var finished = moved.Where(static job => job.State != JobState.Enqueued).Select(static job => SqlStoreIds.ToId(job.Id)).ToArray();
         var continuations = ResolvedContinuations.None;
         if (finished.Length > 0)
         {
@@ -857,7 +855,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return false;
         }
@@ -876,7 +874,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(jobId);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -893,7 +891,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         await using var command = Command(_sql.GetCancellationRequests);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
-        return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, static reader => SqlStoreIds.ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -906,7 +904,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         JobTransition.RequireNode(node, nameof(node));
         var (keys, values) = SplitParameters(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -943,7 +941,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return false;
         }
@@ -966,7 +964,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         JobTransition.RequireNode(node, nameof(node));
         JobRequeue.RequireFinished(requiredState, nameof(requiredState));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -996,7 +994,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 var holder = reader.IsDBNull(2 + StoreSql.JobColumnCount) ? (long?)null : reader.GetInt64(2 + StoreSql.JobColumnCount);
                 var stateAllows = requiredState is { } required ? previous == required : JobRequeue.IsFinished(previous);
                 return stateAllows && holder is { } holderId
-                    ? new JobRequeue(job, previous, JobRequeueOutcome.KeyHeld, ToJobId(holderId))
+                    ? new JobRequeue(job, previous, JobRequeueOutcome.KeyHeld, SqlStoreIds.ToJobId(holderId))
                     : new JobRequeue(job, previous, JobRequeueOutcome.StateRefused);
             }
             catch (PostgresException exception) when (IsUniqueKeyViolation(exception))
@@ -1030,7 +1028,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "from", NpgsqlDbType.TimestampTz, query.DeadLetteredFrom);
         Add(p, "before", NpgsqlDbType.TimestampTz, query.DeadLetteredBefore);
         Add(p, "size", NpgsqlDbType.Integer, page.Size);
-        return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, static reader => SqlStoreIds.ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1046,7 +1044,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(jobId);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -1082,7 +1080,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         IReadOnlyList<BatchInfo> batches = [];
-        if (BatchRules.IsMember(found.BatchId, found.ContinuationCondition) && TryParseBatchId(found.BatchId!, out var batchId))
+        if (BatchRules.IsMember(found.BatchId, found.ContinuationCondition) && SqlStoreIds.TryParseBatch(found.BatchId!, out var batchId))
         {
             await using var move = new NpgsqlBatch(connection, transaction);
             var locks = BatchCommand(_sql.LockGivenBatches);
@@ -1100,13 +1098,13 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return new JobDeletion(found, ToResolved(cancelled, batches));
+        return new JobDeletion(found, ContinuationRules.ToResolved(cancelled, batches));
     }
 
     /// <inheritdoc/>
     public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct)
     {
-        RequireQueue(queue);
+        StoreArguments.RequireQueue(queue);
         ct.ThrowIfCancellationRequested();
         return ChangeQueueAsync(queue, current => (paused, current?.ConcurrencyLimit), ct);
     }
@@ -1114,7 +1112,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <inheritdoc/>
     public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct)
     {
-        RequireQueue(queue);
+        StoreArguments.RequireQueue(queue);
         if (limit is { } value)
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(value, 1, nameof(limit));
@@ -1203,7 +1201,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         Add(command.Parameters, "node", NpgsqlDbType.Text, heartbeat.Node);
         AddChannel(command.Parameters);
-        return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, static reader => SqlStoreIds.ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1468,7 +1466,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 RecurringJobName = recurringJobName,
                 State = (RecurringOccurrenceState)reader.GetInt32(1),
                 ScheduledFor = reader.GetFieldValue<DateTimeOffset>(2),
-                JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+                JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
                 SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
             },
             ct).ConfigureAwait(false);
@@ -1495,7 +1493,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                     RecurringJobName = recurringJobName,
                     State = (RecurringOccurrenceState)reader.GetInt32(1),
                     ScheduledFor = reader.GetFieldValue<DateTimeOffset>(2),
-                    JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+                    JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
                     SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
                 },
                 JobState = reader.IsDBNull(5) ? null : (JobState)reader.GetInt32(5),
@@ -1557,7 +1555,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return new JobRemoval(removed, ToResolved(cancelled));
+        return new JobRemoval(removed, ContinuationRules.ToResolved(cancelled));
     }
 
     private static void AddRetentions(NpgsqlParameterCollection parameters, TimeSpan succeeded, TimeSpan cancelled, TimeSpan deadLettered)
@@ -1601,7 +1599,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Kind = (RecurringJobOutcomeKind)reader.GetInt32(0),
         OccurrenceId = reader.GetInt64(1),
         ScheduledFor = reader.GetFieldValue<DateTimeOffset>(2),
-        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+        JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
         SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
         At = reader.GetFieldValue<DateTimeOffset>(5),
     };
@@ -1683,7 +1681,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             }
         }
 
-        if (StopReason(read, replacement) is { } reason)
+        if (RecurringRules.StopReason(read, replacement) is { } reason)
         {
             await SkipWaitingAsync(connection, transaction, read.Name, reason, int.MaxValue, ct).ConfigureAwait(false);
         }
@@ -1742,7 +1740,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         JobTransition.RequireNode(node, nameof(node));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return new JobClaimById(JobClaimByIdOutcome.NotEnqueued);
         }
@@ -2129,7 +2127,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         long? jobId = null;
         if (launch.JobId is { } given)
         {
-            jobId = TryParseId(given, out var id) ? id : throw NewLaunch.ForeignJobId(nameof(launch));
+            jobId = SqlStoreIds.TryParse(given, out var id) ? id : throw NewLaunch.ForeignJobId(nameof(launch));
         }
 
         NewLaunch.RequireKeep(keep, nameof(keep));
@@ -2224,7 +2222,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 ConcurrencyKeyMax = reader.IsDBNull(1) ? null : reader.GetInt32(1),
                 RateLimit = ReadRateLimit(reader, 2),
                 Running = reader.GetInt64(5),
-                Holders = [.. reader.GetFieldValue<long[]>(6).Select(ToJobId)],
+                Holders = [.. reader.GetFieldValue<long[]>(6).Select(SqlStoreIds.ToJobId)],
                 Waiting = reader.GetInt64(7),
                 WaitingSince = ReadTime(reader, 8),
             },
@@ -2250,7 +2248,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         ContinuationRules.RequireNoTime(job, nameof(job));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(parentId, out var parent))
+        if (!SqlStoreIds.TryParse(parentId, out var parent))
         {
             return null;
         }
@@ -2268,8 +2266,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             connection, transaction, job, state, reason, condition, parentId.Value, continues: parent, node, ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return stored.IsCreated
-            ? new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Created, state)
-            : new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Duplicate);
+            ? new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Created, state)
+            : new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate);
     }
 
     /// <inheritdoc/>
@@ -2322,7 +2320,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <inheritdoc/>
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct)
     {
-        RequireThrottleKey(key);
+        StoreArguments.RequireThrottleKey(key);
         if (max is { } value)
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(value, 1, nameof(max));
@@ -2335,7 +2333,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <inheritdoc/>
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct)
     {
-        RequireThrottleKey(key);
+        StoreArguments.RequireThrottleKey(key);
         ct.ThrowIfCancellationRequested();
         return ChangeThrottleAsync(key, current => current with { RateLimit = limit }, ct);
     }
@@ -2418,7 +2416,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     {
         ArgumentNullException.ThrowIfNull(batchId);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseBatchId(batchId, out var id))
+        if (!SqlStoreIds.TryParseBatch(batchId, out var id))
         {
             return null;
         }
@@ -2538,7 +2536,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 {
                     var member = ReadJob(reader, StoreSql.BatchColumnCount);
                     removals[index].Members.Add(member);
-                    batchOfMember.Add(ToId(member.Id), id);
+                    batchOfMember.Add(SqlStoreIds.ToId(member.Id), id);
                 }
             }
 
@@ -2551,7 +2549,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return removals.ConvertAll(r => new BatchRemoval(r.Batch, r.Members, ToResolved(r.Continuations)));
+        return removals.ConvertAll(r => new BatchRemoval(r.Batch, r.Members, ContinuationRules.ToResolved(r.Continuations)));
     }
 
     /// <summary>
@@ -2603,7 +2601,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return new BatchCreation(ToBatchId(batchId), state, members, continuations);
+        return new BatchCreation(SqlStoreIds.ToBatchId(batchId), state, members, continuations);
     }
 
     /// <summary>
@@ -2652,10 +2650,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 case null:
                     return null;
                 case { IsCreated: true } created:
-                    creations.Add(new JobCreation(ToJobId(created.Id), JobCreationOutcome.Created, state));
+                    creations.Add(new JobCreation(SqlStoreIds.ToJobId(created.Id), JobCreationOutcome.Created, state));
                     break;
                 case { } holder:
-                    creations.Add(new JobCreation(ToJobId(holder.Id), JobCreationOutcome.Duplicate));
+                    creations.Add(new JobCreation(SqlStoreIds.ToJobId(holder.Id), JobCreationOutcome.Duplicate));
                     if (job.DuplicatePolicy == DuplicatePolicy.Error)
                     {
                         return false;
@@ -2674,7 +2672,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
         return await ChangeIndexAsync(_sql.AddIndexEntry, jobId, index, value, ct).ConfigureAwait(false);
     }
@@ -2683,7 +2681,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     public async Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
         return await ChangeIndexAsync(_sql.RemoveIndexEntry, jobId, index, value, ct).ConfigureAwait(false);
     }
@@ -2692,7 +2690,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <remarks>Ids are ordered by their UTF-8 bytes (the "C" collation), which for ids is their ordinal order.</remarks>
     public async Task<IReadOnlyList<JobId>> QueryAsync(string index, string value, JobIndexPage page, CancellationToken ct)
     {
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
@@ -2707,7 +2705,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <inheritdoc/>
     public async Task<long> CountAsync(string index, string value, CancellationToken ct)
     {
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
         await using var command = Command(_sql.CountIndex);
@@ -2733,7 +2731,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return false;
         }
@@ -2770,7 +2768,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobLogAppend.Validate(append, nameof(append));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return JobLogAppendOutcome.NotHeld;
         }
@@ -2843,7 +2841,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -2878,7 +2876,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobProgress.Validate(fraction, message);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return false;
         }
@@ -3132,7 +3130,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <summary>Reads a job from the columns <see cref="StoreSql"/> lists, starting at <paramref name="first"/>.</summary>
     private static JobInfo ReadJob(NpgsqlDataReader reader, int first) => new()
     {
-        Id = ToJobId(reader.GetInt64(first)),
+        Id = SqlStoreIds.ToJobId(reader.GetInt64(first)),
         Name = reader.GetString(first + 1),
         Queue = reader.GetString(first + 2),
         Priority = reader.GetInt32(first + 3),
@@ -3157,7 +3155,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ConcurrencyKey = ReadText(reader, first + 24),
         RateLimitKey = ReadText(reader, first + 25),
         IsLongRunning = reader.GetBoolean(first + 26),
-        BatchId = reader.IsDBNull(first + 27) ? null : ToBatchId(reader.GetInt64(first + 27)),
+        BatchId = reader.IsDBNull(first + 27) ? null : SqlStoreIds.ToBatchId(reader.GetInt64(first + 27)),
         Tags = reader.GetFieldValue<string[]>(first + 28) is { Length: > 0 } tags ? Array.AsReadOnly(tags) : JobTags.None,
         CorrelationId = ReadText(reader, first + 29),
         Progress = ReadProgress(reader, first + 30),
@@ -3200,7 +3198,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <summary>Reads a batch from the columns <see cref="StoreSql"/> lists for one, starting at <paramref name="first"/>.</summary>
     private static BatchInfo ReadBatch(NpgsqlDataReader reader, int first) => new()
     {
-        Id = ToBatchId(reader.GetInt64(first)),
+        Id = SqlStoreIds.ToBatchId(reader.GetInt64(first)),
         Name = reader.GetString(first + 1),
         State = (BatchState)reader.GetInt32(first + 2),
         MemberCount = reader.GetInt32(first + 3),
@@ -3210,7 +3208,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <summary>Reads a job's summary from the columns <see cref="StoreSql.QueryJobs"/> selects.</summary>
     private static JobSummary ReadSummary(NpgsqlDataReader reader) => new()
     {
-        Id = ToJobId(reader.GetInt64(0)),
+        Id = SqlStoreIds.ToJobId(reader.GetInt64(0)),
         Name = reader.GetString(1),
         Queue = reader.GetString(2),
         Priority = reader.GetInt32(3),
@@ -3456,7 +3454,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Id = reader.GetInt64(0),
         Kind = (LaunchKind)reader.GetInt32(1),
         JobName = reader.GetString(2),
-        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+        JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
         RecurringJobName = reader.IsDBNull(4) ? null : reader.GetString(4),
         LaunchedBy = reader.GetString(5),
         LaunchedAt = reader.GetFieldValue<DateTimeOffset>(6),
@@ -3489,18 +3487,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return (null, null);
         }
 
+        StoreArguments.RequireParameters(parameters, paramName);
         var keys = new string[parameters.Count];
         var values = new string[parameters.Count];
         var i = 0;
         foreach (var (key, value) in parameters)
         {
-            ArgumentNullException.ThrowIfNull(key, paramName);
-            ArgumentNullException.ThrowIfNull(value, paramName);
-            if ((JobParameters.FindKeyProblem(key) ?? JobParameters.FindValueProblem(value)) is { } problem)
-            {
-                throw new ArgumentException($"A parameter cannot be stored. {problem}", paramName);
-            }
-
             keys[i] = key;
             values[i] = value;
             i++;
@@ -3544,7 +3536,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             await reader.ReadAsync(ct).ConfigureAwait(false);
             if (!reader.GetBoolean(0))
             {
-                throw LeasePastLatestTime(leaseParamName, leaseDuration);
+                throw StoreArguments.LeasePastLatestTime(leaseParamName, leaseDuration);
             }
 
             if (!reader.IsDBNull(1))
@@ -3694,12 +3686,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         return orphans;
     }
 
-    private static ResolvedContinuations ToResolved(IEnumerable<JobInfo> jobs, IReadOnlyList<BatchInfo>? batches = null)
-    {
-        var list = jobs.ToList();
-        return list.Count == 0 && batches is not { Count: > 0 } ? ResolvedContinuations.None : new ResolvedContinuations(list, batches);
-    }
-
     /// <summary>
     /// Stores the chain in one transaction of its own and commits it; returns the creations, ending at a step refused
     /// under <see cref="DuplicatePolicy.Error"/> with nothing stored, or null, with nothing stored, when the holder a
@@ -3724,18 +3710,18 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 state,
                 reason,
                 previous is null ? null : ContinuationCondition.OnSuccess,
-                previous is { } parent ? ToJobId(parent.Id).Value : step.ParentId?.Value,
+                previous is { } parent ? SqlStoreIds.ToJobId(parent.Id).Value : step.ParentId?.Value,
                 continues: previous?.Id,
                 node,
                 ct).ConfigureAwait(false);
             if (stored.IsCreated)
             {
-                creations.Add(new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Created, state));
+                creations.Add(new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Created, state));
                 previous = (stored.Id, state);
                 continue;
             }
 
-            creations.Add(new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Duplicate));
+            creations.Add(new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate));
             if (step.DuplicatePolicy == DuplicatePolicy.Error)
             {
                 // Disposing the transaction rolls back the steps before this one.
@@ -4085,7 +4071,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "occurrence_states", NpgsqlDbType.Array | NpgsqlDbType.Integer, occurrences.Select(static o => (int)o.State).ToArray());
         Add(p, "occurrence_skip_reasons", NpgsqlDbType.Array | NpgsqlDbType.Integer, occurrences.Select(static o => (int?)o.SkipReason).ToArray());
         Add(p, "occurrence_scheduled_for", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz, occurrences.Select(static o => o.ScheduledFor).ToArray());
-        Add(p, "occurrence_job_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, occurrences.Select(static o => o.JobId is { } job && TryParseId(job, out var id) ? id : (long?)null).ToArray());
+        Add(p, "occurrence_job_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, occurrences.Select(static o => o.JobId is { } job && SqlStoreIds.TryParse(job, out var id) ? id : (long?)null).ToArray());
         var (missId, recordedAt) = await ReadSingleAsync(
             command, static reader => (reader.GetInt64(0), reader.GetFieldValue<DateTimeOffset>(1)), ct).ConfigureAwait(false);
         return new RecurringMiss
@@ -4114,7 +4100,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         for (var i = 0; i < ids.Length; i++)
         {
             occurrences[i] = Occurrence(
-                ids[i], name, (RecurringOccurrenceState)states[i], times[i], jobs[i] is { } job ? ToJobId(job) : null,
+                ids[i], name, (RecurringOccurrenceState)states[i], times[i], jobs[i] is { } job ? SqlStoreIds.ToJobId(job) : null,
                 reasons[i] is { } reason ? (RecurringOccurrenceSkipReason)reason : null);
         }
 
@@ -4199,59 +4185,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         return (from, to, [.. items]);
     }
 
-    /// <summary>Why a write from <paramref name="read"/> to <paramref name="replacement"/> stops the job; null when it does not.</summary>
-    private static RecurringOccurrenceSkipReason? StopReason(RecurringJobRecord read, RecurringJobRecord? replacement) =>
-        replacement switch
-        {
-            null => RecurringOccurrenceSkipReason.Removed,
-            { State: RecurringJobState.Orphaned } when read.State != RecurringJobState.Orphaned => RecurringOccurrenceSkipReason.Orphaned,
-            { State: RecurringJobState.Paused } when read.State == RecurringJobState.Active => RecurringOccurrenceSkipReason.Paused,
-            _ => null,
-        };
-
-    private static bool TryParseId(JobId jobId, out long id)
-    {
-        id = 0;
-        return jobId.Value.Length == _idLength
-            && long.TryParse(jobId.Value, NumberStyles.None, CultureInfo.InvariantCulture, out id);
-    }
-
-    private static JobId ToJobId(long id) => new(id.ToString("D19", CultureInfo.InvariantCulture));
-
-    /// <summary>A batch's id as this store presents it: the identity value as 19 digits, as a job's.</summary>
-    private static string ToBatchId(long id) => id.ToString("D19", CultureInfo.InvariantCulture);
-
-    private static bool TryParseBatchId(string batchId, out long id)
-    {
-        id = 0;
-        return batchId.Length == _idLength && long.TryParse(batchId, NumberStyles.None, CultureInfo.InvariantCulture, out id);
-    }
-
-    /// <summary>The store id of a job this store read: its ids are always 19 digits.</summary>
-    private static long ToId(JobId jobId) =>
-        TryParseId(jobId, out var id) ? id : throw new InvalidOperationException($"The job id {jobId} is not one this store writes.");
-
-    private static ArgumentOutOfRangeException LeasePastLatestTime(string paramName, TimeSpan duration) =>
-        new(paramName, duration, "The store's time plus the lease duration is not a representable time.");
-
-    private static void RequireQueue(string queue)
-    {
-        ArgumentNullException.ThrowIfNull(queue);
-        if (NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } problem)
-        {
-            throw new ArgumentException($"The queue is not valid. {problem}", nameof(queue));
-        }
-    }
-
-    private static void RequireThrottleKey(string key)
-    {
-        ArgumentNullException.ThrowIfNull(key);
-        if (NewJob.FindIdentifierProblem(key, NewJob.MaxThrottleKeyLength) is { } problem)
-        {
-            throw new ArgumentException($"The key is not valid. {problem}", nameof(key));
-        }
-    }
-
     /// <summary>A rate limit from its limit, window ticks and sliding columns, starting at <paramref name="first"/>; null when none is set.</summary>
     private static RateLimit? ReadRateLimit(NpgsqlDataReader reader, int first) =>
         reader.IsDBNull(first)
@@ -4260,12 +4193,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 reader.GetInt32(first),
                 TimeSpan.FromTicks(reader.GetInt64(first + 1)),
                 reader.GetBoolean(first + 2) ? RateLimitWindow.Sliding : RateLimitWindow.Fixed);
-
-    private static void ValidateEntry(string index, string value)
-    {
-        StoreText.Validate(index, IJobIndex.MaxIndexLength, allowBlank: false, nameof(index));
-        StoreText.Validate(value, IJobIndex.MaxValueLength, allowBlank: true, nameof(value));
-    }
 
     /// <summary>A job a create stored, or the active job that holds its unique key.</summary>
     private readonly record struct StoredJob(long Id, bool IsCreated);

@@ -61,8 +61,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     // The length of OBJECT_ID's parameter: a multi-part name, quoted.
     private const int _objectNameLength = 776;
 
-    private const int _idLength = 19;
-
     // The size SqlClient gives an nvarchar(max) parameter.
     private const int _maxText = -1;
 
@@ -394,12 +392,12 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
             if (row.Created is { } created)
             {
-                return new JobCreation(ToJobId(created), JobCreationOutcome.Created);
+                return new JobCreation(SqlStoreIds.ToJobId(created), JobCreationOutcome.Created);
             }
 
             if (row.Holder is { } holder)
             {
-                return new JobCreation(ToJobId(holder), row.Rescheduled ? JobCreationOutcome.Rescheduled : JobCreationOutcome.Duplicate);
+                return new JobCreation(SqlStoreIds.ToJobId(holder), row.Rescheduled ? JobCreationOutcome.Rescheduled : JobCreationOutcome.Duplicate);
             }
 
             lostRaces++;
@@ -527,7 +525,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 // Only a job with a unique key has a holder, so the refused job has one.
                 var refused = jobs[ordinal - 1];
-                throw new DuplicateJobException(refused.Name, refused.UniqueKey!, ToJobId(refusedHolder));
+                throw new DuplicateJobException(refused.Name, refused.UniqueKey!, SqlStoreIds.ToJobId(refusedHolder));
             }
 
             var creations = new JobCreation[jobs.Count];
@@ -535,8 +533,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 creations[index] = rows[index] switch
                 {
-                    { Created: { } created } => new JobCreation(ToJobId(created), JobCreationOutcome.Created),
-                    { Holder: { } holder } => new JobCreation(ToJobId(holder), JobCreationOutcome.Duplicate),
+                    { Created: { } created } => new JobCreation(SqlStoreIds.ToJobId(created), JobCreationOutcome.Created),
+                    { Holder: { } holder } => new JobCreation(SqlStoreIds.ToJobId(holder), JobCreationOutcome.Duplicate),
                     _ => throw new InvalidOperationException(
                         "A statement of the Bellhop SQL Server store neither created a job nor named the holder of its key; " +
                         "the schema may have been changed by hand."),
@@ -588,7 +586,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -627,7 +625,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
                     while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
                     {
-                        promoted.Add(ToJobId(reader.GetInt64(0)));
+                        promoted.Add(SqlStoreIds.ToJobId(reader.GetInt64(0)));
                     }
 
                     await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
@@ -706,7 +704,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentNullException.ThrowIfNull(leaseToken);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -725,7 +723,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
-        return fits ? renewed : throw LeasePastLatestTime(nameof(leaseDuration), leaseDuration);
+        return fits ? renewed : throw StoreArguments.LeasePastLatestTime(nameof(leaseDuration), leaseDuration);
     }
 
     /// <inheritdoc/>
@@ -759,7 +757,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -789,7 +787,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         JobTransition.RequireNode(node, nameof(node));
         var parametersJson = ParametersJson(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return Task.FromResult<ResolvedContinuations?>(null);
         }
@@ -854,7 +852,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
         var parametersJson = ParametersJson(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return Task.FromResult<ResolvedContinuations?>(null);
         }
@@ -902,7 +900,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -964,7 +962,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return false;
         }
@@ -994,7 +992,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentNullException.ThrowIfNull(jobId);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -1022,7 +1020,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 await using var command = Command(_sql.GetCancellationRequests, connection);
                 Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-                return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, static reader => SqlStoreIds.ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -1037,7 +1035,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         JobTransition.RequireNode(node, nameof(node));
         var parametersJson = ParametersJson(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return Task.FromResult<ResolvedContinuations?>(null);
         }
@@ -1082,7 +1080,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         }
 
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return false;
         }
@@ -1112,7 +1110,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         JobTransition.RequireNode(node, nameof(node));
         JobRequeue.RequireFinished(requiredState, nameof(requiredState));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -1163,7 +1161,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         var holder = reader.IsDBNull(2 + StoreSql.JobColumnCount) ? (long?)null : reader.GetInt64(2 + StoreSql.JobColumnCount);
         var stateAllows = requiredState is { } required ? previous == required : JobRequeue.IsFinished(previous);
         return stateAllows && holder is { } holderId
-            ? new JobRequeue(job, previous, JobRequeueOutcome.KeyHeld, ToJobId(holderId))
+            ? new JobRequeue(job, previous, JobRequeueOutcome.KeyHeld, SqlStoreIds.ToJobId(holderId))
             : new JobRequeue(job, previous, JobRequeueOutcome.StateRefused);
     }
 
@@ -1197,7 +1195,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 AddTime(p, "from", query.DeadLetteredFrom);
                 AddTime(p, "before", query.DeadLetteredBefore);
                 Add(p, "size", SqlDbType.Int, page.Size);
-                return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, static reader => SqlStoreIds.ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -1213,7 +1211,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentNullException.ThrowIfNull(jobId);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -1251,7 +1249,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
-                return new JobDeletion(found, ToResolved(cancelled, batches));
+                return new JobDeletion(found, ContinuationRules.ToResolved(cancelled, batches));
             },
             ct).ConfigureAwait(false);
     }
@@ -1259,7 +1257,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// <inheritdoc/>
     public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct)
     {
-        RequireQueue(queue);
+        StoreArguments.RequireQueue(queue);
         ct.ThrowIfCancellationRequested();
         return ChangeQueueAsync(queue, current => (paused, current?.ConcurrencyLimit), ct);
     }
@@ -1267,7 +1265,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// <inheritdoc/>
     public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct)
     {
-        RequireQueue(queue);
+        StoreArguments.RequireQueue(queue);
         if (limit is { } value)
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(value, 1, nameof(limit));
@@ -1379,7 +1377,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     Add(command.Parameters, "names", SqlDbType.NVarChar, names, _maxText);
                     Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
                     Add(command.Parameters, "node", SqlDbType.NVarChar, heartbeat.Node, JobTransition.MaxNodeLength);
-                    returned = await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+                    returned = await ReadAllAsync(command, static reader => SqlStoreIds.ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -1709,7 +1707,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                         RecurringJobName = recurringJobName,
                         State = (RecurringOccurrenceState)reader.GetInt32(1),
                         ScheduledFor = ReadTime(reader, 2),
-                        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+                        JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
                         SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
                     },
                     ct).ConfigureAwait(false);
@@ -1747,7 +1745,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                             RecurringJobName = recurringJobName,
                             State = (RecurringOccurrenceState)reader.GetInt32(1),
                             ScheduledFor = ReadTime(reader, 2),
-                            JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+                            JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
                             SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
                         },
                         JobState = reader.IsDBNull(5) ? null : (JobState)reader.GetInt32(5),
@@ -1800,7 +1798,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
-                return new JobRemoval(removed, ToResolved(cancelled));
+                return new JobRemoval(removed, ContinuationRules.ToResolved(cancelled));
             },
             ct);
     }
@@ -1862,7 +1860,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         Kind = (RecurringJobOutcomeKind)reader.GetInt32(0),
         OccurrenceId = reader.GetInt64(1),
         ScheduledFor = ReadTime(reader, 2),
-        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+        JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
         SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
         At = ReadTime(reader, 5),
     };
@@ -1955,7 +1953,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     }
                 }
 
-                if (StopReason(read, replacement) is { } reason)
+                if (RecurringRules.StopReason(read, replacement) is { } reason)
                 {
                     await SkipWaitingAsync(connection, transaction, read.Name, reason, int.MaxValue, at, ct).ConfigureAwait(false);
                 }
@@ -2028,7 +2026,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         JobTransition.RequireNode(node, nameof(node));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return new JobClaimById(JobClaimByIdOutcome.NotEnqueued);
         }
@@ -2531,7 +2529,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         long? jobId = null;
         if (launch.JobId is { } given)
         {
-            jobId = TryParseId(given, out var parsed) ? parsed : throw NewLaunch.ForeignJobId(nameof(launch));
+            jobId = SqlStoreIds.TryParse(given, out var parsed) ? parsed : throw NewLaunch.ForeignJobId(nameof(launch));
         }
 
         NewLaunch.RequireKeep(keep, nameof(keep));
@@ -2670,7 +2668,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
         ContinuationRules.RequireNoTime(job, nameof(job));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(parentId, out var parent))
+        if (!SqlStoreIds.TryParse(parentId, out var parent))
         {
             return null;
         }
@@ -2690,8 +2688,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     connection, transaction, new StoredJobPlan(job, state, reason, condition, parentId.Value, parent), node, at: null, ct).ConfigureAwait(false);
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
                 return stored.IsCreated
-                    ? new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Created, state)
-                    : new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Duplicate);
+                    ? new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Created, state)
+                    : new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate);
             },
             ct).ConfigureAwait(false);
     }
@@ -2749,7 +2747,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// <inheritdoc/>
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct)
     {
-        RequireThrottleKey(key);
+        StoreArguments.RequireThrottleKey(key);
         if (max is { } value)
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(value, 1, nameof(max));
@@ -2762,7 +2760,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// <inheritdoc/>
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct)
     {
-        RequireThrottleKey(key);
+        StoreArguments.RequireThrottleKey(key);
         ct.ThrowIfCancellationRequested();
         return ChangeThrottleAsync(key, current => current with { RateLimit = limit }, ct);
     }
@@ -2849,7 +2847,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     {
         ArgumentNullException.ThrowIfNull(batchId);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseBatchId(batchId, out var id))
+        if (!SqlStoreIds.TryParseBatch(batchId, out var id))
         {
             return null;
         }
@@ -2929,7 +2927,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                         {
                             var member = ReadJob(reader, StoreSql.BatchColumnCount);
                             removals[index].Members.Add(member);
-                            batchOfMember.Add(ToId(member.Id), id);
+                            batchOfMember.Add(SqlStoreIds.ToId(member.Id), id);
                         }
                     }
 
@@ -2942,7 +2940,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
-                return removals.ConvertAll(r => new BatchRemoval(r.Batch, r.Members, ToResolved(r.Continuations)));
+                return removals.ConvertAll(r => new BatchRemoval(r.Batch, r.Members, ContinuationRules.ToResolved(r.Continuations)));
             },
             ct);
     }
@@ -3061,14 +3059,14 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return new BatchCreation(ToBatchId(batchId), state, members, continuations);
+        return new BatchCreation(SqlStoreIds.ToBatchId(batchId), state, members, continuations);
     }
 
     /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
         return await ChangeIndexAsync(_sql.AddIndexEntry, jobId, index, value, ct).ConfigureAwait(false);
     }
@@ -3077,7 +3075,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     public async Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
         return await ChangeIndexAsync(_sql.RemoveIndexEntry, jobId, index, value, ct).ConfigureAwait(false);
     }
@@ -3086,7 +3084,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// <remarks>Ids are ordered by the binary collation, which for ids is their ordinal order.</remarks>
     public async Task<IReadOnlyList<JobId>> QueryAsync(string index, string value, JobIndexPage page, CancellationToken ct)
     {
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
@@ -3107,7 +3105,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// <inheritdoc/>
     public async Task<long> CountAsync(string index, string value, CancellationToken ct)
     {
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
         return await OnConnectionAsync(
@@ -3139,7 +3137,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         }
 
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return false;
         }
@@ -3189,7 +3187,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobLogAppend.Validate(append, nameof(append));
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return JobLogAppendOutcome.NotHeld;
         }
@@ -3253,7 +3251,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return null;
         }
@@ -3294,7 +3292,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobProgress.Validate(fraction, message);
         ct.ThrowIfCancellationRequested();
-        if (!TryParseId(jobId, out var id))
+        if (!SqlStoreIds.TryParse(jobId, out var id))
         {
             return false;
         }
@@ -3553,7 +3551,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
                     if (!reader.GetBoolean(0))
                     {
-                        throw LeasePastLatestTime(leaseParamName, leaseDuration);
+                        throw StoreArguments.LeasePastLatestTime(leaseParamName, leaseDuration);
                     }
 
                     if (!reader.IsDBNull(1))
@@ -3707,12 +3705,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         return orphans;
     }
 
-    private static ResolvedContinuations ToResolved(IEnumerable<JobInfo> jobs, IReadOnlyList<BatchInfo>? batches = null)
-    {
-        var list = jobs.ToList();
-        return list.Count == 0 && batches is not { Count: > 0 } ? ResolvedContinuations.None : new ResolvedContinuations(list, batches);
-    }
-
     /// <summary>
     /// Stores the chain in one transaction of its own and commits it; returns the creations, ending at a step refused
     /// under <see cref="DuplicatePolicy.Error"/> with nothing stored, or null, with nothing stored, when the holder a
@@ -3738,18 +3730,18 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 state,
                 reason,
                 previous is null ? null : ContinuationCondition.OnSuccess,
-                previous is { } parent ? ToJobId(parent.Id).Value : step.ParentId?.Value,
+                previous is { } parent ? SqlStoreIds.ToJobId(parent.Id).Value : step.ParentId?.Value,
                 previous?.Id);
             var stored = await CreateStoredJobAsync(connection, transaction, plan, node, at, ct).ConfigureAwait(false);
             at ??= stored.At;
             if (stored.IsCreated)
             {
-                creations.Add(new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Created, state));
+                creations.Add(new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Created, state));
                 previous = (stored.Id, state);
                 continue;
             }
 
-            creations.Add(new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Duplicate));
+            creations.Add(new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate));
             if (step.DuplicatePolicy == DuplicatePolicy.Error)
             {
                 // Disposing the transaction rolls back the steps before this one.
@@ -3848,10 +3840,10 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 case null:
                     return null;
                 case { IsCreated: true } created:
-                    creations.Add(new JobCreation(ToJobId(created.Id), JobCreationOutcome.Created, planned[i].State));
+                    creations.Add(new JobCreation(SqlStoreIds.ToJobId(created.Id), JobCreationOutcome.Created, planned[i].State));
                     break;
                 case { } holder:
-                    creations.Add(new JobCreation(ToJobId(holder.Id), JobCreationOutcome.Duplicate));
+                    creations.Add(new JobCreation(SqlStoreIds.ToJobId(holder.Id), JobCreationOutcome.Duplicate));
                     if (planned[i].Job.DuplicatePolicy == DuplicatePolicy.Error)
                     {
                         return false;
@@ -3946,7 +3938,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// <summary>Reads a job from the columns <see cref="StoreSql"/> lists, starting at <paramref name="first"/>.</summary>
     private static JobInfo ReadJob(SqlDataReader reader, int first) => new()
     {
-        Id = ToJobId(reader.GetInt64(first)),
+        Id = SqlStoreIds.ToJobId(reader.GetInt64(first)),
         Name = reader.GetString(first + 1),
         Queue = reader.GetString(first + 2),
         Priority = reader.GetInt32(first + 3),
@@ -3971,7 +3963,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ConcurrencyKey = ReadText(reader, first + 24),
         RateLimitKey = ReadText(reader, first + 25),
         IsLongRunning = reader.GetBoolean(first + 26),
-        BatchId = reader.IsDBNull(first + 27) ? null : ToBatchId(reader.GetInt64(first + 27)),
+        BatchId = reader.IsDBNull(first + 27) ? null : SqlStoreIds.ToBatchId(reader.GetInt64(first + 27)),
         Tags = JsonText.ReadArray(reader.GetString(first + 28)) is { Length: > 0 } tags ? Array.AsReadOnly(tags) : JobTags.None,
         CorrelationId = ReadText(reader, first + 29),
         Progress = ReadProgress(reader, first + 30),
@@ -4014,7 +4006,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// <summary>Reads a batch from the columns <see cref="StoreSql"/> lists for one, starting at <paramref name="first"/>.</summary>
     private static BatchInfo ReadBatch(SqlDataReader reader, int first) => new()
     {
-        Id = ToBatchId(reader.GetInt64(first)),
+        Id = SqlStoreIds.ToBatchId(reader.GetInt64(first)),
         Name = reader.GetString(first + 1),
         State = (BatchState)reader.GetInt32(first + 2),
         MemberCount = reader.GetInt32(first + 3),
@@ -4120,7 +4112,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         Id = reader.GetInt64(0),
         Kind = (LaunchKind)reader.GetInt32(1),
         JobName = reader.GetString(2),
-        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+        JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
         RecurringJobName = reader.IsDBNull(4) ? null : reader.GetString(4),
         LaunchedBy = reader.GetString(5),
         LaunchedAt = ReadTime(reader, 6),
@@ -4259,31 +4251,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         new("The SQL Server store could not decide on a unique key: the job holding it changed on every attempt. Nothing " +
             "was stored or changed by this call; try it again.");
 
-    private static bool TryParseId(JobId jobId, out long id)
-    {
-        id = 0;
-        return jobId.Value.Length == _idLength
-            && long.TryParse(jobId.Value, NumberStyles.None, CultureInfo.InvariantCulture, out id);
-    }
-
-    private static JobId ToJobId(long id) => new(id.ToString("D19", CultureInfo.InvariantCulture));
-
     /// <summary>The holders' ids from the comma-separated list <see cref="StoreSql.GetThrottleKeys"/> gives, in its order.</summary>
     private static JobId[] ReadHolders(string ids) =>
-        Array.ConvertAll(ids.Split(','), static id => ToJobId(long.Parse(id, NumberStyles.None, CultureInfo.InvariantCulture)));
-
-    /// <summary>A batch's id as this store presents it: the identity value as 19 digits, as a job's.</summary>
-    private static string ToBatchId(long id) => id.ToString("D19", CultureInfo.InvariantCulture);
-
-    private static bool TryParseBatchId(string batchId, out long id)
-    {
-        id = 0;
-        return batchId.Length == _idLength && long.TryParse(batchId, NumberStyles.None, CultureInfo.InvariantCulture, out id);
-    }
-
-    /// <summary>The store id of a job this store read: its ids are always 19 digits.</summary>
-    private static long ToId(JobId jobId) =>
-        TryParseId(jobId, out var id) ? id : throw new InvalidOperationException($"The job id {jobId} is not one this store writes.");
+        Array.ConvertAll(ids.Split(','), static id => SqlStoreIds.ToJobId(long.Parse(id, NumberStyles.None, CultureInfo.InvariantCulture)));
 
     /// <summary>The parameters as a JSON object, after the checks every store makes; null for none, which keeps the stored ones.</summary>
     private static string? ParametersJson(IReadOnlyDictionary<string, string>? parameters, string paramName)
@@ -4293,44 +4263,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return null;
         }
 
-        foreach (var (key, value) in parameters)
-        {
-            ArgumentNullException.ThrowIfNull(key, paramName);
-            ArgumentNullException.ThrowIfNull(value, paramName);
-            if ((JobParameters.FindKeyProblem(key) ?? JobParameters.FindValueProblem(value)) is { } problem)
-            {
-                throw new ArgumentException($"A parameter cannot be stored. {problem}", paramName);
-            }
-        }
-
+        StoreArguments.RequireParameters(parameters, paramName);
         return JsonText.Object(parameters);
-    }
-
-    private static ArgumentOutOfRangeException LeasePastLatestTime(string paramName, TimeSpan duration) =>
-        new(paramName, duration, "The store's time plus the lease duration is not a representable time.");
-
-    private static void RequireQueue(string queue)
-    {
-        ArgumentNullException.ThrowIfNull(queue);
-        if (NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } problem)
-        {
-            throw new ArgumentException($"The queue is not valid. {problem}", nameof(queue));
-        }
-    }
-
-    private static void RequireThrottleKey(string key)
-    {
-        ArgumentNullException.ThrowIfNull(key);
-        if (NewJob.FindIdentifierProblem(key, NewJob.MaxThrottleKeyLength) is { } problem)
-        {
-            throw new ArgumentException($"The key is not valid. {problem}", nameof(key));
-        }
-    }
-
-    private static void ValidateEntry(string index, string value)
-    {
-        StoreText.Validate(index, IJobIndex.MaxIndexLength, allowBlank: false, nameof(index));
-        StoreText.Validate(value, IJobIndex.MaxValueLength, allowBlank: true, nameof(value));
     }
 
     /// <summary>
@@ -4604,7 +4538,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         Add(p, "occurrence_states", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => (long?)o.State)), _maxText);
         Add(p, "occurrence_skip_reasons", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => (long?)o.SkipReason)), _maxText);
         Add(p, "occurrence_scheduled_for", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => (long?)o.ScheduledFor.UtcTicks)), _maxText);
-        Add(p, "occurrence_job_ids", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => o.JobId is { } job && TryParseId(job, out var id) ? id : (long?)null)), _maxText);
+        Add(p, "occurrence_job_ids", SqlDbType.NVarChar, JsonText.NullableNumbers(occurrences.Select(static o => o.JobId is { } job && SqlStoreIds.TryParse(job, out var id) ? id : (long?)null)), _maxText);
         AddTime(p, "at", at);
         var (missId, recordedAt) = await ReadSingleAsync(command, static reader => (reader.GetInt64(0), ReadTime(reader, 1)), ct).ConfigureAwait(false);
         return new RecurringMiss
@@ -4638,7 +4572,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 name,
                 (RecurringOccurrenceState)states[i]!.Value,
                 new DateTimeOffset(times[i]!.Value, TimeSpan.Zero),
-                jobs[i] is { } job ? ToJobId(job) : null,
+                jobs[i] is { } job ? SqlStoreIds.ToJobId(job) : null,
                 reasons[i] is { } reason ? (RecurringOccurrenceSkipReason)reason : null);
         }
 
@@ -4666,16 +4600,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         JobId = jobId,
         SkipReason = skipReason,
     };
-
-    /// <summary>Why a write from <paramref name="read"/> to <paramref name="replacement"/> stops the job; null when it does not.</summary>
-    private static RecurringOccurrenceSkipReason? StopReason(RecurringJobRecord read, RecurringJobRecord? replacement) =>
-        replacement switch
-        {
-            null => RecurringOccurrenceSkipReason.Removed,
-            { State: RecurringJobState.Orphaned } when read.State != RecurringJobState.Orphaned => RecurringOccurrenceSkipReason.Orphaned,
-            { State: RecurringJobState.Paused } when read.State == RecurringJobState.Active => RecurringOccurrenceSkipReason.Paused,
-            _ => null,
-        };
 
     private static RecurringJobRecord ReadRecurringJob(SqlDataReader reader) => new()
     {
@@ -4727,7 +4651,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// <summary>Reads a job's summary from the columns <see cref="StoreSql.QueryJobs"/> selects.</summary>
     private static JobSummary ReadSummary(SqlDataReader reader) => new()
     {
-        Id = ToJobId(reader.GetInt64(0)),
+        Id = SqlStoreIds.ToJobId(reader.GetInt64(0)),
         Name = reader.GetString(1),
         Queue = reader.GetString(2),
         Priority = reader.GetInt32(3),

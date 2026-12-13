@@ -834,7 +834,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <inheritdoc/>
     public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct)
     {
-        RequireQueue(queue);
+        StoreArguments.RequireQueue(queue);
         ct.ThrowIfCancellationRequested();
 
         lock (_shared.Gate)
@@ -853,7 +853,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <inheritdoc/>
     public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct)
     {
-        RequireQueue(queue);
+        StoreArguments.RequireQueue(queue);
         if (limit is { } value)
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(value, 1, nameof(limit));
@@ -1375,7 +1375,7 @@ public sealed class InMemoryJobStore : IJobStore
             // Nothing below throws, as every argument was checked before the lock: the write is all or nothing.
             RemoveRecurring(stored);
             var written = write.Replacement is null ? null : StoreRecurring(write.Replacement);
-            if (StopReason(stored, write.Replacement) is { } reason)
+            if (RecurringRules.StopReason(stored, write.Replacement) is { } reason)
             {
                 SkipWaiting(stored.Name, reason, now, skipped: null);
             }
@@ -2980,7 +2980,7 @@ public sealed class InMemoryJobStore : IJobStore
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
         lock (_shared.Gate)
@@ -3030,7 +3030,7 @@ public sealed class InMemoryJobStore : IJobStore
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
         lock (_shared.Gate)
@@ -3052,7 +3052,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <inheritdoc/>
     public Task<IReadOnlyList<JobId>> QueryAsync(string index, string value, JobIndexPage page, CancellationToken ct)
     {
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
@@ -3079,7 +3079,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <inheritdoc/>
     public Task<long> CountAsync(string index, string value, CancellationToken ct)
     {
-        ValidateEntry(index, value);
+        StoreArguments.ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
         lock (_shared.Gate)
@@ -3091,7 +3091,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <inheritdoc/>
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct)
     {
-        RequireThrottleKey(key);
+        StoreArguments.RequireThrottleKey(key);
         if (max is { } value)
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(value, 1, nameof(max));
@@ -3123,7 +3123,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <inheritdoc/>
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct)
     {
-        RequireThrottleKey(key);
+        StoreArguments.RequireThrottleKey(key);
         ct.ThrowIfCancellationRequested();
 
         lock (_shared.Gate)
@@ -3189,16 +3189,6 @@ public sealed class InMemoryJobStore : IJobStore
             _recurringDue.Remove((nextRunAt, stored.Name));
         }
     }
-
-    /// <summary>Why a write from <paramref name="stored"/> to <paramref name="replacement"/> stops the job; null when it does not.</summary>
-    private static RecurringOccurrenceSkipReason? StopReason(RecurringJobRecord stored, RecurringJobRecord? replacement) =>
-        replacement switch
-        {
-            null => RecurringOccurrenceSkipReason.Removed,
-            { State: RecurringJobState.Orphaned } when stored.State != RecurringJobState.Orphaned => RecurringOccurrenceSkipReason.Orphaned,
-            { State: RecurringJobState.Paused } when stored.State == RecurringJobState.Active => RecurringOccurrenceSkipReason.Paused,
-            _ => null,
-        };
 
     /// <summary>
     /// Skips the waiting occurrences of <paramref name="name"/>, oldest first, adding each to <paramref name="skipped"/>
@@ -4228,16 +4218,10 @@ public sealed class InMemoryJobStore : IJobStore
     /// <summary>A frozen copy, so the caller's later changes never reach the store.</summary>
     private static FrozenDictionary<string, string> CopyParameters(IReadOnlyDictionary<string, string> parameters, string paramName)
     {
+        StoreArguments.RequireParameters(parameters, paramName);
         var copy = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, value) in parameters)
         {
-            ArgumentNullException.ThrowIfNull(key, paramName);
-            ArgumentNullException.ThrowIfNull(value, paramName);
-            if ((JobParameters.FindKeyProblem(key) ?? JobParameters.FindValueProblem(value)) is { } problem)
-            {
-                throw new ArgumentException($"A parameter cannot be stored. {problem}", paramName);
-            }
-
             copy[key] = value;
         }
 
@@ -4301,15 +4285,6 @@ public sealed class InMemoryJobStore : IJobStore
         return low;
     }
 
-    private static void RequireThrottleKey(string key)
-    {
-        ArgumentNullException.ThrowIfNull(key);
-        if (NewJob.FindIdentifierProblem(key, NewJob.MaxThrottleKeyLength) is { } problem)
-        {
-            throw new ArgumentException($"The key is not valid. {problem}", nameof(key));
-        }
-    }
-
     private void SetQueue(string queue, bool paused, int? limit)
     {
         if (!paused && limit is null)
@@ -4319,15 +4294,6 @@ public sealed class InMemoryJobStore : IJobStore
         else
         {
             _shared.Queues[queue] = new QueueSettings { Name = queue, IsPaused = paused, ConcurrencyLimit = limit };
-        }
-    }
-
-    private static void RequireQueue(string queue)
-    {
-        ArgumentNullException.ThrowIfNull(queue);
-        if (NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } problem)
-        {
-            throw new ArgumentException($"The queue is not valid. {problem}", nameof(queue));
         }
     }
 
@@ -4354,12 +4320,6 @@ public sealed class InMemoryJobStore : IJobStore
         Exception = line.Exception,
         Attempt = line.Attempt,
     };
-
-    private static void ValidateEntry(string index, string value)
-    {
-        StoreText.Validate(index, IJobIndex.MaxIndexLength, allowBlank: false, nameof(index));
-        StoreText.Validate(value, IJobIndex.MaxValueLength, allowBlank: true, nameof(value));
-    }
 
     /// <summary>
     /// A job as the store holds it; only code under the store's lock touches it. Each change of its state is also passed

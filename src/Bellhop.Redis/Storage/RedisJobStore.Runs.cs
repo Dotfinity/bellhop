@@ -137,7 +137,7 @@ internal sealed partial class RedisJobStore
             throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
         }
 
-        RequireParameters(parameters);
+        StoreArguments.RequireParameters(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
@@ -171,7 +171,7 @@ internal sealed partial class RedisJobStore
         ArgumentNullException.ThrowIfNull(jobId);
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobTransition.RequireNode(node, nameof(node));
-        RequireParameters(parameters);
+        StoreArguments.RequireParameters(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
@@ -297,7 +297,7 @@ internal sealed partial class RedisJobStore
         ArgumentNullException.ThrowIfNull(jobId);
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobTransition.RequireNode(node, nameof(node));
-        RequireParameters(parameters);
+        StoreArguments.RequireParameters(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
@@ -581,24 +581,6 @@ internal sealed partial class RedisJobStore
 
     /// <summary>A span in whole seconds, rounded up.</summary>
     private static long WholeSeconds(TimeSpan span) => (span.Ticks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond;
-
-    private static void RequireParameters(IReadOnlyDictionary<string, string>? parameters)
-    {
-        if (parameters is null)
-        {
-            return;
-        }
-
-        foreach (var (key, value) in parameters)
-        {
-            ArgumentNullException.ThrowIfNull(key, nameof(parameters));
-            ArgumentNullException.ThrowIfNull(value, nameof(parameters));
-            if ((JobParameters.FindKeyProblem(key) ?? JobParameters.FindValueProblem(value)) is { } problem)
-            {
-                throw new ArgumentException($"A parameter cannot be stored. {problem}", nameof(parameters));
-            }
-        }
-    }
 
     /// <summary>How a run ends, with the fields of its job that name the keys the end changes.</summary>
     private sealed record RunEnd(

@@ -52,6 +52,16 @@ internal static class ContinuationRules
     }
 
     /// <summary>
+    /// What a store write resolved: the continuations and the batches it moved, or <see cref="ResolvedContinuations.None"/>
+    /// when it moved neither.
+    /// </summary>
+    public static ResolvedContinuations ToResolved(IEnumerable<JobInfo> jobs, IReadOnlyList<BatchInfo>? batches = null)
+    {
+        var list = jobs.ToList();
+        return list.Count == 0 && batches is not { Count: > 0 } ? ResolvedContinuations.None : new ResolvedContinuations(list, batches);
+    }
+
+    /// <summary>
     /// Requires a continuation, chain step or batch member to have no time and no delay: it runs when its parent's or its
     /// batch's outcome releases it, or, for a member, at once.
     /// </summary>

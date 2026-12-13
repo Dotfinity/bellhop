@@ -341,7 +341,7 @@ internal sealed partial class RedisJobStore
         var reply = await WriteRecurringAsync(
             database,
             now,
-            new RecurringScriptWrite("write", read.Name, read, replacement, StopReason(read, replacement))
+            new RecurringScriptWrite("write", read.Name, read, replacement, RecurringRules.StopReason(read, replacement))
             {
                 IsTrigger = write.IsTrigger,
                 LandsBefore = write.LandsBefore,
@@ -458,16 +458,6 @@ internal sealed partial class RedisJobStore
 
         return removed;
     }
-
-    /// <summary>Why a write from the stored <paramref name="read"/> to <paramref name="replacement"/> stops the job; null when it does not.</summary>
-    private static RecurringOccurrenceSkipReason? StopReason(RecurringJobRecord read, RecurringJobRecord? replacement) =>
-        replacement switch
-        {
-            null => RecurringOccurrenceSkipReason.Removed,
-            { State: RecurringJobState.Orphaned } when read.State != RecurringJobState.Orphaned => RecurringOccurrenceSkipReason.Orphaned,
-            { State: RecurringJobState.Paused } when read.State == RecurringJobState.Active => RecurringOccurrenceSkipReason.Paused,
-            _ => null,
-        };
 
     /// <summary>The recurring jobs with the names, in their order, read in one round trip; a name no longer stored is left out.</summary>
     private async Task<IReadOnlyList<RecurringJobRecord>> ReadRecurringAsync(IDatabaseAsync database, IEnumerable<string> names)
