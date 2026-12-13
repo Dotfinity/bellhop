@@ -1,5 +1,6 @@
 using Bellhop.Redis.Keys;
 using Bellhop.Redis.Server;
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
@@ -33,7 +34,7 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
     private readonly HashSet<string> _queues = new(StringComparer.Ordinal);
-    private readonly List<TaskCompletionSource> _waiters = [];
+    private readonly WorkSignal _signal = new();
     private readonly Action<RedisChannel, RedisValue> _handler;
 
     // The queues, and the two flags below, whose channel the handler may be on: set before the SUBSCRIBE is sent (the
@@ -47,7 +48,6 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
     private IConnectionMultiplexer? _multiplexer;
     private bool _subscribing;
     private bool _changeQueued;
-    private bool _pending;
     private bool _disposed;
 
     // Whether a subscription failed and none has succeeded since; only the first failure of such a run is logged.
@@ -58,7 +58,7 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
         _connection = connection;
         _keys = keys;
         _logger = logger;
-        _handler = (_, _) => Wake();
+        _handler = (_, _) => _signal.Set();
     }
 
     /// <summary>Notes the queues a claim searched, so later waits end on their wake channels.</summary>
@@ -86,7 +86,6 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
     public Task WaitAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        TaskCompletionSource waiter;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -96,17 +95,8 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
                 _ = ThenAsync(SubscribeAsync);
             }
 
-            if (_pending)
-            {
-                _pending = false;
-                return Task.CompletedTask;
-            }
-
-            waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _waiters.Add(waiter);
+            return _signal.WaitAsync(ct);
         }
-
-        return WaitAsync(waiter, ct);
     }
 
     /// <summary>
@@ -147,12 +137,7 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
             }
 
             _disposed = true;
-            foreach (var waiter in _waiters)
-            {
-                waiter.TrySetCanceled();
-            }
-
-            _waiters.Clear();
+            _signal.CancelWaits();
             var release = ThenAsync(ReleaseAsync);
             return _connection.OwnsMultiplexer ? null : release;
         }
@@ -165,21 +150,6 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
             .ContinueWith(_ => step(), CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default)
             .Unwrap();
         return _changes;
-    }
-
-    private async Task WaitAsync(TaskCompletionSource waiter, CancellationToken ct)
-    {
-        try
-        {
-            await waiter.Task.WaitAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            lock (_gate)
-            {
-                _waiters.Remove(waiter);
-            }
-        }
     }
 
     /// <summary>The first subscription: the controls channel, the connection events, then the noted channels.</summary>
@@ -232,7 +202,7 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
         Subscribed();
 
         // Work may have arrived before anything listened.
-        Wake();
+        _signal.Set();
     }
 
     /// <summary>A later change: the channels of the queues claims noted since the last change.</summary>
@@ -398,25 +368,6 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
         }
     }
 
-    private void Wake()
-    {
-        lock (_gate)
-        {
-            if (_waiters.Count == 0)
-            {
-                _pending = true;
-                return;
-            }
-
-            foreach (var waiter in _waiters)
-            {
-                waiter.TrySetResult();
-            }
-
-            _waiters.Clear();
-        }
-    }
-
     private void OnConnectionFailed(object? sender, ConnectionFailedEventArgs e)
     {
         if (e.ConnectionType == ConnectionType.Subscription)
@@ -432,7 +383,7 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
             RedisLog.WakeupsRestored(_logger);
 
             // Messages sent while the connection was down are lost: the next claim looks for their work.
-            Wake();
+            _signal.Set();
         }
     }
 }

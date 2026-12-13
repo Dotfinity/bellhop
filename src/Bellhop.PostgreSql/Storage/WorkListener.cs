@@ -1,4 +1,5 @@
 using Bellhop.PostgreSql.Schema;
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
@@ -25,11 +26,10 @@ internal sealed class WorkListener : IAsyncDisposable
     private readonly string _listen;
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
-    private readonly List<TaskCompletionSource> _waiters = [];
+    private readonly WorkSignal _signal = new();
     private readonly CancellationTokenSource _disposing = new();
     private Task? _listening;
     private TaskCompletionSource? _retry;
-    private bool _pending;
     private bool _disposed;
 
     /// <param name="dataSource">Opens the listening connection; one that is not pooled, since it is held for good.</param>
@@ -47,23 +47,13 @@ internal sealed class WorkListener : IAsyncDisposable
     public Task WaitAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        TaskCompletionSource waiter;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             _listening ??= Task.Run(ListenAsync, CancellationToken.None);
             _retry?.TrySetResult();
-            if (_pending)
-            {
-                _pending = false;
-                return Task.CompletedTask;
-            }
-
-            waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _waiters.Add(waiter);
+            return _signal.WaitAsync(ct);
         }
-
-        return WaitCoreAsync(waiter, ct);
     }
 
     public async ValueTask DisposeAsync()
@@ -90,40 +80,6 @@ internal sealed class WorkListener : IAsyncDisposable
         _disposing.Dispose();
     }
 
-    private async Task WaitCoreAsync(TaskCompletionSource waiter, CancellationToken ct)
-    {
-        try
-        {
-            await waiter.Task.WaitAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            lock (_gate)
-            {
-                _waiters.Remove(waiter);
-            }
-        }
-    }
-
-    private void Wake()
-    {
-        lock (_gate)
-        {
-            if (_waiters.Count == 0)
-            {
-                _pending = true;
-                return;
-            }
-
-            foreach (var waiter in _waiters)
-            {
-                waiter.TrySetResult();
-            }
-
-            _waiters.Clear();
-        }
-    }
-
     private async Task ListenAsync()
     {
         var stopping = _disposing.Token;
@@ -134,7 +90,7 @@ internal sealed class WorkListener : IAsyncDisposable
             try
             {
                 await using var connection = await _dataSource.OpenConnectionAsync(stopping).ConfigureAwait(false);
-                connection.Notification += (_, _) => Wake();
+                connection.Notification += (_, _) => _signal.Set();
                 await using (var command = new NpgsqlCommand(_listen, connection))
                 {
                     await command.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
@@ -150,7 +106,7 @@ internal sealed class WorkListener : IAsyncDisposable
                 }
                 else if (!connected)
                 {
-                    Wake();
+                    _signal.Set();
                 }
 
                 connected = true;
