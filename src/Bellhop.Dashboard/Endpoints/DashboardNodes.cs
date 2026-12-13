@@ -136,17 +136,7 @@ internal sealed class DashboardNodes(DashboardStoreReads reads, DashboardEventSt
         return reads.TrySerialize(writer => NodesJson.Write(writer, records, samples, now, storeNow, settings.NodeLostAfter, settings.NodeSampleInterval, next));
     }
 
-    private static string? FindPageProblem(string? queryString, out string? after)
-    {
-        after = null;
-        if (DashboardQuery.FindProblem(queryString, ListParameters, "the nodes list", out var values) is { } problem)
-        {
-            return problem;
-        }
-
-        after = values.GetValueOrDefault("after");
-        return after is not null && JobTransition.FindNodeProblem(after) is { } afterProblem
-            ? $"The query parameter after is not a node id. {afterProblem}"
-            : null;
-    }
+    private static string? FindPageProblem(string? queryString, out string? after) =>
+        DashboardPaging.FindAfterProblem(
+            queryString, ListParameters, "the nodes list", "a node id", JobTransition.FindNodeProblem, out after);
 }

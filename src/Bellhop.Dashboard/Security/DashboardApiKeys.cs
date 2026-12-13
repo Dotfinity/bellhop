@@ -239,19 +239,9 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
 
     private static string Target(string name) => $"API key {DashboardActions.Quote(name)}";
 
-    private static string? FindPageProblem(string? queryString, out string? after)
-    {
-        after = null;
-        if (DashboardQuery.FindProblem(queryString, ListParameters, "the API keys list", out var values) is { } problem)
-        {
-            return problem;
-        }
-
-        after = values.GetValueOrDefault("after");
-        return after is not null && NewApiKey.FindNameProblem(after) is { } afterProblem
-            ? $"The query parameter after is not a key name. {afterProblem}"
-            : null;
-    }
+    private static string? FindPageProblem(string? queryString, out string? after) =>
+        DashboardPaging.FindAfterProblem(
+            queryString, ListParameters, "the API keys list", "a key name", NewApiKey.FindNameProblem, out after);
 
     private static string? FindNameProblem(IReadOnlyDictionary<string, string> values, out string name)
     {

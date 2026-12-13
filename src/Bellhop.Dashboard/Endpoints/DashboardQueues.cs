@@ -86,19 +86,10 @@ internal sealed class DashboardQueues(DashboardStoreReads reads, DashboardAction
 
     private static string Target(string queue) => $"queue {DashboardActions.Quote(queue)}";
 
-    private static string? FindPageProblem(string? queryString, out string? after)
-    {
-        after = null;
-        if (DashboardQuery.FindProblem(queryString, ListParameters, "the queues list", out var values) is { } problem)
-        {
-            return problem;
-        }
-
-        after = values.GetValueOrDefault("after");
-        return after is not null && NewJob.FindIdentifierProblem(after, NewJob.MaxQueueLength) is { } afterProblem
-            ? $"The query parameter after is not a queue name. {afterProblem}"
-            : null;
-    }
+    private static string? FindPageProblem(string? queryString, out string? after) =>
+        DashboardPaging.FindAfterProblem(
+            queryString, ListParameters, "the queues list", "a queue name",
+            static name => NewJob.FindIdentifierProblem(name, NewJob.MaxQueueLength), out after);
 
     private static string? FindQueueProblem(IReadOnlyDictionary<string, string> values, out string queue)
     {

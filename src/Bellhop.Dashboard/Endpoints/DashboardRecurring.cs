@@ -252,19 +252,10 @@ internal sealed class DashboardRecurring(
     private Task<RecurringJobRecord?> ReadRecurringJobAsync(IJobStore store, string name, CancellationToken ct) =>
         reads.ReadAsync(c => store.GetRecurringJobAsync(name, c), ct);
 
-    private static string? FindPageProblem(string? queryString, out string? after)
-    {
-        after = null;
-        if (DashboardQuery.FindProblem(queryString, ListParameters, "the recurring jobs list", out var values) is { } problem)
-        {
-            return problem;
-        }
-
-        after = values.GetValueOrDefault("after");
-        return after is not null && NewJob.FindIdentifierProblem(after, NewJob.MaxNameLength) is { } afterProblem
-            ? $"The query parameter after is not a recurring job name. {afterProblem}"
-            : null;
-    }
+    private static string? FindPageProblem(string? queryString, out string? after) =>
+        DashboardPaging.FindAfterProblem(
+            queryString, ListParameters, "the recurring jobs list", "a recurring job name",
+            static name => NewJob.FindIdentifierProblem(name, NewJob.MaxNameLength), out after);
 
     /// <summary>
     /// Why the preview's query is refused: it is checked as the jobs list checks its query, its schedule as the edit
