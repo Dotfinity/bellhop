@@ -77,6 +77,19 @@ internal sealed class JobPayloads(IJobSerializer serializer)
         return payload;
     }
 
+    /// <summary>
+    /// Writes the payload as <see cref="Write"/> does, for a job about to be stored, and refuses one larger than
+    /// <paramref name="hardLimit"/>.
+    /// </summary>
+    /// <returns>The payload, with its size in UTF-8 bytes.</returns>
+    /// <exception cref="JobPayloadTooLargeException">The payload is larger than <paramref name="hardLimit"/>.</exception>
+    public (string Payload, long Size) WriteWithin(JobRegistration registration, object job, long hardLimit)
+    {
+        var payload = Write(registration, job);
+        var size = (long)Encoding.UTF8.GetByteCount(payload);
+        return size > hardLimit ? throw new JobPayloadTooLargeException(registration.Name, size, hardLimit) : (payload, size);
+    }
+
     public object Read(JobRegistration registration, string payload)
     {
         ArgumentNullException.ThrowIfNull(registration);

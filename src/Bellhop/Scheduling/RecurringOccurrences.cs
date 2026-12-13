@@ -1,4 +1,3 @@
-using System.Text;
 using Bellhop.Events;
 using Bellhop.Jobs;
 using Bellhop.Logging;
@@ -74,12 +73,7 @@ internal sealed class RecurringOccurrences(
                     nameof(job));
             }
 
-            payload = payloads.Write(registration, job);
-            var size = (long)Encoding.UTF8.GetByteCount(payload);
-            if (size > limits.PayloadHardLimit)
-            {
-                throw new JobPayloadTooLargeException(registration.Name, size, limits.PayloadHardLimit);
-            }
+            payload = payloads.WriteWithin(registration, job, limits.PayloadHardLimit).Payload;
         }
 
         var metadata = jobs.GetMetadata(registration);

@@ -1,4 +1,3 @@
-using System.Text;
 using Bellhop.Execution;
 using Bellhop.Hosting;
 using Bellhop.Jobs;
@@ -452,13 +451,8 @@ internal sealed class RecurringJobManager(
         return (definition, parsed, zone);
     }
 
-    private string WritePayload(JobRegistration registration, object job)
-    {
-        var payload = payloads.Write(registration, job);
-        var size = (long)Encoding.UTF8.GetByteCount(payload);
-        var limit = bellhopOptions.Value.PayloadHardLimit;
-        return size > limit ? throw new JobPayloadTooLargeException(registration.Name, size, limit) : payload;
-    }
+    private string WritePayload(JobRegistration registration, object job) =>
+        payloads.WriteWithin(registration, job, bellhopOptions.Value.PayloadHardLimit).Payload;
 
     /// <summary>Stores <paramref name="definition"/> as a new job next due after the store's now; false when the name is taken.</summary>
     private async Task<bool> InsertAsync(

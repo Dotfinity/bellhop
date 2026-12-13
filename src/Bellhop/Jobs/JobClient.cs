@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
-using System.Text;
 using System.Text.Json.Serialization;
 using Bellhop.Events;
 using Bellhop.Execution;
@@ -1275,20 +1274,15 @@ internal sealed class JobClient(
         var (uniqueKey, duplicatePolicy) = ResolveUniqueness(options, metadata);
         var store = node.Get();
         string payload;
+        long size;
         try
         {
-            payload = payloads.Write(registration, job);
+            (payload, size) = payloads.WriteWithin(registration, job, limits.PayloadHardLimit);
         }
         catch (JobPayloadException exception)
         {
             BellhopLog.JobCreationFailed(logger, registration.Name, queue, exception);
             throw;
-        }
-
-        var size = (long)Encoding.UTF8.GetByteCount(payload);
-        if (size > limits.PayloadHardLimit)
-        {
-            throw new JobPayloadTooLargeException(registration.Name, size, limits.PayloadHardLimit);
         }
 
         var (concurrencyKey, rateLimitKey, isLongRunning) = ResolveThrottles(options, metadata, payload, registration.Name);
