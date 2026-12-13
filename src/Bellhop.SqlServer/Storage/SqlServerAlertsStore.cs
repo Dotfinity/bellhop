@@ -830,7 +830,7 @@ internal sealed class SqlServerAlertsStore
             {
                 SuppressedDeliveries = reader.GetInt32(13),
                 SuppressedSubjects = reader.IsDBNull(14) ? 0 : reader.GetInt32(14),
-                Subjects = reader.IsDBNull(15) ? [] : JsonText.ReadArray(reader.GetString(15)),
+                Subjects = reader.IsDBNull(15) ? [] : SqlServerJobStore.Json.ReadRequiredStrings(reader.GetString(15)),
             }
             : null,
     };

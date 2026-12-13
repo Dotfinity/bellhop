@@ -490,7 +490,7 @@ internal sealed class SqliteRuleEvaluator
         await using (var command = run.Scope.Command(_getMarks))
         {
             Add(command.Parameters, "rule", SqliteType.Text, rule);
-            Add(command.Parameters, "events", SqliteType.Text, SqliteJson.Strings(events.ConvertAll(e => e.Key)));
+            Add(command.Parameters, "events", SqliteType.Text, SqliteJobStore.Json.Strings(events.ConvertAll(e => e.Key)));
             marked.UnionWith(await ReadAllAsync(command, static r => r.GetString(0), ct).ConfigureAwait(false));
         }
 
@@ -512,8 +512,8 @@ internal sealed class SqliteRuleEvaluator
 
         await using var insert = run.Scope.Command(_insertMarks);
         Add(insert.Parameters, "rule", SqliteType.Text, rule);
-        Add(insert.Parameters, "events", SqliteType.Text, SqliteJson.Strings(keys));
-        Add(insert.Parameters, "deliveries", SqliteType.Text, SqliteJson.Numbers(deliveries));
+        Add(insert.Parameters, "events", SqliteType.Text, SqliteJobStore.Json.Strings(keys));
+        Add(insert.Parameters, "deliveries", SqliteType.Text, SqliteJobStore.Json.Numbers(deliveries));
         await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 

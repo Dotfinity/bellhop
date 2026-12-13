@@ -61,6 +61,9 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     // SQLite's result code for a database whose lock another connection holds.
     private const int _sqliteBusy = 5;
 
+    /// <summary>The JSON text the store keeps arrays and string maps in, which SQLite's JSON functions read.</summary>
+    internal static StoreJson Json { get; } = new("SQLite");
+
     // How long one attempt at SQLite's write lock waits, in seconds, the least Microsoft.Data.Sqlite's busy handling
     // takes. It waits synchronously and ignores ct, so the attempts are kept short and ct is checked between them.
     private const int _writeLockAttemptSeconds = 1;
@@ -420,7 +423,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         {
             // Every job draws its enqueue order, a refused one too, so each row the insert returns maps to its position.
             var first = await NextCounterAsync(scope, SqliteStoreSql.EnqueueOrderCounter, jobs.Count, ct).ConfigureAwait(false) - jobs.Count + 1;
-            var array = SqliteJson.Write(writer =>
+            var array = Json.Write(writer =>
             {
                 writer.WriteStartArray();
                 for (var position = 0; position < jobs.Count; position++)
@@ -456,7 +459,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             {
                 var refused = Enumerable.Range(0, jobs.Count).Where(i => created[i] is null).Select(i => jobs[i].UniqueKey);
                 await using var find = scope.Command(_sql.FindHolders);
-                Add(find.Parameters, "keys", SqliteType.Text, SqliteJson.Strings(refused));
+                Add(find.Parameters, "keys", SqliteType.Text, Json.Strings(refused));
                 foreach (var (key, holder) in await ReadAllAsync(find, static r => (r.GetString(0), r.GetInt64(1)), ct).ConfigureAwait(false))
                 {
                     holders[key] = holder;
@@ -564,8 +567,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         ct.ThrowIfCancellationRequested();
         RequireLeaseFits(Now(), claim.LeaseDuration, nameof(claim));
 
-        var queues = SqliteJson.Strings(claim.Queues);
-        var names = SqliteJson.Strings(claim.Names);
+        var queues = Json.Strings(claim.Queues);
+        var names = Json.Strings(claim.Names);
         var waiting = await ReadAsync(async connection =>
         {
             await using var probe = Command(_sql.HasClaimableJob, connection);
@@ -989,7 +992,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             var p = command.Parameters;
             Add(p, "after_id", SqliteType.Integer, afterId);
             Add(p, "after", SqliteType.Text, page.After?.Value);
-            Add(p, "names", SqliteType.Text, query.Names is { } names ? SqliteJson.Strings(names) : null);
+            Add(p, "names", SqliteType.Text, query.Names is { } names ? Json.Strings(names) : null);
             Add(p, "queue", SqliteType.Text, query.Queue);
             Add(p, "tag", SqliteType.Text, query.Tag);
             AddTime(p, "from", query.DeadLetteredFrom);
@@ -1108,8 +1111,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         {
             await using var command = scope.Command(_sql.RecordHeartbeat);
             Add(command.Parameters, "node", SqliteType.Text, heartbeat.Node);
-            Add(command.Parameters, "names", SqliteType.Text, SqliteJson.Strings(heartbeat.Names.Order(StringComparer.Ordinal)));
-            Add(command.Parameters, "recurring_jobs", SqliteType.Text, SqliteJson.Map(heartbeat.RecurringJobs));
+            Add(command.Parameters, "names", SqliteType.Text, Json.Strings(heartbeat.Names.Order(StringComparer.Ordinal)));
+            Add(command.Parameters, "recurring_jobs", SqliteType.Text, Json.Map(heartbeat.RecurringJobs));
             return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }, ct);
     }
@@ -1131,7 +1134,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             IReadOnlyList<long> parked;
             await using (var command = scope.Command(_sql.GetUnroutableJobs))
             {
-                Add(command.Parameters, "names", SqliteType.Text, SqliteJson.Strings(heartbeat.Names));
+                Add(command.Parameters, "names", SqliteType.Text, Json.Strings(heartbeat.Names));
                 Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
                 parked = await ReadAllAsync(command, static r => r.GetInt64(0), ct).ConfigureAwait(false);
             }
@@ -1517,7 +1520,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         var outcomes = await ReadAsync(async connection =>
         {
             await using var command = Command(_sql.GetLastOutcomes, connection);
-            Add(command.Parameters, "names", SqliteType.Text, SqliteJson.Strings(names));
+            Add(command.Parameters, "names", SqliteType.Text, Json.Strings(names));
             return await ReadAllAsync(command, static r => (Name: r.GetString(6), Outcome: ReadOutcome(r)), ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         return outcomes.ToDictionary(static o => o.Name, static o => o.Outcome, StringComparer.Ordinal);
@@ -1827,7 +1830,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             }
 
             Add(p, "state", SqliteType.Integer, (int?)query.State);
-            Add(p, "names", SqliteType.Text, query.Names is { } given ? SqliteJson.Strings(given) : null);
+            Add(p, "names", SqliteType.Text, query.Names is { } given ? Json.Strings(given) : null);
             Add(p, "queue", SqliteType.Text, query.Queue);
             Add(p, "parent_id", SqliteType.Text, query.ParentId?.Value);
             AddTime(p, "from", query.CreatedFrom);
@@ -2085,7 +2088,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         {
             await using var command = Command(_sql.GetSamplesOfNodes, connection);
             AddTime(command.Parameters, "since", since);
-            Add(command.Parameters, "nodes", SqliteType.Text, SqliteJson.Strings(named));
+            Add(command.Parameters, "nodes", SqliteType.Text, Json.Strings(named));
             return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
@@ -2214,7 +2217,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             }
 
             await using var states = Command(_sql.GetThrottleKeys, connection, transaction);
-            Add(states.Parameters, "keys", SqliteType.Text, SqliteJson.Strings(keys));
+            Add(states.Parameters, "keys", SqliteType.Text, Json.Strings(keys));
             return await ReadAllAsync(
                 states,
                 static r => new ThrottleKeyState
@@ -2223,7 +2226,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                     ConcurrencyKeyMax = r.IsDBNull(1) ? null : r.GetInt32(1),
                     RateLimit = ReadRateLimit(r, 2),
                     Running = r.GetInt64(5),
-                    Holders = Array.ConvertAll(SqliteJson.ReadRequiredNumbers(r.GetString(6)), SqlStoreIds.ToJobId),
+                    Holders = Array.ConvertAll(Json.ReadRequiredNumbers(r.GetString(6)), SqlStoreIds.ToJobId),
                     Waiting = r.GetInt64(7),
                     WaitingSince = ReadOptionalTime(r, 8),
                 },
@@ -2550,7 +2553,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             if (memberIds.Length > 0)
             {
                 await using var unindex = scope.Command(_sql.UnindexJobs);
-                Add(unindex.Parameters, "ids", SqliteType.Text, SqliteJson.Numbers(memberIds));
+                Add(unindex.Parameters, "ids", SqliteType.Text, Json.Numbers(memberIds));
                 await unindex.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
@@ -2652,7 +2655,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                 return false;
             }
 
-            var carried = SqliteJson.ReadStrings(tags);
+            var carried = StoreJson.ReadStrings(tags);
             if (carried.Contains(tag, StringComparer.Ordinal))
             {
                 return true;
@@ -2733,8 +2736,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                 Add(p, "level", SqliteType.Integer, (int)line.Level);
                 Add(p, "category", SqliteType.Text, line.Category);
                 Add(p, "message", SqliteType.Text, line.Message);
-                Add(p, "property_keys", SqliteType.Text, SqliteJson.Strings(line.Properties.Select(static e => (string?)e.Key)));
-                Add(p, "property_values", SqliteType.Text, SqliteJson.Strings(line.Properties.Select(static e => e.Value)));
+                Add(p, "property_keys", SqliteType.Text, Json.Strings(line.Properties.Select(static e => (string?)e.Key)));
+                Add(p, "property_values", SqliteType.Text, Json.Strings(line.Properties.Select(static e => e.Value)));
                 Add(p, "exception", SqliteType.Text, line.Exception);
                 Add(p, "size", SqliteType.Integer, line.Size);
                 await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -3133,11 +3136,11 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// <summary>Reads a node sample in the column order of <see cref="SqliteStoreSql.GetNodeSamples"/>.</summary>
     private static NodeRecord ReadNode(SqliteDataReader r)
     {
-        var recurring = SqliteJson.ReadMap(r.GetString(2));
+        var recurring = Json.ReadMap(r.GetString(2));
         return new NodeRecord
         {
             Node = r.GetString(0),
-            Names = SqliteJson.ReadRequiredStrings(r.GetString(1)).ToFrozenSet(StringComparer.Ordinal),
+            Names = Json.ReadRequiredStrings(r.GetString(1)).ToFrozenSet(StringComparer.Ordinal),
             RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
             LastHeartbeatAt = ReadTime(r, 3),
             Namespace = ReadText(r, 4),
@@ -3332,7 +3335,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                 ? await NextCounterAsync(scope, SqliteStoreSql.EnqueueOrderCounter, 1, ct).ConfigureAwait(false)
                 : null);
             Add(p, "max_attempts", SqliteType.Integer, job.MaxAttempts);
-            Add(p, "retry_delay_ticks", SqliteType.Text, SqliteJson.Ticks(job.RetryDelays));
+            Add(p, "retry_delay_ticks", SqliteType.Text, Json.Ticks(job.RetryDelays));
             AddDuration(p, "timeout_ticks", job.Timeout);
             Add(p, "parent_id", SqliteType.Text, parentId);
             Add(p, "trace_parent", SqliteType.Text, job.TraceParent);
@@ -3344,10 +3347,10 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             Add(p, "rate_limit_key", SqliteType.Text, job.RateLimitKey);
             AddFlag(p, "long_running", job.IsLongRunning);
             Add(p, "batch_id", SqliteType.Integer, batchId);
-            Add(p, "tags", SqliteType.Text, SqliteJson.Strings(job.Tags));
+            Add(p, "tags", SqliteType.Text, Json.Strings(job.Tags));
             Add(p, "continues", SqliteType.Integer, continues);
             Add(p, "correlation_id", SqliteType.Text, job.CorrelationId);
-            Add(p, "parameters", SqliteType.Text, SqliteJson.Map(job.Parameters));
+            Add(p, "parameters", SqliteType.Text, Json.Map(job.Parameters));
             id = await ReadFirstValueAsync(insert, static r => r.GetInt64(0), ct).ConfigureAwait(false);
         }
 
@@ -3369,7 +3372,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     private async Task RecordCreatedAsync(Scope scope, long[] ids, JobTransitionReason reason, string node, CancellationToken ct)
     {
         await using var command = scope.Command(_sql.RecordCreated);
-        Add(command.Parameters, "ids", SqliteType.Text, SqliteJson.Numbers(ids));
+        Add(command.Parameters, "ids", SqliteType.Text, Json.Numbers(ids));
         Add(command.Parameters, "reason", SqliteType.Integer, (int)reason);
         Add(command.Parameters, "node", SqliteType.Text, node);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -3409,7 +3412,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         writer.WriteEndArray();
         writer.WriteString("correlationId", job.CorrelationId);
         writer.WritePropertyName("parameters");
-        SqliteJson.WriteMap(writer, job.Parameters);
+        StoreJson.WriteMap(writer, job.Parameters);
         writer.WriteEndObject();
     }
 
@@ -3566,7 +3569,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// </summary>
     private async Task<ResolvedContinuations> ResolveAsync(Scope scope, long[] jobIds, string node, CancellationToken ct)
     {
-        var ids = SqliteJson.Numbers(jobIds);
+        var ids = Json.Numbers(jobIds);
         IReadOnlyList<(long Id, JobState To, JobTransitionReason Reason)> resolutions;
         await using (var command = scope.Command(_sql.GetResolutions))
         {
@@ -3658,8 +3661,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         IReadOnlyList<(long Id, JobTransitionReason Reason, long? RootJob, long? RootBatch)> orphans;
         await using (var command = scope.Command(_sql.GetOrphans))
         {
-            Add(command.Parameters, "parent_ids", SqliteType.Text, SqliteJson.Numbers(parentIds));
-            Add(command.Parameters, "batch_ids", SqliteType.Text, SqliteJson.Numbers(batchIds));
+            Add(command.Parameters, "parent_ids", SqliteType.Text, Json.Numbers(parentIds));
+            Add(command.Parameters, "batch_ids", SqliteType.Text, Json.Numbers(batchIds));
             orphans = await ReadAllAsync(
                 command,
                 static r => (r.GetInt64(0), (JobTransitionReason)r.GetInt32(1), r.IsDBNull(2) ? (long?)null : r.GetInt64(2), r.IsDBNull(3) ? (long?)null : r.GetInt64(3)),
@@ -3681,7 +3684,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// <summary>Removes jobs with their history, log lines and index entries; returns them in id order.</summary>
     private async Task<IReadOnlyList<JobInfo>> RemoveJobsAsync(Scope scope, long[] ids, CancellationToken ct)
     {
-        var json = SqliteJson.Numbers(ids);
+        var json = Json.Numbers(ids);
         IReadOnlyList<JobInfo> removed;
         await using (var command = scope.Command(_sql.RemoveJobs))
         {
@@ -3916,12 +3919,12 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                     traceParent: ReadText(r, 9),
                     traceState: ReadText(r, 10),
                     maxAttempts: r.GetInt32(5),
-                    retryDelays: SqliteJson.ReadTicks(r.GetString(6)),
+                    retryDelays: Json.ReadTicks(r.GetString(6)),
                     timeout: ReadDuration(r, 7),
                     concurrencyKey: ReadText(r, 11),
                     rateLimitKey: ReadText(r, 12),
                     isLongRunning: r.GetBoolean(13),
-                    tags: SqliteJson.ReadRequiredStrings(r.GetString(14)),
+                    tags: Json.ReadRequiredStrings(r.GetString(14)),
                     correlationId: ReadText(r, 15),
                     parameters: ReadParameters(r.GetString(16)))),
                 ct).ConfigureAwait(false);
@@ -3990,7 +3993,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             Add(p, "queue", SqliteType.Text, job?.Queue);
             Add(p, "priority", SqliteType.Integer, job?.Priority);
             Add(p, "max_attempts", SqliteType.Integer, job?.MaxAttempts);
-            Add(p, "retry_delay_ticks", SqliteType.Text, job is null ? null : SqliteJson.Ticks(job.RetryDelays));
+            Add(p, "retry_delay_ticks", SqliteType.Text, job is null ? null : Json.Ticks(job.RetryDelays));
             AddDuration(p, "timeout_ticks", job?.Timeout);
             Add(p, "parent_id", SqliteType.Text, job?.ParentId?.Value);
             Add(p, "trace_parent", SqliteType.Text, job?.TraceParent);
@@ -3998,9 +4001,9 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             Add(p, "concurrency_key", SqliteType.Text, job?.ConcurrencyKey);
             Add(p, "rate_limit_key", SqliteType.Text, job?.RateLimitKey);
             AddFlag(p, "long_running", job?.IsLongRunning);
-            Add(p, "tags", SqliteType.Text, job is null ? null : SqliteJson.Strings(job.Tags));
+            Add(p, "tags", SqliteType.Text, job is null ? null : Json.Strings(job.Tags));
             Add(p, "correlation_id", SqliteType.Text, job?.CorrelationId);
-            Add(p, "parameters", SqliteType.Text, job is null ? null : SqliteJson.Map(job.Parameters));
+            Add(p, "parameters", SqliteType.Text, job is null ? null : Json.Map(job.Parameters));
             id = await ReadSingleAsync(command, static r => r.GetInt64(0), ct).ConfigureAwait(false);
         }
 
@@ -4042,7 +4045,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
         await using (var command = scope.Command(_sql.SkipOccurrences))
         {
-            Add(command.Parameters, "ids", SqliteType.Text, SqliteJson.Numbers(waiting.Select(static o => o.Id)));
+            Add(command.Parameters, "ids", SqliteType.Text, Json.Numbers(waiting.Select(static o => o.Id)));
             Add(command.Parameters, "skip_reason", SqliteType.Integer, (int)reason);
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
@@ -4065,12 +4068,12 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         Add(p, "missed_count", SqliteType.Integer, missed.Count);
         Add(p, "dropped_count", SqliteType.Integer, missed.Dropped);
         Add(p, "dropped_by", SqliteType.Integer, (int?)missed.DroppedBy);
-        Add(p, "occurrence_ids", SqliteType.Text, SqliteJson.Numbers(occurrences.Select(static o => o.Id)));
-        Add(p, "occurrence_states", SqliteType.Text, SqliteJson.Numbers(occurrences.Select(static o => (long)o.State)));
-        Add(p, "occurrence_skip_reasons", SqliteType.Text, SqliteJson.Numbers(occurrences.Select(static o => (long?)o.SkipReason)));
-        Add(p, "occurrence_scheduled_for", SqliteType.Text, SqliteJson.Numbers(occurrences.Select(static o => o.ScheduledFor.UtcTicks)));
+        Add(p, "occurrence_ids", SqliteType.Text, Json.Numbers(occurrences.Select(static o => o.Id)));
+        Add(p, "occurrence_states", SqliteType.Text, Json.Numbers(occurrences.Select(static o => (long)o.State)));
+        Add(p, "occurrence_skip_reasons", SqliteType.Text, Json.Numbers(occurrences.Select(static o => (long?)o.SkipReason)));
+        Add(p, "occurrence_scheduled_for", SqliteType.Text, Json.Numbers(occurrences.Select(static o => o.ScheduledFor.UtcTicks)));
         Add(p, "occurrence_job_ids", SqliteType.Text,
-            SqliteJson.Numbers(occurrences.Select(static o => o.JobId is { } job && SqlStoreIds.TryParse(job, out var id) ? id : (long?)null)));
+            Json.Numbers(occurrences.Select(static o => o.JobId is { } job && SqlStoreIds.TryParse(job, out var id) ? id : (long?)null)));
         var missId = await ReadSingleAsync(command, static r => r.GetInt64(0), ct).ConfigureAwait(false);
         return new RecurringMiss
         {
@@ -4089,11 +4092,11 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     private static RecurringMiss ReadMiss(SqliteDataReader reader)
     {
         var name = reader.GetString(1);
-        var ids = SqliteJson.ReadNumbers(reader.GetString(8));
-        var states = SqliteJson.ReadNumbers(reader.GetString(9));
-        var reasons = SqliteJson.ReadNumbers(reader.GetString(10));
-        var times = SqliteJson.ReadNumbers(reader.GetString(11));
-        var jobs = SqliteJson.ReadNumbers(reader.GetString(12));
+        var ids = StoreJson.ReadNumbers(reader.GetString(8));
+        var states = StoreJson.ReadNumbers(reader.GetString(9));
+        var reasons = StoreJson.ReadNumbers(reader.GetString(10));
+        var times = StoreJson.ReadNumbers(reader.GetString(11));
+        var jobs = StoreJson.ReadNumbers(reader.GetString(12));
         var occurrences = new RecurringOccurrence[ids.Length];
         for (var i = 0; i < ids.Length; i++)
         {
@@ -4192,7 +4195,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         RetryAt = ReadOptionalTime(reader, first + 8),
         Attempt = reader.GetInt32(first + 9),
         MaxAttempts = reader.GetInt32(first + 10),
-        RetryDelays = SqliteJson.ReadTicks(reader.GetString(first + 11)),
+        RetryDelays = Json.ReadTicks(reader.GetString(first + 11)),
         Timeout = ReadDuration(reader, first + 12),
         LeaseOwner = ReadText(reader, first + 13),
         LeaseExpiresAt = ReadOptionalTime(reader, first + 14),
@@ -4207,7 +4210,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         RateLimitKey = ReadText(reader, first + 25),
         IsLongRunning = reader.GetBoolean(first + 26),
         BatchId = reader.IsDBNull(first + 27) ? null : SqlStoreIds.ToBatchId(reader.GetInt64(first + 27)),
-        Tags = SqliteJson.ReadRequiredStrings(reader.GetString(first + 28)) is { Length: > 0 } tags ? Array.AsReadOnly(tags) : JobTags.None,
+        Tags = Json.ReadRequiredStrings(reader.GetString(first + 28)) is { Length: > 0 } tags ? Array.AsReadOnly(tags) : JobTags.None,
         CorrelationId = ReadText(reader, first + 29),
         Progress = ReadProgress(reader, first + 30),
     };
@@ -4226,8 +4229,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// <summary>Reads a log line from the columns <see cref="SqliteStoreSql.GetJobLog"/> selects for one.</summary>
     private static JobLogLine ReadLogLine(SqliteDataReader reader)
     {
-        var keys = SqliteJson.ReadRequiredStrings(reader.GetString(7));
-        var values = SqliteJson.ReadStrings(reader.GetString(8));
+        var keys = Json.ReadRequiredStrings(reader.GetString(7));
+        var values = StoreJson.ReadStrings(reader.GetString(8));
         var properties = new KeyValuePair<string, string?>[keys.Length];
         for (var i = 0; i < keys.Length; i++)
         {
@@ -4297,7 +4300,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     private static IReadOnlyDictionary<string, string> ReadParameters(string json)
     {
-        var parameters = SqliteJson.ReadMap(json);
+        var parameters = Json.ReadMap(json);
         return parameters.Count == 0 ? JobParameters.None : parameters;
     }
 
@@ -4310,7 +4313,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         }
 
         StoreArguments.RequireParameters(parameters, paramName);
-        return SqliteJson.Map(parameters);
+        return Json.Map(parameters);
     }
 
     /// <summary>The ends of each finished state's retention, as UTC ticks, for <see cref="SqliteStoreSql.GetExpiredJobs"/>.</summary>

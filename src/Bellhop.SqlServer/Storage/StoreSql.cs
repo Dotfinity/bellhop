@@ -2710,7 +2710,7 @@ internal sealed class StoreSql
         GetWaitingOccurrenceJob = $"""
             SELECT scheduled_for, job_name, payload, queue, priority, max_attempts, retry_delay_ticks, timeout_ticks,
                 parent_id, trace_parent, trace_state, concurrency_key, rate_limit_key, COALESCE(long_running, CAST(0 AS bit)),
-                COALESCE(tags, N'{JsonText.EmptyArray}'), correlation_id, COALESCE(parameters, N'{JsonText.EmptyObject}')
+                COALESCE(tags, N'{StoreJson.EmptyArray}'), correlation_id, COALESCE(parameters, N'{StoreJson.EmptyObject}')
             FROM {s}.recurring_occurrences
             WHERE id = @occurrence_id AND namespace = @namespace AND state = {waiting}
             """;

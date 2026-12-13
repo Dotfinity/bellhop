@@ -667,7 +667,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             InventoryCases.Add(p, "also_value", SqlDbType.NVarChar, alsoValue, IJobIndex.MaxValueLength);
             InventoryCases.Add(p, "after", SqlDbType.NVarChar, c.After is { } after ? InventoryCases.Id(after).Value : null, JobId.MaxLength);
             InventoryCases.Add(p, "state", SqlDbType.Int, (int?)c.State);
-            InventoryCases.Add(p, "names", SqlDbType.NVarChar, c.Names is null ? null : JsonText.Array(c.Names), InventoryCases.MaxText);
+            InventoryCases.Add(p, "names", SqlDbType.NVarChar, c.Names is null ? null : SqlServerJobStore.Json.Strings(c.Names), InventoryCases.MaxText);
             InventoryCases.Add(p, "queue", SqlDbType.NVarChar, c.Queue, NewJob.MaxQueueLength);
             InventoryCases.Add(p, "parent_id", SqlDbType.NVarChar, c.Parent?.Value, JobId.MaxLength);
             SqlServerJobStore.AddTime(p, "from", c.From);
@@ -683,7 +683,7 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
             InventoryCases.Add(p, "after_id", SqlDbType.BigInt, query.Tag is null ? after : null);
             InventoryCases.Add(p, "after", SqlDbType.NVarChar, after is { } id ? InventoryCases.Id(id).Value : null, JobId.MaxLength);
             InventoryCases.Add(p, "name", SqlDbType.NVarChar, query.Names?[0], NewJob.MaxNameLength);
-            InventoryCases.Add(p, "names", SqlDbType.NVarChar, query.Names is { } names ? JsonText.Array(names) : null, InventoryCases.MaxText);
+            InventoryCases.Add(p, "names", SqlDbType.NVarChar, query.Names is { } names ? SqlServerJobStore.Json.Strings(names) : null, InventoryCases.MaxText);
             InventoryCases.Add(p, "queue", SqlDbType.NVarChar, query.Queue, NewJob.MaxQueueLength);
             if (query.Tag is not null)
             {

@@ -4,7 +4,6 @@ using System.Collections.ObjectModel;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
-using System.Text.Json;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
@@ -67,6 +66,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     // The unique index over the active jobs' keys (migration 3): only a violation of it is a lost race worth running again.
     private const string _uniqueKeyIndex = "jobs_unique_key";
+
+    // The parameters and nodes' recurring jobs, which the store keeps as jsonb.
+    private static readonly StoreJson _json = new("PostgreSQL");
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly NpgsqlDataSource _migrationDataSource;
@@ -3422,7 +3424,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <summary>Reads a node's record from the columns <see cref="StoreSql.GetNodes"/> lists.</summary>
     private static NodeRecord ReadNode(NpgsqlDataReader reader)
     {
-        var recurring = ReadStringMap(reader.GetString(2));
+        var recurring = _json.ReadMap(reader.GetString(2));
         return new NodeRecord
         {
             Node = reader.GetString(0),
@@ -3462,21 +3464,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     private static IReadOnlyDictionary<string, string> ReadParameters(string json)
     {
-        var parameters = ReadStringMap(json);
+        var parameters = _json.ReadMap(json);
         return parameters.Count == 0 ? JobParameters.None : parameters;
-    }
-
-    /// <summary>Reads a JSON object whose values are strings, as the store writes them with jsonb_object.</summary>
-    private static FrozenDictionary<string, string> ReadStringMap(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var property in document.RootElement.EnumerateObject())
-        {
-            map[property.Name] = property.Value.GetString()!;
-        }
-
-        return map.ToFrozenDictionary(StringComparer.Ordinal);
     }
 
     /// <summary>The parameters as keys and values in matching order, after the checks every store makes; nulls for none.</summary>

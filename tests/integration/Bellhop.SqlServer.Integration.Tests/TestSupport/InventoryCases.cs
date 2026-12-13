@@ -73,8 +73,8 @@ internal static class InventoryCases
             return new InventoryStatement(Sql.RemoveBatches, p =>
             {
                 Retentions(p, _succeeded, _succeeded, _deadLetteredAWeek);
-                Add(p, "batch_ids", SqlDbType.NVarChar, JsonText.Numbers(taken.Select(static b => b.Key)), MaxText);
-                Add(p, "member_ids", SqlDbType.NVarChar, JsonText.Numbers(taken.SelectMany(static b => b).Where(static m => m.Member is not null).Select(static m => m.Member!.Value)), MaxText);
+                Add(p, "batch_ids", SqlDbType.NVarChar, SqlServerJobStore.Json.Numbers(taken.Select(static b => b.Key)), MaxText);
+                Add(p, "member_ids", SqlDbType.NVarChar, SqlServerJobStore.Json.Numbers(taken.SelectMany(static b => b).Where(static m => m.Member is not null).Select(static m => m.Member!.Value)), MaxText);
                 Add(p, "node", SqlDbType.NVarChar, "cleaner", JobTransition.MaxNodeLength);
             });
         }) { Returns = CleanupBatch, MaxRows = 16000 },
@@ -123,7 +123,7 @@ internal static class InventoryCases
             return new InventoryStatement(Sql.GetSamplesOfNodes, p =>
             {
                 SqlServerJobStore.AddTime(p, "since", scope.Anchor - _day);
-                Add(p, "nodes", SqlDbType.NVarChar, JsonText.Array(nodes.Take(25)), MaxText);
+                Add(p, "nodes", SqlDbType.NVarChar, SqlServerJobStore.Json.Strings(nodes.Take(25)), MaxText);
             });
         }) { Returns = 3_600, MaxRows = 5500 },
 
@@ -148,7 +148,7 @@ internal static class InventoryCases
         new("recurring page's last outcomes", async scope =>
         {
             var names = await scope.ColumnAsync<string>(new InventoryStatement(Sql.GetRecurringJobPage, p => Page(p, "recurring-01000", NewJob.MaxNameLength, 101)));
-            return new InventoryStatement(Sql.GetLastOutcomes, p => Add(p, "names", SqlDbType.NVarChar, JsonText.Array(names.Take(100)), MaxText));
+            return new InventoryStatement(Sql.GetLastOutcomes, p => Add(p, "names", SqlDbType.NVarChar, SqlServerJobStore.Json.Strings(names.Take(100)), MaxText));
         }) { Returns = 100, MaxRows = 300 },
         new("recurring job by name", _ => Statement(Sql.GetRecurringJob, p => Add(p, "name", SqlDbType.NVarChar, "recurring-01000", NewJob.MaxNameLength))) { Returns = 1, MaxRows = 50 },
         new("recurring history", _ => Statement(Sql.GetLatestOccurrences, p => History(p, "recurring-01000"))) { Returns = 12, MaxRows = 150 },
@@ -253,7 +253,7 @@ internal static class InventoryCases
         Add(p, "after_id", SqlDbType.BigInt, afterId);
         Add(p, "name", SqlDbType.NVarChar, names?[0], NewJob.MaxNameLength);
         Add(p, "state", SqlDbType.Int, (int?)state);
-        Add(p, "names", SqlDbType.NVarChar, names is null ? null : JsonText.Array(names), MaxText);
+        Add(p, "names", SqlDbType.NVarChar, names is null ? null : SqlServerJobStore.Json.Strings(names), MaxText);
         Add(p, "queue", SqlDbType.NVarChar, queue, NewJob.MaxQueueLength);
         Add(p, "parent_id", SqlDbType.NVarChar, parentId, JobId.MaxLength);
         SqlServerJobStore.AddTime(p, "from", from);
@@ -287,14 +287,14 @@ internal static class InventoryCases
         FROM bellhop.batches AS b CROSS JOIN (VALUES (1), (2)) AS copy(n)
         WHERE b.id IN (SELECT CAST(value AS bigint) FROM OPENJSON(@batch_ids)) AND b.state = 2
         """,
-        p => Add(p, "batch_ids", SqlDbType.NVarChar, JsonText.Numbers(batches), MaxText));
+        p => Add(p, "batch_ids", SqlDbType.NVarChar, SqlServerJobStore.Json.Numbers(batches), MaxText));
 
     private static InventoryStatement LockRemovableBatches(TimeSpan deadLettered) =>
         new(Sql.LockRemovableBatches, p =>
         {
             Retentions(p, _succeeded, _succeeded, deadLettered);
             Add(p, "max_count", SqlDbType.Int, CleanupBatch);
-            Add(p, "skipped", SqlDbType.NVarChar, JsonText.Numbers([]), MaxText);
+            Add(p, "skipped", SqlDbType.NVarChar, SqlServerJobStore.Json.Numbers(Array.Empty<long>()), MaxText);
         });
 
     private static InventoryStatement RemoveMisses(TimeSpan retention) =>

@@ -607,7 +607,7 @@ internal sealed class SqlServerRuleEvaluator
         await using (var command = run.Command(_getMarks))
         {
             Add(command.Parameters, "rule", SqlDbType.NVarChar, rule, NotificationRule.MaxNameLength);
-            Add(command.Parameters, "events", SqlDbType.NVarChar, JsonText.Array(events.ConvertAll(e => e.Key)), -1);
+            Add(command.Parameters, "events", SqlDbType.NVarChar, SqlServerJobStore.Json.Strings(events.ConvertAll(e => e.Key)), -1);
             await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
             while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
             {
@@ -631,7 +631,7 @@ internal sealed class SqlServerRuleEvaluator
 
         await using var insert = run.Command(_insertMarks);
         Add(insert.Parameters, "rule", SqlDbType.NVarChar, rule, NotificationRule.MaxNameLength);
-        Add(insert.Parameters, "marks", SqlDbType.NVarChar, JsonText.Write(writer =>
+        Add(insert.Parameters, "marks", SqlDbType.NVarChar, SqlServerJobStore.Json.Write(writer =>
         {
             writer.WriteStartArray();
             foreach (var (key, delivery) in marks)

@@ -507,7 +507,7 @@ internal sealed class SqliteAlertsStore
                 return [];
             }
 
-            var endedJson = SqliteJson.Numbers(ended);
+            var endedJson = SqliteJobStore.Json.Numbers(ended);
             IReadOnlyList<NotificationDelivery> digests;
             await using (var command = scope.Command(_createDigests))
             {
@@ -686,7 +686,7 @@ internal sealed class SqliteAlertsStore
             {
                 SuppressedDeliveries = reader.GetInt32(13),
                 SuppressedSubjects = reader.IsDBNull(14) ? 0 : reader.GetInt32(14),
-                Subjects = reader.IsDBNull(15) ? [] : SqliteJson.ReadRequiredStrings(reader.GetString(15)),
+                Subjects = reader.IsDBNull(15) ? [] : SqliteJobStore.Json.ReadRequiredStrings(reader.GetString(15)),
             }
             : null,
     };
