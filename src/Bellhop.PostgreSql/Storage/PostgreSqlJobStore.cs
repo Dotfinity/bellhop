@@ -3284,7 +3284,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(parameters, "active_until", NpgsqlDbType.TimestampTz, job.ActiveUntil?.ToUniversalTime());
     }
 
-    private static void Add(NpgsqlParameterCollection parameters, string name, NpgsqlDbType type, object? value) =>
+    internal static void Add(NpgsqlParameterCollection parameters, string name, NpgsqlDbType type, object? value) =>
         parameters.Add(new NpgsqlParameter(name, type) { Value = value ?? DBNull.Value });
 
     // Every command the store runs is made by one of the three methods below, which give it the store's namespace as

@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using NpgsqlTypes;
+using static Bellhop.PostgreSql.Storage.PostgreSqlJobStore;
 
 namespace Bellhop.PostgreSql.Storage;
 
@@ -721,9 +722,6 @@ internal sealed class PostgreSqlRuleEvaluator
     // Durations are whole microseconds times a microsecond, an interval of time only: an interval of days would be
     // counted in the session's time zone, which makes a day across a daylight saving change 23 or 25 hours.
     private static long Microseconds(TimeSpan duration) => duration.Ticks / TimeSpan.TicksPerMicrosecond;
-
-    private static void Add(NpgsqlParameterCollection parameters, string name, NpgsqlDbType type, object? value) =>
-        parameters.Add(new NpgsqlParameter(name, type) { Value = value ?? DBNull.Value });
 
     /// <summary>One evaluation in progress: its transaction, the lease holder, the rule and settings, and the deliveries it created.</summary>
     private sealed record Run(

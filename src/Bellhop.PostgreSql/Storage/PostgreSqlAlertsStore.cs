@@ -5,6 +5,7 @@ using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
+using static Bellhop.PostgreSql.Storage.PostgreSqlJobStore;
 
 namespace Bellhop.PostgreSql.Storage;
 
@@ -727,7 +728,4 @@ internal sealed class PostgreSqlAlertsStore
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? read(reader) : default;
     }
-
-    private static void Add(NpgsqlParameterCollection parameters, string name, NpgsqlDbType type, object? value) =>
-        parameters.Add(new NpgsqlParameter(name, type) { Value = value ?? DBNull.Value });
 }
