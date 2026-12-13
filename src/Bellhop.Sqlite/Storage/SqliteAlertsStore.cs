@@ -373,10 +373,10 @@ internal sealed class SqliteAlertsStore
                 Add(p, "trigger", SqliteType.Integer, (long)rule.Trigger);
                 Add(p, "channel", SqliteType.Text, rule.Channel);
                 Add(p, "threshold", SqliteType.Real, rule.Threshold);
-                Add(p, "window_ticks", SqliteType.Integer, rule.Window?.Ticks);
-                Add(p, "tolerance_ticks", SqliteType.Integer, rule.Tolerance?.Ticks);
+                AddDuration(p, "window_ticks", rule.Window);
+                AddDuration(p, "tolerance_ticks", rule.Tolerance);
                 Add(p, "template", SqliteType.Text, rule.Template);
-                Add(p, "cooldown_ticks", SqliteType.Integer, rule.Cooldown.Ticks);
+                AddDuration(p, "cooldown_ticks", rule.Cooldown);
                 Add(p, "origin", SqliteType.Integer, (long)published.Origin);
                 AddFlag(p, "overrides", published.OverridesConfiguration);
                 await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);

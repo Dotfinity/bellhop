@@ -1170,8 +1170,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             IReadOnlyList<long> stale;
             await using (var command = scope.Command(_sql.GetStaleJobs))
             {
-                Add(command.Parameters, "stale_before", SqliteType.Integer, scope.Now.UtcTicks - unroutableAfter.Ticks);
-                Add(command.Parameters, "lost_before", SqliteType.Integer, scope.Now.UtcTicks - nodeLostAfter.Ticks);
+                AddTime(command.Parameters, "stale_before", TimeBefore(scope.Now, unroutableAfter));
+                AddTime(command.Parameters, "lost_before", TimeBefore(scope.Now, nodeLostAfter));
                 Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
                 stale = await ReadAllAsync(command, static r => r.GetInt64(0), ct).ConfigureAwait(false);
             }
@@ -1650,7 +1650,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         return WriteAsync(async scope =>
         {
             await using var command = scope.Command(_sql.RemoveExpiredMisses);
-            Add(command.Parameters, "recorded_before", SqliteType.Integer, scope.Now.UtcTicks - retention.Ticks);
+            AddTime(command.Parameters, "recorded_before", TimeBefore(scope.Now, retention));
             Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
             return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }, ct);
@@ -4361,9 +4361,9 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     private static void AddRetentions(
         SqliteParameterCollection parameters, DateTimeOffset now, TimeSpan succeeded, TimeSpan cancelled, TimeSpan deadLettered)
     {
-        Add(parameters, "succeeded_before", SqliteType.Integer, now.UtcTicks - succeeded.Ticks);
-        Add(parameters, "cancelled_before", SqliteType.Integer, now.UtcTicks - cancelled.Ticks);
-        Add(parameters, "dead_lettered_before", SqliteType.Integer, now.UtcTicks - deadLettered.Ticks);
+        AddTime(parameters, "succeeded_before", TimeBefore(now, succeeded));
+        AddTime(parameters, "cancelled_before", TimeBefore(now, cancelled));
+        AddTime(parameters, "dead_lettered_before", TimeBefore(now, deadLettered));
     }
 
     private static ResolvedContinuations ToResolved(IEnumerable<JobInfo> jobs, IReadOnlyList<BatchInfo>? batches = null)
