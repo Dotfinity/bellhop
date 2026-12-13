@@ -30,14 +30,7 @@ internal static class RecurringJson
         }
 
         writer.WriteEndArray();
-        if (next is null)
-        {
-            writer.WriteNull("next");
-        }
-        else
-        {
-            writer.WriteString("next", next);
-        }
+        writer.WriteStringOrNull("next", next);
 
         writer.WriteEndObject();
     }
@@ -77,21 +70,17 @@ internal static class RecurringJson
             writer.WriteNumber("id", occurrence.Id);
             writer.WriteString("state", OccurrenceStateText(occurrence.State));
             writer.WriteString("scheduledFor", occurrence.ScheduledFor.ToUniversalTime());
-            WriteNullable(writer, "jobId", occurrence.JobId?.Value);
-            WriteNullable(writer, "skipReason", occurrence.SkipReason is { } reason ? SkipReasonText(reason) : null);
-            WriteNullable(writer, "jobState", run.JobState is { } state ? JobStateText.ToText(state) : null);
+            writer.WriteStringOrNull("jobId", occurrence.JobId?.Value);
+            writer.WriteStringOrNull("skipReason", occurrence.SkipReason is { } reason ? SkipReasonText(reason) : null);
+            writer.WriteStringOrNull("jobState", run.JobState is { } state ? JobStateText.ToText(state) : null);
             writer.WriteString("outcome", outcome);
-            WriteNullable(writer, "startedAt", run.AttemptStartedAt);
-            WriteNullable(writer, "endedAt", run.AttemptEndedAt);
-            if (IsFinished(outcome) && run.AttemptStartedAt is { } started && run.AttemptEndedAt is { } ended && ended >= started)
-            {
-                writer.WriteNumber("durationSeconds", (ended - started).TotalSeconds);
-            }
-            else
-            {
-                writer.WriteNull("durationSeconds");
-            }
-
+            writer.WriteStringOrNull("startedAt", run.AttemptStartedAt);
+            writer.WriteStringOrNull("endedAt", run.AttemptEndedAt);
+            writer.WriteNumberOrNull(
+                "durationSeconds",
+                IsFinished(outcome) && run.AttemptStartedAt is { } started && run.AttemptEndedAt is { } ended && ended >= started
+                    ? (ended - started).TotalSeconds
+                    : null);
             writer.WriteEndObject();
         }
 
@@ -107,8 +96,8 @@ internal static class RecurringJson
         writer.WriteNumber("id", occurrence.Id);
         writer.WriteString("state", OccurrenceStateText(occurrence.State));
         writer.WriteString("scheduledFor", occurrence.ScheduledFor.ToUniversalTime());
-        WriteNullable(writer, "jobId", occurrence.JobId?.Value);
-        WriteNullable(writer, "skipReason", occurrence.SkipReason is { } reason ? SkipReasonText(reason) : null);
+        writer.WriteStringOrNull("jobId", occurrence.JobId?.Value);
+        writer.WriteStringOrNull("skipReason", occurrence.SkipReason is { } reason ? SkipReasonText(reason) : null);
         writer.WriteEndObject();
         writer.WriteEndObject();
     }
@@ -134,17 +123,9 @@ internal static class RecurringJson
         writer.WriteNumber("maxRunAllOccurrences", job.MaxRunAllOccurrences);
         writer.WriteString("overlapPolicy", OverlapPolicyText(job.OverlapPolicy));
         writer.WriteNumber("maxQueuedOccurrences", job.MaxQueuedOccurrences);
-        WriteNullable(writer, "activeFrom", job.ActiveFrom);
-        WriteNullable(writer, "activeUntil", job.ActiveUntil);
-        if (job.NextRunAt is { } nextRunAt)
-        {
-            writer.WriteString("nextRunAt", nextRunAt.ToUniversalTime());
-        }
-        else
-        {
-            writer.WriteNull("nextRunAt");
-        }
-
+        writer.WriteStringOrNull("activeFrom", job.ActiveFrom);
+        writer.WriteStringOrNull("activeUntil", job.ActiveUntil);
+        writer.WriteStringOrNull("nextRunAt", job.NextRunAt);
         writer.WriteStartArray("nextRuns");
         foreach (var run in view.NextRuns)
         {
@@ -152,15 +133,15 @@ internal static class RecurringJson
         }
 
         writer.WriteEndArray();
-        WriteNullable(writer, "nextRunsProblem", view.NextRunsProblem);
+        writer.WriteStringOrNull("nextRunsProblem", view.NextRunsProblem);
         if (view.LastOutcome is { } outcome)
         {
             writer.WriteStartObject("lastOutcome");
             writer.WriteString("kind", OutcomeKindText(outcome.Kind));
             writer.WriteNumber("occurrenceId", outcome.OccurrenceId);
             writer.WriteString("scheduledFor", outcome.ScheduledFor.ToUniversalTime());
-            WriteNullable(writer, "jobId", outcome.JobId?.Value);
-            WriteNullable(writer, "skipReason", outcome.SkipReason is { } reason ? SkipReasonText(reason) : null);
+            writer.WriteStringOrNull("jobId", outcome.JobId?.Value);
+            writer.WriteStringOrNull("skipReason", outcome.SkipReason is { } reason ? SkipReasonText(reason) : null);
             writer.WriteString("at", outcome.At.ToUniversalTime());
             writer.WriteEndObject();
         }
@@ -256,28 +237,4 @@ internal static class RecurringJson
         RecurringOccurrenceSkipReason.Removed => "removed",
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "The dashboard has no name for this skip reason."),
     };
-
-    private static void WriteNullable(Utf8JsonWriter writer, string name, DateTimeOffset? value)
-    {
-        if (value is { } at)
-        {
-            writer.WriteString(name, at.ToUniversalTime());
-        }
-        else
-        {
-            writer.WriteNull(name);
-        }
-    }
-
-    private static void WriteNullable(Utf8JsonWriter writer, string name, string? value)
-    {
-        if (value is null)
-        {
-            writer.WriteNull(name);
-        }
-        else
-        {
-            writer.WriteString(name, value);
-        }
-    }
 }

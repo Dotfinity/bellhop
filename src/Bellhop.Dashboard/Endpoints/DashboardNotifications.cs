@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using Bellhop.Dashboard.Actions;
+using Bellhop.Dashboard.Views;
 using Bellhop.Notifications;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Http;
@@ -173,24 +174,8 @@ internal sealed class DashboardNotifications(DashboardStoreReads reads, Dashboar
         writer.WriteNumber("attempts", delivery.Attempts);
         writer.WriteString("createdAt", delivery.CreatedAt.ToUniversalTime());
         writer.WriteString("updatedAt", delivery.UpdatedAt.ToUniversalTime());
-        if (delivery.State == NotificationDeliveryState.Pending)
-        {
-            writer.WriteString("nextAttemptAt", delivery.NextAttemptAt.ToUniversalTime());
-        }
-        else
-        {
-            writer.WriteNull("nextAttemptAt");
-        }
-
-        if (delivery.LastError is { } lastError)
-        {
-            writer.WriteString("lastError", lastError);
-        }
-        else
-        {
-            writer.WriteNull("lastError");
-        }
-
+        writer.WriteStringOrNull("nextAttemptAt", delivery.State == NotificationDeliveryState.Pending ? delivery.NextAttemptAt : null);
+        writer.WriteStringOrNull("lastError", delivery.LastError);
         writer.WriteString("node", delivery.Node);
         writer.WriteEndObject();
     }
@@ -216,41 +201,13 @@ internal sealed class DashboardNotifications(DashboardStoreReads reads, Dashboar
         writer.WriteString("name", rule.Name);
         writer.WriteString("trigger", TriggerText(rule.Trigger));
         writer.WriteString("channel", rule.Channel);
-        if (rule.Threshold is { } threshold)
-        {
-            writer.WriteNumber("threshold", threshold);
-        }
-        else
-        {
-            writer.WriteNull("threshold");
-        }
-
-        WriteDuration(writer, "window", rule.Window);
-        WriteDuration(writer, "tolerance", rule.Tolerance);
-        if (rule.Template is { } template)
-        {
-            writer.WriteString("template", template);
-        }
-        else
-        {
-            writer.WriteNull("template");
-        }
-
+        writer.WriteNumberOrNull("threshold", rule.Threshold);
+        writer.WriteStringOrNull("window", rule.Window is { } window ? DurationText(window) : null);
+        writer.WriteStringOrNull("tolerance", rule.Tolerance is { } tolerance ? DurationText(tolerance) : null);
+        writer.WriteStringOrNull("template", rule.Template);
         writer.WriteString("cooldown", DurationText(rule.Cooldown));
         writer.WriteString("origin", OriginText(published.Origin));
         writer.WriteBoolean("overridesConfiguration", published.OverridesConfiguration);
         writer.WriteEndObject();
-    }
-
-    private static void WriteDuration(Utf8JsonWriter writer, string name, TimeSpan? duration)
-    {
-        if (duration is { } value)
-        {
-            writer.WriteString(name, DurationText(value));
-        }
-        else
-        {
-            writer.WriteNull(name);
-        }
     }
 }

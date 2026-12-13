@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Bellhop.Dashboard.Actions;
+using Bellhop.Dashboard.Views;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Http;
@@ -74,15 +75,7 @@ internal sealed class DashboardTags(DashboardStoreReads reads, DashboardActions 
                 }
 
                 writer.WriteEndArray();
-                if (list.Next is { } next)
-                {
-                    writer.WriteString("next", next);
-                }
-                else
-                {
-                    writer.WriteNull("next");
-                }
-
+                writer.WriteStringOrNull("next", list.Next);
                 writer.WriteEndObject();
             }).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -121,15 +114,7 @@ internal sealed class DashboardTags(DashboardStoreReads reads, DashboardActions 
                         writer.WriteNumber("skipped", batch.Skipped);
                         writer.WriteNumber("skippedKeyHeld", batch.SkippedKeyHeld);
                         writer.WriteBoolean("more", batch.More);
-                        if (next is null)
-                        {
-                            writer.WriteNull("next");
-                        }
-                        else
-                        {
-                            writer.WriteString("next", next.Value);
-                        }
-
+                        writer.WriteStringOrNull("next", next?.Value);
                         writer.WriteEndObject();
                     });
                 }, singleWrite: false));

@@ -23,7 +23,7 @@ internal static class JobJson
         }
 
         writer.WriteEndArray();
-        WriteNullable(writer, "next", jobs.Count > limit ? jobs[shown - 1].Id.Value : null);
+        writer.WriteStringOrNull("next", jobs.Count > limit ? jobs[shown - 1].Id.Value : null);
         writer.WriteEndObject();
     }
 
@@ -60,11 +60,11 @@ internal static class JobJson
         }
 
         writer.WriteEndArray();
-        WriteNullable(writer, "correlationId", job.CorrelationId);
+        writer.WriteStringOrNull("correlationId", job.CorrelationId);
 
         // The tracestate is left out: vendors put what they like in it.
-        WriteNullable(writer, "traceParent", job.TraceParent);
-        WriteNullable(writer, "traceId", TraceContextText.FindTraceId(job.TraceParent));
+        writer.WriteStringOrNull("traceParent", job.TraceParent);
+        writer.WriteStringOrNull("traceId", TraceContextText.FindTraceId(job.TraceParent));
 
         writer.WriteStartArray("timeline");
         foreach (var transition in history)
@@ -116,7 +116,7 @@ internal static class JobJson
     // The parent is written as the jobs list writes a job, so its progress shows only as the fraction there too.
     private static void WriteRelations(Utf8JsonWriter writer, JobInfo job, JobInfo? parent, BatchInfo? batch, JobMasking texts)
     {
-        WriteNullable(writer, "continuationCondition", job.ContinuationCondition is { } condition ? ContinuationConditionText.ToText(condition) : null);
+        writer.WriteStringOrNull("continuationCondition", job.ContinuationCondition is { } condition ? ContinuationConditionText.ToText(condition) : null);
         writer.WritePropertyName("parent");
         if (parent is null)
         {
@@ -127,7 +127,7 @@ internal static class JobJson
             WriteSummary(writer, Summarize(parent));
         }
 
-        WriteNullable(writer, "batchId", job.BatchId);
+        writer.WriteStringOrNull("batchId", job.BatchId);
         if (batch is null)
         {
             writer.WriteNull("batch");
@@ -191,15 +191,15 @@ internal static class JobJson
         writer.WriteNumber("attempt", job.Attempt);
         writer.WriteNumber("maxAttempts", job.MaxAttempts);
         writer.WriteString("createdAt", job.CreatedAt.ToUniversalTime());
-        WriteNullable(writer, "scheduledAt", job.ScheduledAt);
-        WriteNullable(writer, "retryAt", job.RetryAt);
-        WriteNullable(writer, "parentId", job.ParentId?.Value);
+        writer.WriteStringOrNull("scheduledAt", job.ScheduledAt);
+        writer.WriteStringOrNull("retryAt", job.RetryAt);
+        writer.WriteStringOrNull("parentId", job.ParentId?.Value);
     }
 
     private static void WriteTransition(Utf8JsonWriter writer, JobTransition transition)
     {
         writer.WriteStartObject();
-        WriteNullable(writer, "from", transition.From is { } from ? JobStateText.ToText(from) : null);
+        writer.WriteStringOrNull("from", transition.From is { } from ? JobStateText.ToText(from) : null);
         writer.WriteString("to", JobStateText.ToText(transition.To));
         writer.WriteString("at", transition.At.ToUniversalTime());
         writer.WriteString("node", transition.Node);
@@ -212,10 +212,10 @@ internal static class JobJson
         writer.WriteStartObject();
         writer.WriteNumber("number", attempt.Number);
         writer.WriteString("node", attempt.Node);
-        WriteNullable(writer, "startedAt", attempt.StartedAt);
-        WriteNullable(writer, "endedAt", attempt.EndedAt);
+        writer.WriteStringOrNull("startedAt", attempt.StartedAt);
+        writer.WriteStringOrNull("endedAt", attempt.EndedAt);
         writer.WriteString("outcome", attempt.Outcome);
-        WriteNullable(writer, "reason", attempt.Reason is { } reason ? JobTransitionReasonText.ToText(reason) : null);
+        writer.WriteStringOrNull("reason", attempt.Reason is { } reason ? JobTransitionReasonText.ToText(reason) : null);
         if (attempt.Failure is { } failure)
         {
             writer.WriteStartObject("failure");
@@ -229,7 +229,7 @@ internal static class JobJson
             writer.WriteNull("failure");
         }
 
-        WriteNullable(writer, "detachment", attempt.Detachment switch
+        writer.WriteStringOrNull("detachment", attempt.Detachment switch
         {
             null => null,
             AttemptDetachment.Abandoned => "abandoned",
@@ -249,7 +249,7 @@ internal static class JobJson
 
         writer.WriteStartObject("progress");
         writer.WriteNumber("fraction", CheckedFraction(progress));
-        WriteNullable(writer, "message", texts.Show(progress.Message));
+        writer.WriteStringOrNull("message", texts.Show(progress.Message));
         writer.WriteNumber("attempt", progress.Attempt);
         writer.WriteString("reportedAt", progress.ReportedAt.ToUniversalTime());
         writer.WriteEndObject();
@@ -289,41 +289,17 @@ internal static class JobJson
             {
                 writer.WriteStartObject();
                 writer.WriteString("key", key);
-                WriteNullable(writer, "value", texts.Show(value));
+                writer.WriteStringOrNull("value", texts.Show(value));
                 writer.WriteEndObject();
             }
 
             writer.WriteEndArray();
-            WriteNullable(writer, "exception", texts.Show(line.Exception));
+            writer.WriteStringOrNull("exception", texts.Show(line.Exception));
             writer.WriteNumber("attempt", line.Attempt);
             writer.WriteEndObject();
         }
 
         writer.WriteEndArray();
         writer.WriteBoolean("truncated", log.Truncated);
-    }
-
-    private static void WriteNullable(Utf8JsonWriter writer, string name, string? value)
-    {
-        if (value is null)
-        {
-            writer.WriteNull(name);
-        }
-        else
-        {
-            writer.WriteString(name, value);
-        }
-    }
-
-    private static void WriteNullable(Utf8JsonWriter writer, string name, DateTimeOffset? value)
-    {
-        if (value is { } at)
-        {
-            writer.WriteString(name, at.ToUniversalTime());
-        }
-        else
-        {
-            writer.WriteNull(name);
-        }
     }
 }

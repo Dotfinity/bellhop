@@ -194,15 +194,7 @@ internal sealed class DashboardOverview(
 
             writer.WriteStartObject("worker");
             writer.WriteBoolean("running", latestHeartbeat is { } latest && counts.At - latest < nodeLostAfter);
-            if (latestHeartbeat is { } at)
-            {
-                writer.WriteString("lastSeenAt", at.ToUniversalTime());
-            }
-            else
-            {
-                writer.WriteNull("lastSeenAt");
-            }
-
+            writer.WriteStringOrNull("lastSeenAt", latestHeartbeat);
             writer.WriteEndObject();
 
             writer.WriteEndObject();

@@ -83,15 +83,7 @@ internal static class NodesJson
         }
 
         writer.WriteEndArray();
-        if (next is null)
-        {
-            writer.WriteNull("next");
-        }
-        else
-        {
-            writer.WriteString("next", next);
-        }
-
+        writer.WriteStringOrNull("next", next);
         writer.WriteEndObject();
     }
 
@@ -126,8 +118,8 @@ internal static class NodesJson
         writer.WriteNumber("gcHeap", latest.GcHeap);
         writer.WriteNumber("threadPoolQueue", latest.ThreadPoolQueue);
         writer.WriteNumber("inFlight", latest.InFlight);
-        WriteOptional(writer, "concurrency", latest.Concurrency);
-        WriteOptional(writer, "workerUtilisation", latest.WorkerUtilisation);
+        writer.WriteNumberOrNull("concurrency", latest.Concurrency);
+        writer.WriteNumberOrNull("workerUtilisation", latest.WorkerUtilisation);
         writer.WriteEndObject();
     }
 
@@ -144,34 +136,10 @@ internal static class NodesJson
             writer.WriteNumber("gcHeap", step.Average(sample => (double)sample.GcHeap));
             writer.WriteNumber("threadPoolQueue", step.Average(sample => (double)sample.ThreadPoolQueue));
             writer.WriteNumber("inFlight", step.Average(sample => (double)sample.InFlight));
-            WriteOptional(writer, "workerUtilisation", utilisations.Count == 0 ? (double?)null : utilisations.Average());
+            writer.WriteNumberOrNull("workerUtilisation", utilisations.Count == 0 ? (double?)null : utilisations.Average());
             writer.WriteEndObject();
         }
 
         writer.WriteEndArray();
-    }
-
-    private static void WriteOptional(Utf8JsonWriter writer, string name, double? value)
-    {
-        if (value is { } number)
-        {
-            writer.WriteNumber(name, number);
-        }
-        else
-        {
-            writer.WriteNull(name);
-        }
-    }
-
-    private static void WriteOptional(Utf8JsonWriter writer, string name, int? value)
-    {
-        if (value is { } number)
-        {
-            writer.WriteNumber(name, number);
-        }
-        else
-        {
-            writer.WriteNull(name);
-        }
     }
 }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Bellhop.Dashboard.Actions;
 using Bellhop.Dashboard.Endpoints;
+using Bellhop.Dashboard.Views;
 using Bellhop.Http;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
@@ -121,7 +122,7 @@ internal sealed class DashboardLaunches(
                     writer.WriteRawValue(schema, skipInputValidation: true);
                 }
 
-                WriteNullable(writer, "editor", editor);
+                writer.WriteStringOrNull("editor", editor);
                 writer.WriteEndObject();
             }
 
@@ -148,8 +149,8 @@ internal sealed class DashboardLaunches(
                     writer.WriteNumber("id", launch.Id);
                     writer.WriteString("kind", KindText(launch.Kind));
                     writer.WriteString("jobName", launch.JobName);
-                    WriteNullable(writer, "jobId", launch.JobId?.Value);
-                    WriteNullable(writer, "recurringJobName", launch.RecurringJobName);
+                    writer.WriteStringOrNull("jobId", launch.JobId?.Value);
+                    writer.WriteStringOrNull("recurringJobName", launch.RecurringJobName);
                     writer.WriteString("launchedBy", launch.LaunchedBy);
                     writer.WriteString("launchedAt", launch.LaunchedAt.ToUniversalTime());
                     writer.WriteEndObject();
@@ -416,35 +417,15 @@ internal sealed class DashboardLaunches(
             writer.WriteStartObject();
             writer.WriteString("kind", KindText(kind));
             writer.WriteString("jobName", jobName);
-            WriteNullable(writer, "jobId", jobId?.Value);
-            WriteNullable(writer, "recurringJobName", recurringJobName);
+            writer.WriteStringOrNull("jobId", jobId?.Value);
+            writer.WriteStringOrNull("recurringJobName", recurringJobName);
             writer.WriteBoolean("recorded", launchId is not null);
-            if (launchId is { } id)
-            {
-                writer.WriteNumber("launchId", id);
-            }
-            else
-            {
-                writer.WriteNull("launchId");
-            }
-
+            writer.WriteNumberOrNull("launchId", launchId);
             writer.WriteEndObject();
         });
 
     private static Dictionary<string, IReadOnlyList<string>> Errors(string path, string message) =>
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal) { [path] = [message] };
-
-    private static void WriteNullable(Utf8JsonWriter writer, string name, string? value)
-    {
-        if (value is null)
-        {
-            writer.WriteNull(name);
-        }
-        else
-        {
-            writer.WriteString(name, value);
-        }
-    }
 
     private static string KindText(LaunchKind kind) => kind switch
     {

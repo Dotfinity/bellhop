@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using Bellhop.Dashboard.Actions;
+using Bellhop.Dashboard.Views;
 using Bellhop.Storage;
 using Bellhop.Throttling;
 using Microsoft.AspNetCore.Http;
@@ -71,15 +72,7 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
                 }
 
                 writer.WriteEndArray();
-                if (keys.Count > PageSize)
-                {
-                    writer.WriteString("next", shown[^1].Key);
-                }
-                else
-                {
-                    writer.WriteNull("next");
-                }
-
+                writer.WriteStringOrNull("next", keys.Count > PageSize ? shown[^1].Key : null);
                 writer.WriteEndObject();
             }).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -144,15 +137,7 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
     {
         writer.WriteStartObject();
         writer.WriteString("key", key.Key);
-        if (key.ConcurrencyKeyMax is { } max)
-        {
-            writer.WriteNumber("max", max);
-        }
-        else
-        {
-            writer.WriteNull("max");
-        }
-
+        writer.WriteNumberOrNull("max", key.ConcurrencyKeyMax);
         if (key.RateLimit is { } limit)
         {
             writer.WriteStartObject("rateLimit");
@@ -175,15 +160,7 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
 
         writer.WriteEndArray();
         writer.WriteNumber("waiting", key.Waiting);
-        if (key.WaitingSince is { } since)
-        {
-            writer.WriteString("waitingSince", since.ToUniversalTime());
-        }
-        else
-        {
-            writer.WriteNull("waitingSince");
-        }
-
+        writer.WriteStringOrNull("waitingSince", key.WaitingSince);
         writer.WriteEndObject();
     }
 

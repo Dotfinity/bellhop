@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Bellhop.Dashboard.Actions;
+using Bellhop.Dashboard.Views;
 using Bellhop.Queues;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Http;
@@ -56,28 +57,12 @@ internal sealed class DashboardQueues(DashboardStoreReads reads, DashboardAction
                     writer.WriteString("name", queue.Name);
                     writer.WriteNumber("depth", queue.Depth);
                     writer.WriteBoolean("paused", queue.IsPaused);
-                    if (queue.ConcurrencyLimit is { } limit)
-                    {
-                        writer.WriteNumber("concurrencyLimit", limit);
-                    }
-                    else
-                    {
-                        writer.WriteNull("concurrencyLimit");
-                    }
-
+                    writer.WriteNumberOrNull("concurrencyLimit", queue.ConcurrencyLimit);
                     writer.WriteEndObject();
                 }
 
                 writer.WriteEndArray();
-                if (queues.Count > PageSize)
-                {
-                    writer.WriteString("next", shown[^1].Name);
-                }
-                else
-                {
-                    writer.WriteNull("next");
-                }
-
+                writer.WriteStringOrNull("next", queues.Count > PageSize ? shown[^1].Name : null);
                 writer.WriteEndObject();
             }).ConfigureAwait(false);
         }).ConfigureAwait(false);

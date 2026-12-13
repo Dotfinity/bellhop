@@ -93,15 +93,7 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
                 }
 
                 writer.WriteEndArray();
-                if (keys.Count > PageSize)
-                {
-                    writer.WriteString("next", page[^1].Name);
-                }
-                else
-                {
-                    writer.WriteNull("next");
-                }
-
+                writer.WriteStringOrNull("next", keys.Count > PageSize ? page[^1].Name : null);
                 writer.WriteEndObject();
             }).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -319,14 +311,7 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
         });
         writer.WriteString("createdBy", createdBy);
         writer.WriteString("createdAt", createdAt.ToUniversalTime());
-        if (expiresAt is { } at)
-        {
-            writer.WriteString("expiresAt", at.ToUniversalTime());
-        }
-        else
-        {
-            writer.WriteNull("expiresAt");
-        }
+        writer.WriteStringOrNull("expiresAt", expiresAt);
     }
 
     private static string ScopeText(ApiKeyScope scope) => scope switch

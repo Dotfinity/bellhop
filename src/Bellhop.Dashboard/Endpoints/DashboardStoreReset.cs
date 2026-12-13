@@ -76,15 +76,7 @@ internal sealed class DashboardStoreReset(DashboardStoreReads reads, DashboardAc
             writer.WriteStartObject("reset");
             writer.WriteString("resetAt", reset.ResetAt.ToUniversalTime());
             writer.WriteBoolean("acknowledged", reset.Acknowledged);
-            if (reset.AcknowledgedAt is { } acknowledgedAt)
-            {
-                writer.WriteString("acknowledgedAt", acknowledgedAt.ToUniversalTime());
-            }
-            else
-            {
-                writer.WriteNull("acknowledgedAt");
-            }
-
+            writer.WriteStringOrNull("acknowledgedAt", reset.AcknowledgedAt);
             writer.WriteEndObject();
         }
 

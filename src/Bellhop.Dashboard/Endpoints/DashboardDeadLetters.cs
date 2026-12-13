@@ -44,15 +44,7 @@ internal sealed class DashboardDeadLetters(DashboardActions actions)
                         writer.WriteNumber("skippedStateChanged", result.SkippedStateChanged);
                         writer.WriteNumber("skippedKeyHeld", result.SkippedKeyHeld);
                         writer.WriteBoolean("more", next is not null);
-                        if (next is null)
-                        {
-                            writer.WriteNull("next");
-                        }
-                        else
-                        {
-                            writer.WriteString("next", next.Value);
-                        }
-
+                        writer.WriteStringOrNull("next", next?.Value);
                         writer.WriteEndObject();
                     });
                 }, singleWrite: false));
