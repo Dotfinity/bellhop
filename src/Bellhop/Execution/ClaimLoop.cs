@@ -62,7 +62,7 @@ internal sealed class ClaimLoop(
     JobExecutor executor,
     RetryDecider retries,
     JobEventDispatcher events,
-    ContinuationReporter continuations,
+    OutcomeReporter outcomes,
     HealthSignals health,
     BellhopTracing tracing,
     BellhopMetrics metrics,
@@ -462,9 +462,7 @@ internal sealed class ClaimLoop(
         var ending = stillRunning ? "was still running at shutdown"
             : run.HandlerWasCalled ? "threw OperationCanceledException at shutdown"
             : "was stopped by the shutdown before its handler was called";
-        BellhopLog.RequestedCancellationDone(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, ending);
-        await events.CancelledAsync(JobEvent.Of(job, node.Id), stopping).ConfigureAwait(false);
-        await continuations.ReportAsync(resolved, stopping).ConfigureAwait(false);
+        await outcomes.ReportCancelledAsync(logger, job, null, ending, resolved, stopping).ConfigureAwait(false);
         return true;
     }
 
@@ -965,11 +963,7 @@ internal sealed class ClaimLoop(
             stopping).ConfigureAwait(false);
         if (recorded is { } succeeded)
         {
-            ResultWrites.ReportDropped(logger, job, written, options.Value.ResultSizeLimit);
-            BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
-            metrics.Succeeded(job);
-            await events.SucceededAsync(JobEvent.Of(job, node.Id), stopping).ConfigureAwait(false);
-            await continuations.ReportAsync(succeeded.Continuations, stopping).ConfigureAwait(false);
+            await outcomes.ReportSucceededAsync(logger, job, written, succeeded.Continuations, stopping).ConfigureAwait(false);
         }
     }
 
@@ -1019,30 +1013,16 @@ internal sealed class ClaimLoop(
             lease,
             stopping).ConfigureAwait(false);
 
-        var jobEvent = JobEvent.Of(job, node.Id, exception);
-        switch (recorded?.State)
+        switch (recorded)
         {
-            case JobState.Failed:
-                BellhopLog.JobRetryScheduled(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, verdict.Delay!.Value);
-                metrics.Retried(job);
-                await events.FailedAsync(jobEvent, stopping).ConfigureAwait(false);
+            case { State: JobState.Failed or JobState.DeadLettered } marked:
+                await outcomes.ReportFailedAsync(logger, job, exception, verdict, marked.Continuations, stopping).ConfigureAwait(false);
                 break;
-            case JobState.DeadLettered:
-                BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, verdict.Reason);
-                health.JobDeadLettered();
-                metrics.DeadLettered(job);
-                await events.DeadLetteredAsync(jobEvent, stopping).ConfigureAwait(false);
+            case { State: JobState.Cancelled } cancelled:
+                await outcomes.ReportCancelledAsync(
+                    logger, job, exception, "ended in a failure that would have been retried, or a timeout", cancelled.Continuations, stopping)
+                    .ConfigureAwait(false);
                 break;
-            case JobState.Cancelled:
-                BellhopLog.RequestedCancellationDone(
-                    logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, "ended in a failure that would have been retried, or a timeout");
-                await events.CancelledAsync(jobEvent, stopping).ConfigureAwait(false);
-                break;
-        }
-
-        if (recorded is { } ended)
-        {
-            await continuations.ReportAsync(ended.Continuations, stopping).ConfigureAwait(false);
         }
     }
 
@@ -1073,9 +1053,7 @@ internal sealed class ClaimLoop(
             stopping).ConfigureAwait(false);
         if (recorded is { } cancelled)
         {
-            BellhopLog.RequestedCancellationDone(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, ending);
-            await events.CancelledAsync(JobEvent.Of(job, node.Id, exception), stopping).ConfigureAwait(false);
-            await continuations.ReportAsync(cancelled.Continuations, stopping).ConfigureAwait(false);
+            await outcomes.ReportCancelledAsync(logger, job, exception, ending, cancelled.Continuations, stopping).ConfigureAwait(false);
         }
     }
 

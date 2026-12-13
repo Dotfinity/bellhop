@@ -499,6 +499,7 @@ public sealed class BellhopBuilder
         Services.TryAddSingleton(_ => RetryJitter.CreateRandom());
         Services.TryAddSingleton<RetryDecider>();
         Services.TryAddSingleton<IRetryPolicy, DefaultRetryPolicy>();
+        Services.TryAddSingleton<OutcomeReporter>();
         Services.TryAddSingleton<InlineRunner>();
     }
 
