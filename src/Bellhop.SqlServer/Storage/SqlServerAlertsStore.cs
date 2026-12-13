@@ -375,7 +375,7 @@ internal sealed class SqlServerAlertsStore
                 {
                     Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
                     Add(command.Parameters, "lease", SqlDbType.BigInt, leaseDuration.Ticks);
-                    lease = await ReadOptionalAsync(command, ReadLease, ct).ConfigureAwait(false);
+                    lease = await ReadOptionalAsync(command, StoreRows.ReadLease<SqlServerRows>, ct).ConfigureAwait(false);
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -426,7 +426,7 @@ internal sealed class SqlServerAlertsStore
             async connection =>
             {
                 await using var command = new SqlCommand(_getLease, connection);
-                return await ReadOptionalAsync(command, ReadLease, ct).ConfigureAwait(false);
+                return await ReadOptionalAsync(command, StoreRows.ReadLease<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -551,7 +551,7 @@ internal sealed class SqlServerAlertsStore
                     Add(p, "state", SqlDbType.Int, (int)delivery.State);
                     Add(p, "is_test", SqlDbType.Bit, delivery.IsTest);
                     Add(p, "is_digest", SqlDbType.Bit, delivery.IsDigest);
-                    created = await ReadOptionalAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+                    created = await ReadOptionalAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false);
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -627,7 +627,7 @@ internal sealed class SqlServerAlertsStore
         Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
         Add(p, "cooldown", SqlDbType.BigInt, firing.Cooldown.Ticks);
         Add(p, "cap", SqlDbType.Int, firing.MaxDeliveriesPerCooldown);
-        return await ReadOptionalAsync(command, ReadDelivery, ct).ConfigureAwait(false)
+        return await ReadOptionalAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The insert of a rule's delivery returned no row.");
     }
 
@@ -654,7 +654,7 @@ internal sealed class SqlServerAlertsStore
                 {
                     Add(command.Parameters, "subject", SqlDbType.NVarChar, NotificationDelivery.DigestSubject, NewNotificationDelivery.MaxTextLength);
                     Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-                    created = await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+                    created = await ReadAllAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false);
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -686,7 +686,7 @@ internal sealed class SqlServerAlertsStore
                     Add(p, "attempts", SqlDbType.Int, update.Attempts);
                     Add(p, "retry_after", SqlDbType.BigInt, update.RetryAfter.Ticks);
                     Add(p, "last_error", SqlDbType.NVarChar, update.LastError, -1);
-                    updated = await ReadOptionalAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+                    updated = await ReadOptionalAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false);
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -708,7 +708,7 @@ internal sealed class SqlServerAlertsStore
                 await using var command = new SqlCommand(_getDeliveries, connection);
                 Add(command.Parameters, "after", SqlDbType.BigInt, after);
                 Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-                return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -725,7 +725,7 @@ internal sealed class SqlServerAlertsStore
             {
                 await using var command = new SqlCommand(_getDueDeliveries, connection);
                 Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-                return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -759,7 +759,7 @@ internal sealed class SqlServerAlertsStore
                     Add(command.Parameters, "rule", SqlDbType.NVarChar, rule, NotificationRule.MaxNameLength);
                     Add(command.Parameters, "subject", SqlDbType.NVarChar, NotificationDelivery.TestSubject, NewNotificationDelivery.MaxTextLength);
                     Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-                    delivery = await ReadOptionalAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+                    delivery = await ReadOptionalAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false);
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -785,12 +785,12 @@ internal sealed class SqlServerAlertsStore
                 }
 
                 Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-                return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
 
-    /// <summary>The columns of a delivery in the order <see cref="ReadDelivery"/> reads them.</summary>
+    /// <summary>The columns of a delivery in the order <see cref="StoreRows.ReadDelivery{TRows}"/> reads them.</summary>
     private static string DeliveryColumns(string alias) =>
         $"{alias}.id, {alias}.[rule], {alias}.subject, {alias}.state, {alias}.is_test, {alias}.is_digest, {alias}.attempts, " +
         $"{alias}.created_at, {alias}.updated_at, {alias}.node, {alias}.next_attempt_at, {alias}.last_error, {alias}.is_capped, " +
@@ -806,34 +806,6 @@ internal sealed class SqlServerAlertsStore
 
         return sql.ToString();
     }
-
-    private static NotificationLease ReadLease(SqlDataReader reader) =>
-        new(reader.GetString(0), reader.GetString(1), ReadTime(reader, 2));
-
-    private static NotificationDelivery ReadDelivery(SqlDataReader reader) => new()
-    {
-        Id = reader.GetInt64(0),
-        Rule = reader.GetString(1),
-        Subject = reader.GetString(2),
-        State = (NotificationDeliveryState)reader.GetInt32(3),
-        IsTest = reader.GetBoolean(4),
-        IsDigest = reader.GetBoolean(5),
-        Attempts = reader.GetInt32(6),
-        CreatedAt = ReadTime(reader, 7),
-        UpdatedAt = ReadTime(reader, 8),
-        Node = reader.GetString(9),
-        NextAttemptAt = ReadTime(reader, 10),
-        LastError = reader.IsDBNull(11) ? null : reader.GetString(11),
-        IsCapped = reader.GetBoolean(12),
-        Digest = reader.GetBoolean(5) && !reader.IsDBNull(13)
-            ? new NotificationDigest
-            {
-                SuppressedDeliveries = reader.GetInt32(13),
-                SuppressedSubjects = reader.IsDBNull(14) ? 0 : reader.GetInt32(14),
-                Subjects = reader.IsDBNull(15) ? [] : SqlServerJobStore.Json.ReadRequiredStrings(reader.GetString(15)),
-            }
-            : null,
-    };
 
     private async Task<string?> LockLeaseForDecisionAsync(SqlConnection connection, SqlTransaction transaction, string leaseToken, CancellationToken ct)
     {

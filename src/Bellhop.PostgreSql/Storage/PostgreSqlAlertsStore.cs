@@ -304,7 +304,7 @@ internal sealed class PostgreSqlAlertsStore
         await using var command = _dataSource.CreateCommand(_takeLease);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
         Add(command.Parameters, "lease", NpgsqlDbType.Interval, leaseDuration);
-        return await ReadOptionalAsync(command, ReadLease, ct).ConfigureAwait(false);
+        return await ReadOptionalAsync(command, StoreRows.ReadLease<PgRows>, ct).ConfigureAwait(false);
     }
 
     public async Task<DateTimeOffset?> RenewLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
@@ -334,7 +334,7 @@ internal sealed class PostgreSqlAlertsStore
     {
         ct.ThrowIfCancellationRequested();
         await using var command = _dataSource.CreateCommand(_getLease);
-        return await ReadOptionalAsync(command, ReadLease, ct).ConfigureAwait(false);
+        return await ReadOptionalAsync(command, StoreRows.ReadLease<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <remarks>
@@ -442,7 +442,7 @@ internal sealed class PostgreSqlAlertsStore
         Add(p, "state", NpgsqlDbType.Integer, (int)delivery.State);
         Add(p, "is_test", NpgsqlDbType.Boolean, delivery.IsTest);
         Add(p, "is_digest", NpgsqlDbType.Boolean, delivery.IsDigest);
-        return await ReadOptionalAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+        return await ReadOptionalAsync(command, StoreRows.ReadDelivery<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <remarks>
@@ -540,7 +540,7 @@ internal sealed class PostgreSqlAlertsStore
             Add(p, "cooldown_us", NpgsqlDbType.Bigint, opens ? cooldownMicroseconds : null);
             Add(p, "rule_cooldown", NpgsqlDbType.Bigint, duplicate ? null : ruleCooldown);
             Add(p, "is_capped", NpgsqlDbType.Boolean, capped);
-            created = await ReadOptionalAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            created = await ReadOptionalAsync(command, StoreRows.ReadDelivery<PgRows>, ct).ConfigureAwait(false);
         }
 
         return created ?? throw new InvalidOperationException("The insert of a rule's delivery returned no row.");
@@ -590,7 +590,7 @@ internal sealed class PostgreSqlAlertsStore
         Add(p, "attempts", NpgsqlDbType.Integer, update.Attempts);
         Add(p, "retry_after_us", NpgsqlDbType.Bigint, update.RetryAfter.Ticks / TimeSpan.TicksPerMicrosecond);
         Add(p, "last_error", NpgsqlDbType.Text, update.LastError);
-        return await ReadOptionalAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+        return await ReadOptionalAsync(command, StoreRows.ReadDelivery<PgRows>, ct).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<NotificationDelivery>> GetDeliveriesAsync(long after, int maxCount, CancellationToken ct)
@@ -652,7 +652,7 @@ internal sealed class PostgreSqlAlertsStore
             Add(command.Parameters, "rule", NpgsqlDbType.Text, rule);
             Add(command.Parameters, "subject", NpgsqlDbType.Text, NotificationDelivery.TestSubject);
             Add(command.Parameters, "node", NpgsqlDbType.Text, node);
-            delivery = await ReadOptionalAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            delivery = await ReadOptionalAsync(command, StoreRows.ReadDelivery<PgRows>, ct).ConfigureAwait(false);
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -675,34 +675,6 @@ internal sealed class PostgreSqlAlertsStore
         return await ReadDeliveriesAsync(command, ct).ConfigureAwait(false);
     }
 
-    private static NotificationLease ReadLease(NpgsqlDataReader reader) =>
-        new(reader.GetString(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2));
-
-    private static NotificationDelivery ReadDelivery(NpgsqlDataReader reader) => new()
-    {
-        Id = reader.GetInt64(0),
-        Rule = reader.GetString(1),
-        Subject = reader.GetString(2),
-        State = (NotificationDeliveryState)reader.GetInt32(3),
-        IsTest = reader.GetBoolean(4),
-        IsDigest = reader.GetBoolean(5),
-        Attempts = reader.GetInt32(6),
-        CreatedAt = reader.GetFieldValue<DateTimeOffset>(7),
-        UpdatedAt = reader.GetFieldValue<DateTimeOffset>(8),
-        Node = reader.GetString(9),
-        NextAttemptAt = reader.GetFieldValue<DateTimeOffset>(10),
-        LastError = reader.IsDBNull(11) ? null : reader.GetString(11),
-        IsCapped = reader.GetBoolean(12),
-        Digest = reader.GetBoolean(5) && !reader.IsDBNull(13)
-            ? new NotificationDigest
-            {
-                SuppressedDeliveries = reader.GetInt32(13),
-                SuppressedSubjects = reader.IsDBNull(14) ? 0 : reader.GetInt32(14),
-                Subjects = reader.IsDBNull(15) ? [] : reader.GetFieldValue<string[]>(15),
-            }
-            : null,
-    };
-
     private async Task<string?> LockLeaseForDecisionAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, string leaseToken, CancellationToken ct)
     {
@@ -717,7 +689,7 @@ internal sealed class PostgreSqlAlertsStore
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            deliveries.Add(ReadDelivery(reader));
+            deliveries.Add(StoreRows.ReadDelivery<PgRows>(reader));
         }
 
         return deliveries;

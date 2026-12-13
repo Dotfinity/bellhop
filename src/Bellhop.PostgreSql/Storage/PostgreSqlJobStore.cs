@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Data;
 using System.Data.Common;
@@ -66,9 +65,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     // The unique index over the active jobs' keys (migration 3): only a violation of it is a lost race worth running again.
     private const string _uniqueKeyIndex = "jobs_unique_key";
-
-    // The parameters and nodes' recurring jobs, which the store keeps as jsonb.
-    private static readonly StoreJson _json = new("PostgreSQL");
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly NpgsqlDataSource _migrationDataSource;
@@ -523,7 +519,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = Command(_sql.GetJob);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadJob(reader, 0) : null;
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? StoreRows.ReadJob<PgRows>(reader, 0) : null;
     }
 
     /// <inheritdoc/>
@@ -809,7 +805,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         await using var command = Command(_sql.GetJobHistory);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
-        var history = await ReadAllAsync(command, ReadTransition, ct).ConfigureAwait(false);
+        var history = await ReadAllAsync(command, StoreRows.ReadTransition<PgRows>, ct).ConfigureAwait(false);
         return history.Count == 0 ? null : history;
     }
 
@@ -833,7 +829,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
             Add(command.Parameters, "node", NpgsqlDbType.Text, node);
             AddChannel(command.Parameters);
-            moved = await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+            moved = await ReadAllAsync(command, static reader => StoreRows.ReadJob<PgRows>(reader, 0), ct).ConfigureAwait(false);
         }
 
         var finished = moved.Where(static job => job.State != JobState.Enqueued).Select(static job => SqlStoreIds.ToId(job.Id)).ToArray();
@@ -986,7 +982,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                     return null;
                 }
 
-                var job = ReadJob(reader, 1);
+                var job = StoreRows.ReadJob<PgRows>(reader, 1);
                 var previous = (JobState)reader.GetInt32(1 + StoreSql.JobColumnCount);
                 if (reader.GetBoolean(0))
                 {
@@ -1070,7 +1066,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 return null;
             }
 
-            found = ReadJob(reader, 0);
+            found = StoreRows.ReadJob<PgRows>(reader, 0);
             await reader.NextResultAsync(ct).ConfigureAwait(false);
             cancelled.AddRange((await ReadOrphansAsync(reader, ct).ConfigureAwait(false)).Select(static o => o.Job));
         }
@@ -1236,7 +1232,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         {
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                marked.Add(ReadJob(reader, 0));
+                marked.Add(StoreRows.ReadJob<PgRows>(reader, 0));
             }
         }
 
@@ -1253,7 +1249,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     {
         ct.ThrowIfCancellationRequested();
         await using var command = Command(_sql.GetNodes);
-        return await ReadAllAsync(command, ReadNode, ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, StoreRows.ReadNode<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1287,7 +1283,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(command.Parameters, "unnamed", NpgsqlDbType.Boolean, string.Equals(_namespace, StoreNamespace.Default, StringComparison.Ordinal));
         return await ReadAllAsync(
             command,
-            static reader => new SeenNode { Node = reader.GetString(0), Record = reader.IsDBNull(3) ? null : ReadNode(reader) },
+            static reader => new SeenNode { Node = reader.GetString(0), Record = reader.IsDBNull(3) ? null : StoreRows.ReadNode<PgRows>(reader) },
             ct).ConfigureAwait(false);
     }
 
@@ -1314,7 +1310,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         await using var command = Command(_sql.GetRecurringJobs, connection);
-        return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, StoreRows.ReadRecurringJob<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1325,7 +1321,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = Command(_sql.GetRecurringJob);
         Add(command.Parameters, "name", NpgsqlDbType.Text, name);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadRecurringJob(reader) : null;
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? StoreRows.ReadRecurringJob<PgRows>(reader) : null;
     }
 
     /// <inheritdoc/>
@@ -1340,7 +1336,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = Command(_sql.GetRecurringJobPage);
         Add(command.Parameters, "after", NpgsqlDbType.Text, after);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
-        return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, StoreRows.ReadRecurringJob<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1549,7 +1545,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                removed.Add(ReadJob(reader, 0));
+                removed.Add(StoreRows.ReadJob<PgRows>(reader, 0));
             }
 
             await reader.NextResultAsync(ct).ConfigureAwait(false);
@@ -1576,7 +1572,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = Command(_sql.GetLastOutcome);
         Add(command.Parameters, "name", NpgsqlDbType.Text, recurringJobName);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadOutcome(reader) : null;
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? StoreRows.ReadOutcome<PgRows>(reader) : null;
     }
 
     /// <inheritdoc/>
@@ -1592,19 +1588,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         await using var command = Command(_sql.GetLastOutcomes);
         Add(command.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, names.ToArray());
-        var outcomes = await ReadAllAsync(command, static reader => (Name: reader.GetString(6), Outcome: ReadOutcome(reader)), ct).ConfigureAwait(false);
+        var outcomes = await ReadAllAsync(command, static reader => (Name: reader.GetString(6), Outcome: StoreRows.ReadOutcome<PgRows>(reader)), ct).ConfigureAwait(false);
         return outcomes.ToDictionary(o => o.Name, o => o.Outcome, StringComparer.Ordinal);
     }
-
-    private static RecurringJobOutcome ReadOutcome(NpgsqlDataReader reader) => new()
-    {
-        Kind = (RecurringJobOutcomeKind)reader.GetInt32(0),
-        OccurrenceId = reader.GetInt64(1),
-        ScheduledFor = reader.GetFieldValue<DateTimeOffset>(2),
-        JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
-        SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
-        At = reader.GetFieldValue<DateTimeOffset>(5),
-    };
 
     /// <inheritdoc/>
     /// <remarks>One statement on the index of the active jobs' NextRunAt, decided by the database's clock.</remarks>
@@ -1615,7 +1601,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         await using var command = Command(_sql.GetDueRecurringJobs);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
-        return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, StoreRows.ReadRecurringJob<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1872,7 +1858,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "from", NpgsqlDbType.TimestampTz, query.CreatedFrom);
         Add(p, "before", NpgsqlDbType.TimestampTz, query.CreatedBefore);
         Add(p, "size", NpgsqlDbType.Integer, page.Size);
-        return await ReadAllAsync(command, ReadSummary, ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, StoreRows.ReadSummary<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1984,7 +1970,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = Command(_sql.FindApiKey);
         Add(command.Parameters, "key_hash", NpgsqlDbType.Text, keyHash);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadApiKey(reader) : null;
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? StoreRows.ReadApiKey<PgRows>(reader) : null;
     }
 
     /// <inheritdoc/>
@@ -1992,7 +1978,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     {
         ct.ThrowIfCancellationRequested();
         await using var command = Command(_sql.GetApiKeys);
-        return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, StoreRows.ReadApiKey<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -2005,7 +1991,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(command.Parameters, "dashboard", NpgsqlDbType.Text, dashboard);
         Add(command.Parameters, "after", NpgsqlDbType.Text, after);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
-        return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, StoreRows.ReadApiKey<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -2016,7 +2002,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = Command(_sql.FindApiKeyByName);
         Add(command.Parameters, "name", NpgsqlDbType.Text, name);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadApiKey(reader) : null;
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? StoreRows.ReadApiKey<PgRows>(reader) : null;
     }
 
     /// <inheritdoc/>
@@ -2078,7 +2064,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ct.ThrowIfCancellationRequested();
         await using var command = Command(_sql.GetNodeSamples);
         Add(command.Parameters, "since", NpgsqlDbType.TimestampTz, since.ToUniversalTime());
-        return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, StoreRows.ReadNodeSample<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -2098,7 +2084,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = Command(_sql.GetSamplesOfNodes);
         Add(command.Parameters, "since", NpgsqlDbType.TimestampTz, since.ToUniversalTime());
         Add(command.Parameters, "nodes", NpgsqlDbType.Array | NpgsqlDbType.Text, named.ToArray());
-        return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, StoreRows.ReadNodeSample<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -2173,7 +2159,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         await using var command = Command(_sql.GetLaunches);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
-        return await ReadAllAsync(command, ReadLaunch, ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, StoreRows.ReadLaunch<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -2222,7 +2208,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             {
                 Key = reader.GetString(0),
                 ConcurrencyKeyMax = reader.IsDBNull(1) ? null : reader.GetInt32(1),
-                RateLimit = ReadRateLimit(reader, 2),
+                RateLimit = StoreRows.ReadRateLimit(reader, 2),
                 Running = reader.GetInt64(5),
                 Holders = [.. reader.GetFieldValue<long[]>(6).Select(SqlStoreIds.ToJobId)],
                 Waiting = reader.GetInt64(7),
@@ -2351,7 +2337,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             {
                 Key = reader.GetString(0),
                 ConcurrencyKeyMax = reader.IsDBNull(1) ? null : reader.GetInt32(1),
-                RateLimit = ReadRateLimit(reader, 2),
+                RateLimit = StoreRows.ReadRateLimit(reader, 2),
             },
             ct).ConfigureAwait(false);
 
@@ -2426,7 +2412,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = Command(_sql.GetBatch);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadBatch(reader, 0) : null;
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? StoreRows.ReadBatch<PgRows>(reader, 0) : null;
     }
 
     /// <inheritdoc/>
@@ -2531,12 +2517,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 {
                     index = removals.Count;
                     byId.Add(id, index);
-                    removals.Add((ReadBatch(reader, 0), [], []));
+                    removals.Add((StoreRows.ReadBatch<PgRows>(reader, 0), [], []));
                 }
 
                 if (!reader.IsDBNull(StoreSql.BatchColumnCount))
                 {
-                    var member = ReadJob(reader, StoreSql.BatchColumnCount);
+                    var member = StoreRows.ReadJob<PgRows>(reader, StoreSql.BatchColumnCount);
                     removals[index].Members.Add(member);
                     batchOfMember.Add(SqlStoreIds.ToId(member.Id), id);
                 }
@@ -2862,7 +2848,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         {
             if (!reader.IsDBNull(2))
             {
-                lines.Add(ReadLogLine(reader));
+                lines.Add(StoreRows.ReadLogLine<PgRows>(reader));
             }
         }
         while (await reader.ReadAsync(ct).ConfigureAwait(false));
@@ -3041,7 +3027,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             Add(read.Parameters, "key", NpgsqlDbType.Text, key);
             await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
             current = await reader.ReadAsync(ct).ConfigureAwait(false)
-                ? new ThrottleRow(reader.IsDBNull(0) ? null : reader.GetInt32(0), ReadRateLimit(reader, 1))
+                ? new ThrottleRow(reader.IsDBNull(0) ? null : reader.GetInt32(0), StoreRows.ReadRateLimit(reader, 1))
                 : default;
         }
 
@@ -3128,138 +3114,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         return rows;
     }
-
-    /// <summary>Reads a job from the columns <see cref="StoreSql"/> lists, starting at <paramref name="first"/>.</summary>
-    private static JobInfo ReadJob(NpgsqlDataReader reader, int first) => new()
-    {
-        Id = SqlStoreIds.ToJobId(reader.GetInt64(first)),
-        Name = reader.GetString(first + 1),
-        Queue = reader.GetString(first + 2),
-        Priority = reader.GetInt32(first + 3),
-        State = (JobState)reader.GetInt32(first + 4),
-        Payload = reader.GetString(first + 5),
-        CreatedAt = reader.GetFieldValue<DateTimeOffset>(first + 6),
-        ScheduledAt = ReadTime(reader, first + 7),
-        RetryAt = ReadTime(reader, first + 8),
-        Attempt = reader.GetInt32(first + 9),
-        MaxAttempts = reader.GetInt32(first + 10),
-        RetryDelays = Array.ConvertAll(reader.GetFieldValue<long[]>(first + 11), TimeSpan.FromTicks),
-        Timeout = TimeSpan.FromTicks(reader.GetInt64(first + 12)),
-        LeaseOwner = ReadText(reader, first + 13),
-        LeaseExpiresAt = ReadTime(reader, first + 14),
-        ParentId = ReadText(reader, first + 15) is { } parentId ? new JobId(parentId) : null,
-        TraceParent = ReadText(reader, first + 16),
-        TraceState = ReadText(reader, first + 17),
-        Parameters = ReadParameters(reader.GetString(first + 18)),
-        CancellationRequested = reader.GetBoolean(first + 19),
-        UniqueKey = ReadText(reader, first + 21),
-        ContinuationCondition = reader.IsDBNull(first + 23) ? null : (ContinuationCondition)reader.GetInt32(first + 23),
-        ConcurrencyKey = ReadText(reader, first + 24),
-        RateLimitKey = ReadText(reader, first + 25),
-        IsLongRunning = reader.GetBoolean(first + 26),
-        BatchId = reader.IsDBNull(first + 27) ? null : SqlStoreIds.ToBatchId(reader.GetInt64(first + 27)),
-        Tags = reader.GetFieldValue<string[]>(first + 28) is { Length: > 0 } tags ? Array.AsReadOnly(tags) : JobTags.None,
-        CorrelationId = ReadText(reader, first + 29),
-        Progress = ReadProgress(reader, first + 30),
-    };
-
-    /// <summary>Reads a job's progress from its four columns, starting at <paramref name="first"/>; null when none was reported.</summary>
-    private static JobProgress? ReadProgress(NpgsqlDataReader reader, int first) => reader.IsDBNull(first)
-        ? null
-        : new JobProgress
-        {
-            Fraction = reader.GetDouble(first),
-            Message = ReadText(reader, first + 1),
-            Attempt = reader.GetInt32(first + 2),
-            ReportedAt = reader.GetFieldValue<DateTimeOffset>(first + 3),
-        };
-
-    /// <summary>Reads a log line from the columns <see cref="StoreSql.GetJobLog"/> selects for one.</summary>
-    private static JobLogLine ReadLogLine(NpgsqlDataReader reader)
-    {
-        var keys = reader.GetFieldValue<string[]>(7);
-        var values = reader.GetFieldValue<string?[]>(8);
-        var properties = new KeyValuePair<string, string?>[keys.Length];
-        for (var i = 0; i < keys.Length; i++)
-        {
-            properties[i] = new(keys[i], values[i]);
-        }
-
-        return new JobLogLine
-        {
-            Attempt = reader.GetInt32(2),
-            At = reader.GetFieldValue<DateTimeOffset>(3),
-            Level = (LogLevel)reader.GetInt16(4),
-            Category = reader.GetString(5),
-            Message = reader.GetString(6),
-            Properties = properties,
-            Exception = ReadText(reader, 9),
-        };
-    }
-
-    /// <summary>Reads a batch from the columns <see cref="StoreSql"/> lists for one, starting at <paramref name="first"/>.</summary>
-    private static BatchInfo ReadBatch(NpgsqlDataReader reader, int first) => new()
-    {
-        Id = SqlStoreIds.ToBatchId(reader.GetInt64(first)),
-        Name = reader.GetString(first + 1),
-        State = (BatchState)reader.GetInt32(first + 2),
-        MemberCount = reader.GetInt32(first + 3),
-        CreatedAt = reader.GetFieldValue<DateTimeOffset>(first + 4),
-    };
-
-    /// <summary>Reads a job's summary from the columns <see cref="StoreSql.QueryJobs"/> selects.</summary>
-    private static JobSummary ReadSummary(NpgsqlDataReader reader) => new()
-    {
-        Id = SqlStoreIds.ToJobId(reader.GetInt64(0)),
-        Name = reader.GetString(1),
-        Queue = reader.GetString(2),
-        Priority = reader.GetInt32(3),
-        State = (JobState)reader.GetInt32(4),
-        CreatedAt = reader.GetFieldValue<DateTimeOffset>(5),
-        ScheduledAt = ReadTime(reader, 6),
-        RetryAt = ReadTime(reader, 7),
-        Attempt = reader.GetInt32(8),
-        MaxAttempts = reader.GetInt32(9),
-        ParentId = ReadText(reader, 10) is { } parentId ? new JobId(parentId) : null,
-        Progress = ReadProgress(reader, 11),
-    };
-
-    private static JobTransition ReadTransition(NpgsqlDataReader reader) => new()
-    {
-        From = reader.IsDBNull(0) ? null : (JobState)reader.GetInt32(0),
-        To = (JobState)reader.GetInt32(1),
-        At = reader.GetFieldValue<DateTimeOffset>(2),
-        Node = reader.GetString(3),
-        Reason = (JobTransitionReason)reader.GetInt32(4),
-        Failure = ReadText(reader, 5) is { } exceptionType
-            ? new JobFailure(exceptionType, ReadText(reader, 6) ?? string.Empty, ReadText(reader, 7) ?? string.Empty)
-            : null,
-        Detachment = reader.IsDBNull(8) ? null : (AttemptDetachment)reader.GetInt32(8),
-    };
-
-    private static RecurringJobRecord ReadRecurringJob(NpgsqlDataReader reader) => new()
-    {
-        Name = reader.GetString(0),
-        Origin = (RecurringJobOrigin)reader.GetInt32(1),
-        State = (RecurringJobState)reader.GetInt32(2),
-        StateBeforeOrphan = reader.IsDBNull(3) ? null : (RecurringJobState)reader.GetInt32(3),
-        JobName = reader.GetString(4),
-        Schedule = reader.GetString(5),
-        TimeMode = (TimeMode)reader.GetInt32(6),
-        TimeZone = ReadText(reader, 7),
-        MisfirePolicy = (MisfirePolicy)reader.GetInt32(8),
-        OverlapPolicy = (OverlapPolicy)reader.GetInt32(9),
-        OrphanPolicy = (OrphanPolicy)reader.GetInt32(10),
-        AllowRuntimeOverride = reader.GetBoolean(11),
-        Payload = ReadText(reader, 12),
-        DefinitionHash = ReadText(reader, 13),
-        NextRunAt = ReadTime(reader, 14),
-        MaxQueuedOccurrences = reader.GetInt32(15),
-        MaxRunAllOccurrences = reader.GetInt32(16),
-        ActiveFrom = ReadTime(reader, 17),
-        ActiveUntil = ReadTime(reader, 18),
-        Version = reader.GetInt64(19),
-    };
 
     private static void AddRecurringJob(NpgsqlParameterCollection parameters, RecurringJobRecord job)
     {
@@ -3408,66 +3262,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private static DateTimeOffset? ReadTime(NpgsqlDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<DateTimeOffset>(ordinal);
 
-    /// <summary>Reads an API key from the columns <see cref="StoreSql"/> lists for one.</summary>
-    private static ApiKeyInfo ReadApiKey(NpgsqlDataReader reader) => new()
-    {
-        Name = reader.GetString(0),
-        Scope = (ApiKeyScope)reader.GetInt32(1),
-        KeyHash = reader.GetString(2),
-        CreatedBy = reader.GetString(3),
-        CreatedAt = reader.GetFieldValue<DateTimeOffset>(4),
-        ExpiresAt = ReadTime(reader, 5),
-        State = (ApiKeyState)reader.GetInt32(6),
-        Dashboard = reader.GetString(7),
-    };
-
-    /// <summary>Reads a node's record from the columns <see cref="StoreSql.GetNodes"/> lists.</summary>
-    private static NodeRecord ReadNode(NpgsqlDataReader reader)
-    {
-        var recurring = _json.ReadMap(reader.GetString(2));
-        return new NodeRecord
-        {
-            Node = reader.GetString(0),
-            Names = reader.GetFieldValue<string[]>(1).ToFrozenSet(StringComparer.Ordinal),
-            RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
-            LastHeartbeatAt = reader.GetFieldValue<DateTimeOffset>(3),
-            Namespace = ReadText(reader, 4),
-            StoppedAt = reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
-        };
-    }
-
-    /// <summary>Reads a node sample from the columns <see cref="StoreSql"/> lists for one.</summary>
-    private static NodeSample ReadNodeSample(NpgsqlDataReader reader) => new()
-    {
-        Node = reader.GetString(0),
-        TakenAt = reader.GetFieldValue<DateTimeOffset>(1),
-        Cpu = reader.GetDouble(2),
-        WorkingSet = reader.GetInt64(3),
-        GcHeap = reader.GetInt64(4),
-        ThreadPoolQueue = reader.GetInt64(5),
-        InFlight = reader.GetInt32(6),
-        Concurrency = reader.IsDBNull(7) ? null : reader.GetInt32(7),
-        WorkerUtilisation = reader.IsDBNull(8) ? null : reader.GetDouble(8),
-    };
-
-    /// <summary>Reads a launch from the columns <see cref="StoreSql"/> lists for one.</summary>
-    private static LaunchInfo ReadLaunch(NpgsqlDataReader reader) => new()
-    {
-        Id = reader.GetInt64(0),
-        Kind = (LaunchKind)reader.GetInt32(1),
-        JobName = reader.GetString(2),
-        JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
-        RecurringJobName = reader.IsDBNull(4) ? null : reader.GetString(4),
-        LaunchedBy = reader.GetString(5),
-        LaunchedAt = reader.GetFieldValue<DateTimeOffset>(6),
-    };
-
-    private static IReadOnlyDictionary<string, string> ReadParameters(string json)
-    {
-        var parameters = _json.ReadMap(json);
-        return parameters.Count == 0 ? JobParameters.None : parameters;
-    }
-
     /// <summary>The parameters as keys and values in matching order, after the checks every store makes; nulls for none.</summary>
     private static (string[]? Keys, string[]? Values) SplitParameters(IReadOnlyDictionary<string, string>? parameters, string paramName)
     {
@@ -3530,7 +3324,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
             if (!reader.IsDBNull(1))
             {
-                claimed = new ClaimedJob(ReadJob(reader, 1), reader.GetString(21), reader.GetFieldValue<TimeSpan>(1 + StoreSql.JobColumnCount));
+                claimed = new ClaimedJob(StoreRows.ReadJob<PgRows>(reader, 1), reader.GetString(21), reader.GetFieldValue<TimeSpan>(1 + StoreSql.JobColumnCount));
             }
 
             if (reader.FieldCount > 2 + StoreSql.JobColumnCount)
@@ -3566,7 +3360,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return null;
         }
 
-        var (job, previous, changed) = (ReadJob(reader, 1), (JobState)reader.GetInt32(1 + StoreSql.JobColumnCount), reader.GetBoolean(0));
+        var (job, previous, changed) = (StoreRows.ReadJob<PgRows>(reader, 1), (JobState)reader.GetInt32(1 + StoreSql.JobColumnCount), reader.GetBoolean(0));
         await reader.NextResultAsync(ct).ConfigureAwait(false);
         return new JobCancellation(job, previous, changed, await ReadResolvedAsync(reader, ct).ConfigureAwait(false));
     }
@@ -3612,7 +3406,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var jobs = new List<JobInfo>();
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            jobs.Add(ReadJob(reader, 0));
+            jobs.Add(StoreRows.ReadJob<PgRows>(reader, 0));
         }
 
         // The locks' result holds only the ids of the batches locked.
@@ -3631,7 +3425,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var batches = new List<BatchInfo>();
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            var batch = ReadBatch(reader, 0);
+            var batch = StoreRows.ReadBatch<PgRows>(reader, 0);
             if (batches.Count == 0 || batches[^1].Id != batch.Id)
             {
                 batches.Add(batch);
@@ -3639,7 +3433,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
             if (!reader.IsDBNull(StoreSql.BatchColumnCount))
             {
-                released.Add(ReadJob(reader, StoreSql.BatchColumnCount));
+                released.Add(StoreRows.ReadJob<PgRows>(reader, StoreSql.BatchColumnCount));
             }
         }
 
@@ -3667,7 +3461,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
             orphans.Add((
-                ReadJob(reader, 0),
+                StoreRows.ReadJob<PgRows>(reader, 0),
                 reader.IsDBNull(rootJob) ? null : reader.GetInt64(rootJob),
                 reader.IsDBNull(rootJob + 1) ? null : reader.GetInt64(rootJob + 1)));
         }
@@ -3943,7 +3737,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                     isLongRunning: reader.GetBoolean(13),
                     tags: reader.GetFieldValue<string[]>(14),
                     correlationId: ReadText(reader, 15),
-                    parameters: ReadParameters(reader.GetString(16)))),
+                    parameters: StoreRows.ReadParameters<PgRows>(reader, 16))),
                 ct).ConfigureAwait(false);
         }
 
@@ -3974,7 +3768,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             Add(command.Parameters, "occurrence_id", NpgsqlDbType.Bigint, occurrenceId);
             Add(command.Parameters, "node", NpgsqlDbType.Text, node);
             AddChannel(command.Parameters);
-            started = await ReadSingleAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+            started = await ReadSingleAsync(command, static reader => StoreRows.ReadJob<PgRows>(reader, 0), ct).ConfigureAwait(false);
         }
 
         // Only a job still Unroutable is superseded: one returned to Enqueued since the read is left as it is.
@@ -4173,15 +3967,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         return (from, to, [.. items]);
     }
-
-    /// <summary>A rate limit from its limit, window ticks and sliding columns, starting at <paramref name="first"/>; null when none is set.</summary>
-    private static RateLimit? ReadRateLimit(NpgsqlDataReader reader, int first) =>
-        reader.IsDBNull(first)
-            ? null
-            : new RateLimit(
-                reader.GetInt32(first),
-                TimeSpan.FromTicks(reader.GetInt64(first + 1)),
-                reader.GetBoolean(first + 2) ? RateLimitWindow.Sliding : RateLimitWindow.Fixed);
 
     /// <summary>A job a create stored, or the active job that holds its unique key.</summary>
     private readonly record struct StoredJob(long Id, bool IsCreated);

@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Data;
 using System.Data.Common;
@@ -603,7 +602,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await using var command = Command(_sql.GetJob, connection);
                 Add(command.Parameters, "id", SqlDbType.BigInt, id);
                 await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadJob(reader, 0) : null;
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? StoreRows.ReadJob<SqlServerRows>(reader, 0) : null;
             },
             ct).ConfigureAwait(false);
     }
@@ -916,7 +915,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 await using var command = Command(_sql.GetJobHistory, connection);
                 Add(command.Parameters, "id", SqlDbType.BigInt, id);
-                return await ReadAllAsync(command, ReadTransition, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadTransition<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
         return history.Count == 0 ? null : history;
@@ -947,7 +946,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
                     while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
                     {
-                        moved.Add(ReadJob(reader, 0));
+                        moved.Add(StoreRows.ReadJob<SqlServerRows>(reader, 0));
                     }
 
                     await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
@@ -1156,7 +1155,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     private static JobRequeue ReadRequeue(SqlDataReader reader, JobState? requiredState)
     {
-        var job = ReadJob(reader, 1);
+        var job = StoreRows.ReadJob<SqlServerRows>(reader, 1);
         var previous = (JobState)reader.GetInt32(1 + StoreSql.JobColumnCount);
         if (reader.GetBoolean(0))
         {
@@ -1240,7 +1239,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                         return null;
                     }
 
-                    found = ReadJob(reader, 0);
+                    found = StoreRows.ReadJob<SqlServerRows>(reader, 0);
                     if (found.State == JobState.Processing)
                     {
                         // Left as it is, with its continuations: the batch cancels only those of a job no longer stored.
@@ -1417,7 +1416,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     Add(command.Parameters, "node_lost_after", SqlDbType.BigInt, nodeLostAfter.Ticks);
                     Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
                     Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-                    marked = await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+                    marked = await ReadAllAsync(command, static reader => StoreRows.ReadJob<SqlServerRows>(reader, 0), ct).ConfigureAwait(false);
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -1436,7 +1435,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             async connection =>
             {
                 await using var command = Command(_sql.GetNodes, connection);
-                return await ReadAllAsync(command, ReadNode, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadNode<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -1480,7 +1479,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 Add(command.Parameters, "unnamed", SqlDbType.Bit, string.Equals(_namespace, StoreNamespace.Default, StringComparison.Ordinal));
                 return await ReadAllAsync(
                     command,
-                    static reader => new SeenNode { Node = reader.GetString(0), Record = reader.IsDBNull(3) ? null : ReadNode(reader) },
+                    static reader => new SeenNode { Node = reader.GetString(0), Record = reader.IsDBNull(3) ? null : StoreRows.ReadNode<SqlServerRows>(reader) },
                     ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
@@ -1516,7 +1515,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 }
 
                 await using var command = Command(_sql.GetRecurringJobs, connection);
-                return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadRecurringJob<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -1533,7 +1532,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await using var command = Command(_sql.GetRecurringJob, connection);
                 Add(command.Parameters, "name", SqlDbType.NVarChar, name, NewJob.MaxNameLength);
                 await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadRecurringJob(reader) : null;
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? StoreRows.ReadRecurringJob<SqlServerRows>(reader) : null;
             },
             ct).ConfigureAwait(false);
     }
@@ -1554,7 +1553,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await using var command = Command(_sql.GetRecurringJobPage, connection);
                 Add(command.Parameters, "after", SqlDbType.NVarChar, after, NewJob.MaxNameLength);
                 Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-                return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadRecurringJob<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -1795,7 +1794,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
                     while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
                     {
-                        removed.Add(ReadJob(reader, 0));
+                        removed.Add(StoreRows.ReadJob<SqlServerRows>(reader, 0));
                     }
 
                     await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
@@ -1832,7 +1831,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await using var command = Command(_sql.GetLastOutcome, connection);
                 Add(command.Parameters, "name", SqlDbType.NVarChar, recurringJobName, NewJob.MaxNameLength);
                 await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadOutcome(reader) : null;
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? StoreRows.ReadOutcome<SqlServerRows>(reader) : null;
             },
             ct).ConfigureAwait(false);
     }
@@ -1854,21 +1853,11 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 await using var command = Command(_sql.GetLastOutcomes, connection);
                 Add(command.Parameters, "names", SqlDbType.NVarChar, Json.Strings(names), _maxText);
-                return await ReadAllAsync(command, static reader => (Name: reader.GetString(6), Outcome: ReadOutcome(reader)), ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, static reader => (Name: reader.GetString(6), Outcome: StoreRows.ReadOutcome<SqlServerRows>(reader)), ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
         return outcomes.ToDictionary(static o => o.Name, static o => o.Outcome, StringComparer.Ordinal);
     }
-
-    private static RecurringJobOutcome ReadOutcome(SqlDataReader reader) => new()
-    {
-        Kind = (RecurringJobOutcomeKind)reader.GetInt32(0),
-        OccurrenceId = reader.GetInt64(1),
-        ScheduledFor = ReadTime(reader, 2),
-        JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
-        SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
-        At = ReadTime(reader, 5),
-    };
 
     /// <inheritdoc/>
     /// <remarks>
@@ -1886,7 +1875,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 await using var command = Command(_sql.GetDueRecurringJobs, connection);
                 Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-                return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadRecurringJob<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -2198,7 +2187,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 AddTime(p, "from", query.CreatedFrom);
                 AddTime(p, "before", query.CreatedBefore);
                 Add(p, "size", SqlDbType.Int, page.Size);
-                return await ReadAllAsync(command, ReadSummary, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadSummary<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -2330,7 +2319,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await using var command = Command(_sql.FindApiKeyByName, connection);
                 Add(command.Parameters, "name", SqlDbType.NVarChar, name, NewApiKey.MaxNameLength);
                 await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadApiKey(reader) : null;
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? StoreRows.ReadApiKey<SqlServerRows>(reader) : null;
             },
             ct).ConfigureAwait(false);
     }
@@ -2348,7 +2337,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await using var command = Command(_sql.FindApiKey, connection);
                 Add(command.Parameters, "key_hash", SqlDbType.NVarChar, keyHash, NewApiKey.KeyHashLength);
                 await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadApiKey(reader) : null;
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? StoreRows.ReadApiKey<SqlServerRows>(reader) : null;
             },
             ct).ConfigureAwait(false);
     }
@@ -2363,7 +2352,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             async connection =>
             {
                 await using var command = Command(_sql.GetApiKeys, connection);
-                return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadApiKey<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -2382,7 +2371,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 Add(command.Parameters, "dashboard", SqlDbType.NVarChar, dashboard, NewApiKey.MaxDashboardLength);
                 Add(command.Parameters, "after", SqlDbType.NVarChar, after, NewApiKey.MaxNameLength);
                 Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-                return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadApiKey<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -2472,7 +2461,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 await using var command = Command(_sql.GetNodeSamples, connection);
                 AddTime(command.Parameters, "since", since);
-                return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadNodeSample<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -2495,7 +2484,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await using var command = Command(_sql.GetSamplesOfNodes, connection);
                 AddTime(command.Parameters, "since", since);
                 Add(command.Parameters, "nodes", SqlDbType.NVarChar, Json.Strings(named), _maxText);
-                return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadNodeSample<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -2571,7 +2560,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 await using var command = Command(_sql.GetLaunches, connection);
                 Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-                return await ReadAllAsync(command, ReadLaunch, ct).ConfigureAwait(false);
+                return await ReadAllAsync(command, StoreRows.ReadLaunch<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -2642,7 +2631,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     {
                         Key = reader.GetString(0),
                         ConcurrencyKeyMax = reader.IsDBNull(1) ? null : reader.GetInt32(1),
-                        RateLimit = ReadRateLimit(reader, 2),
+                        RateLimit = StoreRows.ReadRateLimit(reader, 2),
                         Running = reader.GetInt64(5),
                         Holders = reader.IsDBNull(6) ? [] : ReadHolders(reader.GetString(6)),
                         Waiting = reader.GetInt64(7),
@@ -2785,7 +2774,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     {
                         Key = reader.GetString(0),
                         ConcurrencyKeyMax = reader.IsDBNull(1) ? null : reader.GetInt32(1),
-                        RateLimit = ReadRateLimit(reader, 2),
+                        RateLimit = StoreRows.ReadRateLimit(reader, 2),
                     },
                     ct).ConfigureAwait(false);
             },
@@ -2864,7 +2853,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await using var command = Command(_sql.GetBatch, connection);
                 Add(command.Parameters, "id", SqlDbType.BigInt, id);
                 await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadBatch(reader, 0) : null;
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? StoreRows.ReadBatch<SqlServerRows>(reader, 0) : null;
             },
             ct).ConfigureAwait(false);
     }
@@ -2925,12 +2914,12 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                         {
                             index = removals.Count;
                             byId.Add(id, index);
-                            removals.Add((ReadBatch(reader, 0), [], []));
+                            removals.Add((StoreRows.ReadBatch<SqlServerRows>(reader, 0), [], []));
                         }
 
                         if (!reader.IsDBNull(StoreSql.BatchColumnCount))
                         {
-                            var member = ReadJob(reader, StoreSql.BatchColumnCount);
+                            var member = StoreRows.ReadJob<SqlServerRows>(reader, StoreSql.BatchColumnCount);
                             removals[index].Members.Add(member);
                             batchOfMember.Add(SqlStoreIds.ToId(member.Id), id);
                         }
@@ -3279,7 +3268,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 {
                     if (!reader.IsDBNull(2))
                     {
-                        lines.Add(ReadLogLine(reader));
+                        lines.Add(StoreRows.ReadLogLine<SqlServerRows>(reader));
                     }
                 }
                 while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false));
@@ -3481,7 +3470,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     Add(read.Parameters, "key", SqlDbType.NVarChar, key, NewJob.MaxThrottleKeyLength);
                     await using var reader = await read.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
                     current = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false)
-                        ? new ThrottleRow(reader.IsDBNull(0) ? null : reader.GetInt32(0), ReadRateLimit(reader, 1))
+                        ? new ThrottleRow(reader.IsDBNull(0) ? null : reader.GetInt32(0), StoreRows.ReadRateLimit(reader, 1))
                         : default;
                 }
 
@@ -3562,7 +3551,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     if (!reader.IsDBNull(1))
                     {
                         claimed = new ClaimedJob(
-                            ReadJob(reader, 1), reader.GetString(21), TimeSpan.FromTicks(reader.GetInt64(1 + StoreSql.JobColumnCount)));
+                            StoreRows.ReadJob<SqlServerRows>(reader, 1), reader.GetString(21), TimeSpan.FromTicks(reader.GetInt64(1 + StoreSql.JobColumnCount)));
                     }
 
                     if (reader.FieldCount > 2 + StoreSql.JobColumnCount)
@@ -3645,7 +3634,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return null;
         }
 
-        var (job, previous, changed) = (ReadJob(reader, 1), (JobState)reader.GetInt32(1 + StoreSql.JobColumnCount), reader.GetBoolean(0));
+        var (job, previous, changed) = (StoreRows.ReadJob<SqlServerRows>(reader, 1), (JobState)reader.GetInt32(1 + StoreSql.JobColumnCount), reader.GetBoolean(0));
         await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
         return new JobCancellation(job, previous, changed, await ReadResolvedAsync(reader, ct).ConfigureAwait(false));
     }
@@ -3659,7 +3648,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         var jobs = new List<JobInfo>();
         while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
         {
-            jobs.Add(ReadJob(reader, 0));
+            jobs.Add(StoreRows.ReadJob<SqlServerRows>(reader, 0));
         }
 
         await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
@@ -3676,7 +3665,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         var batches = new List<BatchInfo>();
         while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
         {
-            var batch = ReadBatch(reader, 0);
+            var batch = StoreRows.ReadBatch<SqlServerRows>(reader, 0);
             if (batches.Count == 0 || batches[^1].Id != batch.Id)
             {
                 batches.Add(batch);
@@ -3684,7 +3673,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
             if (!reader.IsDBNull(StoreSql.BatchColumnCount))
             {
-                released.Add(ReadJob(reader, StoreSql.BatchColumnCount));
+                released.Add(StoreRows.ReadJob<SqlServerRows>(reader, StoreSql.BatchColumnCount));
             }
         }
 
@@ -3702,7 +3691,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
         {
             orphans.Add((
-                ReadJob(reader, 0),
+                StoreRows.ReadJob<SqlServerRows>(reader, 0),
                 reader.IsDBNull(rootJob) ? null : reader.GetInt64(rootJob),
                 reader.IsDBNull(rootJob + 1) ? null : reader.GetInt64(rootJob + 1)));
         }
@@ -3940,97 +3929,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         return rows;
     }
 
-    /// <summary>Reads a job from the columns <see cref="StoreSql"/> lists, starting at <paramref name="first"/>.</summary>
-    private static JobInfo ReadJob(SqlDataReader reader, int first) => new()
-    {
-        Id = SqlStoreIds.ToJobId(reader.GetInt64(first)),
-        Name = reader.GetString(first + 1),
-        Queue = reader.GetString(first + 2),
-        Priority = reader.GetInt32(first + 3),
-        State = (JobState)reader.GetInt32(first + 4),
-        Payload = reader.GetString(first + 5),
-        CreatedAt = ReadTime(reader, first + 6),
-        ScheduledAt = ReadOptionalTime(reader, first + 7),
-        RetryAt = ReadOptionalTime(reader, first + 8),
-        Attempt = reader.GetInt32(first + 9),
-        MaxAttempts = reader.GetInt32(first + 10),
-        RetryDelays = Json.ReadTicks(reader.GetString(first + 11)),
-        Timeout = TimeSpan.FromTicks(reader.GetInt64(first + 12)),
-        LeaseOwner = ReadText(reader, first + 13),
-        LeaseExpiresAt = ReadOptionalTime(reader, first + 14),
-        ParentId = ReadText(reader, first + 15) is { } parentId ? new JobId(parentId) : null,
-        TraceParent = ReadText(reader, first + 16),
-        TraceState = ReadText(reader, first + 17),
-        Parameters = ReadParameters(reader.GetString(first + 18)),
-        CancellationRequested = reader.GetBoolean(first + 19),
-        UniqueKey = ReadText(reader, first + 21),
-        ContinuationCondition = reader.IsDBNull(first + 23) ? null : (ContinuationCondition)reader.GetInt32(first + 23),
-        ConcurrencyKey = ReadText(reader, first + 24),
-        RateLimitKey = ReadText(reader, first + 25),
-        IsLongRunning = reader.GetBoolean(first + 26),
-        BatchId = reader.IsDBNull(first + 27) ? null : SqlStoreIds.ToBatchId(reader.GetInt64(first + 27)),
-        Tags = Json.ReadRequiredStrings(reader.GetString(first + 28)) is { Length: > 0 } tags ? Array.AsReadOnly(tags) : JobTags.None,
-        CorrelationId = ReadText(reader, first + 29),
-        Progress = ReadProgress(reader, first + 30),
-    };
-
-    /// <summary>Reads a job's progress from its four columns, starting at <paramref name="first"/>; null when none was reported.</summary>
-    private static JobProgress? ReadProgress(SqlDataReader reader, int first) => reader.IsDBNull(first)
-        ? null
-        : new JobProgress
-        {
-            Fraction = reader.GetDouble(first),
-            Message = ReadText(reader, first + 1),
-            Attempt = reader.GetInt32(first + 2),
-            ReportedAt = ReadTime(reader, first + 3),
-        };
-
-    /// <summary>Reads a log line from the columns <see cref="StoreSql.GetJobLog"/> selects for one.</summary>
-    private static JobLogLine ReadLogLine(SqlDataReader reader)
-    {
-        var keys = Json.ReadRequiredStrings(reader.GetString(7));
-        var values = StoreJson.ReadStrings(reader.GetString(8));
-        var properties = new KeyValuePair<string, string?>[keys.Length];
-        for (var i = 0; i < keys.Length; i++)
-        {
-            properties[i] = new(keys[i], values[i]);
-        }
-
-        return new JobLogLine
-        {
-            Attempt = reader.GetInt32(2),
-            At = ReadTime(reader, 3),
-            Level = (LogLevel)reader.GetInt16(4),
-            Category = reader.GetString(5),
-            Message = reader.GetString(6),
-            Properties = properties,
-            Exception = ReadText(reader, 9),
-        };
-    }
-
-    /// <summary>Reads a batch from the columns <see cref="StoreSql"/> lists for one, starting at <paramref name="first"/>.</summary>
-    private static BatchInfo ReadBatch(SqlDataReader reader, int first) => new()
-    {
-        Id = SqlStoreIds.ToBatchId(reader.GetInt64(first)),
-        Name = reader.GetString(first + 1),
-        State = (BatchState)reader.GetInt32(first + 2),
-        MemberCount = reader.GetInt32(first + 3),
-        CreatedAt = ReadTime(reader, first + 4),
-    };
-
-    private static JobTransition ReadTransition(SqlDataReader reader) => new()
-    {
-        From = reader.IsDBNull(0) ? null : (JobState)reader.GetInt32(0),
-        To = (JobState)reader.GetInt32(1),
-        At = ReadTime(reader, 2),
-        Node = reader.GetString(3),
-        Reason = (JobTransitionReason)reader.GetInt32(4),
-        Failure = ReadText(reader, 5) is { } exceptionType
-            ? new JobFailure(exceptionType, ReadText(reader, 6) ?? string.Empty, ReadText(reader, 7) ?? string.Empty)
-            : null,
-        Detachment = reader.IsDBNull(8) ? null : (AttemptDetachment)reader.GetInt32(8),
-    };
-
     private static async Task<T> ReadSingleAsync<T>(SqlCommand command, Func<SqlDataReader, T> read, CancellationToken ct)
     {
         await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
@@ -4047,81 +3945,12 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             "have been changed by hand.");
 
     /// <summary>A datetime2 column, which the store always writes in UTC, as a time with offset zero.</summary>
-    internal static DateTimeOffset ReadTime(SqlDataReader reader, int ordinal) => new(reader.GetDateTime(ordinal).Ticks, TimeSpan.Zero);
+    internal static DateTimeOffset ReadTime(SqlDataReader reader, int ordinal) => SqlServerRows.Time(reader, ordinal);
 
     private static DateTimeOffset? ReadOptionalTime(SqlDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : ReadTime(reader, ordinal);
 
     private static string? ReadText(SqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
-
-    private static IReadOnlyDictionary<string, string> ReadParameters(string json)
-    {
-        var parameters = Json.ReadMap(json);
-        return parameters.Count == 0 ? JobParameters.None : parameters;
-    }
-
-    /// <summary>A rate limit from its limit, window ticks and sliding columns, starting at <paramref name="first"/>; null when none is set.</summary>
-    private static RateLimit? ReadRateLimit(SqlDataReader reader, int first) =>
-        reader.IsDBNull(first)
-            ? null
-            : new RateLimit(
-                reader.GetInt32(first),
-                TimeSpan.FromTicks(reader.GetInt64(first + 1)),
-                reader.GetBoolean(first + 2) ? RateLimitWindow.Sliding : RateLimitWindow.Fixed);
-
-    /// <summary>An API key from the columns of <see cref="StoreSql.FindApiKey"/> and <see cref="StoreSql.GetApiKeys"/>.</summary>
-    private static ApiKeyInfo ReadApiKey(SqlDataReader reader) => new()
-    {
-        Name = reader.GetString(0),
-        Scope = (ApiKeyScope)reader.GetInt32(1),
-        KeyHash = reader.GetString(2),
-        CreatedBy = reader.GetString(3),
-        CreatedAt = ReadTime(reader, 4),
-        ExpiresAt = ReadOptionalTime(reader, 5),
-        State = (ApiKeyState)reader.GetInt32(6),
-        Dashboard = reader.GetString(7),
-    };
-
-    /// <summary>A node's record from the columns of <see cref="StoreSql.GetNodes"/>.</summary>
-    private static NodeRecord ReadNode(SqlDataReader reader)
-    {
-        var recurring = Json.ReadMap(reader.GetString(2));
-        return new NodeRecord
-        {
-            Node = reader.GetString(0),
-            Names = Json.ReadRequiredStrings(reader.GetString(1)).ToFrozenSet(StringComparer.Ordinal),
-            RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
-            LastHeartbeatAt = ReadTime(reader, 3),
-            Namespace = ReadText(reader, 4),
-            StoppedAt = ReadOptionalTime(reader, 5),
-        };
-    }
-
-    /// <summary>A node sample from the columns of <see cref="StoreSql.GetNodeSamples"/>.</summary>
-    private static NodeSample ReadNodeSample(SqlDataReader reader) => new()
-    {
-        Node = reader.GetString(0),
-        TakenAt = ReadTime(reader, 1),
-        Cpu = reader.GetDouble(2),
-        WorkingSet = reader.GetInt64(3),
-        GcHeap = reader.GetInt64(4),
-        ThreadPoolQueue = reader.GetInt64(5),
-        InFlight = reader.GetInt32(6),
-        Concurrency = reader.IsDBNull(7) ? null : reader.GetInt32(7),
-        WorkerUtilisation = reader.IsDBNull(8) ? null : reader.GetDouble(8),
-    };
-
-    /// <summary>A launch from the columns of <see cref="StoreSql.GetLaunches"/>.</summary>
-    private static LaunchInfo ReadLaunch(SqlDataReader reader) => new()
-    {
-        Id = reader.GetInt64(0),
-        Kind = (LaunchKind)reader.GetInt32(1),
-        JobName = reader.GetString(2),
-        JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
-        RecurringJobName = reader.IsDBNull(4) ? null : reader.GetString(4),
-        LaunchedBy = reader.GetString(5),
-        LaunchedAt = ReadTime(reader, 6),
-    };
 
     /// <summary>A time as a datetime2(7) parameter in UTC, every tick kept; null for none.</summary>
     internal static void AddTime(SqlParameterCollection parameters, string name, DateTimeOffset? value) =>
@@ -4397,7 +4226,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     isLongRunning: reader.GetBoolean(13),
                     tags: Json.ReadRequiredStrings(reader.GetString(14)),
                     correlationId: ReadText(reader, 15),
-                    parameters: ReadParameters(reader.GetString(16)))),
+                    parameters: StoreRows.ReadParameters<SqlServerRows>(reader, 16))),
                 ct).ConfigureAwait(false);
         }
 
@@ -4445,7 +4274,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             Add(p, "occurrence_id", SqlDbType.BigInt, occurrenceId);
             Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
             AddTime(p, "at", at);
-            started = await ReadSingleAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+            started = await ReadSingleAsync(command, static reader => StoreRows.ReadJob<SqlServerRows>(reader, 0), ct).ConfigureAwait(false);
         }
 
         // Only a job still Unroutable is superseded: one returned to Enqueued since the read is left as it is.
@@ -4606,30 +4435,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         SkipReason = skipReason,
     };
 
-    private static RecurringJobRecord ReadRecurringJob(SqlDataReader reader) => new()
-    {
-        Name = reader.GetString(0),
-        Origin = (RecurringJobOrigin)reader.GetInt32(1),
-        State = (RecurringJobState)reader.GetInt32(2),
-        StateBeforeOrphan = reader.IsDBNull(3) ? null : (RecurringJobState)reader.GetInt32(3),
-        JobName = reader.GetString(4),
-        Schedule = reader.GetString(5),
-        TimeMode = (TimeMode)reader.GetInt32(6),
-        TimeZone = ReadText(reader, 7),
-        MisfirePolicy = (MisfirePolicy)reader.GetInt32(8),
-        OverlapPolicy = (OverlapPolicy)reader.GetInt32(9),
-        OrphanPolicy = (OrphanPolicy)reader.GetInt32(10),
-        AllowRuntimeOverride = reader.GetBoolean(11),
-        Payload = ReadText(reader, 12),
-        DefinitionHash = ReadText(reader, 13),
-        NextRunAt = ReadOptionalTime(reader, 14),
-        MaxQueuedOccurrences = reader.GetInt32(15),
-        MaxRunAllOccurrences = reader.GetInt32(16),
-        ActiveFrom = ReadOptionalTime(reader, 17),
-        ActiveUntil = ReadOptionalTime(reader, 18),
-        Version = reader.GetInt64(19),
-    };
-
     private static void AddRecurringJob(SqlParameterCollection parameters, RecurringJobRecord job)
     {
         Add(parameters, "name", SqlDbType.NVarChar, job.Name, NewJob.MaxNameLength);
@@ -4652,23 +4457,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         AddTime(parameters, "active_from", job.ActiveFrom);
         AddTime(parameters, "active_until", job.ActiveUntil);
     }
-
-    /// <summary>Reads a job's summary from the columns <see cref="StoreSql.QueryJobs"/> selects.</summary>
-    private static JobSummary ReadSummary(SqlDataReader reader) => new()
-    {
-        Id = SqlStoreIds.ToJobId(reader.GetInt64(0)),
-        Name = reader.GetString(1),
-        Queue = reader.GetString(2),
-        Priority = reader.GetInt32(3),
-        State = (JobState)reader.GetInt32(4),
-        CreatedAt = ReadTime(reader, 5),
-        ScheduledAt = ReadOptionalTime(reader, 6),
-        RetryAt = ReadOptionalTime(reader, 7),
-        Attempt = reader.GetInt32(8),
-        MaxAttempts = reader.GetInt32(9),
-        ParentId = ReadText(reader, 10) is { } parentId ? new JobId(parentId) : null,
-        Progress = ReadProgress(reader, 11),
-    };
 
     /// <summary>A throttle key's settings as its row holds them; both null when it has no row.</summary>
     private readonly record struct ThrottleRow(int? ConcurrencyKeyMax, RateLimit? RateLimit);

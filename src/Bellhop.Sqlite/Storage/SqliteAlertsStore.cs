@@ -334,7 +334,7 @@ internal sealed class SqliteAlertsStore
         {
             await using var command = _store.Command(_getLease, connection);
             AddTime(command.Parameters, "now", _store.Now());
-            return await ReadFirstAsync(command, ReadLease, ct).ConfigureAwait(false);
+            return await ReadFirstAsync(command, StoreRows.ReadLease<SqliteRows>, ct).ConfigureAwait(false);
         }, ct);
     }
 
@@ -445,7 +445,7 @@ internal sealed class SqliteAlertsStore
             AddFlag(p, "is_test", delivery.IsTest);
             AddFlag(p, "is_digest", delivery.IsDigest);
             Add(p, "node", SqliteType.Text, node);
-            return await ReadFirstAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            return await ReadFirstAsync(command, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false);
         }, ct);
     }
 
@@ -514,7 +514,7 @@ internal sealed class SqliteAlertsStore
                 Add(command.Parameters, "ended", SqliteType.Text, endedJson);
                 Add(command.Parameters, "subject", SqliteType.Text, NotificationDelivery.DigestSubject);
                 Add(command.Parameters, "node", SqliteType.Text, node);
-                digests = await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+                digests = await ReadAllAsync(command, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false);
             }
 
             await using (var command = scope.Command(_deleteRuleCooldowns))
@@ -561,7 +561,7 @@ internal sealed class SqliteAlertsStore
             Add(p, "node", SqliteType.Text, node);
             AddTime(p, "next_attempt_at", nextAttemptAt);
             Add(p, "last_error", SqliteType.Text, update.LastError);
-            return await ReadFirstAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            return await ReadFirstAsync(command, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false);
         }, ct);
     }
 
@@ -576,7 +576,7 @@ internal sealed class SqliteAlertsStore
             await using var command = _store.Command(_getDeliveries, connection);
             Add(command.Parameters, "after", SqliteType.Integer, after);
             Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
-            return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            return await ReadAllAsync(command, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false);
         }, ct);
     }
 
@@ -590,7 +590,7 @@ internal sealed class SqliteAlertsStore
             await using var command = _store.Command(_getDueDeliveries, connection);
             AddTime(command.Parameters, "now", _store.Now());
             Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
-            return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            return await ReadAllAsync(command, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false);
         }, ct);
     }
 
@@ -626,7 +626,7 @@ internal sealed class SqliteAlertsStore
             await using (var existing = scope.Command(_pendingTest))
             {
                 Add(existing.Parameters, "rule", SqliteType.Text, rule);
-                if (await ReadFirstAsync(existing, ReadDelivery, ct).ConfigureAwait(false) is { } pending)
+                if (await ReadFirstAsync(existing, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false) is { } pending)
                 {
                     return pending;
                 }
@@ -636,7 +636,7 @@ internal sealed class SqliteAlertsStore
             Add(command.Parameters, "rule", SqliteType.Text, rule);
             Add(command.Parameters, "subject", SqliteType.Text, NotificationDelivery.TestSubject);
             Add(command.Parameters, "node", SqliteType.Text, node);
-            return await ReadFirstAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            return await ReadFirstAsync(command, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false);
         }, ct);
     }
 
@@ -650,46 +650,18 @@ internal sealed class SqliteAlertsStore
             await using var command = _store.Command(state is null ? _getLatestDeliveries : _getLatestDeliveriesInState, connection);
             Add(command.Parameters, "state", SqliteType.Integer, (long?)state);
             Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
-            return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            return await ReadAllAsync(command, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false);
         }, ct);
     }
 
     /// <summary>
-    /// The columns of a delivery in the order <see cref="ReadDelivery"/> reads them, each after <paramref name="alias"/>
+    /// The columns of a delivery in the order <see cref="StoreRows.ReadDelivery{TRows}"/> reads them, each after <paramref name="alias"/>
     /// (a table alias with its dot, or empty for a RETURNING clause).
     /// </summary>
     private static string DeliveryColumns(string alias) =>
         $"{alias}id, {alias}rule, {alias}subject, {alias}state, {alias}is_test, {alias}is_digest, {alias}attempts, " +
         $"{alias}created_at, {alias}updated_at, {alias}node, {alias}next_attempt_at, {alias}last_error, {alias}is_capped, " +
         $"{alias}digest_deliveries, {alias}digest_subject_count, {alias}digest_subjects";
-
-    private static NotificationLease ReadLease(SqliteDataReader reader) =>
-        new(reader.GetString(0), reader.GetString(1), ReadTime(reader, 2));
-
-    private static NotificationDelivery ReadDelivery(SqliteDataReader reader) => new()
-    {
-        Id = reader.GetInt64(0),
-        Rule = reader.GetString(1),
-        Subject = reader.GetString(2),
-        State = (NotificationDeliveryState)reader.GetInt32(3),
-        IsTest = reader.GetBoolean(4),
-        IsDigest = reader.GetBoolean(5),
-        Attempts = reader.GetInt32(6),
-        CreatedAt = ReadTime(reader, 7),
-        UpdatedAt = ReadTime(reader, 8),
-        Node = reader.GetString(9),
-        NextAttemptAt = ReadTime(reader, 10),
-        LastError = ReadText(reader, 11),
-        IsCapped = reader.GetBoolean(12),
-        Digest = reader.GetBoolean(5) && !reader.IsDBNull(13)
-            ? new NotificationDigest
-            {
-                SuppressedDeliveries = reader.GetInt32(13),
-                SuppressedSubjects = reader.IsDBNull(14) ? 0 : reader.GetInt32(14),
-                Subjects = reader.IsDBNull(15) ? [] : SqliteJobStore.Json.ReadRequiredStrings(reader.GetString(15)),
-            }
-            : null,
-    };
 
     /// <summary>The node that holds the lease under the token, unexpired at the write's time; null when none does.</summary>
     private async Task<string?> HolderAsync(SqliteJobStore.Scope scope, string leaseToken, CancellationToken ct)
@@ -752,7 +724,7 @@ internal sealed class SqliteAlertsStore
             AddDuration(p, "cooldown_ticks", opens ? firing.Cooldown : null);
             Add(p, "rule_cooldown", SqliteType.Integer, duplicate ? null : ruleCooldown);
             AddFlag(p, "is_capped", capped);
-            return await ReadSingleAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            return await ReadSingleAsync(command, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false);
         }
     }
 }
