@@ -104,15 +104,8 @@ internal sealed class QueueManager(NodeStore node, ILogger<QueueManager> logger)
     private async Task<T> CallStoreAsync<T>(Func<IJobStore, Task<T>> call, string action, CancellationToken ct)
     {
         var store = node.Get();
-        try
-        {
-            return await call(store).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            BellhopLog.ProcessingControlFailed(logger, action, exception);
-            throw;
-        }
+        return await StoreCalls.LoggedAsync(() => call(store), exception => BellhopLog.ProcessingControlFailed(logger, action, exception), ct)
+            .ConfigureAwait(false);
     }
 
     // The value is never quoted: it may hold control characters.

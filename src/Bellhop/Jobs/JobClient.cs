@@ -180,7 +180,7 @@ internal sealed class JobClient(
         {
             return await read().ConfigureAwait(false);
         }
-        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        catch (Exception exception) when (!StoreCalls.IsCallersCancellation(exception, ct))
         {
             BellhopLog.JobReadFailed(logger, jobId, exception);
             throw;
@@ -196,7 +196,7 @@ internal sealed class JobClient(
         {
             cancellation = await store.CancelJobAsync(jobId, identity.Id, ct).ConfigureAwait(false);
         }
-        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        catch (Exception exception) when (!StoreCalls.IsCallersCancellation(exception, ct))
         {
             BellhopLog.JobCancelFailed(logger, jobId, exception);
             throw;
@@ -240,7 +240,7 @@ internal sealed class JobClient(
         {
             requeue = await store.RequeueJobAsync(jobId, identity.Id, requiredState: null, ct).ConfigureAwait(false);
         }
-        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        catch (Exception exception) when (!StoreCalls.IsCallersCancellation(exception, ct))
         {
             BellhopLog.JobRequeueFailed(logger, jobId, exception);
             throw;
@@ -352,7 +352,7 @@ internal sealed class JobClient(
             }
             while (!more && page.Count == pageSize);
         }
-        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        catch (Exception exception) when (!StoreCalls.IsCallersCancellation(exception, ct))
         {
             BellhopLog.DeadLetterRequeueFailed(logger, identity.Id, requeued, stateChanged, keyHeld, requeuing?.Value ?? "none", exception);
             throw;
@@ -371,7 +371,7 @@ internal sealed class JobClient(
         {
             deletion = await store.DeleteJobAsync(jobId, identity.Id, ct).ConfigureAwait(false);
         }
-        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        catch (Exception exception) when (!StoreCalls.IsCallersCancellation(exception, ct))
         {
             BellhopLog.JobDeleteFailed(logger, jobId, exception);
             throw;
@@ -525,7 +525,7 @@ internal sealed class JobClient(
                 }
             }
         }
-        catch (Exception exception) when (IsCallersCancellation(exception, ct))
+        catch (Exception exception) when (StoreCalls.IsCallersCancellation(exception, ct))
         {
             BellhopLog.TaggedJobsActionStopped(logger, action, quotedTag, identity.Id, changed, skipped, keyHeld, acting?.Value ?? "none");
             throw;
@@ -559,7 +559,7 @@ internal sealed class JobClient(
         {
             return await store.GetBatchAsync(batchId, ct).ConfigureAwait(false);
         }
-        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        catch (Exception exception) when (!StoreCalls.IsCallersCancellation(exception, ct))
         {
             BellhopLog.BatchReadFailed(logger, batchId, exception);
             throw;
@@ -906,7 +906,7 @@ internal sealed class JobClient(
             IReadOnlyList<JobCreation> creations;
             try
             {
-                creations = await CallStoreAsync(
+                creations = await StoreCalls.LoggedAsync(
                     async () => OnePerJob(store, await store.CreateJobsAsync(requests, identity.Id, ct).ConfigureAwait(false), requests.Count),
                     exception => BellhopLog.JobsCreationFailed(logger, requests.Count, exception),
                     ct,
@@ -1470,9 +1470,6 @@ internal sealed class JobClient(
     private static bool DeclaresDerivedType(Type baseType, Type derivedType) =>
         baseType.GetCustomAttributes<JsonDerivedTypeAttribute>(inherit: false).Any(a => a.DerivedType == derivedType);
 
-    private static bool IsCallersCancellation(Exception exception, CancellationToken ct) =>
-        exception is OperationCanceledException && ct.IsCancellationRequested;
-
     private static InvalidOperationException UnknownRequeueOutcome(IJobStore store, JobRequeueOutcome outcome) =>
         new($"The store {store.GetType().FullName} answered a requeue with the outcome {outcome}, which is not one of " +
             $"{nameof(JobRequeueOutcome)}'s; it must answer with a defined value.");
@@ -1481,21 +1478,7 @@ internal sealed class JobClient(
     // caller's mistake, thrown without the log entry that says the job may have been stored.
     private Task<T> CallStoreAsync<T>(
         Func<Task<T>> call, string jobName, string queue, CancellationToken ct, Func<Exception, bool>? isRejection = null) =>
-        CallStoreAsync(call, exception => BellhopLog.JobCreationFailed(logger, jobName, queue, exception), ct, isRejection);
-
-    private static async Task<T> CallStoreAsync<T>(
-        Func<Task<T>> call, Action<Exception> logFailure, CancellationToken ct, Func<Exception, bool>? isRejection = null)
-    {
-        try
-        {
-            return await call().ConfigureAwait(false);
-        }
-        catch (Exception exception) when (!IsCallersCancellation(exception, ct) && isRejection?.Invoke(exception) != true)
-        {
-            logFailure(exception);
-            throw;
-        }
-    }
+        StoreCalls.LoggedAsync(call, exception => BellhopLog.JobCreationFailed(logger, jobName, queue, exception), ct, isRejection);
 
     private static void RejectTransaction(IJobStore store, StoreCapabilities capabilities, string? refusal)
     {
