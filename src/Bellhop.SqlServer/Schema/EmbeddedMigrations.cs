@@ -1,3 +1,5 @@
+using Bellhop.Storage;
+
 namespace Bellhop.SqlServer.Schema;
 
 /// <summary>
@@ -26,12 +28,6 @@ internal static class EmbeddedMigrations
     /// <summary>The migrations after <paramref name="fromVersion"/>, in order.</summary>
     public static IEnumerable<Migration> After(int fromVersion) => All.Where(m => m.Version > fromVersion);
 
-    private static string Load(string fileName)
-    {
-        var name = $"Bellhop.SqlServer.Migrations.{fileName}";
-        using var stream = typeof(EmbeddedMigrations).Assembly.GetManifestResourceStream(name)
-            ?? throw new InvalidOperationException($"The embedded migration {name} is missing from {typeof(EmbeddedMigrations).Assembly.FullName}.");
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd().ReplaceLineEndings("\n");
-    }
+    private static string Load(string fileName) =>
+        EmbeddedResources.ReadMigration(typeof(EmbeddedMigrations).Assembly, $"Bellhop.SqlServer.Migrations.{fileName}");
 }
