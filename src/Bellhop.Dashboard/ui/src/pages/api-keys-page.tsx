@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ActionButton } from "@/components/action-button";
 import { ActionMessageView } from "@/components/action-message";
 import { ConfirmPrompt } from "@/components/confirm-prompt";
+import { LoadState } from "@/components/load-state";
 import { OperateNote } from "@/components/operate-note";
-import { TextLink } from "@/components/text-link";
+import { Pager } from "@/components/pager";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -46,19 +47,9 @@ export function ApiKeysPage({ after }: { after: string | undefined }) {
         </p>
       )}
       <ManageNote access={access} />
-      {error && (
-        <p role="status" data-testid="api-keys-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
-          {error.message}
-        </p>
-      )}
+      <LoadState error={error} loading={data === null && loading} errorTestId="api-keys-error" />
       {manage && accepted && data !== null && <CreateKey onDone={reread} />}
-      {data === null ? (
-        loading && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading…
-          </p>
-        )
-      ) : (
+      {data !== null && (
         <>
           {data.keys.length === 0 ? (
             <p role="status" data-testid="api-keys-empty" className="text-sm text-muted-foreground">
@@ -67,16 +58,12 @@ export function ApiKeysPage({ after }: { after: string | undefined }) {
           ) : (
             <KeyTable keys={data.keys} manage={manage} onDone={reread} />
           )}
-          {(after !== undefined || data.next !== null) && (
-            <div role="group" aria-label="Pages of API keys" className="flex flex-wrap gap-4 text-sm">
-              {after !== undefined && <TextLink href={apiKeysHash()}>First page</TextLink>}
-              {data.next !== null && (
-                <TextLink href={apiKeysHash(data.next)} data-testid="api-keys-next">
-                  Next page
-                </TextLink>
-              )}
-            </div>
-          )}
+          <Pager
+            label="Pages of API keys"
+            firstHref={after !== undefined ? apiKeysHash() : undefined}
+            nextHref={data.next !== null ? apiKeysHash(data.next) : undefined}
+            nextTestId="api-keys-next"
+          />
         </>
       )}
     </>

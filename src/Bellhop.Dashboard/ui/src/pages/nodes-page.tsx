@@ -1,4 +1,5 @@
-import { TextLink } from "@/components/text-link";
+import { LoadState } from "@/components/load-state";
+import { Pager } from "@/components/pager";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { NodeHeartbeatState, NodeHistoryPoint, NodeList, NodeSample, NodeStatus } from "@/lib/api";
@@ -14,18 +15,8 @@ export function NodesPage({ after }: { after: string | undefined }) {
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight">Nodes</h1>
-      {error && (
-        <p role="status" data-testid="nodes-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
-          {error.message}
-        </p>
-      )}
-      {data === null ? (
-        loading && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading…
-          </p>
-        )
-      ) : (
+      <LoadState error={error} loading={data === null && loading} errorTestId="nodes-error" />
+      {data !== null && (
         <>
           {data.nodes.length === 0 ? (
             <p role="status" data-testid="nodes-empty" className="text-sm text-muted-foreground">
@@ -34,16 +25,12 @@ export function NodesPage({ after }: { after: string | undefined }) {
           ) : (
             <NodesContent list={data} />
           )}
-          {(after !== undefined || data.next !== null) && (
-            <div role="group" aria-label="Pages of nodes" className="flex flex-wrap gap-4 text-sm">
-              {after !== undefined && <TextLink href={nodesHash()}>First page</TextLink>}
-              {data.next !== null && (
-                <TextLink href={nodesHash(data.next)} data-testid="nodes-next">
-                  Next page
-                </TextLink>
-              )}
-            </div>
-          )}
+          <Pager
+            label="Pages of nodes"
+            firstHref={after !== undefined ? nodesHash() : undefined}
+            nextHref={data.next !== null ? nodesHash(data.next) : undefined}
+            nextTestId="nodes-next"
+          />
         </>
       )}
     </>

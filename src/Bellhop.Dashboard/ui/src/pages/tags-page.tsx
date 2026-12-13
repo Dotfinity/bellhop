@@ -3,7 +3,9 @@ import { ActionButton } from "@/components/action-button";
 import { ActionMessageView } from "@/components/action-message";
 import { ConfirmPrompt } from "@/components/confirm-prompt";
 import { LeftNotice } from "@/components/left-notice";
+import { LoadState } from "@/components/load-state";
 import { OperateNote } from "@/components/operate-note";
+import { Pager } from "@/components/pager";
 import { TextLink } from "@/components/text-link";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -43,18 +45,8 @@ export function TagsPage({ after }: { after: string | undefined }) {
           The counts are read when the page opens, after an action and on Refresh; they do not follow the jobs live.
         </span>
       </div>
-      {error && (
-        <p role="status" data-testid="tags-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
-          {error.message}
-        </p>
-      )}
-      {data === null ? (
-        loading && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading…
-          </p>
-        )
-      ) : (
+      <LoadState error={error} loading={data === null && loading} errorTestId="tags-error" />
+      {data !== null && (
         <>
           <OperateNote access={access} />
           <LeftNotice
@@ -85,16 +77,12 @@ export function TagsPage({ after }: { after: string | undefined }) {
               </TableBody>
             </Table>
           )}
-          {(after !== undefined || data.next !== null) && (
-            <div role="group" aria-label="Pages of tags" className="flex flex-wrap gap-4 text-sm">
-              {after !== undefined && <TextLink href={tagsHash()}>First page</TextLink>}
-              {data.next !== null && (
-                <TextLink href={tagsHash(data.next)} data-testid="tags-next">
-                  Next page
-                </TextLink>
-              )}
-            </div>
-          )}
+          <Pager
+            label="Pages of tags"
+            firstHref={after !== undefined ? tagsHash() : undefined}
+            nextHref={data.next !== null ? tagsHash(data.next) : undefined}
+            nextTestId="tags-next"
+          />
         </>
       )}
     </>

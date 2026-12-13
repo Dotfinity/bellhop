@@ -3,8 +3,9 @@ import { ActionButton } from "@/components/action-button";
 import { ActionMessageView } from "@/components/action-message";
 import { JobLink } from "@/components/job-link";
 import { LeftNotice } from "@/components/left-notice";
+import { LoadState } from "@/components/load-state";
 import { OperateNote } from "@/components/operate-note";
-import { TextLink } from "@/components/text-link";
+import { Pager } from "@/components/pager";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fetchThrottles, throttlesUrl, type RateLimit, type RateLimitKind, type ThrottleKey } from "@/lib/api";
@@ -45,18 +46,8 @@ export function ThrottlesPage({ after, refresh }: { after: string | undefined; r
         it in code when it starts. Jobs already running are never stopped by a lower limit. The list follows the jobs at
         most every {rereadIntervalMs / 1000} seconds.
       </p>
-      {error && (
-        <p role="status" data-testid="throttles-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
-          {error.message}
-        </p>
-      )}
-      {data === null ? (
-        loading && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading…
-          </p>
-        )
-      ) : (
+      <LoadState error={error} loading={data === null && loading} errorTestId="throttles-error" />
+      {data !== null && (
         <>
           <OperateNote access={access} />
           <LeftNotice
@@ -90,16 +81,12 @@ export function ThrottlesPage({ after, refresh }: { after: string | undefined; r
               </TableBody>
             </Table>
           )}
-          {(after !== undefined || data.next !== null) && (
-            <div role="group" aria-label="Pages of throttle keys" className="flex flex-wrap gap-4 text-sm">
-              {after !== undefined && <TextLink href={throttlesHash()}>First page</TextLink>}
-              {data.next !== null && (
-                <TextLink href={throttlesHash(data.next)} data-testid="throttles-next">
-                  Next page
-                </TextLink>
-              )}
-            </div>
-          )}
+          <Pager
+            label="Pages of throttle keys"
+            firstHref={after !== undefined ? throttlesHash() : undefined}
+            nextHref={data.next !== null ? throttlesHash(data.next) : undefined}
+            nextTestId="throttles-next"
+          />
           {operate && <OtherKey onDone={reread} />}
         </>
       )}

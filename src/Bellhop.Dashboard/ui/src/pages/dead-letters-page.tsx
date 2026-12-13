@@ -3,8 +3,9 @@ import { ActionButton } from "@/components/action-button";
 import { ActionMessageView } from "@/components/action-message";
 import { ConfirmPrompt } from "@/components/confirm-prompt";
 import { JobTable } from "@/components/job-table";
+import { LoadState } from "@/components/load-state";
 import { OperateNote } from "@/components/operate-note";
-import { TextLink } from "@/components/text-link";
+import { Pager } from "@/components/pager";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fetchJobs, filterValue, jobsUrl, type Overview } from "@/lib/api";
@@ -98,33 +99,21 @@ function DeadLetterResults({ filters, refresh }: { filters: DeadLetterFilters; r
       <h2 id="dl-results-heading" className="text-lg font-medium">
         Dead-lettered jobs
       </h2>
-      {error && (
-        <p role="status" data-testid="jobs-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
-          {error.message}
-        </p>
-      )}
-      {data === null ? (
-        loading && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading…
-          </p>
-        )
-      ) : data.jobs.length === 0 ? (
+      <LoadState error={error} loading={data === null && loading} errorTestId="jobs-error" />
+      {data === null ? null : data.jobs.length === 0 ? (
         <p role="status" data-testid="jobs-empty" className="text-sm text-muted-foreground">
           No dead-lettered job matches these filters.
         </p>
       ) : (
         <JobTable jobs={data.jobs} caption="Dead-lettered jobs that match the filters, newest first" />
       )}
-      {data !== null && (filters.after !== undefined || data.next !== null) && (
-        <div role="group" aria-label="Pages of dead-lettered jobs" className="flex flex-wrap gap-4 text-sm">
-          {filters.after !== undefined && <TextLink href={deadLettersHash({ ...filters, after: undefined })}>First page</TextLink>}
-          {data.next !== null && (
-            <TextLink href={deadLettersHash({ ...filters, after: data.next })} data-testid="jobs-next">
-              Next page
-            </TextLink>
-          )}
-        </div>
+      {data !== null && (
+        <Pager
+          label="Pages of dead-lettered jobs"
+          firstHref={filters.after !== undefined ? deadLettersHash({ ...filters, after: undefined }) : undefined}
+          nextHref={data.next !== null ? deadLettersHash({ ...filters, after: data.next }) : undefined}
+          nextTestId="jobs-next"
+        />
       )}
     </section>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { JobTable } from "@/components/job-table";
-import { TextLink } from "@/components/text-link";
+import { LoadState } from "@/components/load-state";
+import { Pager } from "@/components/pager";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fetchJobs, filterValue, jobStates, jobsUrl, type JobFilterKey, type JobFilters, type Overview } from "@/lib/api";
@@ -165,33 +166,21 @@ function JobResults({ filters, refresh }: { filters: JobFilters; refresh: string
       <h2 id="results-heading" className="text-lg font-medium">
         Results
       </h2>
-      {error && (
-        <p role="status" data-testid="jobs-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
-          {error.message}
-        </p>
-      )}
-      {data === null ? (
-        loading && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading…
-          </p>
-        )
-      ) : data.jobs.length === 0 ? (
+      <LoadState error={error} loading={data === null && loading} errorTestId="jobs-error" />
+      {data === null ? null : data.jobs.length === 0 ? (
         <p role="status" data-testid="jobs-empty" className="text-sm text-muted-foreground">
           No job matches these filters.
         </p>
       ) : (
         <JobTable jobs={data.jobs} caption="Jobs that match the filters, newest first" />
       )}
-      {data !== null && (filters.after !== undefined || data.next !== null) && (
-        <div role="group" aria-label="Pages of jobs" className="flex flex-wrap gap-4 text-sm">
-          {filters.after !== undefined && <TextLink href={jobsHash({ ...filters, after: undefined })}>First page</TextLink>}
-          {data.next !== null && (
-            <TextLink href={jobsHash({ ...filters, after: data.next })} data-testid="jobs-next">
-              Next page
-            </TextLink>
-          )}
-        </div>
+      {data !== null && (
+        <Pager
+          label="Pages of jobs"
+          firstHref={filters.after !== undefined ? jobsHash({ ...filters, after: undefined }) : undefined}
+          nextHref={data.next !== null ? jobsHash({ ...filters, after: data.next }) : undefined}
+          nextTestId="jobs-next"
+        />
       )}
     </section>
   );

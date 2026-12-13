@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ActionButton } from "@/components/action-button";
 import { ActionMessageView } from "@/components/action-message";
 import { LeftNotice } from "@/components/left-notice";
+import { LoadState } from "@/components/load-state";
 import { OperateNote } from "@/components/operate-note";
 import { WarningBanner } from "@/components/warning-banner";
 import { Badge } from "@/components/ui/badge";
@@ -59,18 +60,8 @@ export function NotificationsPage({ refresh }: { refresh: string }) {
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>
-      {error && (
-        <p role="status" data-testid="notifications-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
-          {error.message}
-        </p>
-      )}
-      {data === null ? (
-        loading && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading…
-          </p>
-        )
-      ) : (
+      <LoadState error={error} loading={data === null && loading} errorTestId="notifications-error" />
+      {data !== null && (
         <>
           {data.lease !== null && (
             <p data-testid="lease" data-node={data.lease.node} className="rounded-md border px-4 py-3 text-sm">

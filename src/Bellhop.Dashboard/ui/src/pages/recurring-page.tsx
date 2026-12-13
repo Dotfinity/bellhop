@@ -5,7 +5,9 @@ import { ConfirmPrompt } from "@/components/confirm-prompt";
 import { Field } from "@/components/field";
 import { JobLink } from "@/components/job-link";
 import { LeftNotice } from "@/components/left-notice";
+import { LoadState } from "@/components/load-state";
 import { OperateNote } from "@/components/operate-note";
+import { Pager } from "@/components/pager";
 import { RecurringStateBadge } from "@/components/recurring-state-badge";
 import { SchedulePreview } from "@/components/schedule-preview";
 import { TextLink } from "@/components/text-link";
@@ -45,18 +47,8 @@ export function RecurringPage({ after, refresh }: { after: string | undefined; r
       <h1 className="text-2xl font-semibold tracking-tight">Recurring jobs</h1>
       <OperateNote access={access} />
       <LeftNotice last={last} listed={(name) => data === null || data.jobs.some((job) => job.name === name)} leftText={(name) => `${name} is no longer stored.`} />
-      {error && (
-        <p role="status" data-testid="recurring-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
-          {error.message}
-        </p>
-      )}
-      {data === null ? (
-        loading && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading…
-          </p>
-        )
-      ) : (
+      <LoadState error={error} loading={data === null && loading} errorTestId="recurring-error" />
+      {data !== null && (
         <>
           {data.jobs.length === 0 ? (
             <p role="status" data-testid="recurring-empty" className="text-sm text-muted-foreground">
@@ -69,16 +61,12 @@ export function RecurringPage({ after, refresh }: { after: string | undefined; r
               ))}
             </ul>
           )}
-          {(after !== undefined || data.next !== null) && (
-            <div role="group" aria-label="Pages of recurring jobs" className="flex flex-wrap gap-4 text-sm">
-              {after !== undefined && <TextLink href={recurringHash()}>First page</TextLink>}
-              {data.next !== null && (
-                <TextLink href={recurringHash(data.next)} data-testid="recurring-next">
-                  Next page
-                </TextLink>
-              )}
-            </div>
-          )}
+          <Pager
+            label="Pages of recurring jobs"
+            firstHref={after !== undefined ? recurringHash() : undefined}
+            nextHref={data.next !== null ? recurringHash(data.next) : undefined}
+            nextTestId="recurring-next"
+          />
         </>
       )}
     </>

@@ -1,5 +1,6 @@
 import { Field } from "@/components/field";
 import { JobLink } from "@/components/job-link";
+import { LoadState } from "@/components/load-state";
 import { RecurringStateBadge } from "@/components/recurring-state-badge";
 import { TextLink } from "@/components/text-link";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -46,18 +47,8 @@ export function RecurringJobPage({ name, refresh }: { name: string; refresh: str
           <RecurringStateBadge state={job.state} data-testid="recurring-state" />
         )}
       </div>
-      {jobs.error && (
-        <p role="status" data-testid="recurring-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
-          {jobs.error.message}
-        </p>
-      )}
-      {jobs.data === null ? (
-        jobs.loading && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading…
-          </p>
-        )
-      ) : job === null ? (
+      <LoadState error={jobs.error} loading={jobs.data === null && jobs.loading} errorTestId="recurring-error" />
+      {jobs.data === null ? null : job === null ? (
         <p role="status" data-testid="recurring-job-gone" className="rounded-md border px-4 py-3 text-sm">
           No recurring job with this name is stored, so it has no settings to show. Its occurrences are kept, so any it
           had are listed below, in UTC.
@@ -69,18 +60,8 @@ export function RecurringJobPage({ name, refresh }: { name: string; refresh: str
         <h2 id="occurrences-heading" className="text-lg font-medium">
           Last 50 occurrences
         </h2>
-        {history.error && (
-          <p role="status" data-testid="occurrence-history-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
-            {history.error.message}
-          </p>
-        )}
-        {history.data === null ? (
-          history.loading && (
-            <p role="status" className="text-sm text-muted-foreground">
-              Loading…
-            </p>
-          )
-        ) : history.data.occurrences.length === 0 ? (
+        <LoadState error={history.error} loading={history.data === null && history.loading} errorTestId="occurrence-history-error" />
+        {history.data === null ? null : history.data.occurrences.length === 0 ? (
           <p role="status" data-testid="occurrence-history-empty" className="text-sm text-muted-foreground">
             No occurrence yet.
           </p>

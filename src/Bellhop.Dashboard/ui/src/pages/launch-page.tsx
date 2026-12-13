@@ -3,6 +3,7 @@ import { ActionButton } from "@/components/action-button";
 import { ActionMessageView } from "@/components/action-message";
 import { JobLink } from "@/components/job-link";
 import { LaunchEditor } from "@/components/launch-editor";
+import { LoadState } from "@/components/load-state";
 import { OperateNote } from "@/components/operate-note";
 import { SchedulePreview } from "@/components/schedule-preview";
 import { SchemaField, ZoneSelect } from "@/components/schema-field";
@@ -65,18 +66,8 @@ export function LaunchPage() {
         <h2 id="launches-heading" className="text-lg font-medium">
           Recent launches
         </h2>
-        {launches.error && (
-          <p role="status" data-testid="launches-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
-            {launches.error.message}
-          </p>
-        )}
-        {launches.data === null ? (
-          launches.loading && (
-            <p role="status" className="text-sm text-muted-foreground">
-              Loading…
-            </p>
-          )
-        ) : launches.data.launches.length === 0 ? (
+        <LoadState error={launches.error} loading={launches.data === null && launches.loading} errorTestId="launches-error" />
+        {launches.data === null ? null : launches.data.launches.length === 0 ? (
           <p role="status" data-testid="launches-empty" className="text-sm text-muted-foreground">
             No launch is recorded.
           </p>
