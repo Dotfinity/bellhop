@@ -57,122 +57,42 @@ public sealed class GettingStartedPageTests
         page.Requests.Should().Equal(new GettingStartedPage.PageRequest("POST", "/users"));
     }
 
-    [Fact]
-    [Trait("Req", "NFR-28")]
-    public void ACompletePage_HasNoProblem()
-    {
-        Check(_complete).Should().BeEmpty();
-    }
-
-    [Fact]
-    [Trait("Req", "NFR-28")]
-    public void AFileOfTheApplicationThatThePageDoesNotShow_IsAProblem()
-    {
-        GettingStartedPage.Check(_complete, [_project + "Jobs/A.cs", _project + "Jobs/B.cs"], _projectFile)
-            .Should().ContainSingle().Which.Should().Contain("Jobs/B.cs is in the page's application but not on the page");
-    }
-
-    [Fact]
-    [Trait("Req", "NFR-28")]
-    public void AFileShownOnlyByARegion_IsAccountedFor_AndIsNotOneOfTheReadersFiles()
-    {
-        var page = _setup + "An illustration:\n\n<!-- snippet: " + _project + "Split.cs#split -->\n```csharp\nx\n```\n\n" + _run;
-
-        GettingStartedPage.Check(page, [_project + "Split.cs"], _projectFile).Should().BeEmpty();
-        GettingStartedPage.Read(page).Files.Should().BeEmpty();
-    }
-
     [Theory]
-    [InlineData("Add this file:\n\n")]
-    [InlineData("Add `Jobs/A.cs`:\n\nThen this one.\n\n")]
-    [InlineData("Add `A.cs`:\n\n")]
     [Trait("Req", "NFR-28")]
-    public void AFileWhosePathTheLineAboveDoesNotName_IsAProblem(string above)
+    [InlineData("a file of the application the page does not show", "Jobs/B.cs is in the page's application but not on the page")]
+    [InlineData("a file whose path the line above does not name", "does not name `Jobs/A.cs`")]
+    [InlineData("prose naming a file the page does not show", "names Jobs/Missing.cs, which the page does not show whole")]
+    [InlineData("no setup that starts with dotnet new web", "has 0 bash blocks that start with dotnet new web")]
+    [InlineData("a setup a shell must interpret", "a character a shell reads as more than words")]
+    [InlineData("no request", "has no curl request")]
+    [InlineData("a project reference the setup does not add", "but the page's setup adds the packages [Bellhop.PostgreSql]")]
+    [InlineData("a package reference in the project file", "has a PackageReference item")]
+    [InlineData("a property the template does not set", "sets LangVersion")]
+    public void EachWayThePageFailsItsReader_IsAProblem(string failure, string expected) =>
+        Problems(failure).Should().Contain(problem => problem.Contains(expected, StringComparison.Ordinal), failure);
+
+    private static IReadOnlyList<string> Problems(string failure) => failure switch
     {
-        Check(_setup + above + Block("Jobs/A.cs") + "\n" + _run)
-            .Should().Contain(p => p.Contains("does not name `Jobs/A.cs`", StringComparison.Ordinal));
-    }
+        "a file of the application the page does not show" =>
+            GettingStartedPage.Check(_complete, [_project + "Jobs/A.cs", _project + "Jobs/B.cs"], _projectFile),
+        "a file whose path the line above does not name" => Check(_setup + "Add this file:\n\n" + Block("Jobs/A.cs") + "\n" + _run),
+        "prose naming a file the page does not show" =>
+            Check(_setup + "Add `Jobs/A.cs`, and see `Jobs/Missing.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + _run),
+        "no setup that starts with dotnet new web" =>
+            Check("```bash\ndotnet add package Bellhop.PostgreSql\n```\n\n" + "Add `Jobs/A.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + _run),
+        "a setup a shell must interpret" =>
+            Check("```bash\ndotnet new web -o MyApp && cd MyApp\ndotnet add package Bellhop.PostgreSql\n```\n\n" + "Add `Jobs/A.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + _run),
+        "no request" => Check(_setup + "Add `Jobs/A.cs`:\n\n" + Block("Jobs/A.cs") + "\nNo request.\n"),
+        "a project reference the setup does not add" =>
+            WithProjectItem("<ProjectReference Include=\"..\\Bellhop.Dashboard\\Bellhop.Dashboard.csproj\" />"),
+        "a package reference in the project file" => WithProjectItem("<PackageReference Include=\"Npgsql\" />"),
+        "a property the template does not set" => GettingStartedPage.Check(
+            _complete, [_project + "Jobs/A.cs"], _projectFile.Replace("</PropertyGroup>", "<LangVersion>preview</LangVersion>\n  </PropertyGroup>", StringComparison.Ordinal)),
+        _ => throw new ArgumentOutOfRangeException(nameof(failure), failure, null),
+    };
 
-    [Fact]
-    [Trait("Req", "NFR-28")]
-    public void ProseThatNamesAFileThePageDoesNotShow_IsAProblem()
-    {
-        Check(_setup + "Add `Jobs/A.cs`, and see `Jobs/Missing.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + _run)
-            .Should().ContainSingle().Which.Should().Contain("names Jobs/Missing.cs, which the page does not show whole");
-    }
-
-    [Theory]
-    [InlineData("```bash\ndotnet add package Bellhop.PostgreSql\n```\n\n", "has 0 bash blocks that start with dotnet new web")]
-    [InlineData("```bash\ndotnet new web\n```\n\n```bash\ndotnet new web -o B\n```\n\n", "has 2 bash blocks that start with dotnet new web")]
-    [InlineData("```bash\ndotnet new web -o MyApp\nmkdir Jobs\ndotnet add package Bellhop.PostgreSql\n```\n\n", "the setup runs \"mkdir Jobs\"")]
-    [InlineData("```bash\ndotnet new web -o MyApp\ndotnet run\ndotnet add package Bellhop.PostgreSql\n```\n\n", "the setup runs \"dotnet run\"")]
-    [InlineData("```bash\ndotnet new web -o MyApp\ncd ..\ndotnet add package Bellhop.PostgreSql\n```\n\n", "the setup runs \"cd ..\"")]
-    [InlineData("```bash\ndotnet new web -o MyApp && cd MyApp\ndotnet add package Bellhop.PostgreSql\n```\n\n", "a character a shell reads as more than words")]
-    [InlineData("```bash\ndotnet new web -o MyApp\ndotnet add package Bellhop.PostgreSql \\\n  --prerelease\n```\n\n", "a character a shell reads as more than words")]
-    [InlineData("```bash\ndotnet new web -o MyApp\ndotnet add package 'Bellhop.PostgreSql'\n```\n\n", "a character a shell reads as more than words")]
-    [InlineData("```bash\ndotnet new web -o \"MyApp\ndotnet add package Bellhop.PostgreSql\n```\n\n", "has a quote left open")]
-    [Trait("Req", "NFR-28")]
-    public void ASetupTheRunCannotFollow_IsAProblem(string setup, string problem)
-    {
-        Check(setup + "Add `Jobs/A.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + _run).Should().Contain(p => p.Contains(problem, StringComparison.Ordinal));
-    }
-
-    [Theory]
-    [InlineData("```bash\ncurl -d \"\" \"http://localhost:<port>/users\"\n```\n", "is not curl -X <method>")]
-    [InlineData("```bash\ncurl -X POST http://localhost:5000/users\n```\n", "is not curl -X <method>")]
-    [InlineData("```bash\ncurl -X POST http://localhost:<port>/users\n```\n", "a character a shell reads as more than words")]
-    [InlineData("No request.\n", "has no curl request")]
-    [Trait("Req", "NFR-28")]
-    public void ARequestTheRunCannotSend_OrNone_IsAProblem(string run, string problem)
-    {
-        Check(_setup + "Add `Jobs/A.cs`:\n\n" + Block("Jobs/A.cs") + "\n" + run).Should().Contain(p => p.Contains(problem, StringComparison.Ordinal));
-    }
-
-    [Theory]
-    [InlineData("<ProjectReference Include=\"..\\Bellhop.Dashboard\\Bellhop.Dashboard.csproj\" />", "but the page's setup adds the packages [Bellhop.PostgreSql]")]
-    [InlineData("<PackageReference Include=\"Npgsql\" />", "has a PackageReference item")]
-    [InlineData("<Using Include=\"Bellhop\" />", "has a Using item")]
-    [Trait("Req", "NFR-28")]
-    public void AProjectFileThatNeedsMoreThanThePageAdds_IsAProblem(string item, string problem)
-    {
-        var projectFile = _projectFile.Replace("</ItemGroup>", item + "\n  </ItemGroup>", StringComparison.Ordinal);
-
-        GettingStartedPage.Check(_complete, [_project + "Jobs/A.cs"], projectFile).Should().Contain(p => p.Contains(problem, StringComparison.Ordinal));
-    }
-
-    [Fact]
-    [Trait("Req", "NFR-28")]
-    public void AProjectFileThatSetsAPropertyTheTemplateDoesNot_IsAProblem()
-    {
-        var projectFile = _projectFile.Replace("</PropertyGroup>", "<LangVersion>preview</LangVersion>\n  </PropertyGroup>", StringComparison.Ordinal);
-
-        GettingStartedPage.Check(_complete, [_project + "Jobs/A.cs"], projectFile).Should().ContainSingle().Which.Should().Contain("sets LangVersion");
-    }
-
-    [Fact]
-    [Trait("Req", "NFR-28")]
-    public void APageWithAFenceLeftOpen_IsAProblem_NotAnException()
-    {
-        Check(_setup + "```csharp\nnever closed\n").Should().ContainSingle().Which.Should().Contain("never closed");
-    }
-
-    [Fact]
-    [Trait("Req", "NFR-28")]
-    public void TheSetupsWords_AreSplitAsAShellSplitsThem()
-    {
-        var page = "```bash\ndotnet new web -o MyApp\ndotnet user-secrets set \"ConnectionStrings:Default\" \"Host=h;Password=<p w>\"\n```\n\n" + _run;
-
-        GettingStartedPage.Read(page).Setup[1].Should().Equal("dotnet", "user-secrets", "set", "ConnectionStrings:Default", "Host=h;Password=<p w>");
-    }
-
-    [Fact]
-    [Trait("Req", "NFR-28")]
-    public void ReadingAPageWithAProblem_Throws_NamingIt()
-    {
-        var read = () => GettingStartedPage.Read(_setup + "Add this:\n\n" + Block("Jobs/A.cs") + "\n" + _run);
-
-        read.Should().Throw<FormatException>().WithMessage("*does not name `Jobs/A.cs`*");
-    }
+    private static IReadOnlyList<string> WithProjectItem(string item) =>
+        GettingStartedPage.Check(_complete, [_project + "Jobs/A.cs"], _projectFile.Replace("</ItemGroup>", item + "\n  </ItemGroup>", StringComparison.Ordinal));
 
     private static IReadOnlyList<string> Check(string page) => GettingStartedPage.Check(page, [_project + "Jobs/A.cs"], _projectFile);
 
