@@ -46,7 +46,7 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
             ConsumerApplication.Write(
                 root,
                 packed.Directory,
-                [("Bellhop", core.Version), ("Microsoft.Extensions.Hosting", CentralVersion("Microsoft.Extensions.Hosting"))],
+                [("Bellhop", core.Version), ("Microsoft.Extensions.Hosting", CentralVersion("Microsoft.Extensions.Hosting", framework))],
                 new Dictionary<string, string> { ["Program.cs"] = _program, ["Unnamed.cs"] = _unnamed },
                 executable: true,
                 framework: framework);
@@ -399,10 +399,11 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
         }
         """;
 
-    private static string CentralVersion(string id) =>
+    // A package that follows .NET's major version has one entry per target, in an ItemGroup labelled with it.
+    private static string CentralVersion(string id, string framework) =>
         XDocument.Load(Path.Combine(Repository.Root, "Directory.Packages.props"))
             .Descendants("PackageVersion")
-            .Single(e => (string?)e.Attribute("Include") == id)
+            .Single(e => (string?)e.Attribute("Include") == id && ((string?)e.Parent!.Attribute("Label") ?? framework) == framework)
             .Attribute("Version")!.Value;
 
     private static List<(string File, int Line, string Severity, string Id)> Reported(string output) =>

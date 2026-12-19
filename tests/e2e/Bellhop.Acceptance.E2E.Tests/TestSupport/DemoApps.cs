@@ -520,10 +520,12 @@ public sealed partial class DemoApps : IAsyncDisposable
         return pattern.Replace(text, replacement);
     }
 
+    // The apps target net10.0; a package that follows .NET's major version has one entry per target, in an ItemGroup
+    // labelled with it.
     private static string PackageVersion(string id) =>
         XDocument.Load(Path.Combine(Repository.Root, "Directory.Packages.props"))
             .Descendants("PackageVersion")
-            .Single(e => (string?)e.Attribute("Include") == id)
+            .Single(e => (string?)e.Attribute("Include") == id && (string?)e.Parent!.Attribute("Label") is null or "net10.0")
             .Attribute("Version")!.Value;
 
     private static string VersionsProps(string bellhop, string hosting, string xunit) => $"""

@@ -19,9 +19,12 @@
     <ProjectReference Include="..\..\..\src\Bellhop\Bellhop.csproj" />
   </ItemGroup>
 
-  <!-- The tools' own entry points, copied beside the application so the tests can run them as the tools do. -->
+  <!--
+    The tools' own entry points, copied beside the application so the tests can run them as the tools do. EF Core 10's
+    tools ship in tools/net8.0/any, EF Core 11's (net11.0) in tools/net.
+  -->
   <ItemGroup>
-    <None Include="$(PkgMicrosoft_EntityFrameworkCore_Tools)\tools\net8.0\any\**"
+    <None Include="$(PkgMicrosoft_EntityFrameworkCore_Tools)\tools\net8.0\any\**;$(PkgMicrosoft_EntityFrameworkCore_Tools)\tools\net\**"
           LinkBase="build-tools\ef" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <None Include="$(PkgMicrosoft_Extensions_ApiDescription_Server)\tools\**"
           LinkBase="build-tools\getdocument" CopyToOutputDirectory="PreserveNewest" Visible="false" />
