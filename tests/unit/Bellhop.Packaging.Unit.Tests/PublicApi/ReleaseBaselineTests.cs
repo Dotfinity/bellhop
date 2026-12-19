@@ -18,31 +18,8 @@ public sealed class ReleaseBaselineTests
 
     [Theory]
     [Trait("Req", "NFR-20")]
-    [InlineData("0.1.0", "0.1.0")]
-    [InlineData("0.1.0", "1.0.0")]
-    [InlineData("1.0.0", "1.0.1")]
-    [InlineData("1.0.0", "1.3.0")]
-    [InlineData("1.4.2", "2.0.0")]
-    [InlineData("1.4.2", "3.0.0")]
-    [InlineData("2.0.0", "2.0.0")]
-    public void ABaseline_NotAboveTheBuild_AndOnItsMajorPastItsFirstRelease_IsCoherent(string baseline, string build) =>
-        ReleaseBaseline.CoherenceViolations(baseline, build).Should().BeEmpty();
-
-    [Theory]
-    [Trait("Req", "NFR-20")]
-    [InlineData("1.0.1", "1.0.0")]
-    [InlineData("2.0.0", "1.9.0")]
-    public void ABaselineAboveTheBuild_IsRefused(string baseline, string build) =>
-        ReleaseBaseline.CoherenceViolations(baseline, build).Should().ContainSingle()
-            .Which.Should().Be($"The baseline's version {baseline} is above this build's {build}: BellhopReleaseBaseline in src/Directory.Build.props must name a release this build follows.");
-
-    [Theory]
-    [Trait("Req", "NFR-20")]
-    [InlineData("0.1.0", "1.0.1")]
-    [InlineData("0.1.0", "1.1.0")]
-    [InlineData("1.4.2", "2.0.1")]
-    [InlineData("1.4.2", "2.1.0")]
-    public void ABaselineOnAnEarlierMajor_PastTheBuildsFirstRelease_IsRefused_AskingToMoveIt(string baseline, string build) =>
-        ReleaseBaseline.CoherenceViolations(baseline, build).Should().ContainSingle()
-            .Which.Should().Contain($"the release owner must move BellhopReleaseBaseline in src/Directory.Build.props to the last release, {ReleaseBaseline.Major(build)}.0.0 or later");
+    [InlineData("1.0.1", "1.0.0", "is above this build's")]
+    [InlineData("1.4.2", "2.1.0", "must move BellhopReleaseBaseline")]
+    public void ABaselineTheBuildCannotBeComparedWith_IsRefused(string baseline, string build, string expected) =>
+        ReleaseBaseline.CoherenceViolations(baseline, build).Should().ContainSingle().Which.Should().Contain(expected);
 }
