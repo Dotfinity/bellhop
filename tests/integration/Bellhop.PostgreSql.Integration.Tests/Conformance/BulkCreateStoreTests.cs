@@ -29,7 +29,12 @@ public sealed class BulkCreateStoreTests(PostgresServer server) : BulkCreateConf
     public async Task ALargeCall_PastPostgreSqlsParameterLimit_IsStoredWhole_AndEachResultIsItsOwnJobsId()
     {
         await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
+        // The one statement takes seconds alone and passed Npgsql's default 30-second command timeout under a gate's load.
+        await using var store = new PostgreSqlJobStore(
+            new NpgsqlConnectionStringBuilder(db.ConnectionString) { CommandTimeout = 300 }.ConnectionString,
+            new PostgreSqlStoreOptions(),
+            NullLoggerFactory.Instance);
+        await store.MigrateAsync(Ct);
         await BulkCreateStoreChecks.ALargeCall_IsStoredWhole_AndEachResultIsItsOwnJobsIdAsync(store, CountOf(db), 70_000);
     }
 

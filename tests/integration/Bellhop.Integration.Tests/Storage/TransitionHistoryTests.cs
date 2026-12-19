@@ -20,7 +20,10 @@ public sealed class TransitionHistoryTests
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
         await using var client = await JobNode.StartAsync(store);
-        await using var promoter = await JobNode.StartAsync(store, worker: true, claims: false);
+        // The promoter serves no queue of these jobs, so a heartbeat pass that runs after the clock's 6-minute step would
+        // otherwise mark the enqueued one Unroutable.
+        await using var promoter = await JobNode.StartAsync(
+            store, worker: true, claims: false, configuration: new Dictionary<string, string?> { ["Bellhop:UnroutableAfter"] = "01:00:00" });
 
         var later = (await client.Client.ScheduleAsync(new PlainJob("a", 1), JobNode.Start.AddMinutes(5), ct: Ct)).JobId;
         var past = (await client.Client.ScheduleAsync(new PlainJob("b", 2), JobNode.Start.AddMinutes(-5), ct: Ct)).JobId;

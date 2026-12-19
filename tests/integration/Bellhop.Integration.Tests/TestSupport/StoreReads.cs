@@ -17,11 +17,21 @@ internal static class StoreReads
 
     /// <summary>The jobs the store shows as processing under the node's lease.</summary>
     public static int ClaimsHeldBy(this IJobStore store, string node, IEnumerable<JobId> ids) =>
-        ids.Count(id => store.Job(id) is { State: JobState.Processing } job && job.LeaseOwner == node);
+        Snapshot(store, ids).Count(job => job is { State: JobState.Processing } && job.LeaseOwner == node);
 
     /// <summary>The jobs the store shows as processing under the node's lease, with that lease not yet ended at <paramref name="now"/>.</summary>
     public static int UnexpiredClaimsHeldBy(this IJobStore store, string node, IEnumerable<JobId> ids, DateTimeOffset now) =>
-        ids.Count(id => store.Job(id) is { State: JobState.Processing, LeaseExpiresAt: { } end } job && job.LeaseOwner == node && end > now);
+        Snapshot(store, ids).Count(job => job is { State: JobState.Processing, LeaseExpiresAt: { } end } && job.LeaseOwner == node && end > now);
+
+    // Read one by one, a job that finishes part way through and the job then claimed in its slot are both counted, so
+    // the in-memory store's jobs are read in one locked pass.
+    private static IEnumerable<JobInfo> Snapshot(IJobStore store, IEnumerable<JobId> ids)
+    {
+        var wanted = ids.ToHashSet();
+        return (store is ObservedStore observed ? observed.Inner : store) is InMemoryJobStore memory
+            ? memory.ListJobs().Where(job => wanted.Contains(job.Id))
+            : wanted.Select(store.Job);
+    }
 
     /// <summary>The failed attempts the job's history keeps, oldest first.</summary>
     public static IReadOnlyList<JobTransition> Failures(this IJobStore store, JobId id) =>

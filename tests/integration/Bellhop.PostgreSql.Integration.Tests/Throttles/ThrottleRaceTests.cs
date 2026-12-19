@@ -154,7 +154,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
         var runFor = TimeSpan.FromSeconds(4.5);
         var stopAt = DateTime.UtcNow + runFor;
         await using var slots = ClaimingSlots.Create(db, nodes: 2, slotsPerNode: 3, seed: windowMs);
-        await slots.RunAsync(
+        var retried = await slots.RunAsync(
             Claim,
             async (slot, claimed, ct) =>
             {
@@ -163,9 +163,14 @@ public sealed class ThrottleRaceTests(PostgresServer server)
                     ? await slot.Store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, ct)
                     : await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, ct)).Should().NotBeNull();
             },
-            () => Task.FromResult(DateTime.UtcNow > stopAt),
+            // The windows admit only about one start more than the 8 jobs in 4.5 seconds, and fewer on a loaded machine,
+            // so the run goes on until a retry has started too.
+            async () => DateTime.UtcNow > stopAt && await db.ScalarAsync<bool>(
+                $"SELECT count(*) > count(DISTINCT job_id) FROM bellhop.job_transitions WHERE reason = {(int)JobTransitionReason.Claimed}"),
             runFor + _timeout,
             ct => MaintainAsync(store, ct));
+
+        retried.Should().BeTrue("a retry was promoted and started again within the time");
 
         var starts = await ThrottleAudit.StartsAsync(db);
         starts.Where(s => s.InWindow > s.RateLimit).Should().BeEmpty("no start finds the limit used up in its window as it commits");
