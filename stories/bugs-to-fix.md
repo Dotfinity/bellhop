@@ -4,6 +4,13 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ## Flaky tests
 
+### Core: `BlockedJobTests.AJobWaitingOnItsKey_StaysEnqueuedUntouchedAsTheClocksRunOn_WhileLowerPriorityJobsRun_AndRunsAtAttemptOneOnceTheHolderEnds`
+
+- **Seen:** ST-129's gate, on 2026-12-19, on net11.0 only (net10.0 passed). The log is `artifacts/st129-gate.log`.
+- **Failure:** `TimeoutException: Timed out waiting until an hour passed` from `Eventually.Async`, after 30 seconds, under the full gate's load.
+- **Known:** the class passed 4/4 on both frameworks when rerun alone straight after. Not investigated; ST-129 changed no code or test this exercises.
+- **Decided:** not yet; recorded for the owner.
+
 ### PostgreSQL: `ThrottleRaceTests.AMaxLoweredAndRaisedWhileTwoNodesClaim_JudgesEveryLaterClaimByTheNewMax_AndStopsNoRunningJob`
 
 - **Seen:** ST-058's gate 1, on 2026-12-02. The log is `.claude/worktrees/st-058/artifacts/gate-final.log`.
