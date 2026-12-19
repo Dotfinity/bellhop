@@ -20,6 +20,7 @@ Format: refiner-tech/1
 - **Strength:** must
 - **Status:** approved
 - **Source:** requirements.md §5 NFR-1 — "No .NET Framework."
+- **Rationale:** Not enforced by a test (decided by the owner on 2026-12-19): src/Directory.Build.props sets the target frameworks of every package in one place, so adding .NET Framework is a visible change for review to catch.
 
 ## TECH-3 — Trimming-safe core
 

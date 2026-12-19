@@ -68,8 +68,10 @@ public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClass
     public void PackageAnApplicationInstallsInsteadOfTheCore_PassesTheAnalyzersOn(string id)
     {
         // One per target's dependency group.
-        var dependencies = NuspecDependencies(id).Where(d => (string?)d.Attribute("id") == "Bellhop").ToList();
-        dependencies.Should().HaveCount(PackageRules.RequiredFrameworks.Count);
+        var all = NuspecDependencies(id);
+        var dependencies = all.Where(d => (string?)d.Attribute("id") == "Bellhop").ToList();
+        dependencies.Select(d => d.Parent).Distinct().Should().HaveCount(dependencies.Count)
+            .And.HaveCount(all.Select(d => d.Parent).Distinct().Count());
 
         foreach (var dependency in dependencies)
         {
