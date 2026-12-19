@@ -76,8 +76,9 @@ jobs:
       - name: Pack
         run: dotnet pack Bellhop.slnx --no-build -c "$CONFIGURATION" -o artifacts/release/packages
 
-      # The package rules and the release checks, on the packages about to be published: one version, MIT, the notices,
-      # the release baseline, and a changelog entry for this version.
+      # The package rules and the release checks, on the packages about to be published: exact first-party pins, the
+      # notices, the release baseline, and the configuration keys it shipped. The changelog is checked where its notes
+      # are taken, below.
       - name: Package and release checks on the packed packages
         env:
           BELLHOP_PACKAGES_DIR: ${{ github.workspace }}/artifacts/release/packages
@@ -101,6 +102,11 @@ jobs:
             > artifacts/release/notes.md
           if ! grep -q '[^[:space:]]' artifacts/release/notes.md; then
             echo "::error::CHANGELOG.md has no entry for ${VERSION%%-*}."
+            exit 1
+          fi
+          # A release, unlike a pre-release, dates its entry.
+          if [[ "$VERSION" != *-* ]] && ! grep -qE "^## \[${VERSION//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md's entry for $VERSION has no date; replace Unreleased with the release date, YYYY-MM-DD."
             exit 1
           fi
 

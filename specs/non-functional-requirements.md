@@ -249,6 +249,7 @@ Format: refiner-nfr/1
 - **Strength:** must
 - **Status:** approved
 - **Source:** requirements.md §5 NFR-5; §2 P8
+- **Rationale:** Not enforced by a test (decided by the owner on 2026-12-19): a major release is a deliberate act of the release owner, who writes its guide with it.
 
 ## NFR-23 — Changelog
 
@@ -260,6 +261,7 @@ Format: refiner-nfr/1
 - **Strength:** must
 - **Status:** approved
 - **Source:** requirements.md §5 NFR-5
+- **Rationale:** Enforced by the release workflow (decided by the owner on 2026-12-19), not by a test: it takes the release notes from the version's entry, so it fails without one, and a release (not a pre-release) also fails when the entry is undated.
 
 ## NFR-24 — Getting-started page
 

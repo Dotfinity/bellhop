@@ -85,13 +85,6 @@ public sealed record ReleaseBaseline(string Reference, string Commit, string Ver
         return (version, baseline);
     }
 
-    /// <summary>
-    /// The VersionSuffix of a src/Directory.Build.props text, such as preview.1, or null for a release build, which sets
-    /// none or an empty one.
-    /// </summary>
-    public static string? ReadVersionSuffix(string text) =>
-        Properties(text).SingleOrDefault(e => e.Name.LocalName == "VersionSuffix")?.Value.Trim() is { Length: > 0 } suffix ? suffix : null;
-
     private static ReleaseBaseline Read()
     {
         var (buildVersion, reference) = ReadProps(File.ReadAllText(Path.Combine(RepositoryRoot, PropsPath)));
