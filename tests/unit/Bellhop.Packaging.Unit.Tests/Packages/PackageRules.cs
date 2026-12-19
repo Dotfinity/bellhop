@@ -43,12 +43,12 @@ public static class PackageRules
     }
 
     /// <summary>
-    /// A third-party DLL copied into a package would slip past the dependency audit. tools/ is exempt
-    /// because a dotnet tool must carry its dependencies.
+    /// A third-party DLL copied into a package lands beside the same library from NuGet in a consumer's output, where
+    /// the two versions conflict.
     /// </summary>
     public static IEnumerable<string> BundledAssemblyViolations(PackageInfo package) =>
         package.AssemblyEntries
-            .Where(e => !e.StartsWith("tools/", StringComparison.Ordinal) && !IsFirstPartyAssembly(e))
+            .Where(e => !IsFirstPartyAssembly(e))
             .Select(e => $"{package.Id} bundles the third-party assembly {e}; declare it as a package dependency instead.");
 
     private static bool IsBellhopNamespace(string ns) =>

@@ -19,17 +19,6 @@ public sealed class PackageRulesTests
         PackageRules.BundledAssemblyViolations(package).Should().ContainSingle().Which.Should().Contain(entry);
     }
 
-    [Fact]
-    [Trait("Req", "TECH-8")]
-    public void DotnetToolBundlingItsDependencies_IsAllowed()
-    {
-        var package = PackageInfo.Parse(
-            """<package><metadata><id>Bellhop.Cli</id><version>1.0.0</version></metadata></package>""",
-            ["tools/net10.0/any/Bellhop.Cli.dll", "tools/net10.0/any/System.CommandLine.dll"]);
-
-        PackageRules.BundledAssemblyViolations(package).Should().BeEmpty();
-    }
-
     [Theory]
     [Trait("Req", "TECH-50")]
     [InlineData("0.1.0")]
