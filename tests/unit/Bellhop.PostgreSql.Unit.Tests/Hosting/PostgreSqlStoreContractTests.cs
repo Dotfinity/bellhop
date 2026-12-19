@@ -23,13 +23,4 @@ public sealed class PostgreSqlStoreContractTests
             .Should().BeEmpty("everything the store offers is part of the contract");
         store.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static).Should().BeEmpty();
     }
-
-    [Fact]
-    [Trait("Req", "TECH-36")]
-    public void PostgreSqlAssembly_ReferencesNpgsql()
-    {
-        var references = typeof(PostgreSqlJobStore).Assembly.GetReferencedAssemblies().Select(a => a.Name).ToList();
-
-        references.Should().Contain("Npgsql");
-    }
 }

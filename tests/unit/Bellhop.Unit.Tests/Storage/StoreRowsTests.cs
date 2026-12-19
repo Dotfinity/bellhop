@@ -17,7 +17,9 @@ public sealed class StoreRowsTests
     private static readonly DateTimeOffset _at = new(2026, 12, 13, 9, 30, 0, TimeSpan.Zero);
 
     [Fact]
-    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "TECH-40")]
+    [Trait("Req", "TECH-42")]
     public void ReadJob_ReadsEveryColumnFromTheFirstOne_SkippingTheTwoItDoesNotMap()
     {
         // A leading column the mapper must skip, then the 31 job columns and the progress after them.
@@ -67,7 +69,9 @@ public sealed class StoreRowsTests
     }
 
     [Fact]
-    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "TECH-40")]
+    [Trait("Req", "TECH-42")]
     public void AJobWithNoParametersTagsOrProgress_ReadsTheSharedEmptyOnes()
     {
         object?[] row =
@@ -87,7 +91,9 @@ public sealed class StoreRowsTests
     }
 
     [Fact]
-    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "TECH-40")]
+    [Trait("Req", "TECH-42")]
     public void ReadLogLine_PairsThePropertyKeysWithTheirValues_AndReadsTheLevelAsASmallint()
     {
         object?[] row =
@@ -110,7 +116,9 @@ public sealed class StoreRowsTests
     }
 
     [Fact]
-    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "TECH-40")]
+    [Trait("Req", "TECH-42")]
     public void ReadDelivery_ReadsADigestOnlyForADigestDelivery()
     {
         object?[] digest =

@@ -67,7 +67,6 @@ public sealed class SqlServerHostTests(SqlServerServer server)
     }
 
     [Fact]
-    [Trait("Req", "TECH-36")]
     [Trait("Req", "TECH-40")]
     public void TheStoreAssembly_ReferencesSqlClient()
     {

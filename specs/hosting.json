@@ -46,7 +46,7 @@
     {
       "id": "REQ-2", "kind": "info", "status": "approved",
       "ears": { "shall": "follow the product principles P1 to P9: three lines to a working system; one obvious way to define a job; correct under concurrency by construction; boring storage; secure and explicit by default; nothing is silent; testable without statics; trustworthy versioning and licensing; build in what everyone installs" },
-      "notes": "Every consequence listed in the principles table is restated by a concrete requirement elsewhere (P1: NFR-1; P2: TECH-14, TECH-15; P3: INV-103, INV-115, INV-203, TECH-51; P4: TECH-31, TECH-36, TECH-105; P5: REQ-301, INV-120, REQ-9; P6: NFR-51; P7: NFR-53, TECH-12, TECH-102; P8: NFR-20, NFR-37, NFR-18; P9: REQ-6). Kept here as context only.",
+      "notes": "Every consequence listed in the principles table is restated by a concrete requirement elsewhere (P1: NFR-1; P2: TECH-14, TECH-15; P3: INV-103, INV-115, INV-203, TECH-51; P4: TECH-31, TECH-105; P5: REQ-301, INV-120, REQ-9; P6: NFR-51; P7: NFR-53, TECH-12, TECH-102; P8: NFR-20, NFR-37, NFR-18; P9: REQ-6). Kept here as context only.",
       "sources": [{ "document": "requirements.md", "section": "§2" }]
     },
     {

@@ -1125,7 +1125,6 @@
       ],
       "owns": [
         "TECH-37",
-        "TECH-36",
         "TECH-46",
         "TECH-47",
         "TECH-48",
@@ -1141,7 +1140,6 @@
         "TECH-31"
       ],
       "pins": {
-        "TECH-36": "e8d8ca74edc150c5c674c77d29f7037a77c8a718b8a22e569c6ac2f23f987070",
         "TECH-37": "b53bebeb7344729200132186e3d6cd542eec265eb1393b55801fcbe267d82d07",
         "TECH-46": "5a4d38fe4e39a7edadc626b18e6814032b3f2a530bc929632656db2951a29eea",
         "TECH-47": "68259e414c72ada6d426b110bf011c33a1858e8056371b832d42f583636e1729",
@@ -1986,7 +1984,6 @@
         "TECH-41"
       ],
       "constrains": [
-        "TECH-36",
         "TECH-44",
         "TECH-46",
         "TECH-47",
@@ -2016,7 +2013,6 @@
         "TECH-42"
       ],
       "constrains": [
-        "TECH-36",
         "TECH-44",
         "TECH-46",
         "TECH-47",

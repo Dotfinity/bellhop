@@ -13,7 +13,9 @@ public sealed class StoreJsonTests
     private static readonly StoreJson _relaxed = new("SQL Server", JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
 
     [Fact]
-    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "TECH-40")]
+    [Trait("Req", "TECH-42")]
     public void TheWriters_WriteArraysAndMaps_InTheOrderGiven_NullsKept()
     {
         _default.Strings(["b", null, "a"]).Should().Be("""["b",null,"a"]""");
@@ -26,7 +28,9 @@ public sealed class StoreJsonTests
     }
 
     [Fact]
-    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "TECH-40")]
+    [Trait("Req", "TECH-42")]
     public void EachStore_WritesWithItsOwnEncoder()
     {
         _default.Strings(["<é>"]).Should().Be("""["\u003C\u00E9\u003E"]""");
@@ -34,7 +38,9 @@ public sealed class StoreJsonTests
     }
 
     [Fact]
-    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "TECH-40")]
+    [Trait("Req", "TECH-42")]
     public void TheReaders_ReadBackWhatTheWritersWrite()
     {
         StoreJson.ReadStrings(_relaxed.Strings(["b", null, "<é>"])).Should().Equal("b", null, "<é>");
@@ -51,7 +57,9 @@ public sealed class StoreJsonTests
     [InlineData("numbers", "[1,null]")]
     [InlineData("ticks", "[1,null]")]
     [InlineData("map", """{"a":null}""")]
-    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "TECH-40")]
+    [Trait("Req", "TECH-42")]
     public void ARequiredRead_OfANull_FailsNamingTheStore(string read, string json)
     {
         Action act = read switch

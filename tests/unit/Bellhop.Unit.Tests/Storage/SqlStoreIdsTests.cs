@@ -10,7 +10,9 @@ public sealed class SqlStoreIdsTests
     [InlineData(0L, "0000000000000000000")]
     [InlineData(42L, "0000000000000000042")]
     [InlineData(long.MaxValue, "9223372036854775807")]
-    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "TECH-40")]
+    [Trait("Req", "TECH-42")]
     public void AnId_IsWrittenAs19Digits_AndReadBack(long id, string text)
     {
         SqlStoreIds.ToJobId(id).Value.Should().Be(text);
@@ -28,7 +30,9 @@ public sealed class SqlStoreIdsTests
     [InlineData("000000000000000004a")]
     [InlineData("00000000000000000042")]
     [InlineData("9999999999999999999")]
-    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "TECH-40")]
+    [Trait("Req", "TECH-42")]
     public void AnIdNotInTheStoresForm_IsNotParsed(string text)
     {
         SqlStoreIds.TryParse(new JobId(text), out var jobRow).Should().BeFalse();

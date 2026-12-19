@@ -316,16 +316,6 @@ Format: refiner-tech/1
 - **Status:** approved
 - **Source:** requirements.md §4.5 EXE-1
 
-## TECH-36 — SQL data access
-
-- **Area:** library
-- **Statement:** The SQL stores shall use plain ADO.NET, without EF Core or Dapper.
-- **Applies to:** TECH-37, TECH-40, TECH-42
-- **Strength:** must
-- **Status:** approved
-- **Source:** requirements.md §4.9 STO-2
-- **Rationale:** That no SQL store depends on EF Core or Dapper is not enforced by a test (decided by the owner on 2026-12-19): a package reference is a visible change for review to catch.
-
 ## TECH-37 — PostgreSQL store
 
 - **Area:** datastore
