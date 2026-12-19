@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
-using Bellhop.Packaging.Tests.Dependencies;
+using Bellhop.Acceptance.Tests.TestSupport;
 using Bellhop.Packaging.Tests.TestSupport;
 
 namespace Bellhop.Packaging.Tests.Packages;
@@ -59,7 +59,7 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
                 buildOutput);
 
             var assets = File.ReadAllText(ConsumerApplication.AssetsFile(root));
-            var graph = DependencyAudit.ReadRuntimeDependencies(assets, DependencyAudit.AuthorsFromPackageFolders(assets));
+            var graph = RestoredDependencies.Read(assets);
             graph.Packages.Select(p => p.Id).Where(id => id.StartsWith("Bellhop", StringComparison.OrdinalIgnoreCase)).Distinct()
                 .Should().Equal(["Bellhop"], "every part is in the core package, so no other first-party package is restored");
 

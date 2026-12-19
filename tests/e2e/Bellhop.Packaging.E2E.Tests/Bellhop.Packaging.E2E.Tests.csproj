@@ -6,11 +6,11 @@
     <RootNamespace>Bellhop.Packaging.Tests</RootNamespace>
   </PropertyGroup>
 
-  <!-- The package, dependency and deprecation readers these tests share with the rule checks, which hold them. -->
+  <!-- The package, dependency and deprecation readers these tests share with the rule checks and the acceptance runs, which hold them. -->
   <ItemGroup>
-    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Dependencies\DependencyAudit.cs" Link="Dependencies\DependencyAudit.cs" />
-    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Dependencies\ResolvedPackage.cs" Link="Dependencies\ResolvedPackage.cs" />
-    <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Dependencies\RuntimeDependencies.cs" Link="Dependencies\RuntimeDependencies.cs" />
+    <Compile Include="..\Bellhop.Acceptance.E2E.Tests\TestSupport\RestoredDependencies.cs" Link="TestSupport\RestoredDependencies.cs" />
+    <Compile Include="..\Bellhop.Acceptance.E2E.Tests\TestSupport\ResolvedPackage.cs" Link="TestSupport\ResolvedPackage.cs" />
+    <Compile Include="..\Bellhop.Acceptance.E2E.Tests\TestSupport\RuntimeDependencies.cs" Link="TestSupport\RuntimeDependencies.cs" />
     <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Deprecation\Deprecation.cs" Link="Deprecation\Deprecation.cs" />
     <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Deprecation\DeprecationReader.cs" Link="Deprecation\DeprecationReader.cs" />
     <Compile Include="..\..\unit\Bellhop.Packaging.Unit.Tests\Deprecation\DeprecationRules.cs" Link="Deprecation\DeprecationRules.cs" />

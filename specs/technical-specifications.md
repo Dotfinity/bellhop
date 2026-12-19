@@ -480,6 +480,7 @@ Format: refiner-tech/1
 - **Strength:** must
 - **Status:** approved
 - **Source:** requirements.md §4.9.1 RED-1 — "minimum 3.4.20 (Valkey version detection fix)"
+- **Rationale:** The minimum is not enforced by a test (decided by the owner on 2026-12-19): Directory.Packages.props sets the version, with the reason beside it, so lowering it is a visible change for review to catch.
 
 ## TECH-53 — Shared multiplexer
 

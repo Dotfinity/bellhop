@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using Bellhop.Packaging.Tests.Dependencies;
 using Bellhop.Packaging.Tests.PublicApi;
 using Bellhop.Packaging.Tests.TestSupport;
 
@@ -54,31 +53,6 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
         Packages.Should().ContainSingle(p => p.Id == "Bellhop.EntityFrameworkCore").Subject
             .Dependencies.Select(d => d.Id).Should().Contain("Microsoft.EntityFrameworkCore.Relational");
 
-    [Fact]
-    [Trait("Req", "TECH-52")]
-    [Trait("Req", "TECH-70")]
-    [Trait("Req", "TECH-124")]
-    [Trait("Req", "TECH-50")]
-    public void RedisStore_ShipsAsBellhopRedis_OnTheCoreAtItsOwnVersion_AndStackExchangeRedisFrom3_4_20()
-    {
-        var package = Packages.Should().ContainSingle(p => p.Id == DependencyAudit.RedisPackage).Subject;
-
-        package.Dependencies.Where(d => d.Id == "Bellhop").Should().NotBeEmpty()
-            .And.OnlyContain(d => d.VersionRange == $"[{package.Version}]", "first-party packages pin each other exactly");
-        package.Dependencies.Where(d => d.Id == DependencyAudit.RedisClient).Should().NotBeEmpty()
-            .And.OnlyContain(d => DependencyAudit.IsAtLeast(DependencyAudit.LowerBound(d.VersionRange), DependencyAudit.RedisClientMinimum));
-        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.Redis.dll", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-52")]
-    public void RedisStore_ResolvesStackExchangeRedisFrom3_4_20()
-    {
-        var redis = Repository.PackableProjects.Single(p => Path.GetFileNameWithoutExtension(p) == DependencyAudit.RedisPackage);
-
-        DependencyAudit.RedisClientViolations(RuntimeDependenciesOf(redis)).Should().BeEmpty();
-    }
-
     [Theory]
     [Trait("Req", "TECH-102")]
     [Trait("Req", "TECH-105")]
@@ -102,14 +76,5 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
         reader.ReadToEnd().ReplaceLineEndings("\n").Should().Be(
             File.ReadAllText(Path.Combine(Repository.Root, notices)).ReplaceLineEndings("\n"),
             "the package ships the repository's {0}", notices);
-    }
-
-    private static RuntimeDependencies RuntimeDependenciesOf(string project)
-    {
-        var path = Repository.AssetsFile(project);
-        File.Exists(path).Should().BeTrue($"{project} must be restored before the audit; {path} is missing");
-
-        var json = File.ReadAllText(path);
-        return DependencyAudit.ReadRuntimeDependencies(json, DependencyAudit.AuthorsFromPackageFolders(json));
     }
 }

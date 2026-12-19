@@ -11,9 +11,6 @@ public static class Repository
             .Order(StringComparer.Ordinal)
             .ToList();
 
-    public static string AssetsFile(string projectPath) =>
-        Path.Combine(Root, "artifacts", "obj", Path.GetFileNameWithoutExtension(projectPath), "project.assets.json");
-
     private static string FindRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)

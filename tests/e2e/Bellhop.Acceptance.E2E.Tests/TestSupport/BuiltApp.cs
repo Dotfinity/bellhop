@@ -14,7 +14,7 @@ internal sealed record BuiltApp(string Name, string Directory, string Project, s
     public RuntimeDependencies Dependencies()
     {
         var assets = File.ReadAllText(Path.Combine(Directory, "obj", "project.assets.json"));
-        return DependencyAudit.ReadRuntimeDependencies(assets, DependencyAudit.AuthorsFromPackageFolders(assets));
+        return RestoredDependencies.Read(assets);
     }
 
     /// <summary>The project's PackageReference items, as its file declares them.</summary>

@@ -15,6 +15,7 @@
     <PackageVersion Include="Roslynator.Analyzers" Version="5.1.0" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+    <!-- 3.4.20 or later: earlier clients misread Valkey's server version. -->
     <PackageVersion Include="StackExchange.Redis" Version="3.6.0" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <!-- Unit tests only: coverage for eng/sonar.sh, active only when that script asks for it. MIT. -->
