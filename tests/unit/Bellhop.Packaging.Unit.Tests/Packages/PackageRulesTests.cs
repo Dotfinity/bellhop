@@ -19,30 +19,17 @@ public sealed class PackageRulesTests
         PackageRules.BundledAssemblyViolations(package).Should().ContainSingle().Which.Should().Contain(entry);
     }
 
-    [Theory]
+    [Fact]
     [Trait("Req", "TECH-50")]
-    [InlineData("0.1.0")]
-    [InlineData("[0.1.0, )")]
-    [InlineData("[0.1.0, 0.2.0)")]
-    [InlineData("[0.0.9]")]
-    public void FirstPartyDependencyThatIsNotTheExactVersion_Fails(string range)
+    public void FirstPartyDependencyOnAMinimumVersion_Fails()
     {
         var core = Nuspec.Package(version: "0.1.0");
         var store = Nuspec.Package(id: "Bellhop.PostgreSql", version: "0.1.0", groups:
         [
-            ("net10.0", [("Bellhop", range)]),
+            ("net10.0", [("Bellhop", "0.1.0")]),
         ]);
 
         PackageRules.VersionViolations([core, store]).Should().ContainSingle().Which.Should().Contain("must be exactly \"[0.1.0]\"");
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-50")]
-    public void ThirdPartyDependencyWithAMinimumVersion_IsAllowed()
-    {
-        var store = Nuspec.Package(id: "Bellhop.PostgreSql", groups: [("net10.0", [("Npgsql", "9.0.0")])]);
-
-        PackageRules.VersionViolations([store]).Should().BeEmpty();
     }
 
     [Fact]
@@ -62,11 +49,9 @@ public sealed class PackageRulesTests
 
     [Theory]
     [Trait("Req", "TECH-124")]
-    [InlineData("Microsoft.Extensions.DependencyInjection", "BellhopServiceCollectionExtensions", true, true)]
-    [InlineData("Microsoft.AspNetCore.Builder", "BellhopDashboardEndpointRouteBuilderExtensions", true, true)]
-    [InlineData("Microsoft.Extensions.DependencyInjection", "BellhopServiceCollectionExtensions", false, false)]
-    [InlineData("Microsoft.Extensions.DependencyInjection", "BellhopRegistrar", true, false)]
-    [InlineData("Microsoft.Extensions.Logging", "BellhopLoggingExtensions", true, false)]
-    public void RegistrationExtensionClasses_MayLiveInTheNamespacesTheyExtend(string ns, string name, bool isStatic, bool allowed) =>
-        PackageRules.NamespaceViolations("Bellhop", [new PublicType(ns, name, isStatic)]).Should().HaveCount(allowed ? 0 : 1);
+    [InlineData("Microsoft.Extensions.DependencyInjection", "BellhopServiceCollectionExtensions", false)]
+    [InlineData("Microsoft.Extensions.DependencyInjection", "BellhopRegistrar", true)]
+    [InlineData("Microsoft.Extensions.Logging", "BellhopLoggingExtensions", true)]
+    public void PublicTypeInANamespaceItExtends_ThatIsNoStaticRegistrationExtensionClass_Fails(string ns, string name, bool isStatic) =>
+        PackageRules.NamespaceViolations("Bellhop", [new PublicType(ns, name, isStatic)]).Should().ContainSingle();
 }

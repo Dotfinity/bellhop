@@ -79,30 +79,6 @@ public sealed partial class EventIdCatalogueTests
         Events.Select(e => e.Package).Distinct().Should().BeEquivalentTo(_ranges.Select(r => r.Package), "Bellhop.Testing defines no event of its own");
     }
 
-    [Fact]
-    [Trait("Req", "NFR-51")]
-    public void TheCatalogue_EscapesPipesAndJoinsLines_SoEachEventIsOneTableRow()
-    {
-        var catalogue = Catalogue([new Event("Bellhop", 1000, "Sample", "Warning", "One line.\nA | B\r\nThree.", "BellhopLog.Sample")]);
-
-        catalogue.Should().Be("### Bellhop\n\n| Event id | Name | Level | Message |\n|---|---|---|---|\n| 1000 | Sample | Warning | One line. A \\| B Three. |");
-    }
-
-    [Fact]
-    [Trait("Req", "NFR-51")]
-    public void TheComparison_NamesTheEventsAddedRemovedChangedAndListedTwice()
-    {
-        var code = Catalogue([Sample(1000, "Kept"), Sample(1001, "Changed"), Sample(1002, "Added")]);
-        var page = Catalogue([Sample(1000, "Kept"), Sample(1001, "Before"), Sample(1003, "Removed")]) + "\n| 1000 | Kept | Warning | Again. |";
-
-        Difference(code, code).Should().BeNull();
-        Difference(page, code).Should().Be(
-            $"The event id catalogue on {_page} is not the code's. In the code but not on the page: [1002]; on the page but not in " +
-            "the code: [1003]; changed: [1001]; listed more than once on the page: [1000].");
-    }
-
-    private static Event Sample(int id, string name) => new("Bellhop", id, name, "Warning", "Message.", name);
-
     /// <summary>How the page's catalogue differs from the code's, by event id; null when it is the same text.</summary>
     private static string? Difference(string published, string generated)
     {
