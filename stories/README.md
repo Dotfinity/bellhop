@@ -13,7 +13,6 @@ Every story honours these. Each is owned by the story that puts its check in pla
 - **TECH-2** (owned by ST-001): No Bellhop package shall target .NET Framework.
 - **TECH-3** (owned by ST-001): The core package shall be safe for IL trimming.
 - **TECH-8** (owned by ST-001): The core package shall depend only on the BCL and Microsoft.Extensions.* abstractions.
-- **TECH-9** (owned by ST-001): The core package shall not depend on ASP.NET Core or Entity Framework Core.
 - **TECH-12** (owned by ST-004): The core package shall take all time from System.TimeProvider.
 - **TECH-48** (owned by ST-029): No store shall require the application to register, expose or migrate an Entity Framework Core DbContext.
 - **TECH-50** (owned by ST-001): All first-party NuGet packages shall ship with the same version number and declare exact-version dependencies on each other.

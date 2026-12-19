@@ -18,7 +18,6 @@ public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClass
 
     [Fact]
     [Trait("Req", "TECH-112")]
-    [Trait("Req", "TECH-8")]
     public void CorePackage_CarriesTheAnalyzersForCSharp_AndNoPackageCarriesThemAnywhereElse()
     {
         var core = Package("Bellhop");

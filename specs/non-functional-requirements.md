@@ -43,7 +43,7 @@ Format: refiner-nfr/1
 - **Statement:** The system shall support worker services and console hosts as first-class hosts.
 - **Measure:** every feature except the dashboard works in a Generic Host worker and a console app that reference no ASP.NET Core package
 - **Verification:** demonstration
-- **Applies to:** system, TECH-9
+- **Applies to:** system
 - **Strength:** must
 - **Status:** approved
 - **Source:** requirements.md §4.1 SET-6 — "Worker services and console hosts are first-class."

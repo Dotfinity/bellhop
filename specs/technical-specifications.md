@@ -76,16 +76,7 @@ Format: refiner-tech/1
 - **Strength:** must
 - **Status:** approved
 - **Source:** requirements.md §4.14 SEC-4 — "core depends only on Microsoft.Extensions.* abstractions and the BCL"
-- **Rationale:** Keeps provider clients such as Npgsql or StackExchange.Redis out of the core (ADR-1).
-
-## TECH-9 — No ASP.NET Core or EF Core in core
-
-- **Area:** framework
-- **Statement:** The core package shall not depend on ASP.NET Core or Entity Framework Core.
-- **Applies to:** system
-- **Strength:** must
-- **Status:** approved
-- **Source:** requirements.md §4.1 SET-6; §2 P4 — "no EF Core or ASP.NET Core dependency in the core"
+- **Rationale:** Keeps provider clients such as Npgsql or StackExchange.Redis out of the core (ADR-1). It also keeps ASP.NET Core and Entity Framework Core out, which are not Microsoft.Extensions.* packages. Not enforced by a test (decided by the owner on 2026-12-19): the core's dependencies are its project file's references, so adding one is a visible change for review to catch.
 
 ## TECH-10 — Options binding
 
@@ -333,6 +324,7 @@ Format: refiner-tech/1
 - **Strength:** must
 - **Status:** approved
 - **Source:** requirements.md §4.9 STO-2
+- **Rationale:** That no SQL store depends on EF Core or Dapper is not enforced by a test (decided by the owner on 2026-12-19): a package reference is a visible change for review to catch.
 
 ## TECH-37 — PostgreSQL store
 

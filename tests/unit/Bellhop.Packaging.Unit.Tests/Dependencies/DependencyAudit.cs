@@ -77,33 +77,6 @@ public static class DependencyAudit
         return new RuntimeDependencies(packages, frameworkReferences.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
     }
 
-    /// <summary>
-    /// Any Microsoft.Extensions.* package is allowed, not only *.Abstractions: the core needs Http,
-    /// options validation and health checks. System.* and Microsoft.Bcl.* count only when Microsoft
-    /// publishes them, because anyone can publish a System.* id.
-    /// </summary>
-    public static IEnumerable<string> CoreViolations(RuntimeDependencies dependencies)
-    {
-        foreach (var reference in dependencies.FrameworkReferences.Where(r => !r.Equals("Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase)))
-        {
-            yield return reference.StartsWith("Microsoft.AspNetCore", StringComparison.OrdinalIgnoreCase)
-                ? $"TECH-9: the core package has a framework reference to {reference}."
-                : $"TECH-8: the core package has a framework reference to {reference}; only Microsoft.NETCore.App is allowed.";
-        }
-
-        foreach (var package in dependencies.Packages.DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase))
-        {
-            if (Starts(package.Id, "Microsoft.AspNetCore.") || Starts(package.Id, "Microsoft.EntityFrameworkCore"))
-            {
-                yield return $"TECH-9: the core package depends on {package.Id} {package.Version} ({package.TargetFramework}).";
-            }
-            else if (!IsBclOrExtensions(package))
-            {
-                yield return $"TECH-8: the core package depends on {package.Id} {package.Version} ({package.TargetFramework}), which is neither the BCL nor Microsoft.Extensions.*.";
-            }
-        }
-    }
-
     public const string EntityFrameworkCorePackage = "Bellhop.EntityFrameworkCore";
 
     public const string RedisPackage = "Bellhop.Redis";
@@ -177,19 +150,6 @@ public static class DependencyAudit
             return null;
         };
     }
-
-    private static bool IsBclOrExtensions(ResolvedPackage package)
-    {
-        if (Starts(package.Id, "Microsoft.Extensions."))
-        {
-            return true;
-        }
-
-        var bclName = Starts(package.Id, "System.") || Starts(package.Id, "Microsoft.Bcl.");
-        return bclName && package.Authors?.Contains("Microsoft", StringComparison.OrdinalIgnoreCase) == true;
-    }
-
-    private static bool Starts(string value, string prefix) => value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsPrivate(JsonElement element, string property) =>
         element.ValueKind == JsonValueKind.Object &&

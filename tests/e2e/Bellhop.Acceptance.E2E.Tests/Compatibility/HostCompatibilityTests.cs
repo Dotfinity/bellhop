@@ -18,7 +18,6 @@ public sealed class HostCompatibilityTests(DemoApps apps)
     [Theory]
     [MemberData(nameof(Hosts))]
     [Trait("Req", "NFR-4")]
-    [Trait("Req", "TECH-9")]
     [Trait("Req", "TECH-124")]
     public async Task TheApp_ResolvesNoAspNetCorePackage_AndHasNoAspNetCoreFrameworkReference(string app)
     {

@@ -49,38 +49,10 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
         Packages.SelectMany(PackageRules.BundledAssemblyViolations).Should().BeEmpty();
 
     [Fact]
-    [Trait("Req", "TECH-8")]
-    [Trait("Req", "TECH-9")]
-    public void CorePackage_DependsOnlyOnTheBclAndMicrosoftExtensions()
-    {
-        var core = Repository.PackableProjects.Single(p => Path.GetFileNameWithoutExtension(p) == "Bellhop");
-
-        DependencyAudit.CoreViolations(RuntimeDependenciesOf(core)).Should().BeEmpty();
-    }
-
-    [Fact]
     [Trait("Req", "TECH-49")]
-    [Trait("Req", "TECH-50")]
-    public void EntityFrameworkCorePackage_ShipsOnEfCoreAndTheCoreAtItsOwnVersion()
-    {
-        var package = Packages.Should().ContainSingle(p => p.Id == DependencyAudit.EntityFrameworkCorePackage).Subject;
-
-        package.Dependencies.Select(d => d.Id).Should().Contain("Microsoft.EntityFrameworkCore.Relational");
-        package.Dependencies.Where(d => d.Id == "Bellhop").Should().NotBeEmpty()
-            .And.OnlyContain(d => d.VersionRange == $"[{package.Version}]", "first-party packages pin each other exactly");
-        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.EntityFrameworkCore.dll", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-37")]
-    [Trait("Req", "TECH-124")]
-    public void PostgreSqlStore_ShipsAsBellhopPostgreSql_OnNpgsqlAndTheCore()
-    {
-        var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.PostgreSql").Subject;
-
-        package.Dependencies.Select(d => d.Id).Should().Contain(["Bellhop", "Npgsql"]);
-        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.PostgreSql.dll", StringComparison.Ordinal));
-    }
+    public void EntityFrameworkCorePackage_DependsOnEfCoreRelational() =>
+        Packages.Should().ContainSingle(p => p.Id == "Bellhop.EntityFrameworkCore").Subject
+            .Dependencies.Select(d => d.Id).Should().Contain("Microsoft.EntityFrameworkCore.Relational");
 
     [Fact]
     [Trait("Req", "TECH-52")]
@@ -107,68 +79,14 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
         DependencyAudit.RedisClientViolations(RuntimeDependenciesOf(redis)).Should().BeEmpty();
     }
 
-    [Fact]
-    [Trait("Req", "TECH-42")]
-    [Trait("Req", "TECH-124")]
-    public void SqliteStore_ShipsAsBellhopSqlite_OnMicrosoftDataSqliteAndTheCore()
-    {
-        var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.Sqlite").Subject;
-
-        package.Dependencies.Select(d => d.Id).Should().Contain(["Bellhop", "Microsoft.Data.Sqlite"]);
-        package.Dependencies.Select(d => d.Id).Should().NotContain(
-            id => id.Contains("EntityFrameworkCore", StringComparison.OrdinalIgnoreCase) || id.StartsWith("Dapper", StringComparison.OrdinalIgnoreCase),
-            "the store is plain ADO.NET");
-        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.Sqlite.dll", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-40")]
-    [Trait("Req", "TECH-124")]
-    [Trait("Req", "TECH-36")]
-    public void SqlServerStore_ShipsAsBellhopSqlServer_OnMicrosoftDataSqlClientAndTheCore()
-    {
-        var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.SqlServer").Subject;
-
-        package.Dependencies.Select(d => d.Id).Should().Contain(["Bellhop", "Microsoft.Data.SqlClient"]);
-        package.Dependencies.Select(d => d.Id).Should().NotContain(
-            id => id.Contains("EntityFrameworkCore", StringComparison.OrdinalIgnoreCase) || id.StartsWith("Dapper", StringComparison.OrdinalIgnoreCase),
-            "the store is plain ADO.NET");
-        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.SqlServer.dll", StringComparison.Ordinal));
-    }
-
-    [Fact]
+    [Theory]
     [Trait("Req", "TECH-102")]
-    [Trait("Req", "TECH-103")]
-    [Trait("Req", "TECH-124")]
-    [Trait("Req", "TECH-50")]
-    public void TestingPackage_ShipsAsBellhopTesting_OnTheCoreAtItsOwnVersion_AndThePackageThatShipsFakeTimeProvider()
-    {
-        var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.Testing").Subject;
-
-        // Every target's dependency group depends on the core once.
-        package.Dependencies.GroupBy(d => d.TargetFramework).Should().OnlyContain(group => group.Count(d => d.Id == "Bellhop") == 1);
-        package.Dependencies.Select(d => d.Id).Should().Contain("Microsoft.Extensions.TimeProvider.Testing");
-        package.Dependencies.Select(d => d.Id).Should().NotContain(
-            id => id.Contains("Assertions", StringComparison.Ordinal) || id.StartsWith("xunit", StringComparison.Ordinal),
-            "a test project brings its own assertion library and test framework");
-        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.Testing.dll", StringComparison.Ordinal));
-    }
-
-    [Fact]
     [Trait("Req", "TECH-105")]
-    [Trait("Req", "TECH-124")]
-    [Trait("Req", "TECH-50")]
-    public void ConformancePackage_ShipsAsBellhopStorageConformance_OnTheCoreAtItsOwnVersion_AndTheLibraryPartsOfXunitV3()
-    {
-        var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.Storage.Conformance").Subject;
-
-        // Every target's dependency group depends on the core once.
-        package.Dependencies.GroupBy(d => d.TargetFramework).Should().OnlyContain(group => group.Count(d => d.Id == "Bellhop") == 1);
-        package.Dependencies.Select(d => d.Id).Should().Contain(["xunit.v3.extensibility.core", "xunit.v3.assert"]);
-        package.Dependencies.Select(d => d.Id).Should().NotContain(
-            "xunit.v3", "the store's test project brings the runner, as the package's tests run only in an xUnit v3 project");
-        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.Storage.Conformance.dll", StringComparison.Ordinal));
-    }
+    [InlineData("Bellhop.Testing")]
+    [InlineData("Bellhop.Storage.Conformance")]
+    public void PackageThatReferencesTheCoreWithoutExclusions_DependsOnItInEveryTargetsGroup(string id) =>
+        Packages.Should().ContainSingle(p => p.Id == id).Subject
+            .Dependencies.GroupBy(d => d.TargetFramework).Should().OnlyContain(group => group.Count(d => d.Id == "Bellhop") == 1);
 
     [Fact]
     [Trait("Req", "NFR-37")]

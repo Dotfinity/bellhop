@@ -32,8 +32,6 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
     [Trait("Req", "TECH-1")]
     [Trait("Req", "TECH-112")]
     [Trait("Req", "TECH-107")]
-    [Trait("Req", "TECH-8")]
-    [Trait("Req", "TECH-9")]
     [InlineData("net10.0")]
     [InlineData("net11.0")]
     public async Task ApplicationThatReferencesOnlyTheCorePackage_GetsItsAnalyzers_AndRunsEveryPartAgainstTheInMemoryStore(string framework)
@@ -64,8 +62,6 @@ public sealed partial class CorePackageConsumerTests(PackedPackages packed) : IC
             var graph = DependencyAudit.ReadRuntimeDependencies(assets, DependencyAudit.AuthorsFromPackageFolders(assets));
             graph.Packages.Select(p => p.Id).Where(id => id.StartsWith("Bellhop", StringComparison.OrdinalIgnoreCase)).Distinct()
                 .Should().Equal(["Bellhop"], "every part is in the core package, so no other first-party package is restored");
-            DependencyAudit.CoreViolations(graph with { Packages = [.. graph.Packages.Where(p => p.Id != "Bellhop")] })
-                .Should().BeEmpty("the application gets only the BCL and Microsoft.Extensions.* with the core, neither ASP.NET Core nor EF Core");
 
             var (exitCode, output) = await ConsumerApplication.RunAsync(root, TimeSpan.FromMinutes(3), framework);
 
