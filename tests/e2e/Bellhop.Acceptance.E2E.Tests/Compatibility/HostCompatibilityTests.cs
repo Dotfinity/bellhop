@@ -6,7 +6,7 @@ namespace Bellhop.Acceptance.Tests.Compatibility;
 
 /// <summary>
 /// Worker services and console hosts, demonstrated: a Generic Host worker service and a console app, each on Bellhop and Bellhop.PostgreSql as
-/// packed and nothing of ASP.NET Core, run every M1 feature but the dashboard on PostgreSQL. Lease recovery, the other
+/// packed, run every M1 feature but the dashboard on PostgreSQL. Lease recovery, the other
 /// feature, is <see cref="Resilience.NodeKilledMidJobTests"/>, between the two apps.
 /// </summary>
 public sealed class HostCompatibilityTests(DemoApps apps)
@@ -19,23 +19,16 @@ public sealed class HostCompatibilityTests(DemoApps apps)
     [MemberData(nameof(Hosts))]
     [Trait("Req", "NFR-4")]
     [Trait("Req", "TECH-124")]
-    public async Task TheApp_ResolvesNoAspNetCorePackage_AndHasNoAspNetCoreFrameworkReference(string app)
+    public async Task TheApp_ResolvesThePackedBellhopPackages(string app)
     {
         AcceptanceRun.RequireEnabled();
         var built = await apps.GetAsync(app);
         var records = AcceptanceRun.RecordsDirectory($"host-dependencies-{app}");
-        var listed = await built.ListPackagesAsync();
-        var frameworks = await built.FrameworkReferencesAsync();
-        await File.WriteAllTextAsync(Path.Combine(records, "packages.txt"), listed, Ct);
-        await File.WriteAllTextAsync(Path.Combine(records, "framework-references.txt"), string.Join(Environment.NewLine, frameworks), Ct);
+        await File.WriteAllTextAsync(Path.Combine(records, "packages.txt"), await built.ListPackagesAsync(), Ct);
 
-        var dependencies = built.Dependencies();
-        dependencies.Packages.Should().NotContain(p => p.Id.StartsWith("Microsoft.AspNetCore", StringComparison.OrdinalIgnoreCase), "nothing in the graph is ASP.NET Core");
-        dependencies.Packages.Select(p => p.Id).Should().Contain(["Bellhop", "Bellhop.PostgreSql"]);
-        dependencies.Packages.Where(p => p.Id.StartsWith("Bellhop", StringComparison.Ordinal)).Should().AllSatisfy(p => p.Version.Should().Be(apps.Version));
-        dependencies.FrameworkReferences.Should().OnlyContain(r => r == "Microsoft.NETCore.App", "no package brings a framework reference to ASP.NET Core");
-        frameworks.Should().Equal(["Microsoft.NETCore.App"], "the project references only the base framework, as {0}'s template does", app);
-        listed.Should().NotContain("AspNetCore");
+        var packages = built.Dependencies().Packages;
+        packages.Select(p => p.Id).Should().Contain(["Bellhop", "Bellhop.PostgreSql"]);
+        packages.Where(p => p.Id.StartsWith("Bellhop", StringComparison.Ordinal)).Should().AllSatisfy(p => p.Version.Should().Be(apps.Version));
     }
 
     [Theory]

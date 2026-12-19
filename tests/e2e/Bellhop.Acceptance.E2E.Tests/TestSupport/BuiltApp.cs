@@ -10,7 +10,7 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// <param name="Environment">The environment its dotnet commands ran with: its own NuGet package folder.</param>
 internal sealed record BuiltApp(string Name, string Directory, string Project, string Assembly, IReadOnlyDictionary<string, string> Environment)
 {
-    /// <summary>The packages the restore resolved and the framework references, transitive ones included.</summary>
+    /// <summary>The packages the restore resolved, transitive ones included.</summary>
     public RuntimeDependencies Dependencies()
     {
         var assets = File.ReadAllText(Path.Combine(Directory, "obj", "project.assets.json"));

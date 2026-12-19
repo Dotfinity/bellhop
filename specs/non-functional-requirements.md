@@ -47,6 +47,7 @@ Format: refiner-nfr/1
 - **Strength:** must
 - **Status:** approved
 - **Source:** requirements.md §4.1 SET-6 — "Worker services and console hosts are first-class."
+- **Rationale:** That the demonstrated hosts reference no ASP.NET Core package is not enforced by a test (decided by the owner on 2026-12-19): their project files and the core's references are visible changes for review to catch.
 
 ## NFR-5 — Enqueue latency
 

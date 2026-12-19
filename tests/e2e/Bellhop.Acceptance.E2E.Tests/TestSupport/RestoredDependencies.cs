@@ -16,17 +16,9 @@ internal static class RestoredDependencies
         var frameworks = root.GetProperty("project").GetProperty("frameworks");
 
         var packages = new List<ResolvedPackage>();
-        var frameworkReferences = new List<string>();
 
         foreach (var framework in frameworks.EnumerateObject())
         {
-            if (framework.Value.TryGetProperty("frameworkReferences", out var references))
-            {
-                frameworkReferences.AddRange(references.EnumerateObject()
-                    .Where(r => !IsPrivate(r.Value, "privateAssets"))
-                    .Select(r => r.Name));
-            }
-
             var target = FindTarget(targets, framework.Name);
             var byName = target.EnumerateObject().ToDictionary(e => e.Name.Split('/')[0], e => e, StringComparer.OrdinalIgnoreCase);
 
@@ -58,12 +50,6 @@ internal static class RestoredDependencies
                     packages.Add(new ResolvedPackage(framework.Name, parts[0], parts[1]));
                 }
 
-                // Framework references also arrive through dependencies, not only the project's own.
-                if (entry.Value.TryGetProperty("frameworkReferences", out var inherited))
-                {
-                    frameworkReferences.AddRange(inherited.EnumerateArray().Select(r => r.GetString()).OfType<string>());
-                }
-
                 if (entry.Value.TryGetProperty("dependencies", out var children))
                 {
                     foreach (var child in children.EnumerateObject())
@@ -74,7 +60,7 @@ internal static class RestoredDependencies
             }
         }
 
-        return new RuntimeDependencies(packages, frameworkReferences.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+        return new RuntimeDependencies(packages);
     }
 
     private static bool IsPrivate(JsonElement element, string property) =>
