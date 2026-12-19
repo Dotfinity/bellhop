@@ -69,6 +69,10 @@ dotnet_diagnostic.RCS1194.severity = none
 # A null Task? means there is nothing to wait for, as for MA0022.
 dotnet_diagnostic.RCS1210.severity = none
 
+# Stores keep enum values as numbers, and an implicit value shifts when a member is added above it.
+[src/**.cs]
+dotnet_diagnostic.RCS1161.severity = error
+
 # The public hooks are named after their events, as event handlers are.
 [src/Bellhop/Events/IJobEvents.cs]
 dotnet_diagnostic.VSTHRD200.severity = none
