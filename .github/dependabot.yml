@@ -8,6 +8,34 @@ updates:
     ignore:
       # Pinned to the Roslyn of the oldest supported .NET 10 SDK so every SDK loads the analyzers; see Directory.Packages.props.
       - dependency-name: Microsoft.CodeAnalysis.CSharp
+      # Each target framework takes its own .NET's major (see the labelled groups in Directory.Packages.props), so a
+      # major bump would move the net10.0 entries onto 11.x. A new major comes with a new target framework, by hand.
+      - dependency-name: Microsoft.AspNetCore.*
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Bcl.Cryptography
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Data.Sqlite
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.EntityFrameworkCore.*
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.ApiDescription.Server
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.Configuration.Binder
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.DependencyInjection*
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.Diagnostics.HealthChecks
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.Hosting*
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.Http
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.Logging.Abstractions
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Extensions.Options
+        update-types: [version-update:semver-major]
+      - dependency-name: Npgsql*
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
     directory: /
