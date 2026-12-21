@@ -83,7 +83,7 @@ public sealed class WaitForCompletionTests
         }
 
         public async Task SucceedAsync(JobId id, ClaimedJob claim) =>
-            (await Store.MarkJobSucceededAsync(id, claim.LeaseToken, "node-b", null, Ct)).Should().NotBeNull();
+            (await Store.MarkJobSucceededAsync(id, claim.LeaseToken, "node-b", null, null, Ct)).Should().NotBeNull();
 
         /// <summary>Waits until the wait has started its next timer, or returned; that timer's wait, or null.</summary>
         public async Task<TimeSpan?> NextWaitAsync(Task wait)

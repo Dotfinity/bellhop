@@ -42,7 +42,7 @@ internal static class TaggedJobs
                 var ended = state switch
                 {
                     JobState.Processing => true,
-                    JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", null, Ct) is not null,
+                    JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", null, null, Ct) is not null,
                     JobState.Failed => await store.MarkJobFailedAsync(id, token, "node-a", _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
                     JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "node-a", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
                     _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),

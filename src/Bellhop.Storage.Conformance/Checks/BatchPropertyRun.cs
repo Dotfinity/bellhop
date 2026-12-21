@@ -322,7 +322,7 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
         switch (random.Next(6))
         {
             case 0 or 1 or 2:
-                await Store.MarkJobSucceededAsync(id, token, "runner", null, Ct);
+                await Store.MarkJobSucceededAsync(id, token, "runner", null, null, Ct);
                 return "succeed";
             case 3:
                 await Store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed, null, Ct);

@@ -622,25 +622,45 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One write transaction: the mark, the resolution of the job's continuations, and the move of its batch with the
-    /// batch continuations that releases.
+    /// One write transaction: the mark, which also writes a given result, the resolution of the job's continuations, and
+    /// the move of its batch with the batch continuations that releases.
     /// </remarks>
-    public Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        SucceedAsync(jobId, leaseToken, node, parameters, result: null, ct);
-
-    /// <inheritdoc/>
-    /// <remarks>As <see cref="MarkJobSucceededAsync"/>, with the result written by the same statement as the mark.</remarks>
-    public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        IReadOnlyDictionary<string, string>? parameters,
-        StoredResult result,
-        CancellationToken ct)
+    public async Task<ResolvedContinuations?> MarkJobSucceededAsync(
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(result);
-        return SucceedAsync(jobId, leaseToken, node, parameters, result, ct);
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        var parametersJson = ParametersJson(parameters, nameof(parameters));
+        ct.ThrowIfCancellationRequested();
+        if (!SqlStoreIds.TryParse(jobId, out var id))
+        {
+            return null;
+        }
+
+        return await WriteAsync<ResolvedContinuations?>(async scope =>
+        {
+            await using (var command = scope.Command(result is null ? _sql.MarkJobSucceeded : _sql.MarkJobSucceededWithResult))
+            {
+                Add(command.Parameters, "id", SqliteType.Integer, id);
+                Add(command.Parameters, "lease_token", SqliteType.Text, leaseToken);
+                Add(command.Parameters, "parameters", SqliteType.Text, parametersJson);
+                if (result is not null)
+                {
+                    Add(command.Parameters, "result", SqliteType.Text, result.Json);
+                    Add(command.Parameters, "result_size", SqliteType.Integer, result.Size);
+                }
+
+                if ((await ReadAllAsync(command, static r => r.GetInt64(0), ct).ConfigureAwait(false)).Count == 0)
+                {
+                    return null;
+                }
+            }
+
+            await RecordTransitionAsync(scope, id, JobState.Processing, JobState.Succeeded, JobTransitionReason.Succeeded, node, ct).ConfigureAwait(false);
+            await RecordOutcomeAsync(scope, id, ct).ConfigureAwait(false);
+            return await ResolveAsync(scope, [id], node, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -3458,44 +3478,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
         var waited = claimed.EnqueuedAt is { } since && scope.Now > since ? scope.Now - since : TimeSpan.Zero;
         return new ClaimedJob(claimed.Job, token, waited);
-    }
-
-    private async Task<ResolvedContinuations?> SucceedAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        var parametersJson = ParametersJson(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-        if (!SqlStoreIds.TryParse(jobId, out var id))
-        {
-            return null;
-        }
-
-        return await WriteAsync<ResolvedContinuations?>(async scope =>
-        {
-            await using (var command = scope.Command(result is null ? _sql.MarkJobSucceeded : _sql.MarkJobSucceededWithResult))
-            {
-                Add(command.Parameters, "id", SqliteType.Integer, id);
-                Add(command.Parameters, "lease_token", SqliteType.Text, leaseToken);
-                Add(command.Parameters, "parameters", SqliteType.Text, parametersJson);
-                if (result is not null)
-                {
-                    Add(command.Parameters, "result", SqliteType.Text, result.Json);
-                    Add(command.Parameters, "result_size", SqliteType.Integer, result.Size);
-                }
-
-                if ((await ReadAllAsync(command, static r => r.GetInt64(0), ct).ConfigureAwait(false)).Count == 0)
-                {
-                    return null;
-                }
-            }
-
-            await RecordTransitionAsync(scope, id, JobState.Processing, JobState.Succeeded, JobTransitionReason.Succeeded, node, ct).ConfigureAwait(false);
-            await RecordOutcomeAsync(scope, id, ct).ConfigureAwait(false);
-            return await ResolveAsync(scope, [id], node, ct).ConfigureAwait(false);
-        }, ct).ConfigureAwait(false);
     }
 
     /// <summary>

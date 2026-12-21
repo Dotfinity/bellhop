@@ -40,7 +40,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         var store = Scope.CreateStore(bellhop: retention);
         var before = (await Scope.AllRecordedAsync()).Count;
         var succeeded = await ClaimNewAsync(store);
-        (await store.MarkJobSucceededAsync(succeeded.Id, succeeded.Token, _node, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(succeeded.Id, succeeded.Token, _node, null, null, Ct)).Should().NotBeNull();
         var deadLettered = await ClaimNewAsync(store);
         (await store.MarkJobFailedAsync(deadLettered.Id, deadLettered.Token, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         var cancelled = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
@@ -65,7 +65,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         var (first, second) = (batch.Members[0].JobId, batch.Members[1].JobId);
 
         var firstClaim = (await store.ClaimJobByIdAsync(first, _node, _lease, Ct)).Claimed!;
-        (await store.MarkJobSucceededAsync(first, firstClaim.LeaseToken, _node, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(first, firstClaim.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
         (await store.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(BatchState.Open);
         (await Admin.KeyTimeToLiveAsync(store.Keys.Job(first))).Should().BeNull("a member of an open batch is kept for the batch");
 
@@ -350,7 +350,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         foreach (var id in ids)
         {
             var claim = (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
-            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
         }
     }
 
@@ -380,7 +380,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         foreach (var id in ids)
         {
             var claim = (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
-            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
         }
 
         return ids;

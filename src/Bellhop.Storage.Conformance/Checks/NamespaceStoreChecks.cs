@@ -168,13 +168,13 @@ internal static class NamespaceStoreChecks
         (await a.RenewLeaseAsync(running, claim.LeaseToken, Lease, ct)).Should().BeNull("the job and its lease are b's");
         (await a.ReleaseJobAsync(running, claim.LeaseToken, "runner", ct)).Should().BeFalse();
         (await a.RecordDetachmentAsync(running, claim.LeaseToken, AttemptDetachment.LeaseLost, ct)).Should().BeFalse();
-        (await a.MarkJobSucceededAsync(running, claim.LeaseToken, "runner", parameters, ct)).Should().BeNull();
+        (await a.MarkJobSucceededAsync(running, claim.LeaseToken, "runner", parameters, null, ct)).Should().BeNull();
         (await a.MarkJobFailedAsync(running, claim.LeaseToken, "runner", ConformanceJobs.Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, parameters, ct))
             .Should().BeNull();
         (await a.MarkJobFailedAsync(running, claim.LeaseToken, "runner", ConformanceJobs.Failure, null, JobTransitionReason.PermanentFailure, null, ct)).Should().BeNull();
         if ((await a.GetCapabilitiesAsync(ct)).HasFlag(StoreCapabilities.ResultStorage))
         {
-            (await a.MarkJobSucceededWithResultAsync(running, claim.LeaseToken, "runner", null, StoredResult.Of("{\"sum\":3}"), ct)).Should().BeNull();
+            (await a.MarkJobSucceededAsync(running, claim.LeaseToken, "runner", null, StoredResult.Of("{\"sum\":3}"), ct)).Should().BeNull();
         }
 
         (await b.CancelJobAsync(running, "operator", ct))!.Job.CancellationRequested.Should().BeTrue("b requests its own job's cancellation");
@@ -207,7 +207,7 @@ internal static class NamespaceStoreChecks
         var aChild = (await a.CreateContinuationAsync(Child("a", 2, aParent), ContinuationCondition.OnSuccess, "client", ct))!;
         (await b.CreateContinuationAsync(Child("b", 4, aParent), ContinuationCondition.OnSuccess, "client", ct))
             .Should().BeNull("b has no job with a's parent's id either");
-        var resolved = await a.MarkJobSucceededAsync(aParent, claim.LeaseToken, "runner", null, ct);
+        var resolved = await a.MarkJobSucceededAsync(aParent, claim.LeaseToken, "runner", null, null, ct);
 
         resolved!.Jobs.Select(j => (j.Id, j.Payload, j.State)).Should().Equal([(aChild.JobId, Payload("a", 2), JobState.Enqueued)],
             "a's parent resolves a's continuation alone");
@@ -233,7 +233,7 @@ internal static class NamespaceStoreChecks
         (await b.GetBatchAsync(aBatch.BatchId!, ct)).Should().BeNull("the batch is a's");
         var aMember = aBatch.Members.Single().JobId;
         var claim = (await a.ClaimJobByIdAsync(aMember, "runner", Lease, ct)).Claimed!;
-        var resolved = await a.MarkJobSucceededAsync(aMember, claim.LeaseToken, "runner", null, ct);
+        var resolved = await a.MarkJobSucceededAsync(aMember, claim.LeaseToken, "runner", null, null, ct);
 
         resolved!.Jobs.Select(j => j.Id).Should().Equal([aBatch.Continuations.Single().JobId], "a's batch releases only a's continuation");
         (await a.GetBatchAsync(aBatch.BatchId!, ct))!.State.Should().Be(BatchState.Succeeded);
@@ -261,7 +261,7 @@ internal static class NamespaceStoreChecks
         (await b.QueryJobsAsync(new JobQuery(), new JobIndexPage(JobIndexPage.MaxSize), ct)).Should().ContainSingle();
 
         var (aDone, claim) = await ProcessingAsync(a, "a", 3, ct, uniqueKey: "invoice-7");
-        (await a.MarkJobSucceededAsync(aDone, claim.LeaseToken, "runner", null, ct)).Should().NotBeNull();
+        (await a.MarkJobSucceededAsync(aDone, claim.LeaseToken, "runner", null, null, ct)).Should().NotBeNull();
         (await b.CreateJobAsync(Keyed("b", 3, "invoice-7"), "client", ct)).Outcome.Should().Be(JobCreationOutcome.Created);
         (await a.RequeueJobAsync(aDone, "operator", null, ct))!.Outcome
             .Should().Be(JobRequeueOutcome.Requeued, "b's active job holds the key only in b");
@@ -576,7 +576,7 @@ internal static class NamespaceStoreChecks
         (await a.GetOccurrencesAsync(RecurringName, ct)).Should().BeEmpty("the occurrences are b's");
 
         var claim = (await b.ClaimJobByIdAsync(occurrenceJob, "runner", Lease, ct)).Claimed!;
-        (await b.MarkJobSucceededAsync(occurrenceJob, claim.LeaseToken, "runner", null, ct)).Should().NotBeNull();
+        (await b.MarkJobSucceededAsync(occurrenceJob, claim.LeaseToken, "runner", null, null, ct)).Should().NotBeNull();
         (await b.GetLastOutcomeAsync(RecurringName, ct)).Should().NotBeNull("b's occurrence finished");
         (await a.GetLastOutcomeAsync(RecurringName, ct)).Should().BeNull("the outcome is b's");
     }
@@ -718,7 +718,7 @@ internal static class NamespaceStoreChecks
         (await b.AddRecurringJobAsync(Recurring("b", "x", now.AddHours(1)), ct)).Should().BeTrue("the name is free once a removed it");
         var bStarted = await b.CreateOccurrenceAsync(new NewOccurrence("x", new NewJob(Name, Payload("b", 1), Queue), OverlapPolicy.Skip), "trigger-b", ct);
         var bClaim = (await b.ClaimJobByIdAsync(bStarted.Job!.Id, "runner", Lease, ct)).Claimed!;
-        (await b.MarkJobSucceededAsync(bStarted.Job.Id, bClaim.LeaseToken, "runner", null, ct)).Should().NotBeNull();
+        (await b.MarkJobSucceededAsync(bStarted.Job.Id, bClaim.LeaseToken, "runner", null, null, ct)).Should().NotBeNull();
         var bOutcome = await b.GetLastOutcomeAsync("x", ct);
         (bOutcome?.Kind, bOutcome?.JobId).Should().Be((RecurringJobOutcomeKind.Succeeded, bStarted.Job.Id), "b's occurrence succeeded");
 
@@ -779,14 +779,14 @@ internal static class NamespaceStoreChecks
     private static async Task<JobId> SucceededAsync(IJobStore store, string side, int n, CancellationToken ct)
     {
         var (id, claim) = await ProcessingAsync(store, side, n, ct);
-        (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, null, ct)).Should().NotBeNull();
         return id;
     }
 
     private static async Task<JobId> SucceededWithResultAsync(IJobStore store, string side, int n, CancellationToken ct)
     {
         var (id, claim) = await ProcessingAsync(store, side, n, ct);
-        (await store.MarkJobSucceededWithResultAsync(id, claim.LeaseToken, "runner", null, StoredResult.Of("{\"sum\":3}"), ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, StoredResult.Of("{\"sum\":3}"), ct)).Should().NotBeNull();
         return id;
     }
 
@@ -820,7 +820,7 @@ internal static class NamespaceStoreChecks
         var batch = await BatchAsync(store, side, ct);
         var member = batch.Members.Single().JobId;
         var claim = (await store.ClaimJobByIdAsync(member, "runner", Lease, ct)).Claimed!;
-        (await store.MarkJobSucceededAsync(member, claim.LeaseToken, "runner", null, ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(member, claim.LeaseToken, "runner", null, null, ct)).Should().NotBeNull();
         (await store.GetBatchAsync(batch.BatchId!, ct))!.State.Should().Be(BatchState.Succeeded);
         return batch.BatchId!;
     }

@@ -31,7 +31,7 @@ public sealed class BatchStoreTests : BatchConformance
         var held = memory.Store.InsertForTest(Member(), state, scheduledAt: state == JobState.Scheduled ? JobNode.Start.AddDays(1) : null, batchId: creation.BatchId);
         var claim = await s.ClaimAsync(creation.Members[0].JobId);
 
-        var resolved = await s.Store.MarkJobSucceededAsync(creation.Members[0].JobId, claim.LeaseToken, "runner", null, Ct);
+        var resolved = await s.Store.MarkJobSucceededAsync(creation.Members[0].JobId, claim.LeaseToken, "runner", null, null, Ct);
 
         (resolved!.Batches.Count, resolved.Jobs.Count).Should().Be((0, 0), "member {0} is still {1}", held, state);
         var batch = await s.Store.GetBatchAsync(creation.BatchId!, Ct);
@@ -67,7 +67,7 @@ public sealed class BatchStoreTests : BatchConformance
         {
             var claim = await s.ClaimAsync(member);
             await CapturedLog.AppendAsync(s.Store, member, claim.LeaseToken, "attempt 1 started");
-            await s.Store.MarkJobSucceededAsync(member, claim.LeaseToken, "runner", null, Ct);
+            await s.Store.MarkJobSucceededAsync(member, claim.LeaseToken, "runner", null, null, Ct);
         }
 
         memory.Clock.Advance(Week + TimeSpan.FromMinutes(1));

@@ -183,7 +183,7 @@ public sealed class LastOutcomeStoreTests
         var created = await store.Store.CreateJobAsync(new NewJob("PlainJob", "{}", _name), "client", Ct);
         var claimed = await store.Store.ClaimJobAsync(new JobClaim(Worker, [_name], ["PlainJob"], Lease), Ct);
 
-        await store.Store.MarkJobSucceededAsync(created.JobId, claimed!.LeaseToken, Worker, null, Ct);
+        await store.Store.MarkJobSucceededAsync(created.JobId, claimed!.LeaseToken, Worker, null, null, Ct);
 
         (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().BeNull();
     }

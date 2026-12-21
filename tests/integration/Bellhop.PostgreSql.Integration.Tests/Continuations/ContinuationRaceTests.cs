@@ -560,7 +560,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
         switch (outcome)
         {
             case "Succeeded":
-                return (parent, () => store.MarkJobSucceededAsync(parent, claim.LeaseToken, "node-a", null, Ct));
+                return (parent, () => store.MarkJobSucceededAsync(parent, claim.LeaseToken, "node-a", null, null, Ct));
             case "DeadLettered":
                 return (parent, () => store.MarkJobFailedAsync(
                     parent, claim.LeaseToken, "node-a", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct));

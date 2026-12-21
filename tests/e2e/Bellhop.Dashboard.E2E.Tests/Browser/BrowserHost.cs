@@ -353,7 +353,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         var succeeded = (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Job!.Id;
         var run = (await Store.ClaimJobByIdAsync(succeeded, node, _notificationLeaseDuration, ct)).Claimed!;
         Clock.Jump(TimeSpan.FromSeconds(1.5));
-        (await Store.MarkJobSucceededAsync(succeeded, run.LeaseToken, node, null, ct)).Should().NotBeNull();
+        (await Store.MarkJobSucceededAsync(succeeded, run.LeaseToken, node, null, null, ct)).Should().NotBeNull();
         var dead = (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Job!.Id;
         run = (await Store.ClaimJobByIdAsync(dead, node, _notificationLeaseDuration, ct)).Claimed!;
         (await Store.MarkJobFailedAsync(dead, run.LeaseToken, node, FamilyFailure, null, JobTransitionReason.AttemptsExhausted, null, ct)).Should().NotBeNull();

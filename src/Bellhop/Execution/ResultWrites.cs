@@ -21,15 +21,11 @@ internal static class ResultWrites
         IJobStore store, JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result)
     {
         // Not cancelled by the caller: the run has ended, and the store must hear how.
-        if (result is not null
-            && (await store.GetCapabilitiesAsync(CancellationToken.None).ConfigureAwait(false)).HasFlag(StoreCapabilities.ResultStorage))
-        {
-            var resolved = await store.MarkJobSucceededWithResultAsync(jobId, leaseToken, node, parameters, result, CancellationToken.None)
-                .ConfigureAwait(false);
-            return (resolved, result);
-        }
-
-        return (await store.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, CancellationToken.None).ConfigureAwait(false), null);
+        var written = result is not null
+            && (await store.GetCapabilitiesAsync(CancellationToken.None).ConfigureAwait(false)).HasFlag(StoreCapabilities.ResultStorage)
+            ? result
+            : null;
+        return (await store.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, written, CancellationToken.None).ConfigureAwait(false), written);
     }
 
     /// <summary>

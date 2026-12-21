@@ -288,7 +288,7 @@ public sealed class NotificationTests(PostgresServer server)
                 id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
                 claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct))!;
                 return write == "success"
-                    ? () => store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)
+                    ? () => store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)
                     : () => store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", _failure, TimeSpan.FromMinutes(5), JobTransitionReason.Failed, null, Ct);
             case "cancel":
                 id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;

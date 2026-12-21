@@ -120,7 +120,7 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
         (await store.AppendJobLogAsync(id, token, Append(1, "first"), Ct)).Should().Be(JobLogAppendOutcome.Appended);
         (await probe.TtlsAsync(id.Value)).Should().Be(new JobTtls(-1, -1, -1, -2), "a processing job's keys have no expiry");
 
-        var succeeded = await CallRecording.RecordAsync(Scope, () => store.MarkJobSucceededWithResultAsync(id, token, _node, null, StoredResult.Of("{\"n\":1}"), Ct));
+        var succeeded = await CallRecording.RecordAsync(Scope, () => store.MarkJobSucceededAsync(id, token, _node, null, StoredResult.Of("{\"n\":1}"), Ct));
         ShouldExpire(succeeded, store, id.Value, _retention.RetentionSucceeded, "job", "history", "log", "result");
         var afterSuccess = await probe.TtlsAsync(id.Value);
         (afterSuccess.Log, afterSuccess.Result).Should().Be((afterSuccess.Hash, afterSuccess.Hash));
@@ -151,7 +151,7 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
 
         (await store.AppendJobLogAsync(id, token, new JobLogAppend { Lines = lines, Limit = 250 }, Ct)).Should().Be(JobLogAppendOutcome.Truncated);
         (await store.AppendJobLogAsync(id, token, Append(1, "after the cut"), Ct)).Should().Be(JobLogAppendOutcome.Truncated);
-        (await store.MarkJobSucceededWithResultAsync(id, token, _node, null, StoredResult.Dropped(2 * 1024 * 1024), Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, token, _node, null, StoredResult.Dropped(2 * 1024 * 1024), Ct)).Should().NotBeNull();
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
         log.Truncated.Should().BeTrue();
@@ -225,7 +225,7 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
                 break;
             case Step.CompleteWithResult when Pick(JobState.Processing) is { } job:
                 var result = random.Next(2) == 0 ? StoredResult.Of("{\"n\":1}") : StoredResult.Dropped(5_000_000);
-                await store.MarkJobSucceededWithResultAsync(job.Id, TokenOf(job), _node, null, result, Ct);
+                await store.MarkJobSucceededAsync(job.Id, TokenOf(job), _node, null, result, Ct);
                 break;
             case Step.FailForRetry when Pick(JobState.Processing) is { } job:
                 await store.MarkJobFailedAsync(job.Id, TokenOf(job), _node, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);

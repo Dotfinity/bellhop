@@ -158,7 +158,7 @@ internal sealed class EvaluationStore(ConformanceStore conformance) : IAsyncDisp
     }
 
     public static async Task SucceedAsync(IJobStore store, JobId id) =>
-        (await store.MarkJobSucceededAsync(id, (await ClaimAsync(store, id)).LeaseToken, Runner, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, (await ClaimAsync(store, id)).LeaseToken, Runner, null, null, Ct)).Should().NotBeNull();
 
     public static async Task RequeueAsync(IJobStore store, JobId id) =>
         (await store.RequeueJobAsync(id, "operator", JobState.DeadLettered, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued, "job {0} is dead-lettered", id);

@@ -207,7 +207,7 @@ internal static class JobLogStoreChecks
         (log.Truncated, log.Size).Should().Be((true, a1.Size + b1.Size + c2.Size));
         log.Size.Should().BeLessThanOrEqualTo(limit, "every attempt's lines together stay under one limit");
 
-        (await store.MarkJobSucceededAsync(id, second.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, second.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
         var progress = (await s.JobAsync(id)).Progress;
         (progress?.Fraction, progress?.Message, progress?.Attempt).Should().Be(((double?)0.5, "attempt 2", (int?)2));
         var requeue = await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct);
@@ -274,7 +274,7 @@ internal static class JobLogStoreChecks
         var enqueued = (await store.CreateJobAsync(ContinuationStore.Parent(), ContinuationStore.Client, Ct)).JobId;
         var (held, heldRun) = await LoggedRunAsync(s, "held");
         var (succeeded, succeededRun) = await LoggedRunAsync(s, "succeeded");
-        (await store.MarkJobSucceededAsync(succeeded, succeededRun.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(succeeded, succeededRun.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
         var (failed, failedRun) = await LoggedRunAsync(s, "failed");
         (await store.MarkJobFailedAsync(failed, failedRun.LeaseToken, "runner", ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         var snapshot = await SnapshotAsync(s, enqueued, held, succeeded, failed);
@@ -368,7 +368,7 @@ internal static class JobLogStoreChecks
 
         (await s.JobAsync(id)).Progress.Should().BeEquivalentTo(last, "a refused report changes nothing");
         await s.PassTimeAsync(TimeSpan.FromMinutes(1));
-        (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
 
         var history = await s.HistoryAsync(id);
         history.Should().HaveCount(transitions + 1, "a report records no transition");
@@ -439,7 +439,7 @@ internal static class JobLogStoreChecks
         var bystanderLog = await store.GetJobLogAsync(bystander, Ct);
 
         var (deleted, deletedRun) = await LoggedRunAsync(s, "deleted");
-        (await store.MarkJobSucceededAsync(deleted, deletedRun.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(deleted, deletedRun.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
         (await store.DeleteJobAsync(deleted, "operator", Ct)).Should().NotBeNull();
         (await store.GetJobLogAsync(deleted, Ct)).Should().BeNull("a deleted job's log goes with it");
         (await store.GetJobAsync(deleted, Ct)).Should().BeNull("and so does its progress");
@@ -451,7 +451,7 @@ internal static class JobLogStoreChecks
             var run = await s.ClaimAsync(member);
             await CapturedLog.AppendAsync(store, member, run.LeaseToken, "member");
             (await store.SetJobProgressAsync(member, run.LeaseToken, 1, "member", Ct)).Should().BeTrue();
-            (await store.MarkJobSucceededAsync(member, run.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(member, run.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
         }
 
         foreach (var member in members)
@@ -467,7 +467,7 @@ internal static class JobLogStoreChecks
         }
 
         var (expired, expiredRun) = await LoggedRunAsync(s, "expired");
-        (await store.MarkJobSucceededAsync(expired, expiredRun.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(expired, expiredRun.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
         await s.AgeAsync(expired, _week + TimeSpan.FromMinutes(1));
         (await store.RemoveExpiredJobsAsync(_week, _week, _month, 100, "cleaner", Ct)).Jobs.Select(j => j.Id).Should().Equal(expired);
         (await store.GetJobLogAsync(expired, Ct)).Should().BeNull("an expired job's log goes with it");

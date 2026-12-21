@@ -19,12 +19,8 @@ internal sealed class ParameterDroppingStore(IJobStore inner) : ForwardingJobSto
         base.CreateChainAsync([.. steps.Select(Dropped)], node, ct);
 
     public override Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        base.MarkJobSucceededAsync(jobId, leaseToken, node, null, ct);
-
-    public override Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult result, CancellationToken ct) =>
-        base.MarkJobSucceededWithResultAsync(jobId, leaseToken, node, null, result, ct);
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct) =>
+        base.MarkJobSucceededAsync(jobId, leaseToken, node, null, result, ct);
 
     public override Task<ResolvedContinuations?> MarkJobFailedAsync(
         JobId jobId,

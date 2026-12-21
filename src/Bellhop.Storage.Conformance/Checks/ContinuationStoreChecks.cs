@@ -142,7 +142,7 @@ internal static class ContinuationStoreChecks
 
         recovery.Select(j => (j.Id, j.State)).Should().Equal((lost, JobState.Enqueued));
         recovery.Continuations.Jobs.Should().BeEmpty("a job taken back for another attempt has no outcome yet");
-        (await s.Store.MarkJobSucceededAsync(lost, staleClaim.LeaseToken, "lost-node", null, Ct))
+        (await s.Store.MarkJobSucceededAsync(lost, staleClaim.LeaseToken, "lost-node", null, null, Ct))
             .Should().BeNull("a run that lost its lease cannot complete its job");
         (await s.JobAsync(waitsForTheNextAttempt)).State.Should().Be(JobState.Awaiting);
         (await s.HistoryAsync(waitsForTheNextAttempt)).Should().ContainSingle();
@@ -183,7 +183,7 @@ internal static class ContinuationStoreChecks
         if (requeuedParentSucceeds)
         {
             var again = await s.ClaimAsync(parent);
-            resolved = (await s.Store.MarkJobSucceededAsync(parent, again.LeaseToken, "runner", null, Ct))!;
+            resolved = (await s.Store.MarkJobSucceededAsync(parent, again.LeaseToken, "runner", null, null, Ct))!;
             node = "runner";
         }
         else
@@ -258,7 +258,7 @@ internal static class ContinuationStoreChecks
         var further = await s.AddAwaitingAsync(below, ContinuationCondition.OnCompletion);
         var onSuccess = await s.AddAwaitingAsync(parent, ContinuationCondition.OnSuccess);
 
-        var resolved = await s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, Ct);
+        var resolved = await s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, null, Ct);
 
         var listed = resolved!.Jobs.Select(j => j.Id).ToList();
         listed.Should().BeEquivalentTo([onFailure, below, further, onSuccess]);
@@ -284,7 +284,7 @@ internal static class ContinuationStoreChecks
         (await LastAsync(s, child)).Should().Be((JobState.Cancelled, JobTransitionReason.Cancelled, "operator"), "an operator's cancel is no ConditionNotMet");
         (await LastAsync(s, below)).Should().Be((JobState.Cancelled, JobTransitionReason.ParentCancelled, "operator"));
 
-        var resolved = await s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, Ct);
+        var resolved = await s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, null, Ct);
 
         resolved!.Jobs.Should().BeEmpty("a continuation that no longer awaits is never moved by its parent");
         (await s.JobAsync(child)).State.Should().Be(JobState.Cancelled);
@@ -311,7 +311,7 @@ internal static class ContinuationStoreChecks
             Shape(await s.HistoryAsync(later)).Should().Equal((null, JobState.Awaiting, JobTransitionReason.Created, ContinuationStore.Client));
         }
 
-        (await s.Store.MarkJobSucceededAsync(running, claim.LeaseToken, "runner", null, Ct))!.Jobs
+        (await s.Store.MarkJobSucceededAsync(running, claim.LeaseToken, "runner", null, null, Ct))!.Jobs
             .Should().BeEmpty("the job whose execution created the chain is the first step's parent, not a job it continues");
         (await s.JobAsync(a.Id)).State.Should().Be(JobState.Enqueued);
         (await s.Store.ClaimJobAsync(ContinuationStore.ChildClaim(), Ct))!.Job.Id.Should().Be(a.Id);
@@ -338,13 +338,13 @@ internal static class ContinuationStoreChecks
 
         (await s.Store.RequeueJobAsync(import, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var second = await s.ClaimAsync(import);
-        var succeeded = await s.Store.MarkJobSucceededAsync(import, second.LeaseToken, "runner", null, Ct);
+        var succeeded = await s.Store.MarkJobSucceededAsync(import, second.LeaseToken, "runner", null, null, Ct);
 
         succeeded!.Jobs.Select(j => (j.Id, j.State)).Should().Equal((report, JobState.Enqueued));
         (await s.JobAsync(archive)).State.Should().Be(JobState.Awaiting, "only the next step is released");
 
         var third = await s.ClaimAsync(report);
-        (await s.Store.MarkJobSucceededAsync(report, third.LeaseToken, "runner", null, Ct))!.Jobs
+        (await s.Store.MarkJobSucceededAsync(report, third.LeaseToken, "runner", null, null, Ct))!.Jobs
             .Select(j => (j.Id, j.State)).Should().Equal((archive, JobState.Enqueued));
     }
 
@@ -485,7 +485,7 @@ internal static class ContinuationStoreChecks
         steps[1].JobId.Should().Be(holder);
         var last = await s.JobAsync(steps[2].JobId);
         (last.ParentId, last.ContinuationCondition).Should().Be(((JobId?)holder, (ContinuationCondition?)ContinuationCondition.OnSuccess));
-        (await s.Store.MarkJobSucceededAsync(holder, claim.LeaseToken, "runner", null, Ct))!.Jobs
+        (await s.Store.MarkJobSucceededAsync(holder, claim.LeaseToken, "runner", null, null, Ct))!.Jobs
             .Select(j => (j.Id, j.State)).Should().Equal((last.Id, JobState.Enqueued));
 
         var withinTheChain = await s.Store.CreateChainAsync(
@@ -516,7 +516,7 @@ internal static class ContinuationStoreChecks
         static Task<ResolvedContinuations?> FinishAsync(ContinuationStore s, JobId parent, ClaimedJob claim, bool deadLettered) =>
             deadLettered
                 ? s.Store.MarkJobFailedAsync(parent, claim.LeaseToken, "runner", ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)
-                : s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, Ct);
+                : s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, null, Ct);
     }
 
     public static async Task ARequeuedCancelledParent_LeavesItsCancelledContinuationsCancelled_AndACancelLeavesAReleasedOneAsync(ContinuationStore s)
@@ -527,14 +527,14 @@ internal static class ContinuationStoreChecks
 
         (await s.Store.RequeueJobAsync(cancelledParent, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var claim = await s.ClaimAsync(cancelledParent);
-        (await s.Store.MarkJobSucceededAsync(cancelledParent, claim.LeaseToken, "runner", null, Ct))!.Jobs.Should().BeEmpty();
+        (await s.Store.MarkJobSucceededAsync(cancelledParent, claim.LeaseToken, "runner", null, null, Ct))!.Jobs.Should().BeEmpty();
 
         (await s.JobAsync(cancelled)).State.Should().Be(JobState.Cancelled, "a continuation cancelled with its parent is not brought back");
         (await s.HistoryAsync(cancelled)).Should().HaveCount(2);
 
         var (released, first) = await s.ProcessingAsync();
         var enqueued = await s.AddAwaitingAsync(released, ContinuationCondition.OnSuccess);
-        await s.Store.MarkJobSucceededAsync(released, first.LeaseToken, "runner", null, Ct);
+        await s.Store.MarkJobSucceededAsync(released, first.LeaseToken, "runner", null, null, Ct);
         (await s.Store.RequeueJobAsync(released, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
 
         var cancellation = await s.Store.CancelJobAsync(released, "operator", Ct);
@@ -571,7 +571,7 @@ internal static class ContinuationStoreChecks
         var kept = await s.AddAwaitingAsync(parent, ContinuationCondition.OnSuccess);
         (await s.Store.DeleteJobAsync(deleted, "operator", Ct)).Should().NotBeNull();
 
-        var resolved = await s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, Ct);
+        var resolved = await s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, null, Ct);
 
         resolved!.Jobs.Select(j => j.Id).Should().Equal(kept);
         (await s.Store.GetJobAsync(deleted, Ct)).Should().BeNull();
@@ -607,7 +607,7 @@ internal static class ContinuationStoreChecks
             case Outcome.Succeeded:
             {
                 var (id, claim) = await s.ProcessingAsync();
-                return (id, async () => (await s.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, Ct))!.Jobs, "runner");
+                return (id, async () => (await s.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, null, Ct))!.Jobs, "runner");
             }
 
             case Outcome.AttemptsExhausted or Outcome.RetryDeclined or Outcome.PermanentFailure or Outcome.Timeout:

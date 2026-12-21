@@ -595,7 +595,7 @@ public sealed class RetentionCleanupTests
         await CapturedLog.AppendAsync(store, id, token, "ran");
         var ended = state switch
         {
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, DeadLetters.Node, null, Ct),
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, DeadLetters.Node, null, null, Ct),
             JobState.DeadLettered => await store.MarkJobFailedAsync(
                 id, token, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
             JobState.Cancelled => await store.CancelJobAsync(id, "operator", Ct) is null

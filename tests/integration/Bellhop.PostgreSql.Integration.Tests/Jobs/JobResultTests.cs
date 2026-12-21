@@ -69,7 +69,7 @@ public sealed class JobResultTests(PostgresServer server)
 
         var created = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var claim = (await store.ClaimJobByIdAsync(created, "runner", TimeSpan.FromMinutes(1), Ct)).Claimed!;
-        (await store.MarkJobSucceededWithResultAsync(created, claim.LeaseToken, "runner", null, StoredResult.Of("42"), Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(created, claim.LeaseToken, "runner", null, StoredResult.Of("42"), Ct)).Should().NotBeNull();
         (await store.GetJobResultAsync(created, Ct)).Should().Be(StoredResult.Of("42"), "the migrated schema keeps results");
     }
 
@@ -109,7 +109,7 @@ public sealed class JobResultTests(PostgresServer server)
             var id = (await withheld.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
 
             var claim = await withheld.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], TimeSpan.FromMinutes(1)), Ct);
-            (await withheld.MarkJobSucceededWithResultAsync(id, claim!.LeaseToken, "runner", null, StoredResult.Of("42"), Ct)).Should().NotBeNull();
+            (await withheld.MarkJobSucceededAsync(id, claim!.LeaseToken, "runner", null, StoredResult.Of("42"), Ct)).Should().NotBeNull();
             (await withheld.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Succeeded);
             (await withheld.QueryJobsAsync(new JobQuery(), new JobIndexPage(10), Ct)).Select(j => j.Id).Should().Equal(id);
             (await withheld.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct)).Should().NotBeNull("a requeue clears the result without reading it");

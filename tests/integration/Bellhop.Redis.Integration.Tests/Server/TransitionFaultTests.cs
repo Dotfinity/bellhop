@@ -132,7 +132,7 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
                 await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], _lease), Ct);
                 break;
             case 4 when Pick(JobState.Processing) is { } job:
-                await store.MarkJobSucceededAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, null, Ct);
+                await store.MarkJobSucceededAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, null, null, Ct);
                 break;
             case 5 when Pick(JobState.Processing) is { } job:
                 await store.MarkJobFailedAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);

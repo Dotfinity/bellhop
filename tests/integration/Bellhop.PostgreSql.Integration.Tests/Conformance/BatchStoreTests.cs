@@ -34,7 +34,7 @@ public sealed class BatchStoreTests(PostgresServer server) : BatchConformance
             $"UPDATE bellhop.jobs SET state = {(int)state}, scheduled_at = CASE WHEN {(int)state} = 0 THEN now() + interval '1 day' END WHERE id = {PostgresJobs.Number(held)}"));
         var claim = await s.ClaimAsync(done);
 
-        var resolved = await s.Store.MarkJobSucceededAsync(done, claim.LeaseToken, "runner", null, Ct);
+        var resolved = await s.Store.MarkJobSucceededAsync(done, claim.LeaseToken, "runner", null, null, Ct);
 
         (resolved!.Batches.Count, resolved.Jobs.Count).Should().Be((0, 0), "member {0} is still {1}", held, state);
         var batch = await s.Store.GetBatchAsync(creation.BatchId!, Ct);
@@ -81,7 +81,7 @@ public sealed class BatchStoreTests(PostgresServer server) : BatchConformance
         await postgres.Db.ExecuteAsync(FormattableString.Invariant(
             $"UPDATE bellhop.jobs SET state = {(int)JobState.Succeeded}, enqueued_at = NULL WHERE batch_id = {id} AND continuation_condition IS NULL AND id <> {PostgresJobs.Number(last)}"));
         var claim = await s.ClaimAsync(last);
-        var resolved = await s.Store.MarkJobSucceededAsync(last, claim.LeaseToken, "runner", null, Ct);
+        var resolved = await s.Store.MarkJobSucceededAsync(last, claim.LeaseToken, "runner", null, null, Ct);
 
         resolved!.Batches.Should().ContainSingle().Which.State.Should().Be(BatchState.Succeeded);
         resolved.Jobs.Select(j => j.Id).Should().Equal(creation.Continuations[0].JobId);

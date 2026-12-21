@@ -62,7 +62,7 @@ public sealed class DashboardRecurringHistoryTests
         (overlapped.State, overlapped.SkipReason).Should().Be((RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Overlap));
         expected[overlapped.Id] = Expected.Skipped("overlap");
         api.Clock.Advance(TimeSpan.FromSeconds(1));
-        (await api.Store.MarkJobSucceededAsync(running.JobId!, runningClaim.LeaseToken, _node, null, Ct)).Should().NotBeNull();
+        (await api.Store.MarkJobSucceededAsync(running.JobId!, runningClaim.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
         expected[running.Id] = Expected.Finished("succeeded", (await api.Store.GetUtcNowAsync(Ct) - runningFrom).TotalSeconds);
 
         // Two made by the trigger action: one starts, the second finds its job unfinished.
@@ -371,7 +371,7 @@ public sealed class DashboardRecurringHistoryTests
     {
         var claim = await ClaimAsync(api, id);
         api.Clock.Advance(runFor);
-        (await api.Store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, Ct)).Should().NotBeNull();
+        (await api.Store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
         return runFor.TotalSeconds;
     }
 

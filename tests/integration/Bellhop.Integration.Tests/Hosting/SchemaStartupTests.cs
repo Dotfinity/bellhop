@@ -505,7 +505,7 @@ public sealed class SchemaStartupTests
         public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
             Task.FromResult<DateTimeOffset?>(null);
 
-        public Task<ResolvedContinuations?> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+        public Task<ResolvedContinuations?> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct) =>
             Task.FromResult<ResolvedContinuations?>(null);
 
         public Task<ResolvedContinuations?> MarkJobFailedAsync(
@@ -718,9 +718,6 @@ public sealed class SchemaStartupTests
         public Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ThrottleSettings>>([]);
 
         public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
-
-        public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult result, CancellationToken ct) =>
-            Task.FromResult<ResolvedContinuations?>(null);
 
         public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct) => Task.FromResult<StoredResult?>(null);
 

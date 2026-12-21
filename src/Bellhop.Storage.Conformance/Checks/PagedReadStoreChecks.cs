@@ -305,7 +305,7 @@ internal static class PagedReadStoreChecks
         }
 
         var succeeded = await StartAsync(store, "succeeded");
-        (await store.MarkJobSucceededAsync(succeeded.Id, succeeded.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(succeeded.Id, succeeded.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
         var failed = await StartAsync(store, "failed");
         (await store.MarkJobFailedAsync(failed.Id, failed.LeaseToken, "runner", ContinuationStore.Failure, null, JobTransitionReason.PermanentFailure, null, Ct))
             .Should().NotBeNull();

@@ -132,7 +132,7 @@ internal static class UniqueKeyRaceChecks
     {
         var claim = (await store.ClaimJobByIdAsync(id, "runner", _lease, Ct)).Claimed;
         claim.Should().NotBeNull("job {0} is enqueued", id);
-        (await store.MarkJobSucceededAsync(id, claim!.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, claim!.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
     }
 
     private static async Task FinishAsync(IJobStore store, JobId holder, int round)

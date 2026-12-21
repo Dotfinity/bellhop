@@ -31,7 +31,7 @@ internal static class ConformanceJobs
         var ended = state switch
         {
             JobState.Processing => true,
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, node, parameters, Ct) is not null,
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, node, parameters, null, Ct) is not null,
             JobState.Failed => await store.MarkJobFailedAsync(
                 id, token, node, Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, parameters, Ct) is not null,
             JobState.DeadLettered => await store.MarkJobFailedAsync(

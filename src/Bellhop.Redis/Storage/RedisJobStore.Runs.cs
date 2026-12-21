@@ -81,17 +81,21 @@ internal sealed partial class RedisJobStore
     }
 
     /// <inheritdoc/>
-    public Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        SucceedAsync(jobId, leaseToken, node, parameters, null, ct);
-
-    /// <inheritdoc/>
-    /// <remarks>The result is kept in the job's result hash, written by the script that marks the job succeeded.</remarks>
-    public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult result, CancellationToken ct)
+    /// <remarks>A result is kept in the job's result hash, written by the script that marks the job succeeded.</remarks>
+    public async Task<ResolvedContinuations?> MarkJobSucceededAsync(
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(result);
-        return SucceedAsync(jobId, leaseToken, node, parameters, result, ct);
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        StoreArguments.RequireParameters(parameters, nameof(parameters));
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
+        return await EndRunAsync(
+            database, now, jobId, leaseToken, "succeed", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Succeeded), parameters, ct, result)
+            .ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -289,22 +293,6 @@ internal sealed partial class RedisJobStore
         var reply = await RedisScripts.RecordDetachment.EvaluateAsync(
             database, [_keys.Job(jobId)], now, leaseToken, claim, (int)detachment).ConfigureAwait(false);
         return (long)reply == 1;
-    }
-
-    private async Task<ResolvedContinuations?> SucceedAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        StoreArguments.RequireParameters(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        return await EndRunAsync(
-            database, now, jobId, leaseToken, "succeed", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Succeeded), parameters, ct, result)
-            .ConfigureAwait(false);
     }
 
     /// <summary>

@@ -190,7 +190,7 @@ internal static class ThrottleKeyStoreChecks
         await WaitingAsync(store, "mutex");
         (await AllAsync(store)).Should().ContainSingle().Which.Should().BeEquivalentTo(State("mutex", running: 1, holders: [holder.Id], waiting: 2), o => o.Excluding(k => k.WaitingSince));
 
-        (await store.MarkJobSucceededAsync(holder.Id, holder.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(holder.Id, holder.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
 
         (await AllAsync(store)).Should().BeEmpty("the mutex has no setting and no holder now, though two jobs wait for it");
     }

@@ -270,7 +270,7 @@ public sealed class DeleteTests
             {
                 claimed!.Job.Id.Should().Be(id, $"round {round}: the delete is refused only for the claimed job");
                 store.Job(id).State.Should().Be(JobState.Processing, $"round {round}");
-                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-b", null, Ct)).Should().NotBeNull($"round {round}");
+                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-b", null, null, Ct)).Should().NotBeNull($"round {round}");
             }
         }
     }
@@ -295,7 +295,7 @@ public sealed class DeleteTests
         var ended = state switch
         {
             JobState.Enqueued or JobState.Unroutable => await store.ReleaseJobAsync(id, token, "node-a", Ct),
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", null, Ct) is not null,
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", null, null, Ct) is not null,
             JobState.Failed => await store.MarkJobFailedAsync(id, token, "node-a", failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
             JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "node-a", failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
             JobState.Cancelled => await store.CancelJobAsync(id, "operator", Ct) is not null

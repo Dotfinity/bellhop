@@ -97,7 +97,7 @@ public sealed class RecurringOccurrenceTests(RedisServer server) : RedisTest(ser
         var started = await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), _node, Ct);
         var job = started.Job!;
         var claim = (await store.ClaimJobByIdAsync(job.Id, _node, _lease, Ct)).Claimed!;
-        (await store.MarkJobSucceededAsync(job.Id, claim.LeaseToken, _node, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(job.Id, claim.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
 
         var outcome = await store.GetLastOutcomeAsync(_name, Ct);
         (outcome!.Kind, outcome.JobId, outcome.OccurrenceId).Should().Be((RecurringJobOutcomeKind.Succeeded, job.Id, started.Occurrence.Id));

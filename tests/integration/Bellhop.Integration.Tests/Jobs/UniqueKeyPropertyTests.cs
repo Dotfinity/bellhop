@@ -326,7 +326,7 @@ public sealed class UniqueKeyPropertyTests
 
                     break;
                 case 3 when Pick(JobState.Processing) is { } running:
-                    await _store.MarkJobSucceededAsync(running.Id, _tokens[running.Id], "node-a", null, Ct);
+                    await _store.MarkJobSucceededAsync(running.Id, _tokens[running.Id], "node-a", null, null, Ct);
                     break;
                 case 4 when Pick(JobState.Processing) is { } running:
                     var retry = random.Chance() ? TimeSpan.FromMinutes(random.Next(1, 10)) : (TimeSpan?)null;

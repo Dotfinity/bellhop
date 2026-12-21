@@ -198,7 +198,7 @@ public sealed class MemoryFootprintTests(RedisServer server)
         {
             var id = (await store.CreateJobAsync(template, "seeder", Ct)).JobId;
             var claim = (await store.ClaimJobByIdAsync(id, "seeder", TimeSpan.FromMinutes(1), Ct)).Claimed!;
-            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "seeder", null, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "seeder", null, null, Ct)).Should().NotBeNull();
             var finishedAt = (await server.AdminDatabase.SortedSetScoreAsync(keys.Finished(JobState.Succeeded), id.Value))!.Value;
             await CloneAsync(keys, id.Value, 2, succeeded - 1, suffix, [.. indexes, keys.State(JobState.Succeeded).ToString()], [keys.Finished(JobState.Succeeded).ToString()], finishedAt, keys.SucceededRuns.ToString(), "");
             cloned = succeeded;

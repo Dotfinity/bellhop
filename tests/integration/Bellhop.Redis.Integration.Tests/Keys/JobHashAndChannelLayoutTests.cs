@@ -134,7 +134,7 @@ public sealed class JobHashAndChannelLayoutTests(RedisServer server) : RedisTest
 
         var succeeded = await StepAsync(CreateAsync(Full("succeeded")));
         var succeededRun = await ClaimAsync(succeeded);
-        (await store.MarkJobSucceededWithResultAsync(succeeded, succeededRun.LeaseToken, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(succeeded, succeededRun.LeaseToken, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
         await observe(ids);
 
         var dead = await StepAsync(CreateAsync(Full("dead")));

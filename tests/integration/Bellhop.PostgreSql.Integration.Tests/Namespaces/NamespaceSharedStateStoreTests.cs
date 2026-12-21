@@ -144,7 +144,7 @@ public sealed class NamespaceSharedStateStoreTests(PostgresServer server)
     {
         foreach (var (store, claimed) in claims)
         {
-            (await store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, claimed.Job.LeaseOwner!, null, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, claimed.Job.LeaseOwner!, null, null, Ct)).Should().NotBeNull();
         }
     }
 

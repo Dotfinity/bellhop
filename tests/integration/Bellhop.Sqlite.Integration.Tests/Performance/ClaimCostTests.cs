@@ -86,7 +86,7 @@ public sealed class ClaimCostTests
             var claimed = await store.ClaimJobAsync(claim, Ct);
             var claimedAt = pages.Fetched;
             claimed.Should().NotBeNull();
-            (await store.MarkJobSucceededAsync(claimed!.Job.Id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(claimed!.Job.Id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
             (claimPages, completionPages) = (claimPages + claimedAt - before, completionPages + pages.Fetched - claimedAt);
         }
 

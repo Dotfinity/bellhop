@@ -179,7 +179,7 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
         var created = await store.CreateJobAsync(new NewJob("PlainJob", "{}", _name), "client", Ct);
         var claimed = await store.ClaimJobAsync(new JobClaim(Worker, [_name], ["PlainJob"], Lease), Ct);
 
-        (await store.MarkJobSucceededAsync(created.JobId, claimed!.LeaseToken, Worker, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(created.JobId, claimed!.LeaseToken, Worker, null, null, Ct)).Should().NotBeNull();
 
         (await store.GetLastOutcomeAsync(_name, Ct)).Should().BeNull();
     }

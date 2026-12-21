@@ -245,7 +245,7 @@ internal static class RecurringHistoryStoreChecks
         var succeeded = await CreateAsync(store, Name, OverlapPolicy.Allow);
         var token = await ClaimAsync(store, succeeded.Job!.Id);
         await conformance.PassTimeAsync(_step, Ct);
-        (await store.MarkJobSucceededAsync(succeeded.Job.Id, token, _runner, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(succeeded.Job.Id, token, _runner, null, null, Ct)).Should().NotBeNull();
         made.Add(succeeded.Occurrence.Id, ("succeeded", RecurringOccurrenceState.Started, null, JobState.Succeeded, 1));
 
         var deadLettered = await CreateAsync(store, Name, OverlapPolicy.Allow);
@@ -274,7 +274,7 @@ internal static class RecurringHistoryStoreChecks
         var deleted = await CreateAsync(store, Name, OverlapPolicy.Allow);
         token = await ClaimAsync(store, deleted.Job!.Id);
         await conformance.PassTimeAsync(_step, Ct);
-        (await store.MarkJobSucceededAsync(deleted.Job.Id, token, _runner, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(deleted.Job.Id, token, _runner, null, null, Ct)).Should().NotBeNull();
         (await store.DeleteJobAsync(deleted.Job.Id, _node, Ct)).Should().NotBeNull();
         made.Add(deleted.Occurrence.Id, ("deleted", RecurringOccurrenceState.Started, null, null, 0));
 

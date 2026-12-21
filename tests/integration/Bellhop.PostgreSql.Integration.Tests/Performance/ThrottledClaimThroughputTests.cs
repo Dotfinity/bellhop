@@ -151,7 +151,7 @@ public sealed class ThrottledClaimThroughputTests(PostgresServer server)
                         }
 
                         latencies[w].Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-                        (await worker.MarkJobSucceededAsync(job.Job.Id, job.LeaseToken, node, null, Ct)).Should().NotBeNull();
+                        (await worker.MarkJobSucceededAsync(job.Job.Id, job.LeaseToken, node, null, null, Ct)).Should().NotBeNull();
                         Interlocked.Increment(ref finished);
                     }
                 },

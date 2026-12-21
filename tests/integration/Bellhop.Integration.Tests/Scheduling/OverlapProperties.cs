@@ -235,7 +235,7 @@ public sealed class OverlapProperties
 
                     break;
                 case 5 when Pick(j => j.State == JobState.Processing) is { } running:
-                    await Store.MarkJobSucceededAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, null, Ct);
+                    await Store.MarkJobSucceededAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, null, null, Ct);
                     break;
                 case 6 when Pick(j => j.State == JobState.Processing) is { } running:
                     await Store.MarkJobFailedAsync(

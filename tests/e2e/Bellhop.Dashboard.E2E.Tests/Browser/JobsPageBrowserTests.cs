@@ -177,7 +177,7 @@ public sealed class JobsPageBrowserTests(BrowserFixture browser)
         await using var host = await BrowserHost.StartAsync();
         var ct = TestContext.Current.CancellationToken;
         var third = await ProcessingAsync(host, 1.0 / 3);
-        (await host.Store.MarkJobSucceededAsync(third.Job.Id, third.LeaseToken, "node-a", null, ct)).Should().NotBeNull();
+        (await host.Store.MarkJobSucceededAsync(third.Job.Id, third.LeaseToken, "node-a", null, null, ct)).Should().NotBeNull();
         var zero = await ProcessingAsync(host, 0);
         var none = await host.InStateAsync(JobState.Enqueued);
         var ranWithout = await host.InStateAsync(JobState.Succeeded);
@@ -230,7 +230,7 @@ public sealed class JobsPageBrowserTests(BrowserFixture browser)
             overview.GetProperty("counts").GetRawText(), "the bar moved on its own re-read, not on a change of the counts");
 
         (await host.Store.SetJobProgressAsync(run.Job.Id, run.LeaseToken, 1, "done", ct)).Should().BeTrue();
-        (await host.Store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, "node-a", null, ct)).Should().NotBeNull();
+        (await host.Store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, "node-a", null, null, ct)).Should().NotBeNull();
 
         await Expect(Rows(page).First).ToContainTextAsync("Succeeded", new LocatorAssertionsToContainTextOptions { Timeout = DashboardPages.Timeout });
         await ShowsBarAsync(page, run.Job.Id, 1, "100%");

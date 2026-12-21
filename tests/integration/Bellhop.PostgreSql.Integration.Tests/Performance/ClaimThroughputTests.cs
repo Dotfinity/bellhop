@@ -68,7 +68,7 @@ public sealed class ClaimThroughputTests(PostgresServer server)
 
                         latencies[w].Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                         claimed[w].Add(job.Job.Id);
-                        (await worker.MarkJobSucceededAsync(job.Job.Id, job.LeaseToken, node, null, Ct)).Should().NotBeNull();
+                        (await worker.MarkJobSucceededAsync(job.Job.Id, job.LeaseToken, node, null, null, Ct)).Should().NotBeNull();
                     }
                 },
                 Ct)));

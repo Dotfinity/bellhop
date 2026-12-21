@@ -113,7 +113,7 @@ internal static class ParameterChecks
 
         foreach (var parameters in unkeepable)
         {
-            await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(id, token, "runner", parameters, Ct)).Should().ThrowAsync<ArgumentException>();
+            await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(id, token, "runner", parameters, null, Ct)).Should().ThrowAsync<ArgumentException>();
             await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, null, JobTransitionReason.PermanentFailure, parameters, Ct))
                 .Should().ThrowAsync<ArgumentException>();
             await FluentActions.Awaiting(() => store.MarkJobCancelledAsync(id, token, "runner", null, parameters, Ct)).Should().ThrowAsync<ArgumentException>();
@@ -127,7 +127,7 @@ internal static class ParameterChecks
         var token = (await store.ClaimJobByIdAsync(id, "runner", _lease, Ct)).Claimed!.LeaseToken;
         object? ended = outcome switch
         {
-            "succeeded" => await store.MarkJobSucceededAsync(id, token, "runner", given, Ct),
+            "succeeded" => await store.MarkJobSucceededAsync(id, token, "runner", given, null, Ct),
             "retried" => await store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, TimeSpan.Zero, JobTransitionReason.Failed, given, Ct),
             "dead-lettered" => await store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, null, JobTransitionReason.AttemptsExhausted, given, Ct),
             "cancelled" => await CancelAsync(store, id, token, given),

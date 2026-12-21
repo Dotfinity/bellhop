@@ -252,7 +252,7 @@ internal static class TaggedJobsRaceChecks
                 (await store.CancelJobAsync(id, "operator", Ct))!.Changed.Should().BeTrue();
                 var ended = state switch
                 {
-                    JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "seeder", null, Ct),
+                    JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "seeder", null, null, Ct),
                     JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "seeder", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
                     _ => await store.MarkJobCancelledAsync(id, token, "seeder", null, null, Ct),
                 };

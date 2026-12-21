@@ -36,7 +36,7 @@ public sealed class ThrottleStoreTests
         (await ClaimAsync("node-a")).Should().BeNull();
         AssertUntouched(j2);
 
-        (await Store.MarkJobSucceededAsync(j1, first.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await Store.MarkJobSucceededAsync(j1, first.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         var second = await ClaimAsync("node-b");
         (second!.Job.Id, second.Job.Attempt, second.Job.ConcurrencyKey).Should().Be((j2, 1, "tenant:7"), "the wait counted no attempt");
     }
@@ -139,7 +139,7 @@ public sealed class ThrottleStoreTests
             AssertUntouched(waiting);
         }
 
-        (await Store.MarkJobSucceededAsync(holder, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await Store.MarkJobSucceededAsync(holder, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         (await ClaimAsync("node-b"))!.Job.Attempt.Should().Be(1, "the claim that ends the wait is its first attempt");
     }
 
@@ -212,7 +212,7 @@ public sealed class ThrottleStoreTests
         {
             (await ClaimAsync("node-a")).Should().BeNull($"{3 - i} jobs hold the key, at least the new Max of 1");
             AssertUntouched(waiting);
-            (await Store.MarkJobSucceededAsync(holders[i].Job.Id, holders[i].LeaseToken, holders[i].Job.LeaseOwner!, null, Ct)).Should().NotBeNull();
+            (await Store.MarkJobSucceededAsync(holders[i].Job.Id, holders[i].LeaseToken, holders[i].Job.LeaseOwner!, null, null, Ct)).Should().NotBeNull();
         }
 
         (await ClaimAsync("node-b"))!.Job.Id.Should().Be(waiting);
@@ -242,7 +242,7 @@ public sealed class ThrottleStoreTests
         foreach (var holder in holders)
         {
             (await ClaimAsync("node-a")).Should().BeNull("with no Max the key admits one at a time, and one still holds it");
-            (await Store.MarkJobSucceededAsync(holder.Job.Id, holder.LeaseToken, holder.Job.LeaseOwner!, null, Ct)).Should().NotBeNull();
+            (await Store.MarkJobSucceededAsync(holder.Job.Id, holder.LeaseToken, holder.Job.LeaseOwner!, null, null, Ct)).Should().NotBeNull();
         }
 
         (await ClaimAsync("node-a"))!.Job.Id.Should().Be(jobs[3]);
@@ -654,7 +654,7 @@ public sealed class ThrottleStoreTests
         var claimed = await ClaimAsync("node-a");
         claimed.Should().NotBeNull($"job {expected} is admitted at {_clock.Now:O}");
         claimed!.Job.Id.Should().Be(expected);
-        (await Store.MarkJobSucceededAsync(expected, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await Store.MarkJobSucceededAsync(expected, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
     }
 
     private async Task<JobId> CreateAsync(

@@ -165,7 +165,7 @@ public sealed class CancellationStoreTests
         var (store, _, id, claimed) = await ClaimedAsync();
         if (state == JobState.Succeeded)
         {
-            await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct);
+            await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct);
         }
         else
         {
@@ -229,7 +229,7 @@ public sealed class CancellationStoreTests
         var (store, _, id, claimed) = await ClaimedAsync();
         await store.CancelJobAsync(id, "operator", Ct);
 
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
 
         (await store.GetCancellationRequestsAsync("node-a", Ct)).Should().BeEmpty();
         var job = store.Job(id);
@@ -591,7 +591,7 @@ public sealed class CancellationStoreTests
             switch (random.Next(5))
             {
                 case 0:
-                    await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct);
+                    await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct);
                     break;
                 case 1:
                     var reason = random.Pick(reasons);

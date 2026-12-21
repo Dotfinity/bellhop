@@ -330,7 +330,7 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
                 var first = (await helper.CreateOccurrenceAsync(Occurrence(), _node, Ct)).Job!;
                 (await helper.CreateOccurrenceAsync(Occurrence(), _node, Ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting);
                 var claimed = (await helper.ClaimJobByIdAsync(first.Id, _node, _lease, Ct)).Claimed!;
-                (await helper.MarkJobSucceededAsync(first.Id, claimed.LeaseToken, _node, null, Ct)).Should().NotBeNull();
+                (await helper.MarkJobSucceededAsync(first.Id, claimed.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
                 (await helper.GetOccurrencesAsync(_recurring, Ct)).Select(o => o.State).Should().Equal(
                     [RecurringOccurrenceState.Started, RecurringOccurrenceState.Waiting], "the waiting occurrence could start now");
                 return new Prepared();
@@ -354,7 +354,7 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
                 (await store.RenewLeaseAsync(prepared.Job!, prepared.Token!, _lease, ct)).Should().NotBeNull("a running job keeps its lease");
                 break;
             case "end runs":
-                (await store.MarkJobSucceededAsync(prepared.Job!, prepared.Token!, _node, null, ct)).Should().NotBeNull("a running job still finishes");
+                (await store.MarkJobSucceededAsync(prepared.Job!, prepared.Token!, _node, null, null, ct)).Should().NotBeNull("a running job still finishes");
                 break;
             case "trigger":
                 var due = prepared.Due!;

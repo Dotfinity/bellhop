@@ -732,58 +732,13 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One batch in one transaction, one round trip with its commit: the mark, the resolution of the job's continuations,
-    /// and the lock and move of its batch. For a job with no continuation the resolution is one probe of the index of
+    /// One batch in one transaction, one round trip with its commit: the mark, which also writes a given result, the
+    /// resolution of the job's continuations, and the lock and move of its batch. For a job with no continuation the resolution is one probe of the index of
     /// awaiting continuations, and for a job that is no member the batch's steps are a probe of its row; a member of a
     /// batch with unfinished members costs a probe of the members' index more. A write SQL Server chose as a deadlock's
     /// victim was rolled back whole and runs again.
     /// </remarks>
     public Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        SucceedAsync(jobId, leaseToken, node, parameters, result: null, ct);
-
-    /// <inheritdoc/>
-    /// <remarks>As <see cref="MarkJobSucceededAsync"/>, one round trip, with the result written by the same statement.</remarks>
-    public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        IReadOnlyDictionary<string, string>? parameters,
-        StoredResult result,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(result);
-        return SucceedAsync(jobId, leaseToken, node, parameters, result, ct);
-    }
-
-    /// <inheritdoc/>
-    public async Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ct.ThrowIfCancellationRequested();
-        if (!SqlStoreIds.TryParse(jobId, out var id))
-        {
-            return null;
-        }
-
-        return await OnConnectionAsync<StoredResult?>(
-            "job result read",
-            async connection =>
-            {
-                await using var command = Command(_sql.GetJobResult, connection);
-                Add(command.Parameters, "id", SqlDbType.BigInt, id);
-                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                if (!await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) || reader.IsDBNull(1))
-                {
-                    return null;
-                }
-
-                return reader.IsDBNull(0) ? StoredResult.Dropped(reader.GetInt64(1)) : StoredResult.Of(reader.GetString(0));
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    private Task<ResolvedContinuations?> SucceedAsync(
         JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -825,6 +780,33 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 return resolved;
             },
             ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ct.ThrowIfCancellationRequested();
+        if (!SqlStoreIds.TryParse(jobId, out var id))
+        {
+            return null;
+        }
+
+        return await OnConnectionAsync<StoredResult?>(
+            "job result read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetJobResult, connection);
+                Add(command.Parameters, "id", SqlDbType.BigInt, id);
+                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                if (!await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) || reader.IsDBNull(1))
+                {
+                    return null;
+                }
+
+                return reader.IsDBNull(0) ? StoredResult.Dropped(reader.GetInt64(1)) : StoredResult.Of(reader.GetString(0));
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>

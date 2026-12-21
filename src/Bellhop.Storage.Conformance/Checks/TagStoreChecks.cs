@@ -178,7 +178,7 @@ internal static class TagStoreChecks
         var claim = await s.ClaimAsync(held);
         var finished = (await store.CreateJobAsync(Tagged(["given"]), ContinuationStore.Client, Ct)).JobId;
         var finishedClaim = await s.ClaimAsync(finished);
-        (await store.MarkJobSucceededAsync(finished, finishedClaim.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(finished, finishedClaim.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
 
         (await store.AddJobTagAsync(gone, claim.LeaseToken, "late", Ct)).Should().BeFalse("the job is unknown");
         (await store.AddJobTagAsync(enqueued, claim.LeaseToken, "late", Ct)).Should().BeFalse("the job is not processing");
@@ -281,7 +281,7 @@ internal static class TagStoreChecks
         var expired = (await store.CreateJobAsync(Tagged(["shared", "only-expired"], "flow-gone"), ContinuationStore.Client, Ct)).JobId;
         var claim = await s.ClaimAsync(expired);
         (await store.AddJobTagAsync(expired, claim.LeaseToken, "handler:1", Ct)).Should().BeTrue();
-        (await store.MarkJobSucceededAsync(expired, claim.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(expired, claim.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
         await s.AgeAsync(expired, TimeSpan.FromDays(30));
         var kept = (await store.CreateJobAsync(Tagged(["shared"], "flow-kept"), ContinuationStore.Client, Ct)).JobId;
         var week = TimeSpan.FromDays(7);

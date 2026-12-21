@@ -245,7 +245,7 @@ public sealed class BatchRaceTests(PostgresServer server)
                     violations.Enqueue($"{node} claimed {job.Job.Id} of batch {job.Job.BatchId} ({batch?.MemberCount} members) while {stored} of its jobs were stored");
                 }
 
-                await store.MarkJobSucceededAsync(job.Job.Id, job.LeaseToken, node, null, Ct);
+                await store.MarkJobSucceededAsync(job.Job.Id, job.LeaseToken, node, null, null, Ct);
             }
         }
 
@@ -408,9 +408,9 @@ public sealed class BatchRaceTests(PostgresServer server)
         switch (end)
         {
             case "Succeeded":
-                return async () => (await store.MarkJobSucceededAsync(id, claim.LeaseToken, node, null, Ct))!;
+                return async () => (await store.MarkJobSucceededAsync(id, claim.LeaseToken, node, null, null, Ct))!;
             case "SucceededWithResult":
-                return async () => (await store.MarkJobSucceededWithResultAsync(id, claim.LeaseToken, node, null, StoredResult.Of("42"), Ct))!;
+                return async () => (await store.MarkJobSucceededAsync(id, claim.LeaseToken, node, null, StoredResult.Of("42"), Ct))!;
             case "DeadLettered":
                 return async () => (await store.MarkJobFailedAsync(id, claim.LeaseToken, node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))!;
             default:

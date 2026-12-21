@@ -727,7 +727,7 @@ public sealed class RetryTests
         var (store, storeClock) = RetryTesting.FollowingStore();
         string? token = null;
         store.OnClaim = claimed => token ??= claimed?.LeaseToken;
-        store.OnFailure = (id, _, _) => store.Inner.MarkJobSucceededAsync(id, token!, "another-node", null, CancellationToken.None).GetAwaiter().GetResult();
+        store.OnFailure = (id, _, _) => store.Inner.MarkJobSucceededAsync(id, token!, "another-node", null, null, CancellationToken.None).GetAwaiter().GetResult();
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(new RetryLog()).AddObserver<FailureObserver>(events));
 
         var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;

@@ -138,7 +138,7 @@ public sealed class MemoryFootprintTests(PostgresServer server)
             var finished = (await store.CreateJobAsync(job, "seeder", Ct)).JobId;
             var claimed = await store.ClaimJobAsync(new JobClaim("seeder", ["default"], [_heldJobName], TimeSpan.FromMinutes(1)), Ct);
             claimed!.Job.Id.Should().Be(finished);
-            (await store.MarkJobSucceededAsync(finished, claimed.LeaseToken, "seeder", null, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(finished, claimed.LeaseToken, "seeder", null, null, Ct)).Should().NotBeNull();
             await CloneAsync(db, finished, succeeded - 1, createdAt: "now() - (g % 1440) * interval '1 minute'", enqueueOrder: "t.enqueue_order");
         }
 

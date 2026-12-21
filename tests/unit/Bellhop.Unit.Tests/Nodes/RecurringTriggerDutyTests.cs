@@ -362,7 +362,7 @@ public sealed class RecurringTriggerDutyTests
                     {
                         var claimed = await Memory.ClaimJobAsync(new JobClaim(_node, [job.Queue], [job.Name], TimeSpan.FromMinutes(5)), Ct);
                         claimed!.Job.Id.Should().Be(id, "the occurrence's job is the only one enqueued");
-                        (await Memory.MarkJobSucceededAsync(id, claimed.LeaseToken, _node, null, Ct)).Should().NotBeNull();
+                        (await Memory.MarkJobSucceededAsync(id, claimed.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
                     }
                 }
             }

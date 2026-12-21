@@ -274,7 +274,7 @@ internal static class RecurringTriggerChecks
     {
         var claim = (await store.ClaimJobByIdAsync(id, "runner", _lease, Ct)).Claimed;
         claim.Should().NotBeNull("job {0} is enqueued", id);
-        (await store.MarkJobSucceededAsync(id, claim!.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, claim!.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
     }
 
     // A store may keep coarser times than a tick; a next run of whole seconds reads back as written.

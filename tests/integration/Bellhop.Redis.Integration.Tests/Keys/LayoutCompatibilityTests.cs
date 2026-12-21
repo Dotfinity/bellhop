@@ -32,7 +32,7 @@ public sealed class LayoutCompatibilityTests(RedisServer server) : RedisTest(ser
         var first = (await store.ClaimJobAsync(new JobClaim(_node, ["default"], ["PlainJob"], _lease), Ct))!;
         first.Job.Id.Should().Be(id);
         kept.Add(await FieldAsync(store, id));
-        (await store.MarkJobSucceededWithResultAsync(id, first.LeaseToken, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, first.LeaseToken, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
         kept.Add(await FieldAsync(store, id));
         (await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         kept.Add(await FieldAsync(store, id));

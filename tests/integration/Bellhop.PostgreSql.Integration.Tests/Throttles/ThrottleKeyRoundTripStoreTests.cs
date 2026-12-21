@@ -130,6 +130,6 @@ public sealed class ThrottleKeyRoundTripStoreTests(PostgresServer server)
     private static async Task SucceedAsync(PostgreSqlJobStore store, string queue)
     {
         var run = (await store.ClaimJobAsync(new JobClaim("node-a", [queue], ["PlainJob"], _lease), Ct))!;
-        (await store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
     }
 }

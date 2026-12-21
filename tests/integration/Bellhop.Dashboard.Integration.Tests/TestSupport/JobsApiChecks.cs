@@ -363,7 +363,7 @@ internal static class JobsApiChecks
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Contain(id, "its retry is due at once");
         var second = await ClaimAsync(store, id, "node-b");
         var parameters = new Dictionary<string, string> { ["step"] = "2", ["label"] = "\"done\" <ok>", ["Alpha"] = "a b" };
-        (await store.MarkJobSucceededAsync(id, second.LeaseToken, "node-b", parameters, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, second.LeaseToken, "node-b", parameters, null, Ct)).Should().NotBeNull();
         var olderChild = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: id), "node-b", Ct)).JobId;
         var newerChild = (await store.CreateJobAsync(new NewJob("send-email", "{}", "mail", parentId: id), "node-b", Ct)).JobId;
         var job = (await store.GetJobAsync(id, Ct))!;
@@ -609,7 +609,7 @@ internal static class JobsApiChecks
         var enqueued = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var ran = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var claim = await ClaimAsync(store, ran, "node-a");
-        (await store.MarkJobSucceededAsync(ran, claim.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(ran, claim.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
 
         foreach (var (id, what) in new[] { (enqueued, "a job that has not run"), (ran, "a job that ran without logging or reporting") })
         {
@@ -654,7 +654,7 @@ internal static class JobsApiChecks
         var third = await api.Jobs.CreateAsync(parentId: parent);
         var run = await ClaimAsync(store, third, "node-a");
         (await store.SetJobProgressAsync(third, run.LeaseToken, 1.0 / 3, Hidden + " of a child", Ct)).Should().BeTrue();
-        (await store.MarkJobSucceededAsync(third, run.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(third, run.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         var none = await api.Jobs.CreateAsync(parentId: parent);
         var zero = await api.Jobs.CreateAsync(parentId: parent);
         run = await ClaimAsync(store, zero, "node-a");
@@ -803,7 +803,7 @@ internal static class JobsApiChecks
         ShouldBeTheLogFrom(cut, await api.DetailAsync(id), 3);
         cut.GetProperty("truncated").GetBoolean().Should().BeTrue("the log was cut after its last line");
 
-        (await store.MarkJobSucceededAsync(id, run.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, run.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         var succeeded = await stream.NextEventAsync("job");
 
         succeeded.GetProperty("state").GetString().Should().Be("succeeded");
@@ -998,7 +998,7 @@ internal static class JobsApiChecks
     private static async Task SucceedAsync(IJobStore store, JobId id)
     {
         var run = await ClaimAsync(store, id, "node-a");
-        (await store.MarkJobSucceededAsync(id, run.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, run.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
     }
 
     /// <summary>
@@ -1101,7 +1101,7 @@ internal static class JobsApiChecks
         (await store.AppendJobLogAsync(id, claim.LeaseToken, new JobLogAppend { Lines = second, Truncated = true, Limit = _logLimit }, Ct))
             .Should().Be(JobLogAppendOutcome.Truncated, "the writer dropped lines after these");
         (await store.SetJobProgressAsync(id, claim.LeaseToken, 0.5, "sent 1 of 2 parts", Ct)).Should().BeTrue();
-        (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "node-b", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "node-b", null, null, Ct)).Should().NotBeNull();
         return (id, [.. first, .. second]);
     }
 

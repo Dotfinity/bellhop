@@ -100,7 +100,7 @@ public sealed class ThrottleIndexPropertyTests(RedisServer server) : RedisTest(s
                 switch (random.Next(5))
                 {
                     case 0:
-                        await store.MarkJobSucceededAsync(ended, token, _runner, null, Ct);
+                        await store.MarkJobSucceededAsync(ended, token, _runner, null, null, Ct);
                         return $"succeed {ended}";
                     case 1:
                         await store.MarkJobFailedAsync(ended, token, _runner, _failure, TimeSpan.FromSeconds(20), JobTransitionReason.Failed, null, Ct);

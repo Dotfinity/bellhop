@@ -329,7 +329,7 @@ public sealed class DashboardNamespaceTests
         {
             var id = await CreateAsync(store, email);
             var claim = (await store.ClaimJobByIdAsync(id, "runner", TimeSpan.FromMinutes(1), Ct)).Claimed!;
-            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
             return id;
         }
 

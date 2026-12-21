@@ -123,7 +123,7 @@ public sealed class DeleteStoreTests
         (await CapturedLog.MessagesAsync(store, id)).Should().Equal("attempt 1 started");
         (await store.CountAsync(IJobIndex.TagIndex, _tag, Ct)).Should().Be(1);
         (await store.RenewLeaseAsync(id, token!, DeadLetters.Lease, Ct)).Should().NotBeNull("the run still holds the job");
-        (await store.MarkJobSucceededAsync(id, token!, DeadLetters.Node, null, Ct)).Should().NotBeNull("its handler's outcome is written as usual");
+        (await store.MarkJobSucceededAsync(id, token!, DeadLetters.Node, null, null, Ct)).Should().NotBeNull("its handler's outcome is written as usual");
     }
 
     [Fact]
@@ -201,7 +201,7 @@ public sealed class DeleteStoreTests
             {
                 (claimed.Job.Id, found!.Job.State).Should().Be((id, JobState.Processing), $"round {round}: a claimed job is never removed");
                 store.Job(id).State.Should().Be(JobState.Processing, $"round {round}");
-                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull($"round {round}");
+                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull($"round {round}");
             }
         }
     }
@@ -249,7 +249,7 @@ public sealed class DeleteStoreTests
                     case 4 when Pick(JobState.Processing) is { } running:
                         if (random.Chance())
                         {
-                            await store.MarkJobSucceededAsync(running.Id, tokens[running.Id], "node-a", null, Ct);
+                            await store.MarkJobSucceededAsync(running.Id, tokens[running.Id], "node-a", null, null, Ct);
                         }
                         else
                         {
@@ -354,7 +354,7 @@ public sealed class DeleteStoreTests
         {
             JobState.Processing => true,
             JobState.Enqueued => await store.ReleaseJobAsync(id, token, "node-a", Ct),
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", _cursor, Ct) is not null,
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", _cursor, null, Ct) is not null,
             JobState.Failed => await store.MarkJobFailedAsync(id, token, "node-a", DeadLetters.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, _cursor, Ct) is not null,
             JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "node-a", DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, _cursor, Ct) is not null,
             JobState.Cancelled => (await store.CancelJobAsync(id, "operator", Ct)) is not null

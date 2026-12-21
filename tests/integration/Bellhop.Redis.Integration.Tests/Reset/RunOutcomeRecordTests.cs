@@ -180,7 +180,7 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         await Scope.FlushAsync();
         (await store.RenewLeaseAsync(job, token, _lease, Ct)).Should().NotBeNull();
 
-        var lines = await CallRecording.RecordAsync(Scope, async () => (await store.MarkJobSucceededAsync(job, token, _finisher, null, Ct)).Should().NotBeNull());
+        var lines = await CallRecording.RecordAsync(Scope, async () => (await store.MarkJobSucceededAsync(job, token, _finisher, null, null, Ct)).Should().NotBeNull());
 
         CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().Contain("end-runs").And.NotContain("recreate-run");
         var history = (await store.GetJobHistoryAsync(job, Ct))!.Should().ContainSingle().Which;
@@ -209,11 +209,11 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         await Scope.FlushAsync();
         Volatile.Write(ref failing, true);
 
-        await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(job, token, _finisher, null, Ct)).Should().ThrowAsync<RedisConnectionException>();
+        await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(job, token, _finisher, null, null, Ct)).Should().ThrowAsync<RedisConnectionException>();
 
         store.Runs.TryGet(token, out _).Should().BeTrue("the end had no reply, and the core may try it again");
         Volatile.Write(ref failing, false);
-        (await store.MarkJobSucceededAsync(job, token, _finisher, null, Ct)).Should().Be(ResolvedContinuations.None);
+        (await store.MarkJobSucceededAsync(job, token, _finisher, null, null, Ct)).Should().Be(ResolvedContinuations.None);
         (await store.GetJobAsync(job, Ct))!.State.Should().Be(JobState.Succeeded);
         store.Runs.TryGet(token, out _).Should().BeFalse();
     }
@@ -243,7 +243,7 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         leases = store.Keys.Leases;
         Volatile.Write(ref flushing, 1);
 
-        var ended = await store.MarkJobSucceededAsync(job, token, _finisher, null, Ct);
+        var ended = await store.MarkJobSucceededAsync(job, token, _finisher, null, null, Ct);
 
         Volatile.Read(ref flushing).Should().Be(0, "the flush ran between the read and the end-runs script");
         ended.Should().Be(ResolvedContinuations.None, "the outcome was kept");
@@ -275,7 +275,7 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         var reclaim = (await b.Store.ClaimJobByIdAsync(job, b.Name, _lease, Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
 
-        var ended = await a.Store.MarkJobSucceededAsync(job, stale, a.Name, null, Ct);
+        var ended = await a.Store.MarkJobSucceededAsync(job, stale, a.Name, null, null, Ct);
 
         ended.Should().Be(ResolvedContinuations.None, "the hash is missing and the store was reset since the stale run's claim");
         DateTimeOffset? renewed = DateTimeOffset.MinValue;
@@ -286,7 +286,7 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         {
             renewed = await b.Store.RenewLeaseAsync(job, reclaim, _lease, Ct);
             progressed = await b.Store.SetJobProgressAsync(job, reclaim, 0.5, "half way", Ct);
-            succeeded = await b.Store.MarkJobSucceededAsync(job, reclaim, b.Name, null, Ct);
+            succeeded = await b.Store.MarkJobSucceededAsync(job, reclaim, b.Name, null, null, Ct);
             failed = await b.Store.MarkJobFailedAsync(job, reclaim, b.Name, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
         });
 
@@ -381,7 +381,7 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         var ct = TestContext.Current.CancellationToken;
         return end switch
         {
-            "succeed" => store.MarkJobSucceededAsync(job, token, _finisher, null, ct),
+            "succeed" => store.MarkJobSucceededAsync(job, token, _finisher, null, null, ct),
             "retry" => store.MarkJobFailedAsync(job, token, _finisher, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, ct),
             "dead" => store.MarkJobFailedAsync(job, token, _finisher, _failure, null, JobTransitionReason.AttemptsExhausted, null, ct),
             _ => store.MarkJobCancelledAsync(job, token, _finisher, null, null, ct),

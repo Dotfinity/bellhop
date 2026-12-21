@@ -60,7 +60,7 @@ internal static class DeadLetters
             await store.CancelJobAsync(id, "operator", Ct);
         }
 
-        (await store.MarkJobSucceededAsync(id, token, Node, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, token, Node, null, null, Ct)).Should().NotBeNull();
         (store.Job(id).State, store.Job(id).CancellationRequested).Should().Be((JobState.Succeeded, requested));
         return id;
     }

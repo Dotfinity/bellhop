@@ -233,7 +233,7 @@ public sealed class JobResultTests
             var id = (await node.Client.EnqueueAsync(new GatedResultJob(1, 500), ct: Ct)).JobId;
             await node.RunUntilAsync(() => gate.Running == 1, "the handler started");
             var theirs = StoredResult.Of("\"theirs\"");
-            (await store.MarkJobSucceededWithResultAsync(id, claims.Single().LeaseToken, "another-node", null, theirs, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(id, claims.Single().LeaseToken, "another-node", null, theirs, Ct)).Should().NotBeNull();
 
             gate.Release(1);
             await node.RunUntilAsync(() => node.Logged("JobCompletionRefused").Count == 1, "the stale run's success write was refused");

@@ -254,7 +254,7 @@ public sealed class ContinuationPropertyTests
             switch (random.Next(5))
             {
                 case 0 or 1:
-                    await Store.MarkJobSucceededAsync(id, token, "runner", null, Ct);
+                    await Store.MarkJobSucceededAsync(id, token, "runner", null, null, Ct);
                     return "succeed";
                 case 2:
                     await Store.MarkJobFailedAsync(id, token, "runner", _failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed, null, Ct);

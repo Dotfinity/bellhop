@@ -761,8 +761,8 @@ public sealed class EnqueueTests
         public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
             _inner.RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct);
 
-        public Task<ResolvedContinuations?> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-            _inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct);
+        public Task<ResolvedContinuations?> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct) =>
+            _inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, result, ct);
 
         public Task<ResolvedContinuations?> MarkJobFailedAsync(
             JobId jobId, string leaseToken, string node, JobFailure failure, TimeSpan? retryDelay, JobTransitionReason reason, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
@@ -976,9 +976,6 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<JobCreation>>([]);
-
-        public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult result, CancellationToken ct) =>
-            _inner.MarkJobSucceededWithResultAsync(jobId, leaseToken, node, parameters, result, ct);
 
         public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct) => _inner.GetJobResultAsync(jobId, ct);
 

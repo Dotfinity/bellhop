@@ -360,7 +360,7 @@ internal static class BatchStoreChecks
         (await BatchAsync(s, b.Id)).State.Should().Be(BatchState.Open);
 
         other ??= await s.ClaimAsync(b.Members[1]);
-        var last = (await s.Store.MarkJobSucceededAsync(b.Members[1], other.LeaseToken, "runner", null, Ct))!;
+        var last = (await s.Store.MarkJobSucceededAsync(b.Members[1], other.LeaseToken, "runner", null, null, Ct))!;
 
         var succeeded = end == MemberEnd.Succeeded;
         var batch = await BatchAsync(s, b.Id);
@@ -572,7 +572,7 @@ internal static class BatchStoreChecks
         deletion.Continuations.Jobs.Select(j => (j.Id, j.State)).Should().Equal((d, JobState.Cancelled), (e, JobState.Cancelled));
         (await LastAsync(s, d)).Should().Be((JobState.Cancelled, JobTransitionReason.ParentRemoved, "deleter"));
         (await LastAsync(s, e)).Should().Be((JobState.Cancelled, JobTransitionReason.ParentCancelled, "deleter"));
-        (await s.Store.MarkJobSucceededAsync(p, claim.LeaseToken, "runner", null, Ct))!.Jobs.Should().BeEmpty("its continuation is gone");
+        (await s.Store.MarkJobSucceededAsync(p, claim.LeaseToken, "runner", null, null, Ct))!.Jobs.Should().BeEmpty("its continuation is gone");
     }
 
     public static async Task RemovingADeadLetteredParentByRetention_CancelsItsAwaitingContinuationsAndThoseBelow_InTheSameStepAsync(ContinuationStore s)
@@ -676,7 +676,7 @@ internal static class BatchStoreChecks
         var belowBatchContinuation = await s.AddAwaitingAsync(onSucceeded, ContinuationCondition.OnSuccess);
         var (first, second, third) = (b.Members[0], b.Members[1], b.Members[2]);
         var claim = await s.ClaimAsync(first);
-        await s.Store.MarkJobSucceededAsync(first, claim.LeaseToken, "runner", new Dictionary<string, string>(StringComparer.Ordinal) { ["cursor"] = "\"42\"" }, Ct);
+        await s.Store.MarkJobSucceededAsync(first, claim.LeaseToken, "runner", new Dictionary<string, string>(StringComparer.Ordinal) { ["cursor"] = "\"42\"" }, null, Ct);
         await s.Store.AddAsync(first, IJobIndex.TagIndex, Tag, Ct);
         await s.Store.AddAsync(second, "correlation", "order-7", Ct);
         var own = await s.AddAwaitingAsync(second, ContinuationCondition.OnSuccess);
@@ -966,7 +966,7 @@ internal static class BatchStoreChecks
     private static async Task<ResolvedContinuations> SucceedAsync(ContinuationStore s, JobId id)
     {
         var claim = await s.ClaimAsync(id);
-        return (await s.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, Ct))!;
+        return (await s.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, null, Ct))!;
     }
 
     private static async Task<ResolvedContinuations> DeadLetterAsync(ContinuationStore s, JobId id)
@@ -1039,7 +1039,7 @@ internal static class BatchStoreChecks
             case MemberEnd.Succeeded:
             {
                 var claim = await s.ClaimAsync(id);
-                return (async () => (await s.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, Ct))!, "runner");
+                return (async () => (await s.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, null, Ct))!, "runner");
             }
 
             case MemberEnd.AttemptsExhausted or MemberEnd.RetryDeclined or MemberEnd.PermanentFailure or MemberEnd.Timeout:

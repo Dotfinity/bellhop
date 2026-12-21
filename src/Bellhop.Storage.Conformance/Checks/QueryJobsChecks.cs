@@ -313,7 +313,7 @@ internal static class QueryJobsChecks
         var finished = await s.CreateAsync();
         run = await ClaimAsync(s, finished);
         (await s.Store.SetJobProgressAsync(finished, run.LeaseToken, 1.0 / 3, null, Ct)).Should().BeTrue();
-        (await s.Store.MarkJobSucceededAsync(finished, run.LeaseToken, QueryStore.Node, null, Ct)).Should().NotBeNull();
+        (await s.Store.MarkJobSucceededAsync(finished, run.LeaseToken, QueryStore.Node, null, null, Ct)).Should().NotBeNull();
 
         var retried = await s.CreateAsync();
         run = await ClaimAsync(s, retried);

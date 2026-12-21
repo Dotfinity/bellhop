@@ -63,12 +63,12 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
         ["complete"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.MarkJobSucceededAsync(id, token, _node, null, Ct)).Should().NotBeNull();
+            return async () => (await store.MarkJobSucceededAsync(id, token, _node, null, null, Ct)).Should().NotBeNull();
         },
         ["complete with a result"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.MarkJobSucceededWithResultAsync(id, token, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
+            return async () => (await store.MarkJobSucceededAsync(id, token, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
         },
         ["fail for a retry"] = async (_, store) =>
         {

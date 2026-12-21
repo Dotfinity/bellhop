@@ -234,7 +234,7 @@ public sealed class RateLimitStoreTests(PostgresServer server)
         foreach (var job in running)
         {
             (await store.GetJobAsync(job.Job.Id, Ct))!.State.Should().Be(JobState.Processing, "a changed limit stops no running job");
-            (await store.MarkJobSucceededAsync(job.Job.Id, job.LeaseToken, job.Job.LeaseOwner!, null, Ct)).Should().NotBeNull("its claim is untouched");
+            (await store.MarkJobSucceededAsync(job.Job.Id, job.LeaseToken, job.Job.LeaseOwner!, null, null, Ct)).Should().NotBeNull("its claim is untouched");
         }
     }
 

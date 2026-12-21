@@ -201,7 +201,7 @@ public sealed class ThrottlePropertyTests
                 return;
             }
 
-            Sync(_store.MarkJobSucceededAsync(job.Id, job.Token!, job.Owner!, null, Ct)).Should().NotBeNull();
+            Sync(_store.MarkJobSucceededAsync(job.Id, job.Token!, job.Owner!, null, null, Ct)).Should().NotBeNull();
             job.State = JobState.Succeeded;
             job.Owner = null;
         }

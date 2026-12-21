@@ -307,7 +307,7 @@ public sealed class RetentionStoreTests(PostgresServer server)
 
         var ended = state switch
         {
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct),
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct),
             JobState.Cancelled => await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct),
             JobState.DeadLettered => await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct),
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Not a finished state."),

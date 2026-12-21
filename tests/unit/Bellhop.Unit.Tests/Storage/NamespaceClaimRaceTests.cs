@@ -118,7 +118,7 @@ public sealed class NamespaceClaimRaceTests
                 var end = random.Next(3);
                 var ended = end switch
                 {
-                    0 => await store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, node, null, Ct) is not null,
+                    0 => await store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, node, null, null, Ct) is not null,
                     1 => await store.ReleaseJobAsync(run.Job.Id, run.LeaseToken, node, Ct),
                     _ => await store.MarkJobFailedAsync(
                         run.Job.Id, run.LeaseToken, node, ConformanceJobs.Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct) is not null,
@@ -157,7 +157,7 @@ public sealed class NamespaceClaimRaceTests
         foreach (var run in held)
         {
             side.Holders.TryRemove(new KeyValuePair<JobId, string>(run.Job.Id, run.LeaseToken));
-            if (await store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, node, null, Ct) is null)
+            if (await store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, node, null, null, Ct) is null)
             {
                 violations.Enqueue($"{node} could not finish its own claim of {side.Name}'s job {run.Job.Id}");
             }
@@ -197,7 +197,7 @@ public sealed class NamespaceClaimRaceTests
                 violations.Enqueue($"the drain of {side.Name} claimed {claimed.Job.Payload}, which {side.Name} never created");
             }
 
-            await store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, node, null, Ct);
+            await store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, node, null, null, Ct);
         }
     }
 

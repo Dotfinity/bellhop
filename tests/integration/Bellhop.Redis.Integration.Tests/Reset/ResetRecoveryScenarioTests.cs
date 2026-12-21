@@ -205,7 +205,7 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         }
 
         await SampleAsync("claimed after the clear");
-        (await n1.Store.MarkJobSucceededAsync(j1, token, n1.Name, null, Ct)).Should().NotBeNull();
+        (await n1.Store.MarkJobSucceededAsync(j1, token, n1.Name, null, null, Ct)).Should().NotBeNull();
         await SampleAsync("j1 succeeded");
         if (await n1.ClaimAsync(_lease, _queue) is { } last)
         {

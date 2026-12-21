@@ -114,7 +114,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
             async (slot, claimed, ct) =>
             {
                 await Task.Delay(slot.Random.Next(0, 2), ct);
-                (await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, ct)).Should().NotBeNull();
+                (await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, null, ct)).Should().NotBeNull();
             },
             // Until the audit holds enough claims of the key for the empty claims to race many arrivals, however slowly a
             // loaded machine produces and claims; under the gate's load the slots claimed about 6 a second.
@@ -161,7 +161,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
                 var retry = slot.Random.Next(100) < 70;
                 (retry
                     ? await slot.Store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, ct)
-                    : await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, ct)).Should().NotBeNull();
+                    : await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, null, ct)).Should().NotBeNull();
             },
             // The windows admit only about one start more than the 8 jobs in 4.5 seconds, and fewer on a loaded machine,
             // so the run goes on until a retry has started too.
@@ -213,7 +213,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
             async (slot, claimed, ct) =>
             {
                 await Task.Delay(slot.Random.Next(10, 40), ct);
-                if (await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, ct) is null)
+                if (await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, null, ct) is null)
                 {
                     Interlocked.Increment(ref lostRuns);
                 }
@@ -262,7 +262,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
         await slots.RunAsync(
             Claim,
             async (slot, claimed, ct) =>
-                (await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, ct)).Should().NotBeNull("a changed rate limit stops no running job"),
+                (await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, null, ct)).Should().NotBeNull("a changed rate limit stops no running job"),
             () => Task.FromResult(DateTime.UtcNow > stopAt),
             runFor + _timeout,
             async ct =>
@@ -286,7 +286,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
         switch (slot.Random.Next(100))
         {
             case < 40:
-                await store.MarkJobSucceededAsync(id, token, node, null, ct);
+                await store.MarkJobSucceededAsync(id, token, node, null, null, ct);
                 break;
             case < 60:
                 await store.MarkJobFailedAsync(id, token, node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, ct);
@@ -299,7 +299,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
                 // comes first.
                 await db.ExecuteAsync($"UPDATE bellhop.jobs SET lease_expires_at = now() - interval '1 second' WHERE id = {PostgresJobs.Number(id)} AND lease_token = '{token}'");
                 await Task.Delay(slot.Random.Next(0, 10), ct);
-                await store.MarkJobSucceededAsync(id, token, node, null, ct);
+                await store.MarkJobSucceededAsync(id, token, node, null, null, ct);
                 break;
             case < 92:
                 await store.ReleaseJobAsync(id, token, node, ct);

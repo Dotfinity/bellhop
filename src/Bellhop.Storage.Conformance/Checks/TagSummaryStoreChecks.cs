@@ -170,7 +170,7 @@ internal static class TagSummaryStoreChecks
             [("created", 1L, 0L, 0L), ("added:by-handler", 1L, 0L, 0L)], "the counts are read when the call is made, so a requeued job is dead-lettered no more");
 
         var again = await s.ClaimAsync(id);
-        (await store.MarkJobSucceededAsync(id, again.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, again.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
         (await CountsAsync(store)).Should().BeEquivalentTo(
             [("created", 1L, 1L, 0L), ("added:by-handler", 1L, 1L, 0L)], "the handler's tag stays with the job, which has succeeded");
     }
@@ -279,7 +279,7 @@ internal static class TagSummaryStoreChecks
     {
         var inA = await CreateAsync(a, ["shared", "a-only"]);
         var token = (await a.ClaimJobByIdAsync(inA, "runner", ContinuationStore.Lease, Ct)).Claimed!.LeaseToken;
-        (await a.MarkJobSucceededAsync(inA, token, "runner", null, Ct)).Should().NotBeNull();
+        (await a.MarkJobSucceededAsync(inA, token, "runner", null, null, Ct)).Should().NotBeNull();
         var inB = new[] { await CreateAsync(b, ["shared", "b-only"]), await CreateAsync(b, ["shared"]) };
 
         (await CountsAsync(a)).Should().BeEquivalentTo([("shared", 1L, 1L, 0L), ("a-only", 1L, 1L, 0L)], "A lists only its own jobs' tags");

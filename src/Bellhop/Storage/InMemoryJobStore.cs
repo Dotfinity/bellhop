@@ -426,36 +426,6 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <inheritdoc/>
     public Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        SucceedAsync(jobId, leaseToken, node, parameters, result: null, ct);
-
-    /// <inheritdoc/>
-    public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        IReadOnlyDictionary<string, string>? parameters,
-        StoredResult result,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(result);
-        return SucceedAsync(jobId, leaseToken, node, parameters, result, ct);
-    }
-
-    /// <inheritdoc/>
-    public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            return Task.FromResult(_jobs.GetValueOrDefault(jobId)?.Result);
-        }
-    }
-
-    // A success without a result leaves the stored one as it is: only a requeue, which clears it, lets a job succeed again.
-    private Task<ResolvedContinuations?> SucceedAsync(
         JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -474,12 +444,25 @@ public sealed class InMemoryJobStore : IJobStore
             var now = Now();
             job.State = JobState.Succeeded;
             job.Parameters = stored ?? job.Parameters;
+            // Null keeps the stored one: only a requeue lets a job succeed again, and it clears the result.
             job.Result = result ?? job.Result;
             job.LeaseOwner = null;
             job.LeaseToken = null;
             job.LeaseExpiresAt = null;
             job.Record(JobState.Processing, JobState.Succeeded, now, node, JobTransitionReason.Succeeded);
             return Task.FromResult<ResolvedContinuations?>(Finished(job, now, node));
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult(_jobs.GetValueOrDefault(jobId)?.Result);
         }
     }
 

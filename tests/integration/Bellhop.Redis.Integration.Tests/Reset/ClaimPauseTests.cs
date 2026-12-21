@@ -52,7 +52,7 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
         var earlier = (await stores[0].CreateOccurrenceAsync(Occurrence(_queued, null, OverlapPolicy.Queue), "setup", Ct)).Job!;
         (await stores[0].CreateOccurrenceAsync(Occurrence(_queued, null, OverlapPolicy.Queue), "setup", Ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting);
         var token = (await stores[0].ClaimJobByIdAsync(earlier.Id, "setup", _lease, Ct)).Claimed!.LeaseToken;
-        (await stores[0].MarkJobSucceededAsync(earlier.Id, token, "setup", null, Ct)).Should().NotBeNull();
+        (await stores[0].MarkJobSucceededAsync(earlier.Id, token, "setup", null, null, Ct)).Should().NotBeNull();
 
         var seen = (await Scope.GenerationAsync()).Marker!.Value;
         await LoseAsync(loss, seen);

@@ -101,11 +101,11 @@ public sealed class TransitionHistoryTests
                         var (job, (owner, token)) = random.Pick(held.ToList());
                         if (random.Next(4) == 0)
                         {
-                            (await store.MarkJobSucceededAsync(job, token + "-stale", owner, null, Ct)).Should().BeNull("a write under another token changes nothing");
+                            (await store.MarkJobSucceededAsync(job, token + "-stale", owner, null, null, Ct)).Should().BeNull("a write under another token changes nothing");
                             break;
                         }
 
-                        (await store.MarkJobSucceededAsync(job, token, owner, null, Ct)).Should().NotBeNull();
+                        (await store.MarkJobSucceededAsync(job, token, owner, null, null, Ct)).Should().NotBeNull();
                         expected[job].Add((JobState.Processing, JobState.Succeeded, JobTransitionReason.Succeeded, owner, now));
                         held.Remove(job);
                         break;

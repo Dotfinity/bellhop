@@ -512,7 +512,7 @@ public sealed class RetentionStoreTests
 
         var ended = state switch
         {
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, DeadLetters.Node, null, Ct),
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, DeadLetters.Node, null, null, Ct),
             JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
             JobState.Cancelled => await store.MarkJobCancelledAsync(id, token, DeadLetters.Node, null, null, Ct),
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Not a finished state."),

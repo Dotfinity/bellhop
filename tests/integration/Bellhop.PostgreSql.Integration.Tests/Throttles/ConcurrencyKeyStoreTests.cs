@@ -55,7 +55,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
         (waiting.State, waiting.Attempt, waiting.RetryAt, waiting.LeaseOwner).Should().Be((JobState.Enqueued, 0, (DateTimeOffset?)null, (string?)null));
         (await store.GetJobHistoryAsync(blocked, Ct))!.Should().ContainSingle("waiting for a key records no transition");
 
-        (await store.MarkJobSucceededAsync(first, holder.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(first, holder.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         var next = (await store.ClaimJobAsync(Claim("node-b"), Ct))!;
         (next.Job.Id, next.Job.Attempt, next.Job.ConcurrencyKey).Should().Be((blocked, 1, _key), "its attempt counts the claim only, not the wait");
     }
@@ -104,7 +104,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
         switch (ending)
         {
             case "succeeded":
-                (await store.MarkJobSucceededAsync(held, holder.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+                (await store.MarkJobSucceededAsync(held, holder.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
                 break;
             case "failed with a retry":
                 (await store.MarkJobFailedAsync(held, holder.LeaseToken, "node-a", _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
@@ -163,7 +163,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
         {
             (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull($"{3 - ended} jobs hold the key, at least the new Max of 1");
             var holder = holders[ended];
-            (await store.MarkJobSucceededAsync(holder.Job.Id, holder.LeaseToken, holder.Job.LeaseOwner!, null, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(holder.Job.Id, holder.LeaseToken, holder.Job.LeaseOwner!, null, null, Ct)).Should().NotBeNull();
         }
 
         (await store.ClaimJobAsync(Claim(), Ct)).Should().NotBeNull("none holds the key now");
@@ -201,7 +201,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
         (await store.ClaimJobAsync(Claim("node-b", 2), Ct))!.Job.Id.Should().Be(longRunning[3]);
         (await store.ClaimJobAsync(Claim("node-b", 2), Ct)).Should().BeNull();
 
-        (await store.MarkJobSucceededAsync(a1.Job.Id, a1.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(a1.Job.Id, a1.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         (await store.ClaimJobAsync(Claim("node-a", 2), Ct))!.Job.Id.Should().Be(longRunning[4], "a LongRunning slot of node-a is free again");
         (await db.ScalarAsync<long>(
             $"SELECT count(*) FROM bellhop.jobs WHERE state = {(int)JobState.Processing} AND long_running AND lease_owner = 'node-a'")).Should().Be(2);
@@ -245,7 +245,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.throttle_starts")).Should().Be(1, "a claim by id records a start");
         (await store.ClaimJobByIdAsync(inline, "node-a", _lease, Ct)).Outcome.Should().Be(
             JobClaimByIdOutcome.ConcurrencyKeyHeld, "its key and its rate both hold it back, and the key is judged first");
-        (await store.MarkJobSucceededAsync(holder.Job.Id, holder.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(holder.Job.Id, holder.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         (await store.ClaimJobByIdAsync(inline, "node-a", _lease, Ct)).Outcome.Should().Be(
             JobClaimByIdOutcome.RateLimitReached, "the claim by id took api's one start in the window");
         (await store.GetJobAsync(inline, Ct))!.State.Should().Be(JobState.Enqueued, "a refused job is left as it is");
@@ -397,7 +397,7 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
         holder.Job.Id.Should().Be(first, "a job with a key ahead by priority is claimed first, however the store claimed before");
         (await store.ClaimJobAsync(Claim(), Ct))!.Job.Id.Should().Be(rateKeyed, "the second waits for the key, so the next by priority is claimed");
         (await store.ClaimJobAsync(Claim(), Ct))!.Job.Id.Should().Be(plain[2]);
-        (await store.MarkJobSucceededAsync(first, holder.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(first, holder.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         (await store.ClaimJobAsync(Claim(), Ct))!.Job.Id.Should().Be(second, "the key is free again and its job is ahead by priority");
         (await store.ClaimJobAsync(Claim(), Ct))!.Job.Id.Should().Be(plain[3]);
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull();

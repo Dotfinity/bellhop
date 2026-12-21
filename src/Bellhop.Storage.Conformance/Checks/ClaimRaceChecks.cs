@@ -165,7 +165,7 @@ internal static class ClaimRaceChecks
             foreach (var (id, maxAttempts) in claimed.Where(c => c.MaxAttempts > 1))
             {
                 var again = (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed!;
-                (await store.MarkJobSucceededAsync(id, again.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+                (await store.MarkJobSucceededAsync(id, again.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
             }
         }
     }
@@ -192,7 +192,7 @@ internal static class ClaimRaceChecks
         next.LeaseToken.Should().NotBe(old, "a store never issues the same lease token twice");
         await RefusedAsync(store, id, old, "another claim holds the job");
         (await store.RenewLeaseAsync(id, next.LeaseToken, Lease, Ct)).Should().NotBeNull("the new claim holds the job");
-        (await store.MarkJobSucceededAsync(id, next.LeaseToken, "runner-2", null, Ct)).Should().NotBeNull("the new claim holds the job");
+        (await store.MarkJobSucceededAsync(id, next.LeaseToken, "runner-2", null, null, Ct)).Should().NotBeNull("the new claim holds the job");
         var job = await store.GetJobAsync(id, Ct);
         (job!.State, job.Attempt).Should().Be((JobState.Succeeded, 2));
     }
@@ -213,7 +213,7 @@ internal static class ClaimRaceChecks
         var results = (await store.GetCapabilitiesAsync(Ct)).HasFlag(StoreCapabilities.ResultStorage);
         List<(string Write, Func<JobId, string, Task<bool>> Accepted)> writes =
         [
-            ("succeed", async (id, old) => await store.MarkJobSucceededAsync(id, old, "runner", null, Ct) is not null),
+            ("succeed", async (id, old) => await store.MarkJobSucceededAsync(id, old, "runner", null, null, Ct) is not null),
             ("retry", async (id, old) => await store.MarkJobFailedAsync(id, old, "runner", ConformanceJobs.Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct) is not null),
             ("dead-letter", async (id, old) => await store.MarkJobFailedAsync(id, old, "runner", ConformanceJobs.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null),
             ("cancel", async (id, old) => await store.MarkJobCancelledAsync(id, old, "runner", null, null, Ct) is not null),
@@ -224,7 +224,7 @@ internal static class ClaimRaceChecks
         if (results)
         {
             writes.Insert(1, ("succeed with a result", async (id, old) =>
-                await store.MarkJobSucceededWithResultAsync(id, old, "runner", null, StoredResult.Of("{\"Sum\":3}"), Ct) is not null));
+                await store.MarkJobSucceededAsync(id, old, "runner", null, StoredResult.Of("{\"Sum\":3}"), Ct) is not null));
         }
 
         foreach (var (write, accepted) in writes)
@@ -249,7 +249,7 @@ internal static class ClaimRaceChecks
 
             // The round ends with no lease held, so the next round's expiry ends only its own job's lease.
             (await other.RenewLeaseAsync(id, next.LeaseToken, Lease, Ct)).Should().NotBeNull("{0}: the new claim holds the job", write);
-            (await other.MarkJobSucceededAsync(id, next.LeaseToken, "runner-2", null, Ct)).Should().NotBeNull("{0}: the new claim holds the job", write);
+            (await other.MarkJobSucceededAsync(id, next.LeaseToken, "runner-2", null, null, Ct)).Should().NotBeNull("{0}: the new claim holds the job", write);
             var done = (await store.GetJobAsync(id, Ct))!;
             (done.State, done.Attempt).Should().Be((JobState.Succeeded, 2), write);
             var last = (await store.GetJobHistoryAsync(id, Ct))!;
@@ -262,7 +262,7 @@ internal static class ClaimRaceChecks
     private static async Task RefusedAsync(IJobStore store, JobId id, string token, string because)
     {
         (await store.RenewLeaseAsync(id, token, Lease, Ct)).Should().BeNull("the old token cannot renew: {0}", because);
-        (await store.MarkJobSucceededAsync(id, token, "runner", null, Ct)).Should().BeNull("the old token cannot complete: {0}", because);
+        (await store.MarkJobSucceededAsync(id, token, "runner", null, null, Ct)).Should().BeNull("the old token cannot complete: {0}", because);
         (await store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct))
             .Should().BeNull("the old token cannot retry: {0}", because);
         (await store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))

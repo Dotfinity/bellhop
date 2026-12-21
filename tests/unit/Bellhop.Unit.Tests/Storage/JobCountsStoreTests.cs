@@ -87,7 +87,7 @@ public sealed class JobCountsStoreTests
         var id = await InStateAsync((InMemoryJobStore)store, clock, JobState.Succeeded);
         (await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", [store.Job(id).Queue], ["PlainJob"], _lease), Ct))!;
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         (await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
 
         var counts = await store.GetJobCountsAsync(_window, Ct);

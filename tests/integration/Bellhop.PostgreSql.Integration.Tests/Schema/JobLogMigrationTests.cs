@@ -80,7 +80,7 @@ public sealed class JobLogMigrationTests(PostgresServer server)
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", PostgresJobs.Payload, "default"), "client", Ct)).JobId;
         var run = (await store.ClaimJobByIdAsync(id, "runner", TimeSpan.FromMinutes(1), Ct)).Claimed!;
         await CapturedLog.AppendAsync(store, id, run.LeaseToken, "one", "two", "three");
-        (await store.MarkJobSucceededAsync(id, run.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(id, run.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
         return id;
     }
 

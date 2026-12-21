@@ -111,7 +111,7 @@ internal sealed class OccurrenceStore
                 break;
             case JobState.Succeeded:
                 await RunningAsync(id);
-                (await Store.MarkJobSucceededAsync(id, _tokens[id], Worker, null, Ct)).Should().NotBeNull();
+                (await Store.MarkJobSucceededAsync(id, _tokens[id], Worker, null, null, Ct)).Should().NotBeNull();
                 break;
             case JobState.Failed:
                 await RunningAsync(id);

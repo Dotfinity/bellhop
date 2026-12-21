@@ -389,7 +389,7 @@ public sealed class BatchRemovalRaceTests(PostgresServer server)
             var claim = (await store.ClaimJobByIdAsync(member, "runner", _lease, Ct)).Claimed!;
             _ = completed && i == 1
                 ? await store.MarkJobFailedAsync(member, claim.LeaseToken, "runner", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)
-                : await store.MarkJobSucceededAsync(member, claim.LeaseToken, "runner", null, Ct);
+                : await store.MarkJobSucceededAsync(member, claim.LeaseToken, "runner", null, null, Ct);
         }
 
         (await store.GetBatchAsync(creation.BatchId!, Ct))!.State.Should().Be(completed ? BatchState.Completed : BatchState.Succeeded);

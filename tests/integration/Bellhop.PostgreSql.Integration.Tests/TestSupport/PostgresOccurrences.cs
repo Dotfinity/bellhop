@@ -105,7 +105,7 @@ internal sealed class PostgresOccurrences(TestDatabase db, PostgreSqlJobStore st
                 break;
             case JobState.Succeeded:
                 await RunningAsync(id);
-                (await store.MarkJobSucceededAsync(id, _tokens[id], Worker, null, Ct)).Should().NotBeNull();
+                (await store.MarkJobSucceededAsync(id, _tokens[id], Worker, null, null, Ct)).Should().NotBeNull();
                 break;
             case JobState.Failed:
                 await RunningAsync(id);

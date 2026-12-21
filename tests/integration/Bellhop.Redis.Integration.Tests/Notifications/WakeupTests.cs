@@ -97,7 +97,7 @@ public sealed class WakeupTests(RedisServer server) : RedisTest(server)
 
             var ids = (await store.CreateJobsAsync([new NewJob("PlainJob", "{}", "default"), new NewJob("PlainJob", "{}", "default")], "node-a", Ct)).Select(c => c.JobId).ToList();
             var first = (await store.ClaimJobAsync(claim, Ct))!;
-            (await store.MarkJobSucceededAsync(first.Job.Id, first.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(first.Job.Id, first.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
             var second = (await store.ClaimJobAsync(claim, Ct))!;
             (await store.MarkJobFailedAsync(second.Job.Id, second.LeaseToken, "node-a", failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
             Scope.PassTime(TimeSpan.FromSeconds(20));

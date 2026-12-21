@@ -108,10 +108,11 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         string leaseToken,
         string node,
         IReadOnlyDictionary<string, string>? parameters,
+        StoredResult? result,
         CancellationToken ct)
     {
         Called(nameof(MarkJobSucceededAsync));
-        return Inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct);
+        return Inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, result, ct);
     }
 
     public virtual Task<ResolvedContinuations?> MarkJobFailedAsync(
@@ -468,18 +469,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
     {
         Called(nameof(CreateJobsAsync));
         return Inner.CreateJobsAsync(jobs, node, ct);
-    }
-
-    public virtual Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        IReadOnlyDictionary<string, string>? parameters,
-        StoredResult result,
-        CancellationToken ct)
-    {
-        Called(nameof(MarkJobSucceededWithResultAsync));
-        return Inner.MarkJobSucceededWithResultAsync(jobId, leaseToken, node, parameters, result, ct);
     }
 
     public virtual Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct)

@@ -55,8 +55,8 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
     public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
         inner.RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct);
 
-    public Task<ResolvedContinuations?> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct);
+    public Task<ResolvedContinuations?> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct) =>
+        inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, result, ct);
 
     public Task<ResolvedContinuations?> MarkJobFailedAsync(
         JobId jobId, string leaseToken, string node, JobFailure failure, TimeSpan? retryDelay, JobTransitionReason reason, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
@@ -284,9 +284,6 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
 
     public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct) =>
         inner.CreateJobsAsync(jobs, node, ct);
-
-    public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult result, CancellationToken ct) =>
-        inner.MarkJobSucceededWithResultAsync(jobId, leaseToken, node, parameters, result, ct);
 
     public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct) => inner.GetJobResultAsync(jobId, ct);
 

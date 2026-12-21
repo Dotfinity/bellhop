@@ -113,7 +113,7 @@ internal static class OperateApiChecks
             {
                 case RecurringJobOutcomeKind.Succeeded:
                     var claimed = (await api.Store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
-                    (await api.Store.MarkJobSucceededAsync(id, claimed.LeaseToken, _node, null, Ct)).Should().NotBeNull();
+                    (await api.Store.MarkJobSucceededAsync(id, claimed.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
                     break;
                 case RecurringJobOutcomeKind.DeadLettered:
                     var run = (await api.Store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;

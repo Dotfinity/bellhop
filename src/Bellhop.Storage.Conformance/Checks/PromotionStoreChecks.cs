@@ -221,7 +221,7 @@ internal static class PromotionStoreChecks
         (await store.ClaimJobByIdAsync(processing, Runner, Lease, Ct)).Claimed.Should().NotBeNull();
         var succeeded = await RequeuedAheadAsync(store, TimeSpan.FromSeconds(28));
         var claim = (await store.ClaimJobByIdAsync(succeeded, Runner, Lease, Ct)).Claimed!;
-        (await store.MarkJobSucceededAsync(succeeded, claim.LeaseToken, Runner, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobSucceededAsync(succeeded, claim.LeaseToken, Runner, null, null, Ct)).Should().NotBeNull();
 
         var (deletedScheduled, _) = await ScheduledAsync(store, TimeSpan.FromSeconds(30));
         (await store.DeleteJobAsync(deletedScheduled, Client, Ct)).Should().NotBeNull();

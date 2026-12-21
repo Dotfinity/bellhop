@@ -287,7 +287,7 @@ public sealed class NamespaceRaceTests(PostgresServer server)
             switch (choice)
             {
                 case < 45:
-                    await store.MarkJobSucceededAsync(id, token, node, null, ct);
+                    await store.MarkJobSucceededAsync(id, token, node, null, null, ct);
                     break;
                 case < 70:
                     await store.MarkJobFailedAsync(id, token, node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, ct);
@@ -302,7 +302,7 @@ public sealed class NamespaceRaceTests(PostgresServer server)
                         CultureInfo.InvariantCulture,
                         $"UPDATE bellhop.jobs SET lease_expires_at = now() - interval '1 second' WHERE id = {PostgresJobs.Number(id)} AND lease_token = '{token}'"));
                     await Task.Delay(slot.Random.Next(0, 10), ct);
-                    await store.MarkJobSucceededAsync(id, token, node, null, ct);
+                    await store.MarkJobSucceededAsync(id, token, node, null, null, ct);
                     break;
                 default:
                     await store.MarkJobFailedAsync(id, token, node, _failure, null, JobTransitionReason.AttemptsExhausted, null, ct);

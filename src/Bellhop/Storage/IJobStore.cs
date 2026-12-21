@@ -321,11 +321,18 @@ public interface IJobStore : IJobIndex
 
     /// <summary>
     /// Marks a <see cref="JobState.Processing"/> job held under the given lease token <see cref="JobState.Succeeded"/>,
-    /// ends its lease, stores the run's parameters when given, and records the move with reason
+    /// ends its lease, stores the run's parameters and result when given, and records the move with reason
     /// <see cref="JobTransitionReason.Succeeded"/>. Reads the store's clock once. Resolves the job's awaiting
     /// continuations in the same atomic step, as the interface's remarks say.
     /// </summary>
-    /// <remarks>A call whose outcome is unknown may have marked the job; repeating it then returns null.</remarks>
+    /// <remarks>
+    /// <para>A call whose outcome is unknown may have marked the job; repeating it then returns null.</para>
+    /// <para>
+    /// A result is stored in the same atomic step as the mark, so <see cref="GetJobResultAsync"/> can read it from the
+    /// moment the job reads as succeeded. Only a store that reports <see cref="StoreCapabilities.ResultStorage"/> is
+    /// given one.
+    /// </para>
+    /// </remarks>
     /// <param name="jobId">The job's id.</param>
     /// <param name="leaseToken">The token of the claim whose run succeeded.</param>
     /// <param name="node">The id of the node that ran it.</param>
@@ -334,18 +341,24 @@ public interface IJobStore : IJobIndex
     /// stored ones as they are. Each key is 1 to <see cref="JobParameters.MaxKeyLength"/> characters with no control
     /// character and no white space at either end, and each value is a JSON document that is not empty or white space.
     /// </param>
+    /// <param name="result">
+    /// The run's result, or the mark that it was dropped for size, which replaces any the job had; null = no result.
+    /// </param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
     /// Once the job is marked, the continuations the call resolved, possibly none; null, with nothing changed, when it is
     /// unknown, not processing, or held under another token.
     /// </returns>
-    /// <exception cref="ArgumentNullException">An argument other than <paramref name="parameters"/> is null.</exception>
+    /// <exception cref="ArgumentNullException">
+    /// An argument other than <paramref name="parameters"/> and <paramref name="result"/> is null.
+    /// </exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="node"/> is not a valid node id, or a parameter's key or value is not one every store can keep.
     /// </exception>
+    /// <exception cref="NotSupportedException"><paramref name="result"/> is given and the store does not keep results.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct);
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct);
 
     /// <summary>
     /// Ends the failed attempt of a <see cref="JobState.Processing"/> job held under the given lease token. With a retry
@@ -1795,39 +1808,6 @@ public interface IJobStore : IJobIndex
     /// <exception cref="NotSupportedException">The store cannot keep something a job asks for; nothing was stored.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Marks a job succeeded as <see cref="MarkJobSucceededAsync"/> does, continuations included, and in the same atomic
-    /// step stores the run's result, or the mark that it was dropped for size, in place of any the job had. So the result
-    /// can be read (<see cref="GetJobResultAsync"/>) from the moment the job reads as succeeded.
-    /// </summary>
-    /// <remarks>
-    /// A run whose lease was taken over, by another token or because the job is no longer processing, changes nothing
-    /// and stores no result. Only a store that reports <see cref="StoreCapabilities.ResultStorage"/> is asked to keep one.
-    /// </remarks>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="leaseToken">The token of the claim whose run succeeded.</param>
-    /// <param name="node">The id of the node that ran it.</param>
-    /// <param name="parameters">As for <see cref="MarkJobSucceededAsync"/>.</param>
-    /// <param name="result">The run's result, or the mark that it was dropped for size.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// Once the job is marked, the continuations the call resolved, possibly none; null, with nothing changed, when it is
-    /// unknown, not processing, or held under another token.
-    /// </returns>
-    /// <exception cref="ArgumentNullException">An argument other than <paramref name="parameters"/> is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="node"/> is not a valid node id, or a parameter's key or value is not one every store can keep.
-    /// </exception>
-    /// <exception cref="NotSupportedException">The store does not keep results.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        IReadOnlyDictionary<string, string>? parameters,
-        StoredResult result,
-        CancellationToken ct);
 
     /// <summary>
     /// Reads what the job's last success stored: its result, or the mark that it was dropped for size. Changes nothing.

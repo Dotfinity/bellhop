@@ -41,7 +41,7 @@ public abstract class ResultConformance : StoreConformance
     public Task ASuccessWriteTheLeaseDoesNotCover_ChangesNothing_AndStoresNoResult() =>
         ContinuationCheckAsync(ResultStoreChecks.ASuccessWriteTheLeaseDoesNotCover_ChangesNothing_AndStoresNoResultAsync, StoreCapabilities.ResultStorage);
 
-    /// <summary>Parameters and continuations are resolved as MarkJobSucceededAsync resolves them.</summary>
+    /// <summary>A success with a result stores parameters and resolves continuations as one without does.</summary>
     [Fact]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-128")]
@@ -50,7 +50,7 @@ public abstract class ResultConformance : StoreConformance
     public Task ParametersAndContinuations_AreResolvedAsMarkJobSucceededResolvesThem() =>
         ContinuationCheckAsync(ResultStoreChecks.ParametersAndContinuations_AreResolvedAsMarkJobSucceededResolvesThemAsync, StoreCapabilities.ResultStorage);
 
-    /// <summary>The arguments are checked.</summary>
+    /// <summary>The arguments are checked, and a null result is accepted and stores none.</summary>
     [Fact]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "TECH-31")]

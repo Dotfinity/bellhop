@@ -98,7 +98,7 @@ public sealed class ClaimCostTests(RedisServer server) : RedisTest(server)
         {
             var claimed = await store.ClaimJobAsync(claim, Ct);
             claimed.Should().NotBeNull();
-            (await store.MarkJobSucceededAsync(claimed!.Job.Id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+            (await store.MarkJobSucceededAsync(claimed!.Job.Id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         }
     }
 }

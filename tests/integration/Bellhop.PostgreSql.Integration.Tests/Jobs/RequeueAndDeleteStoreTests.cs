@@ -296,7 +296,7 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
         (await store.GetJobAsync(id, Ct)).Should().BeEquivalentTo(before);
         (await store.GetJobHistoryAsync(id, Ct))!.Should().HaveCount(transitions);
         (await store.CountAsync(IJobIndex.TagIndex, "team:billing", Ct)).Should().Be(1, "the job's index entries stay with it");
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull("its handler's outcome is written as usual");
+        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull("its handler's outcome is written as usual");
         (await store.DeleteJobAsync(id, "operator", Ct))!.Job.State.Should().Be(JobState.Succeeded, "once it has left processing it is deleted");
         (await store.GetJobAsync(id, Ct)).Should().BeNull();
     }
@@ -327,7 +327,7 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
             else
             {
                 (claimed.Job.Id, found!.Job.State).Should().Be((id, JobState.Processing), $"round {round}: a claimed job is never removed");
-                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull($"round {round}");
+                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull($"round {round}");
             }
         }
     }
@@ -456,7 +456,7 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
         {
             JobState.Processing => true,
             JobState.Failed => await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct) is not null,
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct) is not null,
             JobState.Cancelled => await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct) is not null,
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
         };
