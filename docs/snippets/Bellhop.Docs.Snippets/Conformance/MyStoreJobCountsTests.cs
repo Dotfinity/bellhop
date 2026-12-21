@@ -15,16 +15,25 @@ public sealed class MyStoreJobCountsTests : JobCountsConformance
     {
         var ct = TestContext.Current.CancellationToken;
         await using var store = await CreateStoreAsync(ct);
-        var id = (await store.Store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", ct)).JobId;
-        var claimed = (await store.Store.ClaimJobByIdAsync(id, "node-a", TimeSpan.FromMinutes(1), ct)).Claimed!;
-        await store.Store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, ct);
+        var succeeded = await ClaimedAsync(store.Store, ct);
+        await store.Store.MarkJobSucceededAsync(succeeded.Job.Id, succeeded.LeaseToken, "node-a", null, null, ct);
+        var failed = await ClaimedAsync(store.Store, ct);
+        var failure = new JobFailure("System.InvalidOperationException", "it failed", "at Somewhere()");
+        await store.Store.MarkJobFailedAsync(
+            failed.Job.Id, failed.LeaseToken, "node-a", failure, retryDelay: null, JobTransitionReason.AttemptsExhausted, null, ct);
         await store.PassTimeAsync(TimeSpan.FromDays(20 * 365), ct);
 
         var counts = await store.Store.GetJobCountsAsync(TimeSpan.MaxValue, ct);
 
-        Assert.Equal(1, counts.Succeeded);
+        Assert.Equal((1L, 1L, TimeSpan.MaxValue), (counts.Succeeded, counts.FailedAttempts, counts.Window));
     }
 
     protected override async Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => await MyConformanceStore.CreateAsync(ct);
+
+    private static async Task<ClaimedJob> ClaimedAsync(IJobStore store, CancellationToken ct)
+    {
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", ct)).JobId;
+        return (await store.ClaimJobByIdAsync(id, "node-a", TimeSpan.FromMinutes(1), ct)).Claimed!;
+    }
 }
 #endregion
