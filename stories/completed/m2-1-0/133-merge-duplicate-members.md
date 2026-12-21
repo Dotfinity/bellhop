@@ -17,6 +17,8 @@ the API; it ships as 1.0.0-rc.2.
 
 ## Notes
 
+Status: done (2026-12-21); the full gate runs once, after ST-135.
+
 - **The merged success write keeps `result` without a default**, as `parameters` beside it: a store's caller says null
   on purpose, and `ct` stays last and required like on every other member. `MarkJobSucceededAsync(id, token, node,
   parameters, result, ct)`.
