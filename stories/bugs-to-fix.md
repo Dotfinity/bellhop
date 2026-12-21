@@ -154,6 +154,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Known:** the same channel test support as `ChannelHttpClientTests` above, and another delivery whose attempt was not where the test looked in time. ST-074 changes no product code and no existing test project. Not investigated.
 - **Seen again:** a third sibling, in ST-108's gate on 2026-12-05 (`story/st-108`, tip bc1fcc61; `.claude/worktrees/st-108/artifacts/gate-final.log`): `ASameOriginRedirectThatWouldTurnThePostIntoAGet_IsNotFollowed_SoTheMessageIsNeverDropped_AndItIsARejection(type: Webhook, status: "303")`, whose delivery's LastError was "... channel did not answer within 10 s." instead of the 303 rejection, under other worktrees' gates. ST-108 moves only tests. The class passed alone straight after, 60/60 three times.
 - **Seen again:** a fourth sibling, in the dependency update's gate 2 on 2026-12-19 (net11.0): `ALoopbackHostThatIsItselfAnAllowlistEntry_IsSentTo(type: Webhook, host: "127.0.0.1")`, "Expected (delivery.State, delivery.Attempts) to be (Sent, 1), but found (Pending, 1)" (`ChannelOutboundRulesTests.cs:108`), the read-between-writes shape of `ChannelHttpClientTests` above. It passed in that update's gate 1 and alone three times straight after, on both targets. The owner deferred it on 2026-12-19. The log is `artifacts/deps-update-gate-2.log`.
+- **Seen again:** the third sibling with status "302", in a rerun of the core integration tests alone after ST-135's gate, on 2026-12-22 (net10.0, main 57c2ab4e): LastError was "... channel did not answer within 10 s." 96 ms into the test, so the fake clock passed the timeout before the answer came. The class then passed 10 of 10 alone. The log is `artifacts/rerun-core.log`.
 - **If it comes back:** check whether the sender ran at all in the 30 s (its loop, its clock) before treating it as the read-between-writes shape above.
 
 ### Core: `Nodes.CancelledLeaseTests.LeaseLostRunOfAJobCancelledOnRecovery_IsFencedWhenThePartitionHeals_AndItsAttemptRecordsTheLostLease`
@@ -265,3 +266,17 @@ Reads of the Redis store that ST-075's inventory at 1M jobs found to grow with t
 - **Cost:** the page counts each listed tag's Succeeded and DeadLettered jobs by reading the state of every job of the tag, one HGET per job of each listed tag (`RedisJobStore.GetTagSummariesAsync`, `CountOutcomesAsync`): 74k commands for one page of tags at 100k jobs.
 - **Known:** the SQL stores also probe each tagged job of the page, through an index entry and a lookup of the job, but in one statement; Redis sends a command per job. The page reads its counts only when it opens, after its actions and on Refresh. Counters per tag and outcome, kept by the scripts that change a job's state, would make it a read per tag. That is the decision ST-070's Notes leave open (tag counts as counters, a write on every state change on every store), and the same one as counters for the overview's counts by state.
 - **Decision needed:** counters, or a cap on the jobs counted per tag, or accept the cost.
+
+### SQL Server: `UniqueKeyConformanceReadCommittedSnapshotTests.ManySchedulesWithOneKeyUnderReplaceSchedule_StoreOneScheduledJob_AndEveryOtherAnswerReschedulesIt`, a create that ran out of deadlock retries
+
+- **Seen:** once, in ST-135's gate on 2026-12-21 (net10.0, main dc397ff5). The log is `artifacts/gate-st135.log`.
+- **Failure:** a `SqlException` "Transaction (Process ID 144) was deadlocked on lock resources with another process and has been chosen as the deadlock victim" from `RunCreateJobAsync`, after 24 s. The store runs a deadlocked create at most 5 times (`_maxDeadlockAttempts`), so one create lost every time.
+- **Known:** ST-130 to ST-135 do not change the create's code or SQL. The class passed 5 of 5 alone straight after. Not investigated.
+- **If it comes back:** take the deadlock graph and fix the lock order of the create that reschedules, rather than raising the retries.
+
+### PostgreSQL: `NotificationEvaluationStoreTests.FailuresOutsideTheWindow_DoNotCount`, no free local port
+
+- **Seen:** once, in the same gate (net10.0).
+- **Failure:** `SocketException` "Only one usage of each socket address ... is normally permitted" on connecting to the container: the machine had no free ephemeral port while every suite ran at once.
+- **Known:** the class passed 64 of 64 alone straight after.
+- **If it comes back:** count the connections the suites open, and pool or serialise the greediest one.
