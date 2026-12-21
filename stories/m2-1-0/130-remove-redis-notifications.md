@@ -29,7 +29,15 @@ to remove it on 2026-12-21, before 1.0.0. The Redis store's own wake-ups stay.
 - The `configure` argument of the PostgreSQL and SQL Server conformance adapters existed only for the removed test
   project, so it went too.
 - INV-501 and SCN-502 described only this feature and went with REQ-516 and REQ-517. ST-063 stays in the trace, owning
-  nothing, as other stories depend on it. The `specHash` in `specs/redis.modeled.json` was left as it was.
+  nothing, as other stories depend on it.
+- `specs/redis.modeled.json` and `specs/redis.findings.md` are stale until the next model run: their `specHash` names the
+  `specs/redis.json` the 2026-11-08 run checked, from before the four items were removed. It was not recomputed, since a
+  new hash would claim a model run that did not happen. No build, script or test reads it.
+- The remark on `StoreCapabilities.PushNotifications`, which let a store not wake nodes for a job created in the
+  application's transaction, went too. ST-063 added it for this feature only: PostgreSQL's NOTIFY is delivered at the
+  application's commit, and the Redis store has no transactional enqueue.
+- `CHANGELOG.md` still names the feature in the 1.0.0 entry ("with Redis or Valkey pub/sub wake-ups for the SQL
+  stores"). That line and a "Removed" entry are written when the branch is merged.
 - Event ids 4330 and 4331 are free again.
 
 **Verified**
