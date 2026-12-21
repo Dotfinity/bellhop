@@ -10,6 +10,13 @@ namespace Bellhop.Storage.Conformance;
 /// <remarks>
 /// A test that needs a capability the store does not report is skipped, naming the capability; one that checks what a
 /// store without a capability does is skipped for a store that reports it.
+/// <para>
+/// A class overrides a virtual test when its store keeps the contract but its engine legitimately differs, with a comment
+/// that says why; a difference of clock or precision belongs in the <see cref="ConformanceStore"/> instead. The override
+/// takes no test attribute: xUnit reads <c>[Fact]</c> or <c>[Theory]</c>, the data rows, the traits and the display name
+/// from the suite's method, and runs the override once in its place. A theory's data attributes repeated on the override
+/// run every row twice; a <c>[Trait]</c> on it adds to the suite's.
+/// </para>
 /// </remarks>
 public abstract class StoreConformance
 {

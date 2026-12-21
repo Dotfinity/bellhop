@@ -165,7 +165,7 @@ public sealed class MyStoreBatchTests : BatchConformance
 }
 ```
 
-Derive one for each of the 30 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
+Derive one for each of the 34 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's, each with its own `[Fact]` or `[Theory]`: the place for what only its engine does, such as the locks it takes.
 
 `ConformanceStore` and `StoreConformance` are in `Bellhop.Storage.Conformance`. The suites are in its area namespaces: `Jobs`, `Batches`, `Recurring`, `Notifications` and `Operations` (API keys, launches, node samples, tags and throttle keys).
 
@@ -183,8 +183,10 @@ xUnit runs the classes in parallel, and each test opens its own store, with `Ope
 | `ClaimByIdConformance` | Claiming one job by its id under the processing controls and throttles: the refusals and their order, the concurrency keys it holds and the starts it records for rate limits. |
 | `ClaimConformance` | Claimers on several nodes never give a job two claims, recovery on several nodes takes each expired lease back once and no live one, and a token taken back no longer moves its job. |
 | `ContinuationConformance` | Continuations and chains wait, resolve in the same write as their parent's outcome, cascade cancellations, and are refused where the contract forbids them. |
+| `JobCountsConformance` | The dashboard's job counts: every state is counted, zeros included, with the successes and failed attempts recorded later than the window's start by the store's time. A window that is not positive is refused, and counting changes nothing. |
 | `JobIndexConformance` | `IJobIndex` entries are added and removed once, also from several nodes at once, paged in one strict order and counted as paged. |
 | `JobLogConformance` | A job's captured log and progress: lines kept in order up to the limit, written only by the run that holds the job, and removed with it. |
+| `LastOutcomeConformance` | A recurring job's last outcome is recorded in the write that ends an occurrence's job, however it ends, or skips an occurrence. A requeue, a delete and the recurring job's removal leave it as it was. |
 | `LaunchConformance` | Dashboard launches are recorded under ids above every earlier one of their namespace, read back exactly, listed newest first, and pruned to the newest a record keeps in the same step, also when several nodes record at once. A launch touches no job and outlives the one it names. |
 | `NamespaceConformance` | Jobs and what belongs to them are kept per namespace, and the rest is shared by name. |
 | `NodeSampleConformance` | Node metrics samples read back exactly, ordered by node and time, one per node and time however often written, and a removal takes only samples older than its time, each once when removals race. |
@@ -192,15 +194,17 @@ xUnit runs the classes in parallel, and each test opens its own store, with `Ope
 | `NotificationCooldownConformance` | A rule's firing is pending, duplicate, capped or suppressed as its open cooldowns decide, by the store's time, and decided once when firings race. |
 | `NotificationEvaluationConformance` | Alert rules evaluated by the store alert each event once per rule version, and judge failure rate, queue depth and throttle starvation by the store's time. |
 | `NotificationEvaluationRaceConformance` | Evaluations stay once per event as the notification lease moves between nodes, through pauses, crashes and rule edits. |
+| `OccurrenceConformance` | Each occurrence is decided in one write against the earlier ones of its name, under every overlap policy and from several nodes at once. Waiting ones start one at a time in their order, and every start supersedes an earlier Unroutable job. |
 | `PagedReadConformance` | Nodes, recurring jobs, dashboard API keys and queues are read a page at a time after a cursor, ascending by name in one order for every page, ordinal or by code point, so walking the pages gives each record once as the unpaged read gives it. A queue is listed for an enqueued job of the namespace or a setting alone. The samples and last outcomes of a page's nodes and recurring jobs are read for the names given alone, per namespace. |
 | `ParameterConformance` | Typed parameters are stored exactly as given, carried by claims, replaced only by an outcome that gives them, and kept by a requeue. |
 | `PromotionConformance` | Due scheduled jobs and retries are promoted once however many nodes promote at once, and each promotion reports how soon the next one of its namespace falls due by the store's clock, within the look-ahead it is given and never beyond it. |
 | `QueryJobsConformance` | The jobs list reads newest first, page by page from a cursor, under every filter, matching what the store holds. |
-| `RecurringDefinitionConformance` | A recurring job's validity window and configuration origin are kept by every write. |
+| `RecurringDefinitionConformance` | A recurring job's validity window, configuration origin and maxima are kept by every write. |
 | `RecurringHistoryConformance` | A recurring job's latest occurrences are read newest first by id, at most the count asked for, each as `GetOccurrencesAsync` gives it, with its job's state and the start and end of the job's latest attempt. No other name's or namespace's occurrences are read, and the read changes nothing. |
 | `RecurringTriggerConformance` | Triggers of one due instant from several nodes land once through the compare-and-set, a stale read or the maintenance pause makes a write lose, and the sweeps beside them do each piece of work once. |
 | `ResultConformance` | Results are stored by the success write, read back as written, and removed with the job. |
 | `SchemaConformance` | The schema is at the version the store expects, migrating again applies nothing however many nodes migrate at once, and the capabilities read the same every time. |
+| `StoppedOccurrenceConformance` | A pause, an orphaning and a removal skip a recurring job's waiting occurrences in the same write, and no other write does. A waiting occurrence of a removed job never starts, also when the writes race a waiting start or a trigger now. |
 | `TagConformance` | Tags, correlation ids and parameters are stored by every creating member, filed in the job index, added while a run holds the job, and removed with it. |
 | `TagSummaryConformance` | The tags in use are listed per namespace with their jobs, succeeded and dead-lettered counted apart when the call is made, and only while they have an index entry. Paging by the store's own cursor gives each tag in use once, in one order whatever the page size. |
 | `ThrottleKeyConformance` | Every key with a setting or a processing holder is listed ordinally by key with its settings, its holders of every namespace counted, the namespace's own listed by id, and the namespace's enqueued jobs waiting for it and since when the longest has. |
@@ -221,6 +225,42 @@ The suite reads the capabilities before each test that needs one, and skips the 
 - A test of what a store without a capability does is skipped for a store that reports it.
 
 So the classes for `ResultConformance` and `NamespaceConformance` stay in the project; a store without those capabilities sees their tests skipped, not failed. Read the skip reasons once: each should name a capability the store leaves out on purpose.
+
+## When your engine differs
+
+A failing test usually means the store breaks the contract. When the store is right and its engine differs, say so in this order:
+
+1. A difference of clock or precision goes into the adapter: `TimeResolution`, `ClockStepBack`, `FreezeTimeAsync` or `SettleAsync`. Every test that depends on it then follows.
+2. Any other difference goes into the store's class, as an override of the one test, with a comment that says why. The tests of `JobCountsConformance`, `LastOutcomeConformance`, `OccurrenceConformance` and `StoppedOccurrenceConformance` are virtual for this.
+3. Behavior that only the engine has is a test of the store's own.
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Conformance/MyStoreJobCountsTests.cs#override-test -->
+```csharp
+public sealed class MyStoreJobCountsTests : JobCountsConformance
+{
+    // MyStore's timestamps begin in 2000, so its history cannot be made fifty years old, as the suite's test makes it.
+    // Twenty years still lie far outside every window the dashboard asks for.
+    public override async Task AWindowLongerThanTheWholeHistory_CountsAllOfIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = await CreateStoreAsync(ct);
+        var id = (await store.Store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", ct)).JobId;
+        var claimed = (await store.Store.ClaimJobByIdAsync(id, "node-a", TimeSpan.FromMinutes(1), ct)).Claimed!;
+        await store.Store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, ct);
+        await store.PassTimeAsync(TimeSpan.FromDays(20 * 365), ct);
+
+        var counts = await store.Store.GetJobCountsAsync(TimeSpan.MaxValue, ct);
+
+        Assert.Equal(1, counts.Succeeded);
+    }
+
+    protected override async Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => await MyConformanceStore.CreateAsync(ct);
+}
+```
+
+Write the override without any test attribute. xUnit takes `[Fact]` or `[Theory]`, the data rows, the traits and the display name from the suite's method, and runs the override once in its place. Do not repeat a theory's data attributes: its rows would then run twice. A `[Trait]` on the override is added to the suite's.
+
+An override replaces the suite's check, so it must prove as much as the contract promises.
 
 ## Race and random sizes
 

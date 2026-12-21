@@ -31,7 +31,7 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
     private const string _redisVariable = "BELLHOP_REDIS";
 
     // The suite's test cases (facts and theory rows) as the repository's runs of it count them, on each store.
-    private const int _suiteCases = 409;
+    private const int _suiteCases = 623;
 
     // Each store's skips, as class.test: the capability checks that do not apply to it.
     private static readonly Dictionary<string, string[]> _skips = new(StringComparer.Ordinal)

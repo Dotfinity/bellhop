@@ -3,7 +3,7 @@ using Bellhop.Storage.Conformance.Checks;
 namespace Bellhop.Storage.Conformance.Recurring;
 
 /// <summary>
-/// A recurring job's validity window and configuration origin, kept with its definition by every write.
+/// A recurring job's validity window, configuration origin and maxima, kept with its definition by every write.
 /// </summary>
 public abstract class RecurringDefinitionConformance : StoreConformance
 {
@@ -31,4 +31,17 @@ public abstract class RecurringDefinitionConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     public Task ARecordWithABadWindow_IsRefusedByAddAndByWrite_AndNothingIsStored() =>
         StoreCheckAsync(s => RecurringDefinitionStoreChecks.ARecordWithABadWindow_IsRefusedByAddAndByWrite_AndNothingIsStoredAsync(s.Store));
+
+    /// <summary>The maximum of waiting occurrences and that of instants run after a misfire are kept by add and by replace.</summary>
+    [Theory]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-233")]
+    [Trait("Req", "REQ-219")]
+    [Trait("Req", "TECH-45")]
+    [InlineData(1, 1)]
+    [InlineData(3, 1)]
+    [InlineData(1, 5)]
+    [InlineData(10, 10)]
+    public Task TheMaxima_AreKeptByAddAndByReplace(int maxQueued, int maxRunAll) =>
+        StoreCheckAsync(s => RecurringDefinitionStoreChecks.TheMaxima_AreKeptByAddAndByReplaceAsync(s.Store, maxQueued, maxRunAll));
 }

@@ -144,6 +144,30 @@ public sealed class ConformanceMutationTests
     public Task PagesThatPassOverTheFirstRecordAfterTheCursor_FailThePagedReadSuite() =>
         BrokenStoreFailsAsync(inner => new CursorSkippingStore(inner), typeof(PagedReadConformance));
 
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-235")]
+    public Task AQueueThatHoldsOneOccurrenceTooMany_FailsTheOccurrenceSuite() =>
+        BrokenStoreFailsAsync(inner => new OverfullQueueStore(inner), typeof(OccurrenceConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-237")]
+    public Task AStopWriteThatRecordsOneReasonForEveryStop_FailsTheStoppedOccurrenceSuite() =>
+        BrokenStoreFailsAsync(inner => new OneStopReasonStore(inner), typeof(StoppedOccurrenceConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-231")]
+    public Task ALastOutcomeThatLeavesOutSkips_FailsTheLastOutcomeSuite() =>
+        BrokenStoreFailsAsync(inner => new SkiplessLastOutcomeStore(inner), typeof(LastOutcomeConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-307")]
+    public Task JobCountsThatIncludeTheWindowsStart_FailTheJobCountsSuite() =>
+        BrokenStoreFailsAsync(inner => new InclusiveWindowCountsStore(inner), typeof(JobCountsConformance));
+
     private static Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites) =>
         BrokenStoreFailsAsync(broken, null, suites);
 

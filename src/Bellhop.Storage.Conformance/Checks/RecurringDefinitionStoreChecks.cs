@@ -4,8 +4,8 @@ using Bellhop.Storage;
 namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
-/// A recurring job's validity window and its configuration origin, persisted with its definition, checked the same way
-/// on every store: each store's tests call these with a store of its own, empty and with its schema in place.
+/// A recurring job's validity window, its configuration origin and its maxima, persisted with its definition, checked the
+/// same way on every store: each store's tests call these with a store of its own, empty and with its schema in place.
 /// </summary>
 internal static class RecurringDefinitionStoreChecks
 {
@@ -97,6 +97,25 @@ internal static class RecurringDefinitionStoreChecks
         }
 
         (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Should().Be(read, "nothing refused was stored");
+    }
+
+    public static async Task TheMaxima_AreKeptByAddAndByReplaceAsync(IJobStore store, int maxQueued, int maxRunAll)
+    {
+        var job = Job("queued-report", await WholeSecondNowAsync(store)) with
+        {
+            OverlapPolicy = OverlapPolicy.Queue,
+            MaxQueuedOccurrences = maxQueued,
+            MisfirePolicy = MisfirePolicy.RunAll,
+            MaxRunAllOccurrences = maxRunAll,
+        };
+
+        (await store.AddRecurringJobAsync(job, Ct)).Should().BeTrue();
+
+        var read = await ReadAsync(store, job.Name);
+        (read.MaxQueuedOccurrences, read.MaxRunAllOccurrences).Should().Be((maxQueued, maxRunAll));
+        var raised = read with { MaxQueuedOccurrences = maxQueued + 1, MaxRunAllOccurrences = maxRunAll + 2 };
+        (await store.ReplaceRecurringAsync(read, raised, Ct)).Should().BeTrue();
+        (await ReadAsync(store, job.Name)).Should().BeEquivalentTo(raised, o => o.Excluding(j => j.Version), "a replace changes the maxima and nothing else");
     }
 
     /// <summary>The store's time, to the whole second, so every store keeps it exactly.</summary>
