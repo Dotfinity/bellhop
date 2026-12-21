@@ -19,7 +19,7 @@ Lives in Bellhop.Redis (TECH-70) for the key layout and scripts, in Bellhop.Dash
 | Id | Source | Kind | Strength | Feature |
 |---|---|---|---|---|
 | INV-306 | dashboard | invariant | must | FEAT-301 Pages |
-| INV-500 | redis | invariant | must | FEAT-502 ShardByQueue and hybrid notifications |
+| INV-500 | redis | invariant | must | FEAT-502 ShardByQueue |
 | TECH-65 | technical-specifications.md | tech · datastore | must | – |
 | NFR-33 | non-functional-requirements.md | nfr · usability | must | – |
 
@@ -43,7 +43,6 @@ Owned by earlier stories. This story must not break them; their tests stay green
 Items of the same features that this story does not own, and where each one is planned.
 
 - FEAT-301 Pages: REQ-307 → ST-032, REQ-308 → ST-033, REQ-341 → ST-032, REQ-309 → ST-033, REQ-310 → ST-034, REQ-311 → ST-034, REQ-312 → ST-034, REQ-313 → ST-071, REQ-315 → ST-032, REQ-316 → ST-069, REQ-317 → ST-069, REQ-318 → ST-069, REQ-325 → ST-070, REQ-326 → ST-070, REQ-327 → ST-070, REQ-330 → ST-080, REQ-331 → ST-080, SCN-308 → ST-032
-- FEAT-502 ShardByQueue and hybrid notifications: REQ-516 → ST-063, REQ-517 → ST-063, INV-501 → ST-063, SCN-502 → ST-063
 
 ### Terms
 

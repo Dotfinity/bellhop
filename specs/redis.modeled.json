@@ -215,10 +215,6 @@
     "REQ-511": "could not encode: topology acceptance has no state in the model; a TECH/conformance concern (TECH-52..87, NFR-58)",
     "REQ-514": "could not encode: needs real durations (TTL vs retention); checked statically (run-1 F-11 resolved)",
     "REQ-515": "could not encode: registration removal by age needs a clock; node registrations not modeled (run-1 F-13, F-14 resolved statically)",
-    "REQ-516": "strength may (not checked)",
-    "REQ-517": "strength may (not checked)",
-    "INV-501": "strength may (not checked)",
-    "SCN-502": "all steps are may-strength requirements (REQ-517)",
     "REQ-518": "info"
   }
 }

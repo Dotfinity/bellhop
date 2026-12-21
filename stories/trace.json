@@ -2300,18 +2300,8 @@
         "ST-058",
         "ST-055"
       ],
-      "owns": [
-        "REQ-516",
-        "REQ-517",
-        "INV-501",
-        "SCN-502"
-      ],
-      "pins": {
-        "INV-501": "ba5d3ba717c8cfa403b0778c4ebe3bbcfc80a7db3f79b419491c8c3e48756a3a",
-        "REQ-516": "cfd6c3f446dc119bee8ddbf344a99f5b4e8b063dcb284dfd7ddcdf8b2fc6f867",
-        "REQ-517": "3cbc8df55ee5b78f91b5c1bfc55f3473b68b0d2677b6ce4fc5bf2e74f0e676df",
-        "SCN-502": "fb9ed23ca2dc6b3b0b9a1055fb2726b3ba03c8c8d2e268c923d46fd01d9f16b7"
-      }
+      "owns": [],
+      "pins": {}
     },
     {
       "id": "ST-064",
