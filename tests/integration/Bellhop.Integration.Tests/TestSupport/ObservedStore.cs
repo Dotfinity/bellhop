@@ -234,8 +234,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task? HoldRenewal { get; set; }
 
     /// <summary>
-    /// Awaited by both success writes and MarkJobFailedAsync, without the call's token, before the inner store marks the
-    /// job, as by a store slow to answer.
+    /// Awaited by MarkJobSucceededAsync and MarkJobFailedAsync, without the call's token, before the inner store marks
+    /// the job, as by a store slow to answer.
     /// </summary>
     public Task? HoldOutcome { get; set; }
 

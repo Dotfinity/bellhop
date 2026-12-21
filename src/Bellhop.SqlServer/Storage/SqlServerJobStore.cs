@@ -733,10 +733,10 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// <inheritdoc/>
     /// <remarks>
     /// One batch in one transaction, one round trip with its commit: the mark, which also writes a given result, the
-    /// resolution of the job's continuations, and the lock and move of its batch. For a job with no continuation the resolution is one probe of the index of
-    /// awaiting continuations, and for a job that is no member the batch's steps are a probe of its row; a member of a
-    /// batch with unfinished members costs a probe of the members' index more. A write SQL Server chose as a deadlock's
-    /// victim was rolled back whole and runs again.
+    /// resolution of the job's continuations, and the lock and move of its batch. For a job with no continuation the
+    /// resolution is one probe of the index of awaiting continuations, and for a job that is no member the batch's steps
+    /// are a probe of its row; a member of a batch with unfinished members costs a probe of the members' index more. A
+    /// write SQL Server chose as a deadlock's victim was rolled back whole and runs again.
     /// </remarks>
     public Task<ResolvedContinuations?> MarkJobSucceededAsync(
         JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
