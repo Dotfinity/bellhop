@@ -31,7 +31,7 @@
   <!--
     xUnit's Fact and Theory take the caller's file path and line as arguments, so every conformance check's attribute
     differs between any two builds; they mark tests, not API, so their arguments are not compared. An [Obsolete]'s
-    message may be reworded; the deprecation check holds its id and link.
+    message may be reworded.
   -->
   <ItemGroup Condition="'$(BellhopBaselinePackages)' != ''">
     <ApiCompatExcludeAttributesFile Include="$(MSBuildThisFileDirectory)ApiCompatExcludedAttributes.txt" />

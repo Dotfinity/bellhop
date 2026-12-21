@@ -239,6 +239,7 @@ Format: refiner-nfr/1
 - **Strength:** must
 - **Status:** approved
 - **Source:** requirements.md §5 NFR-5
+- **Rationale:** Not enforced by a test (decided by the owner on 2026-12-21): nothing is deprecated yet, and deprecating an API is a deliberate act, whose id and link docs/diagnostics.md sets out for review to check.
 
 ## NFR-22 — Upgrade guides
 
