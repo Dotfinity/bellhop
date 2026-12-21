@@ -49,7 +49,7 @@ internal sealed class OverviewApp : IAsyncDisposable
     /// Builds and starts the app. The dashboard is mapped unless <paramref name="mapped"/> is false, open in
     /// Development unless <paramref name="protect"/> protects it; <paramref name="shared"/> is another app whose clock
     /// and store this one uses, and <paramref name="clock"/> a fake clock of the test's own, such as one that records
-    /// the waits started on it.
+    /// the waits started on it. <paramref name="wrapStore"/> puts a store of the test's around the observed one, for the node.
     /// </summary>
     public static async Task<OverviewApp> StartAsync(
         Action<BellhopBuilder>? bellhop = null,
@@ -59,7 +59,8 @@ internal sealed class OverviewApp : IAsyncDisposable
         string environment = "Development",
         Action<WebApplication>? pipeline = null,
         OverviewApp? shared = null,
-        FakeTimeProvider? clock = null)
+        FakeTimeProvider? clock = null,
+        Func<IJobStore, IJobStore>? wrapStore = null)
     {
         clock = shared?.Clock ?? clock ?? new FakeTimeProvider(Start);
         var memory = shared?.Memory ?? new InMemoryJobStore(clock);
@@ -69,7 +70,7 @@ internal sealed class OverviewApp : IAsyncDisposable
             mapped ? a => (protect ?? (d => d))(a.MapBellhopDashboard(TestApp.Path)) : null,
             b =>
             {
-                b.UseStore(store);
+                b.UseStore(wrapStore?.Invoke(store) ?? store);
                 bellhop?.Invoke(b);
             },
             (services, _) =>

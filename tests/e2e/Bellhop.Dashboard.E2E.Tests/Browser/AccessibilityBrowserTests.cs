@@ -92,7 +92,7 @@ public sealed class AccessibilityBrowserTests(BrowserFixture browser)
     [Trait("Req", "REQ-525")]
     public async Task TheStoreResetBanner_WithItsConfirmPromptOpen_FindsNoViolation(string theme)
     {
-        await using var host = await BrowserHost.StartAsync(bellhop: b => ResetRecordingStore.Decorate(b));
+        await using var host = await BrowserHost.StartAsync(wrapStore: store => new ResetRecordingStore(store));
         ResetRecordingStore.Of(host.Services).Record(new DateTimeOffset(2026, 11, 10, 8, 30, 0, TimeSpan.Zero));
         await using var context = await browser.NewContextAsync(new BrowserNewContextOptions
         {

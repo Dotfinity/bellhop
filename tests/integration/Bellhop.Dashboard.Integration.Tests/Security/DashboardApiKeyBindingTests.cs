@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Bellhop.Dashboard.Endpoints;
 using Bellhop.Dashboard.Security;
+using Bellhop.Hosting;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -177,7 +178,7 @@ public sealed class DashboardApiKeyBindingTests
                 return supportReadOnly ? support.ReadOnly() : support;
             },
             bellhop: ignoreTheDashboard
-                ? b => b.DecorateStore((_, store, _) => new DashboardFilterIgnoringStore(store), "a store that ignores a keys page's dashboard")
+                ? b => b.UseStore(services => new DashboardFilterIgnoringStore(BellhopRegistration.CreateInMemoryStore(services)))
                 : null,
             recordingStore: false);
         await app.StartAsync();

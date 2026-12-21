@@ -475,7 +475,7 @@ public sealed class DashboardEndpointTests
     [Trait("Req", "REQ-525")]
     public async Task TheStoreReset_NoneUnacknowledgedAndAcknowledged_AnswersWithTheDocumentedProperties()
     {
-        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), b => ResetRecordingStore.Decorate(b), recordingStore: false);
+        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), b => ResetRecordingStore.Use(b), recordingStore: false);
         await app.StartAsync();
         var resets = ResetRecordingStore.Of(app);
         var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));

@@ -365,7 +365,6 @@ internal sealed class BellhopHostedService(
         var dashboardText = await CheckDashboardsAsync(dashboards, ct).ConfigureAwait(false);
 
         var store = services.GetRequiredService<IJobStore>();
-        registration.RequireDecorated(store);
         Store = store;
         return new Startup(steps, dashboards, worker, alerts, summary, dashboardText, store, new FailureStreak(time));
     }
@@ -689,8 +688,7 @@ internal sealed class BellhopHostedService(
 
     private void LogConfigurationWarnings(IJobStore store, bool hasDashboard)
     {
-        if (!registration.HasConfiguredStore && (store is InMemoryJobStore || registration.WrapsInMemoryStore(store))
-            && environment?.IsDevelopment() != true)
+        if (!registration.HasConfiguredStore && store is InMemoryJobStore && environment?.IsDevelopment() != true)
         {
             BellhopLog.InMemoryStoreInUse(logger, environment?.EnvironmentName ?? "unknown");
         }

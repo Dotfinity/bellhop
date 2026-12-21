@@ -268,7 +268,7 @@ public sealed class DashboardActionsTests
     public async Task OnANodeWithNeitherTheClientNorTheWorker_EveryActionIsPerformedThroughTheStore_AndTheReadsAnswer200()
     {
         // The recurring job's type is registered, as a trigger needs it, but neither AddClient nor AddWorker is called.
-        await using var app = await StartAsync(b => ResetRecordingStore.Decorate(b.AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>()));
+        await using var app = await StartAsync(b => b.AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>());
         app.App.App.Services.GetService<IJobClient>().Should().BeNull("the node registers no client");
         app.App.App.Services.GetService<IQueueManager>().Should().BeNull();
         app.App.App.Services.GetService<IRecurringJobManager>().Should().BeNull();
@@ -628,9 +628,10 @@ public sealed class DashboardActionsTests
 
     /// <summary>An app protected by a view and an operate policy, on a fake clock and an observed in-memory store.</summary>
     private static Task<OverviewApp> StartAsync(Action<BellhopBuilder>? bellhop = null) => OverviewApp.StartAsync(
-        bellhop ?? DashboardAccessTests.SampleRegistrations,
+        bellhop ?? DashboardAccessTests.SampleJobs,
         protect: d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
-        environment: "Production");
+        environment: "Production",
+        wrapStore: store => new ResetRecordingStore(store));
 
     private static StringContent JsonBody(string body) => new(body, Encoding.UTF8, "application/json");
 

@@ -468,7 +468,7 @@ public sealed class DashboardAccessTests
     /// reset's acknowledgement, the key's revocation and a launch, by its path, a body it performs with for an operator,
     /// again and again.
     /// Creating a key is left out (<see cref="KeyCreate"/>). The app's node needs <see cref="SampleRegistrations"/>, or
-    /// at least <see cref="ResetRecordingStore.Decorate"/>.
+    /// at least <see cref="ResetRecordingStore"/> and <see cref="SampleJobs"/>.
     /// </summary>
     internal static async Task<IReadOnlyDictionary<string, string>> SampleBodiesAsync(TestApp app, string path = TestApp.Path)
     {
@@ -581,7 +581,11 @@ public sealed class DashboardAccessTests
     /// store that records resets.
     /// </summary>
     internal static void SampleRegistrations(BellhopBuilder bellhop) =>
-        ResetRecordingStore.Decorate(bellhop.AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>());
+        SampleJobs(ResetRecordingStore.Use(bellhop));
+
+    /// <summary>The client and the recurring job's type, for a node whose store is configured elsewhere.</summary>
+    internal static void SampleJobs(BellhopBuilder bellhop) =>
+        bellhop.AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>();
 
     /// <summary>An endpoint as the runs request it.</summary>
     /// <param name="Path">

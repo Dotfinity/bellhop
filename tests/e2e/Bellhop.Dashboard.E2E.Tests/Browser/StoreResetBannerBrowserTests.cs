@@ -111,7 +111,7 @@ public sealed class StoreResetBannerBrowserTests(BrowserFixture browser)
 
     private static Task<BrowserHost> StartAsync(bool readOnly = false) => BrowserHost.StartAsync(
         dashboard: readOnly ? d => d.ReadOnly() : null,
-        bellhop: b => ResetRecordingStore.Decorate(b));
+        wrapStore: store => new ResetRecordingStore(store));
 
     private static ILocator Button(IPage page, string name) =>
         page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = name, Exact = true });

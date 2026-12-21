@@ -324,9 +324,9 @@ public sealed class DashboardStoreResetTests
     /// records resets unless <paramref name="recordsResets"/> is false.
     /// </summary>
     private static Task<OverviewApp> StartAsync(bool recordsResets = true) => OverviewApp.StartAsync(
-        recordsResets ? b => ResetRecordingStore.Decorate(b) : null,
         protect: d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
-        environment: "Production");
+        environment: "Production",
+        wrapStore: recordsResets ? store => new ResetRecordingStore(store) : null);
 
     private static ResetRecordingStore Resets(OverviewApp app) => ResetRecordingStore.Of(app.App);
 

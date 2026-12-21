@@ -1,3 +1,4 @@
+using Bellhop.Hosting;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,8 +8,7 @@ namespace Bellhop.Dashboard.Tests.TestSupport;
 /// <summary>
 /// Passes every store call to the store it wraps and records store resets as <see cref="IResetRecordingStore"/> says:
 /// one record, which a later reset replaces unacknowledged, and an acknowledgement that names the reset it is for, by
-/// the wrapped store's clock. <see cref="Decorate"/> puts it around a node's store, so the dashboard's store reset can
-/// be tested over the in-memory store.
+/// the wrapped store's clock, so the dashboard's store reset can be tested over the in-memory store.
 /// </summary>
 internal sealed class ResetRecordingStore(IJobStore inner) : ForwardingJobStore(inner), IResetRecordingStore
 {
@@ -37,17 +37,17 @@ internal sealed class ResetRecordingStore(IJobStore inner) : ForwardingJobStore(
     /// <summary>Applied to what an acknowledgement answers, such as an outcome a newer store might give.</summary>
     public Func<StoreResetAcknowledgement, StoreResetAcknowledgement>? ChangeAcknowledgement { get; set; }
 
-    /// <summary>Wraps the node's store in one, so the node and the dashboard use it.</summary>
-    public static BellhopBuilder Decorate(BellhopBuilder bellhop) =>
-        bellhop.DecorateStore((_, store, _) => new ResetRecordingStore(store), "a store that records resets");
+    /// <summary>Gives the node one over an in-memory store of its own, which the dashboard then uses too.</summary>
+    public static BellhopBuilder Use(BellhopBuilder bellhop) =>
+        bellhop.UseStore(services => new ResetRecordingStore(BellhopRegistration.CreateInMemoryStore(services)));
 
-    /// <summary>The store of <paramref name="app"/>'s node, which <see cref="Decorate"/> must have wrapped.</summary>
+    /// <summary>The store of <paramref name="app"/>'s node, which must be one of these.</summary>
     public static ResetRecordingStore Of(TestApp app) => Of(app.App.Services);
 
-    /// <summary>The store of the node in <paramref name="services"/>, which <see cref="Decorate"/> must have wrapped.</summary>
+    /// <summary>The store of the node in <paramref name="services"/>, which must be one of these.</summary>
     public static ResetRecordingStore Of(IServiceProvider services) =>
         services.GetRequiredService<IJobStore>() as ResetRecordingStore
-        ?? throw new InvalidOperationException($"The node's store records no resets; register it with {nameof(ResetRecordingStore)}.{nameof(Decorate)}.");
+        ?? throw new InvalidOperationException($"The node's store records no resets; give it a {nameof(ResetRecordingStore)}.");
 
     /// <summary>Records a reset detected at <paramref name="resetAt"/> as unacknowledged, replacing the record, as a node detecting one does.</summary>
     public void Record(DateTimeOffset resetAt)

@@ -303,7 +303,7 @@ public sealed class DashboardNodeRegistrationTests
             b =>
             {
                 b.Services.AddSingleton<LaunchRuns>();
-                ResetRecordingStore.Decorate(b.AddJob<SendReport, SendReportHandler>().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>());
+                b.AddJob<SendReport, SendReportHandler>().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>();
                 if (registration is _withClient or _withBoth)
                 {
                     b.AddClient();
@@ -320,7 +320,8 @@ public sealed class DashboardNodeRegistrationTests
                 return readOnly ? guarded.ReadOnly() : guarded;
             },
             environment: "Production",
-            shared: shared);
+            shared: shared,
+            wrapStore: store => new ResetRecordingStore(store));
 
     private static void ShouldBeRegistered(OverviewApp app, string registration)
     {

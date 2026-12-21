@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Bellhop.Jobs;
 using Bellhop.Notifications;
 using Bellhop.Storage;
@@ -20,12 +19,6 @@ internal sealed class BellhopRegistration
     private ServiceDescriptor? _storeService;
     private ServiceDescriptor? _indexService;
     private long? _storePayloadHardLimit;
-    private IJobStore? _storeInstance;
-    private Func<IServiceProvider, IJobStore, bool, IJobStore>? _decorate;
-    private string? _decorationDescription;
-
-    // Each wrapper the decoration created, with the store it wraps; a wrapper's entry lives as long as the wrapper.
-    private readonly ConditionalWeakTable<IJobStore, IJobStore> _wrapped = [];
     private readonly List<IMappedDashboard> _dashboards = [];
     private bool _dashboardsTaken;
 
@@ -96,8 +89,13 @@ internal sealed class BellhopRegistration
         }
 
         UseStore(_ => store, description);
-        _storeInstance = store;
-        RegisterStoreInstance(services);
+
+        // The container disposes what a factory returns, so an application's store is registered as an instance,
+        // which it never disposes. A store the application registered itself keeps its registrations.
+        if (Replace(services, _storeService, ServiceDescriptor.Singleton(store)))
+        {
+            Replace(services, _indexService, ServiceDescriptor.Singleton<IJobIndex>(store));
+        }
     }
 
     public void UseStore(Func<IServiceProvider, IJobStore> factory, string description)
@@ -122,50 +120,6 @@ internal sealed class BellhopRegistration
         UseStore(factory, description);
         _storePayloadHardLimit = defaultPayloadHardLimit;
     }
-
-    /// <summary>
-    /// Wraps the store the node uses, whichever is configured and in either order of the calls: <paramref name="decorate"/>
-    /// gets the services, the store, and whether the wrapper owns the store and so disposes it. It owns a store Bellhop
-    /// created; an instance the application gave to UseStore stays the application's.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The store is already wrapped.</exception>
-    public void DecorateStore(
-        IServiceCollection services, Func<IServiceProvider, IJobStore, bool, IJobStore> decorate, string description)
-    {
-        if (_decorate is not null)
-        {
-            throw new InvalidOperationException(
-                $"Bellhop already wraps its store with {_decorationDescription}; it cannot also wrap it with {description}. " +
-                "Configure one.");
-        }
-
-        _decorate = decorate;
-        _decorationDescription = description;
-        if (_storeInstance is not null)
-        {
-            RegisterStoreInstance(services);
-        }
-    }
-
-    /// <summary>
-    /// Refuses the store the node resolved when the store is to be wrapped and <paramref name="store"/> is no wrapper
-    /// the decoration created: the application registered IJobStore itself, so Bellhop never created the store, and the
-    /// wrapper would silently be left out.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The decoration was not applied to <paramref name="store"/>.</exception>
-    public void RequireDecorated(IJobStore store)
-    {
-        if (_decorate is not null && !_wrapped.TryGetValue(store, out _))
-        {
-            throw new InvalidOperationException(
-                $"Bellhop is configured to wrap its store with {_decorationDescription}, but the IJobStore service is " +
-                $"{store.GetType().FullName}, which the application registered in its services itself, so Bellhop never " +
-                "created the store and could not wrap it. Give the store to UseStore instead of registering IJobStore.");
-        }
-    }
-
-    /// <summary>Whether <paramref name="store"/> is a wrapper the decoration created around an in-memory store.</summary>
-    public bool WrapsInMemoryStore(IJobStore store) => _wrapped.TryGetValue(store, out var inner) && inner is InMemoryJobStore;
 
     /// <summary>
     /// Sets the configured store's defaults on the options. It runs before the configuration binding and every code
@@ -222,72 +176,18 @@ internal sealed class BellhopRegistration
     /// <summary>Creates the configured store, or the in-memory store when none was configured.</summary>
     public IJobStore CreateStore(IServiceProvider services)
     {
-        var store = _storeFactory is null
-            ? CreateInMemoryStore(services)
-            : _storeFactory(services) ?? throw new InvalidOperationException(
-                "The store factory given to UseStore returned null; it must return the store.");
-        return _decorate is null ? store : Decorate(services, store, ownsStore: true);
+        if (_storeFactory is null)
+        {
+            return CreateInMemoryStore(services);
+        }
+
+        return _storeFactory(services) ?? throw new InvalidOperationException(
+            "The store factory given to UseStore returned null; it must return the store.");
     }
 
     /// <summary>A new in-memory store, bound to the node's namespace.</summary>
     public static InMemoryJobStore CreateInMemoryStore(IServiceProvider services) =>
         new InMemoryJobStore(services.GetRequiredService<TimeProvider>()).ForNamespace(NamespaceOf(services));
-
-    /// <summary>
-    /// Registers the application's store instance as IJobStore and IJobIndex, as itself or wrapped, unless the
-    /// application registered them itself.
-    /// </summary>
-    private void RegisterStoreInstance(IServiceCollection services)
-    {
-        var store = _storeInstance!;
-
-        // The container disposes what a factory returns, so an application's store is registered as an instance, which
-        // it never disposes; a wrapper, which it does dispose, leaves the instance to the application.
-        var storeService = _decorate is null
-            ? ServiceDescriptor.Singleton(store)
-            : ServiceDescriptor.Singleton<IJobStore>(provider => Decorate(provider, store, ownsStore: false));
-        var indexService = _decorate is null
-            ? ServiceDescriptor.Singleton<IJobIndex>(store)
-            : ServiceDescriptor.Singleton<IJobIndex>(provider => provider.GetRequiredService<IJobStore>());
-        if (Replace(services, _storeService, storeService))
-        {
-            _storeService = storeService;
-            Replace(services, _indexService, indexService);
-            _indexService = indexService;
-        }
-    }
-
-    /// <summary>
-    /// Wraps <paramref name="store"/>; when the wrapper cannot be created, a store it would have owned is disposed, as
-    /// nothing else ever would.
-    /// </summary>
-    private IJobStore Decorate(IServiceProvider services, IJobStore store, bool ownsStore)
-    {
-        try
-        {
-            var wrapper = _decorate!(services, store, ownsStore) ?? throw new InvalidOperationException(
-                $"Bellhop could not wrap its store with {_decorationDescription}: the wrapper's factory returned null.");
-            _wrapped.AddOrUpdate(wrapper, store);
-            return wrapper;
-        }
-        catch when (ownsStore)
-        {
-            switch (store)
-            {
-                case IDisposable disposable:
-                    disposable.Dispose();
-                    break;
-                case IAsyncDisposable asyncDisposable:
-                    // A store that is only async-disposable; the factory that failed runs synchronously.
-#pragma warning disable VSTHRD002 // The factory that failed runs synchronously.
-                    asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
-#pragma warning restore VSTHRD002
-                    break;
-            }
-
-            throw;
-        }
-    }
 
     private static string NamespaceOf(IServiceProvider services) =>
         services.GetRequiredService<IOptions<BellhopOptions>>().Value.Namespace;
