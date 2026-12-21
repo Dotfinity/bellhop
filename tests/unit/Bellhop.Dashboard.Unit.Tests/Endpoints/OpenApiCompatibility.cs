@@ -52,7 +52,7 @@ namespace Bellhop.Dashboard.Tests.Endpoints;
 /// allOf are compared one by one, in order, and their number may not change. Any keyword not named here must stay as it is,
 /// and one that holds a <c>$ref</c> is reported as one the comparison cannot follow, so the rule is extended before it is used. Added paths, operations, optional parameters, response statuses, media types,
 /// properties and schemas are compatible. Not compared: info (its version is set when the document is served), servers,
-/// security (dashboard auth behaviour has its own contract), tags, response headers and links, and the descriptive keywords
+/// security (the dashboard's auth tests cover it), tags, response headers and links, and the descriptive keywords
 /// description, summary, title, example, examples, deprecated, default, operationId and $comment.
 /// </para>
 /// </remarks>

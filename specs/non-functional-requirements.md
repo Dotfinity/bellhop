@@ -228,6 +228,7 @@ Format: refiner-nfr/1
 - **Strength:** must
 - **Status:** approved
 - **Source:** requirements.md §5 NFR-5; §2 P8; Appendix A ADR-3 — "The JSON API (DSH-9) ... becomes a public contract."
+- **Rationale:** Dashboard auth behaviour is not compared with the last release (decided by the owner on 2026-12-21): the dashboard's auth tests pin it, so a breaking change shows as a changed or removed test, for review to catch.
 
 ## NFR-21 — Deprecation warnings
 
