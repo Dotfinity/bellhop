@@ -153,11 +153,6 @@ internal sealed class PostgresOccurrences(TestDatabase db, PostgreSqlJobStore st
     public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingAsync(string node = "node-b", int maxCount = 100) =>
         store.StartWaitingOccurrencesAsync(maxCount, node, Ct);
 
-    public Task<IReadOnlyList<RecurringOccurrence>> OccurrencesAsync(string name) => store.GetOccurrencesAsync(name, Ct);
-
-    /// <summary>Every job the store holds, in the order it stored them.</summary>
-    public Task<IReadOnlyList<JobInfo>> JobsAsync() => PostgresJobs.AllAsync(db, store);
-
     /// <summary>The job's history, oldest transition first.</summary>
     public async Task<IReadOnlyList<JobTransition>> HistoryAsync(JobId id) => (await store.GetJobHistoryAsync(id, Ct))!;
 
