@@ -1,7 +1,7 @@
 # Simplification backlog
 
 Candidates from the 2026-12-21 complexity audit that are **not** being changed now. The numbers are the ones used when
-the owner chose; 4, 5, 7, 20, 27, 32 and 35 are in ST-130 to ST-135, and 28 went away with 20. Line counts are
+the owner chose; 4, 5, 7, 20, 27, 32 and 35 were ST-130 to ST-135, and 28 went away with 20. Line counts are
 approximate. "Code" means the claim was checked in the source, "audit" that it still has to be before acting on it.
 **[API]** removes public surface, so after 1.0.0 it waits for 2.0.
 
@@ -12,7 +12,7 @@ approximate. "Code" means the claim was checked in the source, "audit" that it s
 | 2 | Seven `IJobStore` members production never calls: `GetOccurrencesAsync`, `GetApiKeysAsync`, `GetNodeSamplesAsync`, `GetNotificationDeliveriesAsync`, `CreateNotificationDeliveryAsync`, `CreateRuleNotificationDeliveryAsync`, `GetRecurringMissesAsync` (900 lines) [API] | code |
 | 3 | `IJobIndex` add, remove and count, which Bellhop never calls but applications can inject (284 lines) [API] | code |
 | 6 | `StoreCapabilities.ResultStorage` and `Namespaces`, which every built-in store reports [API] | code |
-| 27 | The three copies of the SQL stores' alert-rule evaluation flow. ST-134 shared it in one base class: 203 of 2,279 lines fewer (9%), but each store had 14 overrides and one evaluation was spread over two files | code |
+| 7 | The three copies of the SQL stores' alert-rule evaluation flow. ST-134 shared it in one base class: 203 of 2,279 lines fewer (9%), but each store had 14 overrides and one evaluation was spread over two files | code |
 | 35a | The in-house OpenAPI comparison (1,300 lines with its tests). ST-132 tried oasdiff v1.46.0: at best 93 of 100 cases judged the same, and it misses a field removed from an event-stream payload | code |
 | 35b | The regex check of PostgreSQL migrations (275 lines and its cases). ST-132 found the catalog comparison misses a restarted sequence and a type change whose USING rewrites values, and it skips until the release baseline is a 1.x release | code |
 

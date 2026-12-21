@@ -18,6 +18,8 @@ rather than fail falsely.
 
 ## Notes
 
+Status: done (2026-12-21).
+
 ### Where each case went
 
 "Both" is a case that the PostgreSQL and the in-memory class each had. Every shared case runs on all five stores.
@@ -61,8 +63,6 @@ Repeating a theory's data attributes runs each row twice. The remarks of `StoreC
   of seconds.
 - The races run the suite's 15 rounds, where PostgreSQL's had 10. The stop races keep the rounds they had: 20 on
   PostgreSQL, 200 in memory.
-- The in-memory suites are in the integration project, beside the store's other conformance classes. CI runs only the
-  unit tests on a push, so the in-memory cases of the table (63 test methods on main, 3 of them still unit tests) now run
-  in the gate and in the manual integration run. The four classes need no host and no Docker, so they could move to
-  `Bellhop.Unit.Tests` if they should run on every push: the owner's decision.
+- The four in-memory suites are in `Bellhop.Unit.Tests`, not beside the store's other conformance classes: CI runs only the
+  unit tests on a push, and these cases ran there before the move.
 - The acceptance run's lower bound of suite cases was 409 while the suite had 498; it is now the real count, 623.
