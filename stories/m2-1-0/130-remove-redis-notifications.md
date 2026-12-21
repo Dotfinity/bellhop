@@ -16,3 +16,30 @@ to remove it on 2026-12-21, before 1.0.0. The Redis store's own wake-ups stay.
 - No doc, skill, spec or comment names the feature; REQ-516 and REQ-517 are removed from the specs and the trace.
 
 ## Notes
+
+**Decisions**
+
+- `RedisWakeups` is unchanged: none of its branches served only the removed mode. The namespace channel until the first
+  claim and the borrowed multiplexer are both used by the Redis store.
+- The shutdown test of the removed mode tested `RedisWakeups` taking its subscriptions off the application's multiplexer
+  during an outage, which the Redis store does too. It is now `WakeupShutdownTests`, over a `RedisJobStore`.
+- `CreateStore` and `UseStore` in `BellhopRegistration` are back to the shape they had before the hook.
+- The dashboard tests give the node their wrapping store through `UseStore`. An in-memory node of theirs now counts as
+  having a configured store, so it logs no `InMemoryStoreInUse`; no dashboard test looks for that event.
+- The `configure` argument of the PostgreSQL and SQL Server conformance adapters existed only for the removed test
+  project, so it went too.
+- INV-501 and SCN-502 described only this feature and went with REQ-516 and REQ-517. ST-063 stays in the trace, owning
+  nothing, as other stories depend on it. The `specHash` in `specs/redis.modeled.json` was left as it was.
+- Event ids 4330 and 4331 are free again.
+
+**Verified**
+
+- `dotnet build Bellhop.slnx` with no warning, and filtered test classes: the Redis, docs, packaging and dashboard tests
+  that cover the change, `StoreSelectionTests`, and the capability conformance of Redis, PostgreSQL and SQL Server.
+- The full suites and the gate were not run here.
+
+**Coverage lost**
+
+- The conformance suites no longer run over a store wrapped by a forwarding decorator.
+- Tests of a node starting, and polling, with Redis unreachable next to a SQL store.
+- Tests of wrapping a store at all (`StoreDecorationTests`); choosing a store is still covered by `StoreSelectionTests`.
