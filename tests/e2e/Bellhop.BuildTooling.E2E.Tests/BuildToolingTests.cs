@@ -4,8 +4,8 @@ using System.Reflection;
 namespace Bellhop.BuildTooling.Tests;
 
 /// <summary>
-/// Runs the real build-time tools against a sample application that registers Bellhop with a worker and a store that
-/// records its creation and every call, and reads back what each run recorded.
+/// Runs the real build-time tools against a sample application that registers Bellhop with a worker and records
+/// the store's creation and Bellhop's log events, and reads back what each run recorded.
 /// </summary>
 public sealed class BuildToolingTests : IDisposable
 {

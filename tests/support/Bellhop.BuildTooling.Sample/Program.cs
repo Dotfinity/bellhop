@@ -1,5 +1,6 @@
 using Bellhop;
 using Bellhop.BuildTooling.Sample;
+using Bellhop.Storage;
 using Microsoft.EntityFrameworkCore;
 
 var recorder = new Recorder(Environment.GetEnvironmentVariable(Recorder.FileVariable));
@@ -11,7 +12,11 @@ builder.Services.AddDbContext<SampleDbContext>(options => options.UseInMemoryDat
 builder.Services.AddBellhop(bellhop =>
 {
     recorder.Write("bellhop configured");
-    bellhop.UseStore(_ => new RecordingJobStore(recorder)).AddWorker();
+    bellhop.UseStore(services =>
+    {
+        recorder.Write("store created");
+        return new InMemoryJobStore(services.GetRequiredService<TimeProvider>());
+    }).AddWorker();
 });
 
 var app = builder.Build();
