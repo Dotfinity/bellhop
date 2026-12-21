@@ -595,9 +595,6 @@ public sealed class SchemaStartupTests
             TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
             Task.FromResult(JobRemoval.None);
 
-        public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
-            Task.FromResult<RecurringJobOutcome?>(null);
-
         public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
 

@@ -851,9 +851,6 @@ public sealed class EnqueueTests
             TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
             _inner.RemoveExpiredJobsAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, node, ct);
 
-        public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
-            _inner.GetLastOutcomeAsync(recurringJobName, ct);
-
         public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct) =>
             _inner.GetDueRecurringJobsAsync(maxCount, ct);
 

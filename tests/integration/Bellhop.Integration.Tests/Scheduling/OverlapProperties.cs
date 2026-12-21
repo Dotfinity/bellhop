@@ -309,7 +309,7 @@ public sealed class OverlapProperties
 
             var jobs = await SnapshotAsync();
             var ended = Recorded(occurrences);
-            var last = await Store.GetLastOutcomeAsync(_name, Ct);
+            var last = await Store.LastOutcomeAsync(_name, Ct);
             if (ended.Count == 0)
             {
                 last.Should().Be(_seenLast, $"{what}: a step that ends no occurrence leaves the last outcome as it was");

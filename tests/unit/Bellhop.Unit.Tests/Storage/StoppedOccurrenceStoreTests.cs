@@ -91,7 +91,7 @@ public sealed class StoppedOccurrenceStoreTests
             waiting.Select(w => (w.Occurrence.Id, RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)reason, (JobId?)null)));
         (await store.JobsAsync()).Should().BeEquivalentTo(jobs, "no job is created or changed");
         store.Memory.Job(first).State.Should().Be(JobState.Processing);
-        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().Be(new RecurringJobOutcome
+        (await store.Store.LastOutcomeAsync(_name, Ct)).Should().Be(new RecurringJobOutcome
         {
             Kind = RecurringJobOutcomeKind.Skipped,
             OccurrenceId = waiting[1].Occurrence.Id,
@@ -114,7 +114,7 @@ public sealed class StoppedOccurrenceStoreTests
         await WriteAsync(store, write);
 
         (await store.OccurrencesAsync(_name))[1].Should().Be(waiting.Occurrence);
-        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().BeNull("nothing ended");
+        (await store.Store.LastOutcomeAsync(_name, Ct)).Should().BeNull("nothing ended");
         await store.MoveAsync(first, JobState.Succeeded);
         (await store.StartWaitingAsync()).Should().ContainSingle().Which.Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
     }
@@ -138,7 +138,7 @@ public sealed class StoppedOccurrenceStoreTests
         landed.Should().BeFalse("the job changed after it was read");
         (await store.RecurringAsync(_name)).Should().Be(edited);
         (await store.OccurrencesAsync(_name))[1].Should().Be(waiting.Occurrence, "the lost write skipped nothing");
-        (await store.Store.GetLastOutcomeAsync(_name, Ct)).Should().BeNull();
+        (await store.Store.LastOutcomeAsync(_name, Ct)).Should().BeNull();
     }
 
     [Fact]
@@ -199,7 +199,7 @@ public sealed class StoppedOccurrenceStoreTests
         decisions.Select(d => (d.Occurrence.Id, d.Occurrence.State, d.Occurrence.SkipReason, d.Job)).Should().Equal(
             late.Select(d => (d.Occurrence.Id, RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Removed, (JobInfo?)null)));
         (await store.JobsAsync()).Should().ContainSingle().Which.Id.Should().Be(first, "nothing starts for a removed job");
-        (await store.Store.GetLastOutcomeAsync(_name, Ct))!.Should().Match<RecurringJobOutcome>(o =>
+        (await store.Store.LastOutcomeAsync(_name, Ct))!.Should().Match<RecurringJobOutcome>(o =>
             o.Kind == RecurringJobOutcomeKind.Skipped && o.OccurrenceId == late[1].Occurrence.Id && o.At == store.Clock.Now);
         (await store.StartWaitingAsync()).Should().BeEmpty("nothing is left waiting");
     }
@@ -219,7 +219,7 @@ public sealed class StoppedOccurrenceStoreTests
 
         (await store.OccurrencesAsync(_name))[1].Should().Be(
             late.Occurrence with { State = RecurringOccurrenceState.Skipped, SkipReason = RecurringOccurrenceSkipReason.Removed });
-        (await store.Store.GetLastOutcomeAsync(_name, Ct))!.Should().Match<RecurringJobOutcome>(
+        (await store.Store.LastOutcomeAsync(_name, Ct))!.Should().Match<RecurringJobOutcome>(
             o => o.OccurrenceId == late.Occurrence.Id && o.SkipReason == RecurringOccurrenceSkipReason.Removed && o.At == store.Clock.Now);
         await store.MoveAsync(first, JobState.Succeeded);
         (await store.StartWaitingAsync()).Should().BeEmpty("the new job's occurrences are its own");

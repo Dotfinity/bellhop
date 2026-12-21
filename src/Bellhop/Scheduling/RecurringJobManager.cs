@@ -386,7 +386,12 @@ internal sealed class RecurringJobManager(
         var store = node.Get();
         var action = $"read the last outcome of the recurring job \"{name}\"";
         await RequireStoredAsync(store, name, action, ct).ConfigureAwait(false);
-        return await CallStoreAsync(() => store.GetLastOutcomeAsync(name, ct), action, ct).ConfigureAwait(false);
+        var outcomes = await CallStoreAsync(
+            async () => await store.GetLastOutcomesAsync([name], ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                $"The store {store.GetType().FullName} returned nothing from GetLastOutcomesAsync; it must return the outcomes by name."),
+            action,
+            ct).ConfigureAwait(false);
+        return outcomes.GetValueOrDefault(name);
     }
 
     /// <summary>Checks a call's arguments and builds the runtime-defined job they describe, with no NextRunAt yet.</summary>

@@ -577,8 +577,8 @@ internal static class NamespaceStoreChecks
 
         var claim = (await b.ClaimJobByIdAsync(occurrenceJob, "runner", Lease, ct)).Claimed!;
         (await b.MarkJobSucceededAsync(occurrenceJob, claim.LeaseToken, "runner", null, null, ct)).Should().NotBeNull();
-        (await b.GetLastOutcomeAsync(RecurringName, ct)).Should().NotBeNull("b's occurrence finished");
-        (await a.GetLastOutcomeAsync(RecurringName, ct)).Should().BeNull("the outcome is b's");
+        (await b.LastOutcomeAsync(RecurringName, ct)).Should().NotBeNull("b's occurrence finished");
+        (await a.LastOutcomeAsync(RecurringName, ct)).Should().BeNull("the outcome is b's");
     }
 
     public static async Task RecurringJobNames_AreUniqueAcrossTheStore_SoAAddingANameBHolds_ThrowsWithoutNamingBsNamespace_UntilBRemovesItAsync(
@@ -719,14 +719,14 @@ internal static class NamespaceStoreChecks
         var bStarted = await b.CreateOccurrenceAsync(new NewOccurrence("x", new NewJob(Name, Payload("b", 1), Queue), OverlapPolicy.Skip), "trigger-b", ct);
         var bClaim = (await b.ClaimJobByIdAsync(bStarted.Job!.Id, "runner", Lease, ct)).Claimed!;
         (await b.MarkJobSucceededAsync(bStarted.Job.Id, bClaim.LeaseToken, "runner", null, null, ct)).Should().NotBeNull();
-        var bOutcome = await b.GetLastOutcomeAsync("x", ct);
+        var bOutcome = await b.LastOutcomeAsync("x", ct);
         (bOutcome?.Kind, bOutcome?.JobId).Should().Be((RecurringJobOutcomeKind.Succeeded, bStarted.Job.Id), "b's occurrence succeeded");
 
         (await a.MarkJobFailedAsync(late, lateClaim.LeaseToken, "runner", ConformanceJobs.Failure, null, JobTransitionReason.PermanentFailure, null, ct))
             .Should().NotBeNull("a's job of the occurrence a created before it removed \"x\" finishes late");
 
-        (await b.GetLastOutcomeAsync("x", ct)).Should().Be(bOutcome, "a's late job does not replace the outcome of b, which holds the name");
-        (await a.GetLastOutcomeAsync("x", ct)).Should().BeNull("\"x\" is b's now, and so is its last outcome");
+        (await b.LastOutcomeAsync("x", ct)).Should().Be(bOutcome, "a's late job does not replace the outcome of b, which holds the name");
+        (await a.LastOutcomeAsync("x", ct)).Should().BeNull("\"x\" is b's now, and so is its last outcome");
     }
 
     /// <summary>One job of <paramref name="store"/> in each state its own calls can put a job in, each with its state's number as its payload count.</summary>

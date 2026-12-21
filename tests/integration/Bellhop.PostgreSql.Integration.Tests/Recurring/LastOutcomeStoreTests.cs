@@ -50,7 +50,7 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
         await EndAsync(occurrences, id, ending, policy);
 
         var at = (await occurrences.HistoryAsync(id)).Last(t => t.To is JobState.Succeeded or JobState.DeadLettered or JobState.Cancelled).At;
-        (await store.GetLastOutcomeAsync(_name, Ct)).Should().Be(new RecurringJobOutcome
+        (await store.LastOutcomeAsync(_name, Ct)).Should().Be(new RecurringJobOutcome
         {
             Kind = kind,
             OccurrenceId = decision.Occurrence.Id,
@@ -79,7 +79,7 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
         await using var frozen = now.CreateStore();
         var skipped = await new PostgresOccurrences(db, frozen).CreateAsync(_name, policy);
 
-        var last = (await store.GetLastOutcomeAsync(_name, Ct))!;
+        var last = (await store.LastOutcomeAsync(_name, Ct))!;
         last.Should().Be(new RecurringJobOutcome
         {
             Kind = RecurringJobOutcomeKind.Skipped,
@@ -103,13 +103,13 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
         var earlier = await occurrences.StartedAsync(_name, OverlapPolicy.Allow, JobState.Succeeded);
-        var before = await store.GetLastOutcomeAsync(_name, Ct);
+        var before = await store.LastOutcomeAsync(_name, Ct);
         var later = await occurrences.StartedAsync(_name, OverlapPolicy.Allow);
 
         await occurrences.MoveAsync(later, state);
 
         before!.JobId.Should().Be(earlier);
-        (await store.GetLastOutcomeAsync(_name, Ct)).Should().Be(before, $"a job {state} has no outcome");
+        (await store.LastOutcomeAsync(_name, Ct)).Should().Be(before, $"a job {state} has no outcome");
     }
 
     [Fact]
@@ -124,10 +124,10 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
         var list = await occurrences.OccurrencesAsync(_name);
 
         await occurrences.MoveAsync(later, JobState.Succeeded);
-        (await store.GetLastOutcomeAsync(_name, Ct))!.OccurrenceId.Should().Be(list[1].Id);
+        (await store.LastOutcomeAsync(_name, Ct))!.OccurrenceId.Should().Be(list[1].Id);
         await occurrences.MoveAsync(earlier, JobState.DeadLettered);
 
-        var last = (await store.GetLastOutcomeAsync(_name, Ct))!;
+        var last = (await store.LastOutcomeAsync(_name, Ct))!;
         (last.Kind, last.OccurrenceId, last.JobId).Should().Be(
             (RecurringJobOutcomeKind.DeadLettered, list[0].Id, (JobId?)earlier), "the earlier occurrence's outcome came last, and says which occurrence it was");
     }
@@ -143,13 +143,13 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
         var id = await occurrences.StartedAsync(_name, OverlapPolicy.Skip, ended);
-        var before = await store.GetLastOutcomeAsync(_name, Ct);
+        var before = await store.LastOutcomeAsync(_name, Ct);
 
         (await store.RequeueJobAsync(id, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
 
-        (await store.GetLastOutcomeAsync(_name, Ct)).Should().Be(before, "a requeue is not an outcome");
+        (await store.LastOutcomeAsync(_name, Ct)).Should().Be(before, "a requeue is not an outcome");
         await occurrences.MoveAsync(id, JobState.Succeeded);
-        var last = (await store.GetLastOutcomeAsync(_name, Ct))!;
+        var last = (await store.LastOutcomeAsync(_name, Ct))!;
         (last.Kind, last.JobId, last.At).Should().Be((RecurringJobOutcomeKind.Succeeded, (JobId?)id, (await occurrences.HistoryAsync(id))[^1].At));
     }
 
@@ -161,13 +161,13 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
         var id = await occurrences.StartedAsync(_name, OverlapPolicy.Skip, JobState.DeadLettered);
-        var before = await store.GetLastOutcomeAsync(_name, Ct);
+        var before = await store.LastOutcomeAsync(_name, Ct);
 
         (await store.DeleteJobAsync(id, "operator", Ct)).Should().NotBeNull();
         (await store.ReplaceRecurringAsync((await occurrences.RecurringAsync(_name))!, null, Ct)).Should().BeTrue();
         await occurrences.StoreRecurringAsync(_name);
 
-        (await store.GetLastOutcomeAsync(_name, Ct)).Should().Be(before);
+        (await store.LastOutcomeAsync(_name, Ct)).Should().Be(before);
     }
 
     [Fact]
@@ -181,7 +181,7 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
 
         (await store.MarkJobSucceededAsync(created.JobId, claimed!.LeaseToken, Worker, null, null, Ct)).Should().NotBeNull();
 
-        (await store.GetLastOutcomeAsync(_name, Ct)).Should().BeNull();
+        (await store.LastOutcomeAsync(_name, Ct)).Should().BeNull();
     }
 
     [Fact]
@@ -194,9 +194,9 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        (await store.GetLastOutcomeAsync("never-triggered", Ct)).Should().BeNull();
-        await FluentActions.Awaiting(() => store.GetLastOutcomeAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.GetLastOutcomeAsync(_name, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        (await store.LastOutcomeAsync("never-triggered", Ct)).Should().BeNull();
+        await FluentActions.Awaiting(() => store.GetLastOutcomesAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.GetLastOutcomesAsync([_name], cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
     }
 
     /// <summary>Ends job <paramref name="id"/>, which is enqueued, the way <paramref name="ending"/> says.</summary>

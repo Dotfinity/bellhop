@@ -74,7 +74,7 @@ public sealed class StoreFailureTests(PostgresServer server)
         (await store.GetRecurringJobsAsync(Ct)).Single().Should().Be(read, "its version and next run are as they were");
         (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty();
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);
-        (await store.GetLastOutcomeAsync("nightly-cleanup", Ct)).Should().BeNull();
+        (await store.LastOutcomeAsync("nightly-cleanup", Ct)).Should().BeNull();
 
         var landed = await store.WriteRecurringJobAsync(trigger, "node-b", Ct);
         landed!.Occurrences.Should().ContainSingle().Which.Occurrence.State.Should().Be(RecurringOccurrenceState.Started, "the cut write held nothing back");

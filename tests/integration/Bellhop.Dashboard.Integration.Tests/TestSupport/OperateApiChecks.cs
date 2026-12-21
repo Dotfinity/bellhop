@@ -133,7 +133,7 @@ internal static class OperateApiChecks
         foreach (var kind in Enum.GetValues<RecurringJobOutcomeKind>())
         {
             var name = "outcome-" + Camel(kind.ToString());
-            var recorded = (await api.Store.GetLastOutcomeAsync(name, Ct))!;
+            var recorded = (await api.Store.LastOutcomeAsync(name, Ct))!;
             recorded.Kind.Should().Be(kind, "the setup ends {0} so", name);
             var json = listed.Single(j => j.Name == name).Job.GetProperty("lastOutcome");
             json.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["kind", "occurrenceId", "scheduledFor", "jobId", "skipReason", "at"]);

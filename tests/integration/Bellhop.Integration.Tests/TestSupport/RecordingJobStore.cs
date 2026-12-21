@@ -249,9 +249,6 @@ public sealed class RecordingJobStore : IJobStore
         TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
         Task.FromResult(JobRemoval.None);
 
-    public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
-        Record<RecurringJobOutcome?>(nameof(GetLastOutcomeAsync));
-
     // A background call, so it is not recorded: the startup order ends while the trigger duty runs.
     public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);

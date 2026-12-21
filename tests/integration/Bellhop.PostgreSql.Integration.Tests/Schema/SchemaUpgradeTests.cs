@@ -40,7 +40,7 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
             .Should().Be(("nightly-sync", OverlapPolicy.Queue, 1, 1, 7L));
         (recurring.ActiveFrom, recurring.ActiveUntil).Should().Be(((DateTimeOffset?)null, (DateTimeOffset?)null));
         (await store.GetOccurrencesAsync("nightly-sync", Ct)).Should().BeEmpty();
-        (await store.GetLastOutcomeAsync("nightly-sync", Ct)).Should().BeNull();
+        (await store.LastOutcomeAsync("nightly-sync", Ct)).Should().BeNull();
 
         var before = await db.SnapshotAsync();
         (await store.MigrateAsync(Ct)).Should().BeEmpty();

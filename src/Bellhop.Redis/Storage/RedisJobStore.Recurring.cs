@@ -242,29 +242,17 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
+    /// <para>
+    /// One round trip: an HMGET of the names' holders in the store-wide register of names, and each name's outcome hash,
+    /// sent together. The reads are not one consistent state.
+    /// </para>
+    /// <para>
     /// Each namespace keeps the outcomes of its own recurring jobs' occurrences, so a name's outcome in one namespace is
     /// never replaced by another's. While another namespace holds the name, by the store-wide register of names, the name's
     /// last outcome is that namespace's, and this one reads none: a late job of an occurrence this namespace started
     /// before the name moved records its outcome here, where only a namespace that holds the name, or one after the name
     /// is free again, reads it.
-    /// </remarks>
-    public async Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(recurringJobName);
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var holder = database.HashGetAsync(_keys.RecurringNames, recurringJobName);
-        var outcome = database.HashGetAllAsync(_keys.Outcome(recurringJobName));
-        var held = await holder.ConfigureAwait(false);
-        var entries = await outcome.ConfigureAwait(false);
-        return !held.IsNull && held != _namespace ? null : RedisOccurrences.Outcome(entries);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
-    /// One round trip: an HMGET of the names' holders in the store-wide register of names, and each name's outcome hash,
-    /// sent together, as <see cref="GetLastOutcomeAsync"/> reads one. The reads are not one consistent state.
+    /// </para>
     /// </remarks>
     public async Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct)
     {

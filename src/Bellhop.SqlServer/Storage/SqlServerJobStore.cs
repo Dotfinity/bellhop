@@ -1797,28 +1797,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public async Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(recurringJobName);
-        ct.ThrowIfCancellationRequested();
-        if (recurringJobName.Length > NewJob.MaxNameLength)
-        {
-            return null;
-        }
-
-        return await OnConnectionAsync<RecurringJobOutcome?>(
-            "last outcome read",
-            async connection =>
-            {
-                await using var command = Command(_sql.GetLastOutcome, connection);
-                Add(command.Parameters, "name", SqlDbType.NVarChar, recurringJobName, NewJob.MaxNameLength);
-                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? StoreRows.ReadOutcome<SqlServerRows>(reader) : null;
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement, a seek of the outcomes' primary key per name.</remarks>
     public async Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct)
     {

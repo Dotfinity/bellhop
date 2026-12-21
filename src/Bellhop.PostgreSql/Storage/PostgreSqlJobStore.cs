@@ -1546,18 +1546,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(recurringJobName);
-        ct.ThrowIfCancellationRequested();
-
-        await using var command = Command(_sql.GetLastOutcome);
-        Add(command.Parameters, "name", NpgsqlDbType.Text, recurringJobName);
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) ? StoreRows.ReadOutcome<PgRows>(reader) : null;
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement, a probe of the outcomes' primary key per name.</remarks>
     public async Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct)
     {

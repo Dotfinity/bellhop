@@ -169,7 +169,7 @@ public sealed class OverlapClusterTests
     /// </summary>
     private static async Task CheckLastOutcomeAsync(InMemoryJobStore memory, string what)
     {
-        if (await memory.GetLastOutcomeAsync(_name, Ct) is not { } last)
+        if (await memory.LastOutcomeAsync(_name, Ct) is not { } last)
         {
             return;
         }

@@ -97,16 +97,16 @@ public abstract class PagedReadConformance : StoreConformance
         StoreCheckAsync(s => SamplesOfNodes_AreTheUnpagedReadsSamplesOfTheNodesNamed_InItsOrderAsync(s.Store));
 
     /// <summary>
-    /// The last outcomes of the names given are those GetLastOutcomeAsync reads one at a time, a removed job's included;
-    /// a name with none has no entry.
+    /// The last outcomes of the names given are those of their latest runs to end, a removed job's included; a name with
+    /// none, unknown or not, has no entry.
     /// </summary>
     [Fact]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "TECH-31")]
     [Trait("Req", "NFR-16")]
     [Trait("Req", "REQ-310")]
-    public Task LastOutcomes_AreTheOutcomesOfTheNamesGiven_AsTheSingleReadGivesEach() =>
-        StoreCheckAsync(s => LastOutcomes_AreTheOutcomesOfTheNamesGiven_AsTheSingleReadGivesEachAsync(s.Store));
+    public Task LastOutcomes_AreTheOutcomesOfTheNamesGiven_ARemovedJobsIncluded() =>
+        StoreCheckAsync(s => LastOutcomes_AreTheOutcomesOfTheNamesGiven_ARemovedJobsIncludedAsync(s.Store));
 
     /// <summary>
     /// Each namespace pages its own nodes, recurring jobs, keys and queues and reads its own samples, while a queue's

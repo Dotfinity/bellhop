@@ -346,7 +346,7 @@ internal static class RecurringHistoryStoreChecks
             Jobs = jobs,
             Histories = histories,
             Recurring = await store.GetRecurringJobsAsync(Ct),
-            LastOutcome = await store.GetLastOutcomeAsync(Name, Ct),
+            LastOutcome = await store.LastOutcomeAsync(Name, Ct),
         };
     }
 

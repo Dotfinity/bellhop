@@ -51,7 +51,7 @@ internal sealed class StoreSnapshot
         {
             lines.Add("recurring " + Serialize(job));
             lines.Add("occurrences " + Serialize(await store.GetOccurrencesAsync(job.Name, Ct)));
-            lines.Add("outcome " + Serialize(await store.GetLastOutcomeAsync(job.Name, Ct)));
+            lines.Add("outcome " + Serialize(await store.LastOutcomeAsync(job.Name, Ct)));
         }
 
         lines.Add("misses " + Serialize(await store.GetRecurringMissesAsync(0, 1000, Ct)));

@@ -295,7 +295,7 @@ internal static class PagedReadStoreChecks
             .Should().HaveCount(2, "a read of the most nodes it takes reads the samples of every one");
     }
 
-    public static async Task LastOutcomes_AreTheOutcomesOfTheNamesGiven_AsTheSingleReadGivesEachAsync(IJobStore store)
+    public static async Task LastOutcomes_AreTheOutcomesOfTheNamesGiven_ARemovedJobsIncludedAsync(IJobStore store)
     {
         var due = await WholeSecondNowAsync(store);
         string[] names = ["succeeded", "failed", "running", "never-run"];
@@ -317,20 +317,23 @@ internal static class PagedReadStoreChecks
         string[] asked = [.. names, "never-stored", "failed"];
         var read = await store.GetLastOutcomesAsync(asked, Ct);
         read.Keys.Should().BeEquivalentTo(["succeeded", "failed"], "only a name with an outcome recorded has an entry");
+        read["succeeded"].Should().Be(await OutcomeAsync(succeeded, RecurringJobOutcomeKind.Succeeded));
+        read["failed"].Should().Be(await OutcomeAsync(failed, RecurringJobOutcomeKind.DeadLettered));
         foreach (var name in asked.Distinct())
         {
-            var single = await store.GetLastOutcomeAsync(name, Ct);
-            if (single is null)
-            {
-                read.Should().NotContainKey(name);
-            }
-            else
-            {
-                read[name].Should().BeEquivalentTo(single, "the outcome of {0} reads as GetLastOutcomeAsync reads it", name);
-            }
+            (await store.LastOutcomeAsync(name, Ct)).Should().Be(read.GetValueOrDefault(name), "{0} reads the same alone as among others", name);
         }
 
         (await store.GetLastOutcomesAsync([], Ct)).Should().BeEmpty("no name is given");
+
+        async Task<RecurringJobOutcome> OutcomeAsync((JobId Id, string LeaseToken, RecurringOccurrence Occurrence) run, RecurringJobOutcomeKind kind) => new()
+        {
+            Kind = kind,
+            OccurrenceId = run.Occurrence.Id,
+            ScheduledFor = run.Occurrence.ScheduledFor,
+            JobId = run.Id,
+            At = (await store.GetJobHistoryAsync(run.Id, Ct))![^1].At,
+        };
     }
 
     public static async Task EachNamespace_PagesItsOwnRecords_AndTheSettingsEveryNamespaceSharesAsync(IJobStore a, IJobStore b)
@@ -542,7 +545,7 @@ internal static class PagedReadStoreChecks
         (await store.CreateJobAsync(new NewJob(Name, "{}", queue), "client", Ct)).JobId;
 
     /// <summary>Starts an occurrence of the recurring job and claims its job.</summary>
-    private static async Task<(JobId Id, string LeaseToken)> StartAsync(IJobStore store, string name)
+    private static async Task<(JobId Id, string LeaseToken, RecurringOccurrence Occurrence)> StartAsync(IJobStore store, string name)
     {
         OccurrenceDecision started;
         try
@@ -558,7 +561,7 @@ internal static class PagedReadStoreChecks
         var id = started.Job!.Id;
         var claim = (await store.ClaimJobByIdAsync(id, "runner", _lease, Ct)).Claimed;
         claim.Should().NotBeNull("the occurrence's job {0} is enqueued", id);
-        return (id, claim!.LeaseToken);
+        return (id, claim!.LeaseToken, started.Occurrence);
     }
 
     private static async Task WriteAsync(IJobStore store, string name, Func<RecurringJobRecord, RecurringJobRecord?> change)

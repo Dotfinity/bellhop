@@ -1279,22 +1279,6 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(recurringJobName);
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            return Task.FromResult(
-                _shared.LastOutcomes.TryGetValue(recurringJobName, out var last) &&
-                string.Equals(last.Namespace, _namespace, StringComparison.Ordinal)
-                    ? last.Outcome
-                    : null);
-        }
-    }
-
-    /// <inheritdoc/>
     public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct)
     {
         var names = StorePages.ValidateRecurringJobNames(recurringJobNames, nameof(recurringJobNames));

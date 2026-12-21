@@ -98,7 +98,7 @@ public sealed class RecurringStopTests
         node.Logged("RecurringJobRemovedByOperator").Should().ContainSingle().Which.Message.Should().Contain("waiting was skipped");
         (await FluentActions.Awaiting(() => manager.GetLastOutcomeAsync(_name, Ct)).Should().ThrowAsync<RecurringJobRejectedException>())
             .Which.Reason.Should().Be(RecurringJobRejection.NotFound, "a removed job's last outcome is not read through the manager");
-        (await node.Store.GetLastOutcomeAsync(_name, Ct))!.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
+        (await node.Store.LastOutcomeAsync(_name, Ct))!.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
     }
 
     [Theory]
@@ -129,7 +129,7 @@ public sealed class RecurringStopTests
             (RecurringOccurrenceState.Started, null), (RecurringOccurrenceState.Skipped, reason), (RecurringOccurrenceState.Skipped, reason));
         memory.Job(first.JobId!).State.Should().Be(JobState.Enqueued, "the orphaning leaves the started occurrence's job alone");
         next.Logged(logged).Should().ContainSingle().Which.Message.Should().Contain("waiting was skipped");
-        (await next.Store.GetLastOutcomeAsync(_name, Ct))!.SkipReason.Should().Be(reason);
+        (await next.Store.LastOutcomeAsync(_name, Ct))!.SkipReason.Should().Be(reason);
     }
 
     [Fact]

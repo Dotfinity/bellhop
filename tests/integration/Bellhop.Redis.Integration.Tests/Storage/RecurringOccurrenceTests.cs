@@ -35,7 +35,7 @@ public sealed class RecurringOccurrenceTests(RedisServer server) : RedisTest(ser
             (enqueued.Id, JobState.Enqueued, true, JobState.Cancelled, false),
             (processing.Id, JobState.Processing, true, JobState.Processing, true));
         (await store.GetJobHistoryAsync(enqueued.Id, Ct))![^1].Reason.Should().Be(JobTransitionReason.Cancelled);
-        var outcome = await store.GetLastOutcomeAsync(_name, Ct);
+        var outcome = await store.LastOutcomeAsync(_name, Ct);
         (outcome!.Kind, outcome.JobId).Should().Be((RecurringJobOutcomeKind.Cancelled, enqueued.Id));
     }
 
@@ -99,14 +99,14 @@ public sealed class RecurringOccurrenceTests(RedisServer server) : RedisTest(ser
         var claim = (await store.ClaimJobByIdAsync(job.Id, _node, _lease, Ct)).Claimed!;
         (await store.MarkJobSucceededAsync(job.Id, claim.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
 
-        var outcome = await store.GetLastOutcomeAsync(_name, Ct);
+        var outcome = await store.LastOutcomeAsync(_name, Ct);
         (outcome!.Kind, outcome.JobId, outcome.OccurrenceId).Should().Be((RecurringJobOutcomeKind.Succeeded, job.Id, started.Occurrence.Id));
 
         (await store.RequeueJobAsync(job.Id, _node, null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var skipped = await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), _node, Ct);
 
         (skipped.Occurrence.State, skipped.Occurrence.SkipReason).Should().Be((RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Overlap));
-        outcome = await store.GetLastOutcomeAsync(_name, Ct);
+        outcome = await store.LastOutcomeAsync(_name, Ct);
         (outcome!.Kind, outcome.SkipReason, outcome.OccurrenceId).Should().Be((RecurringJobOutcomeKind.Skipped, RecurringOccurrenceSkipReason.Overlap, skipped.Occurrence.Id));
         skipped.Occurrence.Id.Should().BeGreaterThan(started.Occurrence.Id);
     }
@@ -128,7 +128,7 @@ public sealed class RecurringOccurrenceTests(RedisServer server) : RedisTest(ser
 
         (await store.GetOccurrencesAsync(_name, Ct)).Select(o => (o.State, o.SkipReason)).Should().Equal(
             (RecurringOccurrenceState.Started, null), (RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Paused));
-        (await store.GetLastOutcomeAsync(_name, Ct))!.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Paused);
+        (await store.LastOutcomeAsync(_name, Ct))!.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Paused);
 
         await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Queue, maxQueued: 2), _node, Ct);
         (await store.WriteRecurringJobAsync(new RecurringJobWrite(paused!.Written!, null), _node, Ct)).Should().NotBeNull();

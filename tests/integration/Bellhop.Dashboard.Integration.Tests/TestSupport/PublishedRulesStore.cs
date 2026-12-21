@@ -145,9 +145,6 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
         TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
         inner.RemoveExpiredJobsAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, node, ct);
 
-    public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
-        inner.GetLastOutcomeAsync(recurringJobName, ct);
-
     public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct) =>
         inner.GetDueRecurringJobsAsync(maxCount, ct);
 

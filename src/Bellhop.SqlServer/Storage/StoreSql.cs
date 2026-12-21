@@ -2826,12 +2826,6 @@ internal sealed class StoreSql
             ORDER BY o.id DESC
             """;
 
-        GetLastOutcome = $"""
-            SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at
-            FROM {s}.recurring_outcomes
-            WHERE name = @name AND namespace = @namespace
-            """;
-
         // A seek of the primary key per name of the JSON list @names.
         GetLastOutcomes = $"""
             SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at, name
@@ -3139,9 +3133,7 @@ internal sealed class StoreSql
 
     public string GetLatestOccurrences { get; }
 
-    public string GetLastOutcome { get; }
-
-    /// <summary>The outcomes of the names of the JSON list <c>@names</c> held by the namespace, in <see cref="GetLastOutcome"/>'s columns and then the name.</summary>
+    /// <summary>The outcomes of the names of the JSON list <c>@names</c> held by the namespace, each with its name last.</summary>
     public string GetLastOutcomes { get; }
 
     public string InsertMiss { get; }

@@ -1513,19 +1513,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    public async Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(recurringJobName);
-        ct.ThrowIfCancellationRequested();
-        return await ReadAsync(async connection =>
-        {
-            await using var command = Command(_sql.GetLastOutcome, connection);
-            Add(command.Parameters, "name", SqliteType.Text, recurringJobName);
-            return await ReadFirstAsync(command, StoreRows.ReadOutcome<SqliteRows>, ct).ConfigureAwait(false);
-        }, ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement, a probe of the outcomes' primary key per name.</remarks>
     public async Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct)
     {
