@@ -37,7 +37,7 @@ public static class PublicTypeReader
     }
 
     /// <summary>Whether code outside the assembly can name the type: a public type, or one nested public or protected in such a type.</summary>
-    internal static bool IsVisible(MetadataReader reader, TypeDefinition type)
+    private static bool IsVisible(MetadataReader reader, TypeDefinition type)
     {
         while (true)
         {
