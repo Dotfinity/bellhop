@@ -28,7 +28,7 @@ candidate, install with `--prerelease`. A store or add-on package brings the cor
 | `Bellhop.PostgreSql` | `UsePostgres(connectionString)`. The default choice. |
 | `Bellhop.SqlServer` | `UseSqlServer(connectionString)`: SQL Server 2019+, Azure SQL. |
 | `Bellhop.Sqlite` | `UseSqlite(connectionString)`: development and small single-node apps. |
-| `Bellhop.Redis` | `UseRedis(...)` as the store, or `UseRedisNotifications(...)` next to a SQL store. |
+| `Bellhop.Redis` | `UseRedis(connectionString)`: Redis and Valkey. |
 | `Bellhop.Dashboard` | `app.MapBellhopDashboard("/jobs")`: UI and JSON API. |
 | `Bellhop.EntityFrameworkCore` | `dbContext.EnqueueAsync(job)` inside the context's transaction. |
 | `Bellhop.Testing` | `BellhopTestHarness` and `UseInlineExecution()` for tests. |

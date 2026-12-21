@@ -45,7 +45,6 @@
     <Project Path="tests/integration/Bellhop.PostgreSql.Integration.Tests/Bellhop.PostgreSql.Integration.Tests.csproj" />
     <Project Path="tests/integration/Bellhop.Prometheus.Integration.Tests/Bellhop.Prometheus.Integration.Tests.csproj" />
     <Project Path="tests/integration/Bellhop.Redis.Integration.Tests/Bellhop.Redis.Integration.Tests.csproj" />
-    <Project Path="tests/integration/Bellhop.RedisNotifications.Integration.Tests/Bellhop.RedisNotifications.Integration.Tests.csproj" />
     <Project Path="tests/integration/Bellhop.Sqlite.Integration.Tests/Bellhop.Sqlite.Integration.Tests.csproj" />
     <Project Path="tests/integration/Bellhop.SqlServer.Integration.Tests/Bellhop.SqlServer.Integration.Tests.csproj" />
   </Folder>

@@ -16,7 +16,7 @@
 | Store | Use when | Limits |
 |---|---|---|
 | PostgreSQL | The default. Any number of nodes. | Database isolation must stay `read committed`. |
-| SQL Server | The app is already on SQL Server or Azure SQL. | No push wake-ups: an idle node finds work within `PollInterval` (1 s), or at once with `UseRedisNotifications`. |
+| SQL Server | The app is already on SQL Server or Azure SQL. | No push wake-ups: an idle node finds work within `PollInterval` (1 s). |
 | SQLite | Development, a single-node app. | **One node per database file.** No in-memory or read-only connection strings. |
 | Redis | Throughput matters more than durability. | Can lose accepted jobs on a crash or failover; no transactional enqueue; 256 KB payloads; server needs `maxmemory-policy noeviction`. Read `docs/stores/redis.md` first. |
 | In-memory | Tests and demos. | Jobs die with the process; one process only. |
@@ -46,7 +46,6 @@ builder.Services.AddBellhop(bellhop => bellhop
 - `UseSqlite(connectionString, store => store.TablePrefix = "bellhop")`
 - `UseRedis(connectionString)`, `UseRedis(multiplexer)`, or `UseRedis()` to take the
   `IConnectionMultiplexer` from DI; option `KeyPrefix`
-- `UseRedisNotifications(...)`: wake-ups only, next to a SQL store
 
 Read the connection string from configuration (user secrets, environment, a secret store), never
 a literal in code.

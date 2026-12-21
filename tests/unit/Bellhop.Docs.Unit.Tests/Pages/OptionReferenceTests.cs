@@ -108,7 +108,7 @@ public sealed class OptionReferenceTests
         [
             "Bellhop.BellhopOptions", "Bellhop.BellhopWorkerOptions", "Bellhop.EnqueueOptions", "Bellhop.Scheduling.RecurringJobOptions",
             "Bellhop.PostgreSql.PostgreSqlStoreOptions", "Bellhop.SqlServer.SqlServerStoreOptions", "Bellhop.Sqlite.SqliteStoreOptions",
-            "Bellhop.Redis.RedisStoreOptions", "Bellhop.Redis.RedisNotificationOptions",
+            "Bellhop.Redis.RedisStoreOptions",
         ]);
         _realTypes.Value.Select(type => type.Assembly.GetName().Name).Should().OnlyContain(name => SourcePackages.Names.Contains(name));
         _realTypes.Value.Select(type => type.Name).Should().OnlyHaveUniqueItems("a section's heading names its type by its simple name");

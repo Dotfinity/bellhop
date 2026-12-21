@@ -14,7 +14,7 @@ Each package logs in a range of its own:
 | 4000 to 4099 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
 | 4100 to 4199 | Bellhop.SqlServer | the SQL Server store's migrations, deadlock retries and notifications |
 | 4200 to 4299 | Bellhop.Sqlite | the SQLite store's migrations and notifications |
-| 4300 to 4399 | Bellhop.Redis | the Redis store's key-layout migrations, wake-ups, server checks and generation marker; from 4330 the publishes of Redis notifications for other stores |
+| 4300 to 4399 | Bellhop.Redis | the Redis store's key-layout migrations, wake-ups, server checks and generation marker |
 
 The node's range holds these groups, each from the id shown:
 
@@ -383,8 +383,6 @@ The catalogue lists every event with its id, name, level and message, in one tab
 | 4324 | DuplicateCancelledAfterReset | Warning | Job {CancelledJobId} took the unique key of job {JobId}, which this node is running, while a reset of the Redis store in the namespace {Namespace} had erased the running job's record. Re-creating that record cancelled the duplicate with reason DuplicateAfterReset: it was created while claims were paused and never ran. Enqueue it again once the running job has finished if it is still wanted. |
 | 4325 | RunOutcomeRecreated | Warning | Job {JobId} ("{JobName}") finished on this node after a reset of the Redis store in the namespace {Namespace} had erased its record, so its outcome is kept in a minimal record: {State}, recorded with reason RecreatedAfterReset. A failure is dead-lettered and not retried; a success's result, and the job's continuations and batch, were not kept. |
 | 4326 | LayoutVersionNotRestored | Warning | This node started reconciling the Redis store in the namespace {Namespace}, but could not record key-layout version {Version} again, which a reset may have erased with the rest of the store. Until it is recorded, the health check reports the store's schema as version 0 and the node Unhealthy. The node tries again at its next claim or heartbeat; a restart, which migrates the layout, records it too. |
-| 4330 | WakeupNotPublished | Warning | This node could not publish a Redis wake-up after a store write. The job store is not affected: other nodes find the work it made available at their next poll, within PollInterval. The node goes on publishing after its writes and logs WakeupsPublishedAgain once a publish succeeds. |
-| 4331 | WakeupsPublishedAgain | Information | This node publishes Redis wake-ups again, so other nodes are woken when it makes work available. |
 
 ### Bellhop.SqlServer
 

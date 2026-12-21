@@ -12,8 +12,7 @@ namespace Bellhop.Redis.Server;
 /// <para>
 /// The store keeps every key in database 0. A connection string that names another default database is refused, so
 /// the setting is never silently ignored; a borrowed multiplexer's default database is the application's, and the store
-/// uses database 0 on it all the same. A connection for Redis notifications (<see cref="ForNotifications"/>) refuses
-/// none, as pub/sub belongs to no database.
+/// uses database 0 on it all the same.
 /// </para>
 /// <para>
 /// A connect that fails leaves nothing behind: the next call connects again. The connection string is never logged or
@@ -39,7 +38,7 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
     public RedisConnection(string connectionString)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var configuration = Parse(connectionString, "UseRedis");
+        var configuration = Parse(connectionString);
         if (configuration.DefaultDatabase is { } database && database != Database)
         {
             var named = database.ToString(CultureInfo.InvariantCulture);
@@ -54,27 +53,10 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
         _configuration = configuration;
     }
 
-    /// <summary>A connection that opens, and owns, a multiplexer of its own, for publishes and subscriptions only.</summary>
-    /// <remarks>
-    /// Any default database is accepted, as pub/sub is server-wide. The multiplexer gets no tie-breaker key, so its
-    /// connect reads no key: the client otherwise sends a GET of one to every server.
-    /// </remarks>
-    /// <param name="connectionString">The StackExchange.Redis connection string.</param>
-    /// <exception cref="ArgumentException">The connection string is blank or cannot be read.</exception>
-    public static RedisConnection ForNotifications(string connectionString)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var configuration = Parse(connectionString, "UseRedisNotifications");
-        configuration.TieBreaker = "";
-        return new RedisConnection(configuration);
-    }
-
-    private RedisConnection(ConfigurationOptions configuration) => _configuration = configuration;
-
     // StackExchange.Redis quotes what it could not read ("Keyword 'x' requires an integer value; the value 'y' ..."),
     // and a password holding a comma reads as further keywords, so its message, and the exception that carries it, may
     // hold part of the password: neither is kept.
-    private static ConfigurationOptions Parse(string connectionString, string method)
+    private static ConfigurationOptions Parse(string connectionString)
     {
         try
         {
@@ -84,7 +66,7 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
         {
 #pragma warning disable MA0054 // The caught exception's message would show the connection string, password included.
             throw new ArgumentException(
-                $"The Redis connection string given to {method} cannot be read: StackExchange.Redis refused one of its " +
+                "The Redis connection string given to UseRedis cannot be read: StackExchange.Redis refused one of its " +
                 "keywords or values. Check it against StackExchange.Redis's configuration options: endpoints and " +
                 "keyword=value pairs separated by commas. (The connection string and the client's own message are not " +
                 "repeated here, as they may hold a password.)",

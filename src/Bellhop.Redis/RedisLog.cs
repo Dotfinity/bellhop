@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Redis;
 
-/// <summary>The log events of the Redis store and of Redis notifications. The event ids are stable: operators filter and alert on them.</summary>
+/// <summary>The log events of the Redis store. The event ids are stable: operators filter and alert on them.</summary>
 internal static partial class RedisLog
 {
     [LoggerMessage(EventId = 4300, EventName = "LayoutMigrationLockWaiting", Level = LogLevel.Information,
@@ -174,14 +174,4 @@ internal static partial class RedisLog
             "health check reports the store's schema as version 0 and the node Unhealthy. The node tries again at its next " +
             "claim or heartbeat; a restart, which migrates the layout, records it too.")]
     public static partial void LayoutVersionNotRestored(ILogger logger, string @namespace, int version, Exception exception);
-
-    [LoggerMessage(EventId = 4330, EventName = "WakeupNotPublished", Level = LogLevel.Warning,
-        Message = "This node could not publish a Redis wake-up after a store write. The job store is not affected: other " +
-            "nodes find the work it made available at their next poll, within PollInterval. The node goes on publishing " +
-            "after its writes and logs WakeupsPublishedAgain once a publish succeeds.")]
-    public static partial void WakeupNotPublished(ILogger logger, Exception exception);
-
-    [LoggerMessage(EventId = 4331, EventName = "WakeupsPublishedAgain", Level = LogLevel.Information,
-        Message = "This node publishes Redis wake-ups again, so other nodes are woken when it makes work available.")]
-    public static partial void WakeupsPublishedAgain(ILogger logger);
 }

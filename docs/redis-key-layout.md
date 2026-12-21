@@ -730,42 +730,6 @@ A node subscribes to the wake channels of the queues it has claimed from, or, un
 
 Every channel carries the `{_shared}` hash tag. So on a Redis Cluster a node sends its SUBSCRIBE and PUBLISH to the primary that holds the store's keys, as it does its scripts, rather than to whichever primary the client picks.
 
-## Notifications for SQL stores
-
-`UseRedisNotifications` adds Redis wake-ups to a store that keeps its jobs elsewhere, such as the PostgreSQL, SQL Server or SQLite store. It uses two of the [channels](#channels) above, under its own `KeyPrefix` (`bellhop:` by default) and the node's namespace, and every node subscribes to both:
-
-| Channel | Published when |
-|---|---|
-| `<prefix>{_shared}{<namespace>}:wake` | a store write made a job Enqueued: a job created, promoted, handed back at shutdown, requeued, returned from Unroutable or taken back from an expired lease, or a continuation, batch continuation or recurring occurrence the write released or started |
-| `<prefix>{_shared}:controls` | a queue resumed, a queue's concurrency limit changed, the maintenance pause turned off, or a concurrency key's Max or a rate limit changed |
-
-The message is `1`, and receivers ignore what it holds. A message only makes a node claim from its store at once rather than at its next poll, and the claim reads the store as a poll does.
-
-Two changes publish nothing:
-
-- A job created in the application's own transaction, as Bellhop does not see the commit. The next poll finds it.
-- A run that ends while holding a concurrency key or a slot of a queue's limit, as the PostgreSQL store's NOTIFY does not either.
-
-Queue channels are not used: a node does not know the queues of every job a write moved.
-
-On Redis the mode sends only PUBLISH, SUBSCRIBE and UNSUBSCRIBE, besides StackExchange.Redis's own commands when it connects: no TIME, no script, and no key is ever read or written.
-
-- A multiplexer Bellhop opens from a connection string has no tie-breaker key, so its connect sends no GET either.
-- A multiplexer the application gives is used as the application configured it.
-- Pub/sub belongs to no database, so the connection string's `defaultDatabase` does not matter.
-
-<details markdown="1">
-<summary>When a Redis store uses the same prefix</summary>
-
-The channels are the Redis store's. So an installation that keeps its jobs in Redis under the same prefix can wake the nodes of this mode, and they its nodes, each such wake costing one claim that finds nothing:
-
-- The controls channel carries both ways, whatever the namespaces.
-- On the wake channel of a shared namespace, every enqueue of the Redis store wakes this mode's nodes. This mode's signals reach a Redis-store node only until its first claim, after which it listens on its queues' channels instead.
-
-A distinct `KeyPrefix` keeps them apart.
-
-</details>
-
 ## Commands
 
 The store sends no command outside this list, directly or inside its scripts, and only on database 0. The list is a ceiling, not what it sends today: it sends no RPOP, LMOVE, BLMOVE, SCRIPT LOAD, MULTI or EXEC (below). [An ACL user for the store](#an-acl-user-for-the-store) lists the commands it does send.
@@ -915,4 +879,3 @@ HSET bellhop:{_shared}:store layout 1
 - [Redis script rules](redis-scripts.md): the rules every script that writes these keys follows.
 - [The Redis store](stores/redis.md): the servers the store supports and what it can lose.
 - [After a Redis reset](stores/redis-reset.md): what an operator checks and acknowledges after a reset erased keys.
-- [Waking nodes through Redis](stores/sql-server.md#waking-nodes-through-redis): setting up Redis notifications for a SQL store.

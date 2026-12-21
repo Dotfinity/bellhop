@@ -1,6 +1,6 @@
 # The SQL Server store
 
-The SQL Server store keeps Bellhop's jobs in a SQL Server or Azure SQL database, in a schema of its own. This page covers setting it up, what it needs from the server, waking idle nodes through Redis, and upgrading from an earlier release.
+The SQL Server store keeps Bellhop's jobs in a SQL Server or Azure SQL database, in a schema of its own. This page covers setting it up, what it needs from the server, and upgrading from an earlier release.
 
 ## Setting up the store
 
@@ -26,30 +26,6 @@ To have a DBA apply changes instead, turn it off and give them the script from `
 - The store is correct with `READ_COMMITTED_SNAPSHOT` on, Azure SQL Database's default, or off, SQL Server's.
 - A claim picks its job with the `UPDLOCK` and `READPAST` hints, so workers on many nodes skip a job another claim has locked instead of queueing behind it.
 - SQL Server has no `LISTEN`/`NOTIFY`, so the store does not wake workers when work arrives: an idle node finds a new job at its next poll, within `PollInterval`.
-
-## Waking nodes through Redis
-
-With `bellhop.UseRedisNotifications(redisConnectionString)` from the Bellhop.Redis package (or a multiplexer of the application's), a write that makes work available publishes a wake-up on Redis, so idle nodes claim at once instead of at their next poll.
-
-- SQL Server stays the only source of truth: Bellhop never reads or writes a key on Redis, only publishes and subscribes.
-- A store call never waits for its publish or fails because of Redis.
-- While Redis is down the nodes poll SQL Server at `PollInterval`, as without it. The host starts when Redis is unavailable.
-- A job created in your own transaction publishes nothing, because Bellhop does not see your commit: the next poll finds it. An application that enqueues only inside its own transactions therefore gains nothing from this mode: its jobs are found at the next poll, within `PollInterval`, as without Redis.
-
-[Notifications for SQL stores](../redis-key-layout.md#notifications-for-sql-stores) in the Redis key layout lists the channels.
-
-<details markdown="1">
-<summary>Events logged when Redis is unavailable and when it returns</summary>
-
-| Event | Id and level | Logged |
-|---|---|---|
-| `WakeupsNotSubscribed` | 4304, Warning | Once when the host starts while Redis is unavailable, not at every wait, until a subscription succeeds. |
-| `WakeupsLost` | 4302, Warning | When the subscription is lost during an outage. |
-| `WakeupsRestored` | 4303 | When the subscription returns. |
-| `WakeupNotPublished` | 4330, Warning | At the first failed publish of an outage. |
-| `WakeupsPublishedAgain` | 4331 | At the next publish that succeeds. |
-
-</details>
 
 ## Deadlock retries
 

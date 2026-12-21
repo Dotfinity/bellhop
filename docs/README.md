@@ -83,7 +83,7 @@ dotnet add package Bellhop.Dashboard --prerelease     # optional
 
 - [Choosing a store](stores/README.md): the four stores side by side.
 - [The PostgreSQL store](stores/postgresql.md): its schema, migration and permissions, server settings and upgrades.
-- [The SQL Server store](stores/sql-server.md): its schema, server settings, waking nodes through Redis and upgrades.
+- [The SQL Server store](stores/sql-server.md): its schema, server settings and upgrades.
 - [The SQLite store](stores/sqlite.md): one node per file, its database file and upgrades.
 - [The Redis store](stores/redis.md): what it can lose, the durable servers, and why it has no transactional enqueue.
 - [After a Redis reset](stores/redis-reset.md): how a reset is detected, what it may have lost and how to acknowledge it.

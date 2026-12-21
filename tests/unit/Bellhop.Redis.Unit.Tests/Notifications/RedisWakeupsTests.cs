@@ -60,7 +60,6 @@ public sealed class RedisWakeupsTests : IDisposable
 
     [Fact]
     [Trait("Req", "TECH-63")]
-    [Trait("Req", "REQ-517")]
     public async Task AFirstSubscriptionThatKeepsFailing_IsLoggedOnce_UntilOneSucceeds_AndTheNextFailureAgain()
     {
         var failure = new RedisConnectionException(ConnectionFailureType.UnableToConnect, CommandFlags.None, "The test's Redis is down.", null, CommandStatus.Unknown);

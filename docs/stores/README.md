@@ -5,8 +5,8 @@ Bellhop keeps its jobs, schedules and recurring jobs in a store: PostgreSQL, SQL
 | Store | Package | Nodes | Transactional enqueue | Wakes idle nodes |
 |---|---|---|---|---|
 | [PostgreSQL](postgresql.md) | Bellhop.PostgreSql | Many | Yes | `LISTEN`/`NOTIFY` |
-| [SQL Server](sql-server.md) | Bellhop.SqlServer | Many | Yes | Polls, or [through Redis](sql-server.md#waking-nodes-through-redis) |
-| [SQLite](sqlite.md) | Bellhop.Sqlite | One per file | Yes | Polls, or [through Redis](sql-server.md#waking-nodes-through-redis) |
+| [SQL Server](sql-server.md) | Bellhop.SqlServer | Many | Yes | Polls |
+| [SQLite](sqlite.md) | Bellhop.Sqlite | One per file | Yes | Polls |
 | [Redis](redis.md) | Bellhop.Redis | Many | No | Its own [wake channels](../redis-key-layout.md#channels) |
 
 Transactional enqueue creates a job inside your application's database transaction, as [enqueueing inside the application's transaction](../concepts.md#enqueueing-inside-the-applications-transaction) describes. A store that polls finds a new job at an idle node's next poll, within `PollInterval`.
@@ -17,7 +17,7 @@ Transactional enqueue creates a job inside your application's database transacti
 
 ## SQL Server
 
-[The SQL Server store](sql-server.md) runs on SQL Server 2019, 2022 and 2025, Azure SQL Database and Azure SQL Managed Instance. It covers the schema's migration, the server settings, waking nodes through Redis, deadlock retries, and upgrading from an earlier release.
+[The SQL Server store](sql-server.md) runs on SQL Server 2019, 2022 and 2025, Azure SQL Database and Azure SQL Managed Instance. It covers the schema's migration, the server settings, deadlock retries, and upgrading from an earlier release.
 
 ## SQLite
 

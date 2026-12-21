@@ -9,7 +9,7 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// <list type="bullet">
 /// <item>every key pattern of the baseline stays, written as it was, with the same Redis type;</item>
 /// <item>every field of the baseline's job hash stays;</item>
-/// <item>every channel of the baseline stays, in the store's channel table or the Redis notifications' one;</item>
+/// <item>every channel of the baseline stays;</item>
 /// <item>the layout version may not fall. It may rise, as a migration of the stored data, only with a row in "Migrating by
 /// hand" for each version above the baseline's, so operators who migrate by hand can follow.</item>
 /// </list>

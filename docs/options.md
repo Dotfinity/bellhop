@@ -77,9 +77,8 @@ A store's connection string has no default, as Bellhop cannot know where your da
 - `UseSqlServer(connectionString)`
 - `UseSqlite(connectionString)`
 - `UseRedis(connectionString)`
-- `UseRedisNotifications(connectionString)`
 
-The last two also take a multiplexer, or with no argument use the `IConnectionMultiplexer` registered in your services.
+`UseRedis` also takes a multiplexer, or with no argument uses the `IConnectionMultiplexer` registered in your services.
 
 Read the connection string from configuration: user secrets while you develop, and your host's secret store in production. Bellhop never logs it.
 
@@ -99,7 +98,7 @@ Package Bellhop, read from the `Bellhop` configuration section. Set the same val
 | Option | Default | When to change it |
 |---|---|---|
 | `Namespace` | `default` | When two applications share one store: give each its own. Set it before the first job is stored, and only once every node of every application on the store runs this release; changing it later moves the application to an empty namespace. |
-| `PollInterval` | `00:00:01` (1 second) | Rarely. Stores that wake idle nodes when work arrives (PostgreSQL, Redis) claim at once anyway; on SQL Server and SQLite it bounds how long a new job waits. Raise it to cut idle queries against a busy database, lower it only when a second is too long a wait and you cannot add Redis notifications. A worker also wakes at each due instant of the recurring jobs it triggers, so a schedule faster than `PollInterval` still runs at each instant, and costs a store read and write per instant whatever `PollInterval` is. |
+| `PollInterval` | `00:00:01` (1 second) | Rarely. Stores that wake idle nodes when work arrives (PostgreSQL, Redis) claim at once anyway; on SQL Server and SQLite it bounds how long a new job waits. Raise it to cut idle queries against a busy database, lower it only when a second is too long a wait. A worker also wakes at each due instant of the recurring jobs it triggers, so a schedule faster than `PollInterval` still runs at each instant, and costs a store read and write per instant whatever `PollInterval` is. |
 | `LeaseDuration` | `00:01:00` (60 seconds) | Lower it in tests: those that wait for a lease to run out, and those that start or flush a Redis server, which pauses claims for one lease. Raise it when nodes can stall longer than a lease, such as long garbage-collection pauses, at the cost of a longer wait before a crashed node's jobs run again. |
 | `NodeLostAfter` | `00:05:00` (5 minutes) | When a rolling deploy takes longer than this to bring a node back, raise it, so jobs that only that node can run are not marked Unroutable meanwhile. |
 | `UnroutableAfter` | `00:05:00` (5 minutes) | When a job may wait longer than this for the first node that has its handler, as with a worker started on a schedule, raise it. |
@@ -213,14 +212,6 @@ Package Bellhop.Redis, set in `UseRedis`. Read [the Redis store](stores/redis.md
 | `StaleNodeAge` | `null` (one `LeaseDuration`, three heartbeat intervals: 60 seconds) | Rarely: when nodes miss heartbeats for longer than this in normal operation, such as during long pauses, raise it. |
 | `MemoryDegradedShare` | `0.8` (80% of maxmemory) | When the server runs near maxmemory by design, raise it; to be warned earlier, lower it. |
 | `RecurringReconcileInterval` | `00:05:00` (5 minutes) | Lower it to detect rollbacks to more recent copies of the data, at one write per interval; raise it to write less. |
-
-## Redis notifications: `RedisNotificationOptions`
-
-Package Bellhop.Redis, set in `UseRedisNotifications`, which wakes nodes through Redis when the jobs are kept in another store.
-
-| Option | Default | When to change it |
-|---|---|---|
-| `KeyPrefix` | `bellhop:` | When two Bellhop installations publish on one Redis server and must not wake each other. Every node that shares the store sets the same. |
 
 ## Dashboard basic authentication: `DashboardBasicAuthOptions`
 
