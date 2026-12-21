@@ -10,8 +10,8 @@ namespace Bellhop.Storage.Conformance.Recurring;
 /// call or an occurrence that is skipped, and changed by nothing else.
 /// </summary>
 /// <remarks>
-/// The checks need a store that keeps occurrences. Every test is virtual, so a store whose engine legitimately differs overrides one with its own expectation: see
-/// <see cref="StoreConformance"/>.
+/// The checks need a store that keeps occurrences. Every test is virtual, so a store whose engine legitimately differs
+/// overrides one with its own expectation: see <see cref="StoreConformance"/>.
 /// </remarks>
 public abstract class LastOutcomeConformance : StoreConformance
 {

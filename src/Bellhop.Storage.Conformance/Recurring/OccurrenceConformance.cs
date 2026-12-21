@@ -11,8 +11,8 @@ namespace Bellhop.Storage.Conformance.Recurring;
 /// occurrence's Unroutable job.
 /// </summary>
 /// <remarks>
-/// The checks need a store that keeps occurrences. Every test is virtual, so a store whose engine legitimately differs overrides one with its own expectation: see
-/// <see cref="StoreConformance"/>.
+/// The checks need a store that keeps occurrences. Every test is virtual, so a store whose engine legitimately differs
+/// overrides one with its own expectation: see <see cref="StoreConformance"/>.
 /// </remarks>
 public abstract class OccurrenceConformance : StoreConformance
 {
