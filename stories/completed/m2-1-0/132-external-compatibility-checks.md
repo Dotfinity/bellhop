@@ -17,6 +17,8 @@ do what is needed. This reverses ST-129's decision to leave them.
 
 ## Notes
 
+Status: done (2026-12-21): neither gate was met, so both checks stay.
+
 **Outcome (2026-12-21): both in-house checks stay.** Neither gate was met, so no code, script or CI job changed. The
 comparisons below were run with throwaway code that is not in the repository.
 

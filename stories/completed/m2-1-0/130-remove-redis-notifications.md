@@ -17,6 +17,8 @@ to remove it on 2026-12-21, before 1.0.0. The Redis store's own wake-ups stay.
 
 ## Notes
 
+Status: done (2026-12-21); the full gate runs once, after ST-135.
+
 **Decisions**
 
 - `RedisWakeups` is unchanged: none of its branches served only the removed mode. The namespace channel until the first

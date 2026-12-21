@@ -16,7 +16,7 @@ owner chose to remove them on 2026-12-21, which reverses ST-129's decision to le
 
 ## Notes
 
-Status: implemented (2026-12-21); the gate runs after the merge.
+Status: done (2026-12-21); the full gate runs once, after ST-135.
 
 - **Deprecations.** `docs/diagnostics.md` keeps the rule for deprecating an API (an id from BELLHOP900 to BELLHOP999, a
   link and a table row), but nothing checks it now. `ApiCompatExcludedAttributes.txt` still leaves `[Obsolete]` out of
