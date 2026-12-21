@@ -32,7 +32,7 @@ the API; it ships as 1.0.0-rc.2.
   name another namespace holds, and a cancelled call. They differ on a name no store can keep: the single read gave null,
   the plural one throws `ArgumentException`. The manager checks the name by the same rule first, so nothing changes for
   its callers. A store that returns null instead of a dictionary now fails with an `InvalidOperationException` that names
-  it, as the manager's list reads do.
+  it, as the manager's list reads do; `RecurringStopTests` covers it.
 - **The conformance check of the plural read compared it with the single one.** It now checks each outcome against the
   run that caused it (kind, occurrence, instant, job, time), and is renamed
   `LastOutcomes_AreTheOutcomesOfTheNamesGiven_ARemovedJobsIncluded`. Tests that follow one name use the internal helper

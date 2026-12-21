@@ -201,4 +201,19 @@ public sealed class RecurringStopTests
         (failed.Level, failed.EventId.Id).Should().Be((LogLevel.Error, 2116));
         failed.Message.Should().Contain($"read the last outcome of the recurring job \"{_name}\"");
     }
+
+    [Fact]
+    [Trait("Req", "REQ-231")]
+    public async Task WhenTheStoreReturnsNoLastOutcomes_TheFailureNamesTheStoreAndTheMember_AndIsLogged()
+    {
+        await using var op = await RecurringOperator.StartAsync(JobNode.Start);
+        await op.Memory.AddDirectlyAsync(Declared(_name, JobNode.Start));
+        op.Store.LastOutcomesMissing = true;
+
+        (await FluentActions.Awaiting(() => op.Manager.GetLastOutcomeAsync(_name, Ct)).Should().ThrowAsync<InvalidOperationException>())
+            .Which.Message.Should().Contain(typeof(ObservedStore).FullName).And.Contain(nameof(IJobStore.GetLastOutcomesAsync));
+
+        var failed = op.Node.Logged("RecurringManagementFailed").Should().ContainSingle().Subject;
+        (failed.Level, failed.EventId.Id).Should().Be((LogLevel.Error, 2116));
+    }
 }

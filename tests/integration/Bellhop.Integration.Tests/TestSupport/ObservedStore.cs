@@ -1129,6 +1129,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by GetLastOutcomesAsync instead of reading the last outcomes.</summary>
     public Exception? LastOutcomeFailure { get; set; }
 
+    /// <summary>Makes GetLastOutcomesAsync answer null, as from a broken store.</summary>
+    public bool LastOutcomesMissing { get; set; }
+
     public async Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct)
     {
         try
@@ -1628,6 +1631,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
         LastOutcomeFailure is { } failure
             ? Task.FromException<IReadOnlyDictionary<string, RecurringJobOutcome>>(failure)
+            : LastOutcomesMissing ? Task.FromResult<IReadOnlyDictionary<string, RecurringJobOutcome>>(null!)
             : CallAsync(() => inner.GetLastOutcomesAsync(recurringJobNames, ct), null);
 
     public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct) =>
