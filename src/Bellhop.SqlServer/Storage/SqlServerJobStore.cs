@@ -987,7 +987,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             "job cancel",
             async (connection, transaction) =>
             {
-                var cancellation = await CancelAsync(connection, transaction, id, node, JobTransitionReason.Cancelled, onlyState: null, ct).ConfigureAwait(false);
+                var cancellation = await CancelAsync(connection, transaction, id, node, JobTransitionReason.Cancelled, onlyState: null, at: null, ct).ConfigureAwait(false);
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
                 return cancellation;
             },
@@ -3578,16 +3578,24 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <summary>
     /// Cancels a job as <see cref="CancelJobAsync"/> does, with its awaiting continuations, in the caller's transaction,
-    /// in one round trip.
+    /// in one round trip, at <paramref name="at"/>, or at the time the statement reads when null.
     /// </summary>
     private async Task<JobCancellation?> CancelAsync(
-        SqlConnection connection, SqlTransaction transaction, long id, string node, JobTransitionReason reason, JobState? onlyState, CancellationToken ct)
+        SqlConnection connection,
+        SqlTransaction transaction,
+        long id,
+        string node,
+        JobTransitionReason reason,
+        JobState? onlyState,
+        DateTimeOffset? at,
+        CancellationToken ct)
     {
         await using var command = Command(_sql.CancelJob, connection, transaction);
         Add(command.Parameters, "id", SqlDbType.BigInt, id);
         Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
         Add(command.Parameters, "reason", SqlDbType.Int, (int)reason);
         Add(command.Parameters, "only_state", SqlDbType.Int, (int?)onlyState);
+        AddTime(command.Parameters, "at", at);
         await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
         if (!await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
         {
@@ -4116,7 +4124,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 // A waiting occurrence in the way has no job to cancel.
                 foreach (var previous in inTheWay.Where(static o => o.JobId is not null))
                 {
-                    if (await CancelAsync(connection, transaction, previous.JobId!.Value, node, JobTransitionReason.Cancelled, onlyState: null, ct)
+                    if (await CancelAsync(connection, transaction, previous.JobId!.Value, node, JobTransitionReason.Cancelled, onlyState: null, now, ct)
                         .ConfigureAwait(false) is { } cancellation)
                     {
                         cancellations.Add(cancellation);
@@ -4240,7 +4248,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         // Only a job still Unroutable is superseded: one returned to Enqueued since the read is left as it is.
         foreach (var previous in earlier.Where(static o => o.JobState == JobState.Unroutable))
         {
-            if (await CancelAsync(connection, transaction, previous.JobId!.Value, node, JobTransitionReason.Superseded, JobState.Unroutable, ct)
+            if (await CancelAsync(connection, transaction, previous.JobId!.Value, node, JobTransitionReason.Superseded, JobState.Unroutable, at, ct)
                 .ConfigureAwait(false) is { Changed: true } superseded)
             {
                 cancellations.Add(superseded);

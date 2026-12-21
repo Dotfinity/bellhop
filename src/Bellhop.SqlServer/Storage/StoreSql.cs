@@ -1261,10 +1261,11 @@ internal sealed class StoreSql
         // The row is locked first, so a claim, promotion or recovery of the job either commits before and is seen, or
         // waits; the lock reads its latest committed version. One update either cancels the job or records the request;
         // an unchanged job is returned as the lock read it. With @only_state, a job in any other state is left as it is,
-        // as a superseding start cancels only a job still Unroutable. Three results: no row for no such job, or one with
-        // whether it changed, the job and the state it was in; then the resolution.
+        // as a superseding start cancels only a job still Unroutable. The time is @at when given, as an occurrence's
+        // cancellations are at its transaction's time. Three results: no row for no such job, or one with whether it
+        // changed, the job and the state it was in; then the resolution.
         CancelJob = $"""
-            DECLARE @now datetime2(7) = SYSUTCDATETIME();
+            DECLARE @now datetime2(7) = COALESCE(@at, SYSUTCDATETIME());
             DECLARE @found bit = 0, @from_state int, @was_requested bit, @changed bit = 0;
             DECLARE @done TABLE (id bigint NOT NULL PRIMARY KEY, state int NOT NULL, occurrence_id bigint NULL);
             DECLARE @ids TABLE (id bigint NOT NULL PRIMARY KEY);

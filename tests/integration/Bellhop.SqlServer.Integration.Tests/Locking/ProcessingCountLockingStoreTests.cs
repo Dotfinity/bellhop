@@ -104,6 +104,7 @@ public sealed class ProcessingCountLockingStoreTests(SqlServerServer server)
                 p.Add(new SqlParameter("@node", SqlDbType.NVarChar, JobTransition.MaxNodeLength) { Value = "admin" });
                 p.Add(new SqlParameter("@reason", SqlDbType.Int) { Value = (int)JobTransitionReason.Cancelled });
                 p.Add(new SqlParameter("@only_state", SqlDbType.Int) { Value = DBNull.Value });
+                p.Add(new SqlParameter("@at", SqlDbType.DateTime2) { Value = DBNull.Value });
                 break;
             case "progress":
                 p.Add(new SqlParameter("@lease_token", SqlDbType.NVarChar, ClaimedJob.MaxLeaseTokenLength) { Value = job.LeaseToken });
