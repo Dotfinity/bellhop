@@ -27,10 +27,6 @@ internal sealed class PostgresOccurrences(TestDatabase db, PostgreSqlJobStore st
 
     private readonly Dictionary<JobId, string> _tokens = [];
 
-    public TestDatabase Db => db;
-
-    public PostgreSqlJobStore Store => store;
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>An occurrence of <paramref name="name"/> whose job is a PlainJob with <paramref name="payload"/>, in the queue named after it.</summary>
@@ -139,22 +135,8 @@ internal sealed class PostgresOccurrences(TestDatabase db, PostgreSqlJobStore st
         (await JobAsync(id)).State.Should().Be(state);
     }
 
-    /// <summary>Claims the job, which must be the earliest enqueued in its queue, and keeps its lease token.</summary>
-    public async Task<string> ClaimAsync(JobId id)
-    {
-        var queue = (await JobAsync(id)).Queue;
-        var claimed = await store.ClaimJobAsync(new JobClaim(Worker, [queue], ["PlainJob"], Lease), Ct);
-        claimed.Should().NotBeNull($"job {id} is enqueued in {queue}");
-        claimed!.Job.Id.Should().Be(id, $"the test claims the jobs of {queue} in the order they were enqueued");
-        _tokens[id] = claimed.LeaseToken;
-        return claimed.LeaseToken;
-    }
-
     public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingAsync(string node = "node-b", int maxCount = 100) =>
         store.StartWaitingOccurrencesAsync(maxCount, node, Ct);
-
-    /// <summary>The job's history, oldest transition first.</summary>
-    public async Task<IReadOnlyList<JobTransition>> HistoryAsync(JobId id) => (await store.GetJobHistoryAsync(id, Ct))!;
 
     private async Task RunningAsync(JobId id)
     {
@@ -162,5 +144,15 @@ internal sealed class PostgresOccurrences(TestDatabase db, PostgreSqlJobStore st
         {
             await ClaimAsync(id);
         }
+    }
+
+    /// <summary>Claims the job, which must be the earliest enqueued in its queue, and keeps its lease token.</summary>
+    private async Task ClaimAsync(JobId id)
+    {
+        var queue = (await JobAsync(id)).Queue;
+        var claimed = await store.ClaimJobAsync(new JobClaim(Worker, [queue], ["PlainJob"], Lease), Ct);
+        claimed.Should().NotBeNull($"job {id} is enqueued in {queue}");
+        claimed!.Job.Id.Should().Be(id, $"the test claims the jobs of {queue} in the order they were enqueued");
+        _tokens[id] = claimed.LeaseToken;
     }
 }
