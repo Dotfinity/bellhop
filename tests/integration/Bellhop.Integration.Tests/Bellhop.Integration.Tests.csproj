@@ -29,4 +29,12 @@
     <ProjectReference Include="..\..\support\Bellhop.ScanFixtures.Beta\Bellhop.ScanFixtures.Beta.csproj" />
   </ItemGroup>
 
+  <!-- Unit tests, so that every push runs them; linked because the suite checks look for each suite's in-memory class here. -->
+  <ItemGroup>
+    <Compile Include="..\..\unit\Bellhop.Unit.Tests\Storage\JobCountsConformanceTests.cs" Link="Storage\JobCountsConformanceTests.cs" />
+    <Compile Include="..\..\unit\Bellhop.Unit.Tests\Storage\LastOutcomeConformanceTests.cs" Link="Storage\LastOutcomeConformanceTests.cs" />
+    <Compile Include="..\..\unit\Bellhop.Unit.Tests\Storage\OccurrenceConformanceTests.cs" Link="Storage\OccurrenceConformanceTests.cs" />
+    <Compile Include="..\..\unit\Bellhop.Unit.Tests\Storage\StoppedOccurrenceConformanceTests.cs" Link="Storage\StoppedOccurrenceConformanceTests.cs" />
+  </ItemGroup>
+
 </Project>
