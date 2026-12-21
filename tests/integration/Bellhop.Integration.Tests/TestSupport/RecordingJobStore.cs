@@ -28,7 +28,7 @@ public sealed class RecordingJobStore : IJobStore
         _events.Enqueue("store created");
     }
 
-    public const string Script = "BellhopSchema.GetScript(\"recording\", fromVersion)";
+    public const string Script = "BellhopSchema.GetScript(fromVersion)";
 
     public int StoredVersion { get; private set; }
 

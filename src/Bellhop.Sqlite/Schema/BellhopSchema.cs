@@ -9,9 +9,6 @@ namespace Bellhop.Sqlite.Schema;
 /// </summary>
 public static class BellhopSchema
 {
-    /// <summary>The provider name of SQLite, for <see cref="GetScript"/>.</summary>
-    public const string Sqlite = "sqlite";
-
     /// <summary>
     /// Returns the exact SQL that brings Bellhop's tables from <paramref name="fromVersion"/> to the version this release
     /// expects: the same statements a node runs when it migrates, each migration in its own write transaction
@@ -23,28 +20,20 @@ public static class BellhopSchema
     /// stop at the first error, for example with <c>sqlite3 -bail &lt;database file&gt; &lt; script.sql</c>. A migration
     /// that fails changes nothing, and those before it stay applied.
     /// </remarks>
-    /// <param name="provider">The database: <see cref="Sqlite"/>, in any case.</param>
     /// <param name="fromVersion">
     /// The stored schema version, as a node's start failure reports it; 0 for a database with no Bellhop tables. At the
     /// expected version the script applies nothing.
     /// </param>
     /// <param name="tablePrefix">The prefix of the table names, as given to <c>UseSqlite</c>; "bellhop" by default.</param>
     /// <returns>The script.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="provider"/> or <paramref name="tablePrefix"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="provider"/> is not a known provider, or <paramref name="tablePrefix"/> is not a valid prefix.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="tablePrefix"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="tablePrefix"/> is not a valid prefix.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="fromVersion"/> is negative, or newer than the version this release expects.
     /// </exception>
-    public static string GetScript(string provider, int fromVersion, string tablePrefix = TablePrefix.Default)
+    public static string GetScript(int fromVersion, string tablePrefix = TablePrefix.Default)
     {
-        ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(tablePrefix);
-        if (!string.Equals(provider, Sqlite, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ArgumentException(
-                $"The provider is \"{provider}\"; Bellhop.Sqlite exports scripts for \"{Sqlite}\" only.", nameof(provider));
-        }
-
         if (!TablePrefix.IsValid(tablePrefix))
         {
             throw new ArgumentException($"The table prefix is \"{tablePrefix}\"; {TablePrefix.Rule}.", nameof(tablePrefix));

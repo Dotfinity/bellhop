@@ -417,7 +417,7 @@ Format: refiner-tech/1
 ## TECH-47 — Schema script export
 
 - **Area:** tooling
-- **Statement:** The SQL stores shall provide BellhopSchema.GetScript(provider, fromVersion), which emits the exact SQL for DBAs.
+- **Statement:** The SQL stores shall provide BellhopSchema.GetScript(fromVersion), which emits the exact SQL for DBAs.
 - **Applies to:** REQ-23
 - **Strength:** must
 - **Status:** approved

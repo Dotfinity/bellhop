@@ -48,7 +48,7 @@ public sealed class ApiKeyMigrationTests
         await using var db = SqliteTestDatabase.Create();
         await db.ExecuteAsync(EmbeddedMigrations.All[0].Render("orders_jobs"));
 
-        await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", 1, "orders_jobs"));
+        await db.ExecuteAsync(BellhopSchema.GetScript(1, "orders_jobs"));
 
         (await db.SnapshotAsync("orders_jobs")).Should().Equal(await reference.SnapshotAsync("orders_jobs"))
             .And.Contain($"state version={EmbeddedMigrations.ExpectedVersion} maintenance=0");

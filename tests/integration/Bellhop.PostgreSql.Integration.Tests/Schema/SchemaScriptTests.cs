@@ -11,38 +11,17 @@ public sealed class SchemaScriptTests(PostgresServer server)
 
     private static int Expected => EmbeddedMigrations.ExpectedVersion;
 
-    [Theory]
-    [Trait("Req", "TECH-47")]
-    [InlineData("postgres")]
-    [InlineData("POSTGRES")]
-    [InlineData("Postgres")]
-    public void Provider_IsPostgresInAnyCase(string provider) =>
-        BellhopSchema.GetScript(provider, 0).Should().Be(BellhopSchema.GetScript(BellhopSchema.Postgres, 0));
-
-    [Theory]
-    [Trait("Req", "TECH-47")]
-    [InlineData("sqlserver")]
-    [InlineData("postgresql")]
-    [InlineData("")]
-    [InlineData(" postgres")]
-    public void UnknownProvider_Throws(string unknown) =>
-        FluentActions.Invoking(() => BellhopSchema.GetScript(unknown, 0))
-            .Should().Throw<ArgumentException>().WithParameterName("provider").Which.Message.Should().Contain("\"postgres\"");
-
     [Fact]
     [Trait("Req", "TECH-47")]
-    public void NullProviderOrSchema_Throws()
-    {
-        FluentActions.Invoking(() => BellhopSchema.GetScript(null!, 0)).Should().Throw<ArgumentNullException>().WithParameterName("provider");
-        FluentActions.Invoking(() => BellhopSchema.GetScript("postgres", 0, null!)).Should().Throw<ArgumentNullException>().WithParameterName("schema");
-    }
+    public void NullSchema_Throws() =>
+        FluentActions.Invoking(() => BellhopSchema.GetScript(0, null!)).Should().Throw<ArgumentNullException>().WithParameterName("schema");
 
     [Theory]
     [Trait("Req", "TECH-47")]
     [InlineData(-1)]
     [InlineData(int.MinValue)]
     public void NegativeFromVersion_Throws(int negative) =>
-        FluentActions.Invoking(() => BellhopSchema.GetScript("postgres", negative))
+        FluentActions.Invoking(() => BellhopSchema.GetScript(negative))
             .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("fromVersion");
 
     [Fact]
@@ -51,7 +30,7 @@ public sealed class SchemaScriptTests(PostgresServer server)
     {
         foreach (var newer in new[] { Expected + 1, int.MaxValue })
         {
-            FluentActions.Invoking(() => BellhopSchema.GetScript("postgres", newer))
+            FluentActions.Invoking(() => BellhopSchema.GetScript(newer))
                 .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("fromVersion")
                 .Which.Message.Should().Contain($"Version {newer} is newer than version {Expected}");
         }
@@ -68,7 +47,7 @@ public sealed class SchemaScriptTests(PostgresServer server)
     [InlineData("bellhop\"; DROP SCHEMA public; --")]
     [InlineData("a234567890123456789012345678901234567890123456789012345678901234")]
     public void InvalidSchemaName_Throws_WithTheRule(string invalid) =>
-        FluentActions.Invoking(() => BellhopSchema.GetScript("postgres", 0, invalid))
+        FluentActions.Invoking(() => BellhopSchema.GetScript(0, invalid))
             .Should().Throw<ArgumentException>().WithParameterName("schema")
             .Which.Message.Should().Contain("lowercase letters a-z, digits or underscores");
 
@@ -76,7 +55,7 @@ public sealed class SchemaScriptTests(PostgresServer server)
     [Trait("Req", "TECH-47")]
     public void AtTheExpectedVersion_TheScriptIsOnlyComments()
     {
-        var script = BellhopSchema.GetScript("postgres", Expected);
+        var script = BellhopSchema.GetScript(Expected);
 
         script.Split('\n').Where(l => l.Length > 0).Should().OnlyContain(l => l.StartsWith("--", StringComparison.Ordinal))
             .And.Contain($"-- The schema is at version {Expected} already: there is nothing to apply.");
@@ -89,7 +68,7 @@ public sealed class SchemaScriptTests(PostgresServer server)
     {
         for (var from = 0; from < Expected; from++)
         {
-            var script = BellhopSchema.GetScript("postgres", from, "orders_jobs");
+            var script = BellhopSchema.GetScript(from, "orders_jobs");
 
             var expected = EmbeddedMigrations.All.Where(m => m.Version > from).ToList();
             CountOf(script, "BEGIN;\n").Should().Be(expected.Count);
@@ -118,7 +97,7 @@ public sealed class SchemaScriptTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var cluster = await PostgresCluster.CreateAsync(db, 1, schema, configure: b => b.Configure(o => o.AutoMigrate = false));
 
-        await db.ExecuteAsync(BellhopSchema.GetScript("postgres", 0, schema));
+        await db.ExecuteAsync(BellhopSchema.GetScript(0, schema));
         (await cluster.TryStartAsync(0)).Should().BeNull();
 
         cluster.StateOf(0).Should().Be(NodeState.Running);
@@ -136,7 +115,7 @@ public sealed class SchemaScriptTests(PostgresServer server)
     public async Task ScriptAppliedAgain_LeavesTheSchemaUnchanged()
     {
         await using var db = await server.CreateDatabaseAsync();
-        var script = BellhopSchema.GetScript("postgres", 0);
+        var script = BellhopSchema.GetScript(0);
         await db.ExecuteAsync(script);
         var once = await db.SnapshotAsync();
 
@@ -160,13 +139,13 @@ public sealed class SchemaScriptTests(PostgresServer server)
         failure.Should().BeOfType<InvalidOperationException>().Which.Message.Should()
             .StartWith("The store has no Bellhop schema")
             .And.Contain("Bellhop:AutoMigrate is false")
-            .And.Contain("Apply the migration script from BellhopSchema.GetScript(\"postgres\", fromVersion: 0, schema: \"orders_jobs\") in the Bellhop.PostgreSql package");
+            .And.Contain("Apply the migration script from BellhopSchema.GetScript(fromVersion: 0, schema: \"orders_jobs\") in the Bellhop.PostgreSql package");
         cluster.StateOf(0).Should().Be(NodeState.StartupFailed);
         cluster.Nodes[0].Store.MigrateCalls.Should().Be(0);
         (await db.ObjectsOutsideAsync("orders_jobs")).Should().BeEmpty();
         (await db.SnapshotAsync("orders_jobs")).Should().BeEmpty("a node with AutoMigrate off creates nothing");
 
-        await db.ExecuteAsync(BellhopSchema.GetScript("postgres", fromVersion: 0, schema: "orders_jobs"));
+        await db.ExecuteAsync(BellhopSchema.GetScript(fromVersion: 0, schema: "orders_jobs"));
 
         (await cluster.TryStartAsync(1)).Should().BeNull();
         cluster.StateOf(1).Should().Be(NodeState.Running);
@@ -190,7 +169,7 @@ public sealed class SchemaScriptTests(PostgresServer server)
         var node = cluster.TryStartAsync(0);
         var migrating = await blocker.WaitForBlockedSessionAsync();
 
-        var script = db.ExecuteAsync(BellhopSchema.GetScript("postgres", 0));
+        var script = db.ExecuteAsync(BellhopSchema.GetScript(0));
         await Polling.UntilAsync(
             async () => (await db.AdvisoryLockSessionsAsync(AdvisoryLockKey.Migration("bellhop"))).Count == 2,
             "the script waits for the node's migration lock");

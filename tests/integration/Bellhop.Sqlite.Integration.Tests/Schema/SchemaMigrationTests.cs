@@ -24,7 +24,7 @@ public sealed class SchemaMigrationTests
         schema.Should().Be(new StoreSchema(
             0,
             5,
-            "BellhopSchema.GetScript(\"sqlite\", fromVersion: 0, tablePrefix: \"orders_jobs\") in the Bellhop.Sqlite package",
+            "BellhopSchema.GetScript(fromVersion: 0, tablePrefix: \"orders_jobs\") in the Bellhop.Sqlite package",
             minimumVersion: 4));
         (await db.SnapshotAsync()).Should().BeEmpty("reading the version creates nothing");
     }

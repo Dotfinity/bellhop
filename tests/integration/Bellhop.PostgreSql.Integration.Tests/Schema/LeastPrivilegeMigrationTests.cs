@@ -58,7 +58,7 @@ public sealed class LeastPrivilegeMigrationTests(PostgresServer server)
         await using var referenceRole = await MigratedByItsOwnerAsync(reference, schema);
         await using var db = await server.CreateDatabaseAsync();
         await using var role = await PreCreatedSchemaOwnerAsync(db, schema);
-        var script = BellhopSchema.GetScript(BellhopSchema.Postgres, 0, schema);
+        var script = BellhopSchema.GetScript(0, schema);
 
         await role.ExecuteAsync(script);
         await role.ExecuteAsync(script);

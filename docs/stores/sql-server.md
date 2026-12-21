@@ -18,7 +18,7 @@ Bellhop keeps its tables in a schema of its own, `bellhop` by default, and nothi
 
 While `Bellhop:AutoMigrate` is on, its default, the first node to start creates or upgrades the schema, under an application lock (`sp_getapplock`) so that nodes starting together migrate it once.
 
-To have a DBA apply changes instead, turn it off and give them the script from `Bellhop.SqlServer.Schema.BellhopSchema.GetScript(BellhopSchema.SqlServer, fromVersion)`. Apply it with `sqlcmd -b -i <file>`, which stops at the first error. Each migration in it runs in its own transaction under the same lock.
+To have a DBA apply changes instead, turn it off and give them the script from `Bellhop.SqlServer.Schema.BellhopSchema.GetScript(fromVersion)`. Apply it with `sqlcmd -b -i <file>`, which stops at the first error. Each migration in it runs in its own transaction under the same lock.
 
 ## Server settings, claims and polling
 

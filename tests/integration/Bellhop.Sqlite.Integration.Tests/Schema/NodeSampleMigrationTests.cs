@@ -51,7 +51,7 @@ public sealed class NodeSampleMigrationTests
         await using var db = SqliteTestDatabase.Create();
         await db.ExecuteAsync(EmbeddedMigrations.All[0].Render("orders_jobs") + EmbeddedMigrations.All[1].Render("orders_jobs"));
 
-        await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", 2, "orders_jobs"));
+        await db.ExecuteAsync(BellhopSchema.GetScript(2, "orders_jobs"));
 
         (await db.SnapshotAsync("orders_jobs")).Should().Equal(await reference.SnapshotAsync("orders_jobs"))
             .And.Contain($"state version={EmbeddedMigrations.ExpectedVersion} maintenance=0");

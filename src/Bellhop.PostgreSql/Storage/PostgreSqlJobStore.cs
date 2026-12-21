@@ -207,7 +207,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         var script = string.Create(
             CultureInfo.InvariantCulture,
-            $"BellhopSchema.GetScript(\"{BellhopSchema.Postgres}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.PostgreSql package");
+            $"BellhopSchema.GetScript(fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.PostgreSql package");
         // Every statement of this release on jobs, batches, the index, recurring jobs or nodes names the namespace column
         // of migration 0013, every one on notification deliveries reads the columns of 0014, and every read of a job the
         // progress columns of 0015. Every alerts pass evaluates its rules on 0016's tables, every heartbeat clears 0016's

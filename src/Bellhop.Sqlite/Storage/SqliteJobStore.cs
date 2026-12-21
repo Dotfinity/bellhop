@@ -230,7 +230,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
         var script = string.Create(
             CultureInfo.InvariantCulture,
-            $"BellhopSchema.GetScript(\"{BellhopSchema.Sqlite}\", fromVersion: {stored}, tablePrefix: \"{_tablePrefix}\") in the Bellhop.Sqlite package");
+            $"BellhopSchema.GetScript(fromVersion: {stored}, tablePrefix: \"{_tablePrefix}\") in the Bellhop.Sqlite package");
         // The API key statements need version 2's table, every running node writes a sample to version 3's every
         // interval, and the launch statements need version 4's, so a node never runs on an older version. Version 5 only
         // adds an index: on 4 retention finds the same jobs, reading more of the table.

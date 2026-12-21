@@ -12,43 +12,17 @@ public sealed class SchemaScriptTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    [Theory]
-    [Trait("Req", "TECH-47")]
-    [InlineData("sqlite")]
-    [InlineData("SQLITE")]
-    [InlineData("Sqlite")]
-    public void Provider_IsSqliteInAnyCase(string provider) =>
-        BellhopSchema.GetScript(provider, 0).Should().Be(BellhopSchema.GetScript(BellhopSchema.Sqlite, 0));
-
     [Fact]
     [Trait("Req", "TECH-47")]
-    public void ProviderName_IsSqlite() => BellhopSchema.Sqlite.Should().Be("sqlite");
-
-    [Theory]
-    [Trait("Req", "TECH-47")]
-    [InlineData("postgres")]
-    [InlineData("sqlserver")]
-    [InlineData("sqlite3")]
-    [InlineData("")]
-    [InlineData(" sqlite")]
-    public void UnknownProvider_Throws(string unknown) =>
-        FluentActions.Invoking(() => BellhopSchema.GetScript(unknown, 0))
-            .Should().Throw<ArgumentException>().WithParameterName("provider").Which.Message.Should().Contain("\"sqlite\"");
-
-    [Fact]
-    [Trait("Req", "TECH-47")]
-    public void NullProviderOrPrefix_Throws()
-    {
-        FluentActions.Invoking(() => BellhopSchema.GetScript(null!, 0)).Should().Throw<ArgumentNullException>().WithParameterName("provider");
-        FluentActions.Invoking(() => BellhopSchema.GetScript("sqlite", 0, null!)).Should().Throw<ArgumentNullException>().WithParameterName("tablePrefix");
-    }
+    public void NullPrefix_Throws() =>
+        FluentActions.Invoking(() => BellhopSchema.GetScript(0, null!)).Should().Throw<ArgumentNullException>().WithParameterName("tablePrefix");
 
     [Theory]
     [Trait("Req", "TECH-47")]
     [InlineData(-1)]
     [InlineData(int.MinValue)]
     public void NegativeFromVersion_Throws(int negative) =>
-        FluentActions.Invoking(() => BellhopSchema.GetScript("sqlite", negative))
+        FluentActions.Invoking(() => BellhopSchema.GetScript(negative))
             .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("fromVersion");
 
     [Theory]
@@ -56,7 +30,7 @@ public sealed class SchemaScriptTests
     [InlineData(_expected + 1)]
     [InlineData(int.MaxValue)]
     public void FromVersionNewerThanExpected_Throws_NamingBothVersions(int newer) =>
-        FluentActions.Invoking(() => BellhopSchema.GetScript("sqlite", newer))
+        FluentActions.Invoking(() => BellhopSchema.GetScript(newer))
             .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("fromVersion")
             .Which.Message.Should().Contain($"Version {newer} is newer than version {_expected}");
 
@@ -72,7 +46,7 @@ public sealed class SchemaScriptTests
     [InlineData("bellhop\"; DROP TABLE x; --")]
     [InlineData("a234567890123456789012345678901234567890123456789012345678901234")]
     public void InvalidPrefix_Throws_WithTheRule(string invalid) =>
-        FluentActions.Invoking(() => BellhopSchema.GetScript("sqlite", 0, invalid))
+        FluentActions.Invoking(() => BellhopSchema.GetScript(0, invalid))
             .Should().Throw<ArgumentException>().WithParameterName("tablePrefix")
             .Which.Message.Should().Contain("lowercase letters a-z, digits or underscores");
 
@@ -80,7 +54,7 @@ public sealed class SchemaScriptTests
     [Trait("Req", "TECH-47")]
     public void AtTheExpectedVersion_TheScriptIsOnlyComments()
     {
-        var script = BellhopSchema.GetScript("sqlite", _expected);
+        var script = BellhopSchema.GetScript(_expected);
 
         script.Split('\n').Where(l => l.Length > 0).Should().OnlyContain(l => l.StartsWith("--", StringComparison.Ordinal))
             .And.Contain($"-- The schema is at version {_expected} already: there is nothing to apply.");
@@ -91,7 +65,7 @@ public sealed class SchemaScriptTests
     [Trait("Req", "TECH-126")]
     public void FromVersionZero_TheScriptTurnsOnWriteAheadLoggingFirst_ThenHoldsEachMigrationInItsOwnWriteTransaction()
     {
-        var script = BellhopSchema.GetScript("sqlite", 0, "orders_jobs");
+        var script = BellhopSchema.GetScript(0, "orders_jobs");
 
         var statements = script.Split('\n').Select(l => l.Trim())
             .Where(l => l.Length > 0 && !l.StartsWith("--", StringComparison.Ordinal)).ToList();
@@ -119,7 +93,7 @@ public sealed class SchemaScriptTests
         await reference.CreateStore(o => o.TablePrefix = prefix).MigrateAsync(Ct);
         await using var db = SqliteTestDatabase.Create();
 
-        await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", 0, prefix));
+        await db.ExecuteAsync(BellhopSchema.GetScript(0, prefix));
 
         (await db.SnapshotAsync(prefix)).Should().Equal(await reference.SnapshotAsync(prefix), "the script is the exact SQL a node runs")
             .And.Contain($"state version={_expected} maintenance=0");
@@ -131,7 +105,7 @@ public sealed class SchemaScriptTests
     public async Task ScriptApplied_TheStoreReadsTheExpectedVersion_AndMigratingAppliesNothing()
     {
         await using var db = SqliteTestDatabase.Create();
-        await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", 0, "orders_jobs"));
+        await db.ExecuteAsync(BellhopSchema.GetScript(0, "orders_jobs"));
         var store = db.CreateStore(o => o.TablePrefix = "orders_jobs");
 
         var schema = await store.GetSchemaAsync(Ct);
@@ -146,7 +120,7 @@ public sealed class SchemaScriptTests
     public async Task ScriptAppliedAgain_LeavesTheSchemaUnchanged()
     {
         await using var db = SqliteTestDatabase.Create();
-        var script = BellhopSchema.GetScript("sqlite", 0);
+        var script = BellhopSchema.GetScript(0);
         await db.ExecuteAsync(script);
         var once = await db.SnapshotAsync();
 
@@ -164,7 +138,7 @@ public sealed class SchemaScriptTests
         await db.CreateStore().MigrateAsync(Ct);
         var migrated = await db.SnapshotAsync();
 
-        await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", _expected));
+        await db.ExecuteAsync(BellhopSchema.GetScript(_expected));
 
         (await db.SnapshotAsync()).Should().Equal(migrated);
     }

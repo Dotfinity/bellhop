@@ -55,7 +55,7 @@ schema under a lock; the database user needs the right to create it. On PostgreS
 created beforehand (`CREATE SCHEMA bellhop AUTHORIZATION app_role`) is enough: its owner migrates
 without `CREATE` on the database. When a DBA applies changes,
 set `Bellhop:AutoMigrate` to `false` and hand over the script from
-`BellhopSchema.GetScript(BellhopSchema.Postgres, fromVersion)` (namespace `Bellhop.PostgreSql.Schema`,
+`BellhopSchema.GetScript(fromVersion)` (namespace `Bellhop.PostgreSql.Schema`,
 and likewise for the other SQL stores). Do not write EF Core migrations for Bellhop's tables.
 
 **Sharing a store.** Give each application that shares one store its own

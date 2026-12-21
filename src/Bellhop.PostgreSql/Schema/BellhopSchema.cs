@@ -9,9 +9,6 @@ namespace Bellhop.PostgreSql.Schema;
 /// </summary>
 public static class BellhopSchema
 {
-    /// <summary>The provider name of PostgreSQL, for <see cref="GetScript"/>.</summary>
-    public const string Postgres = "postgres";
-
     /// <summary>
     /// Returns the exact SQL that brings a Bellhop schema from <paramref name="fromVersion"/> to the version this release
     /// expects: the same statements a node runs when it migrates, each migration in its own transaction and under the
@@ -22,28 +19,20 @@ public static class BellhopSchema
     /// migration that fails changes nothing, and those before it stay applied. A script for a later version than the
     /// schema's fails at its first migration, so a migration is never skipped.
     /// </remarks>
-    /// <param name="provider">The database: <see cref="Postgres"/>, in any case.</param>
     /// <param name="fromVersion">
     /// The stored schema version, as a node's start failure reports it; 0 for a database with no Bellhop schema. At
     /// the expected version the script applies nothing.
     /// </param>
     /// <param name="schema">The schema's name, as given to <c>UsePostgres</c>; "bellhop" by default.</param>
     /// <returns>The script.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="provider"/> or <paramref name="schema"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="provider"/> is not a known provider, or <paramref name="schema"/> is not a valid schema name.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="schema"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="schema"/> is not a valid schema name.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="fromVersion"/> is negative, or newer than the version this release expects.
     /// </exception>
-    public static string GetScript(string provider, int fromVersion, string schema = SchemaName.Default)
+    public static string GetScript(int fromVersion, string schema = SchemaName.Default)
     {
-        ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(schema);
-        if (!string.Equals(provider, Postgres, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ArgumentException(
-                $"The provider is \"{provider}\"; Bellhop.PostgreSql exports scripts for \"{Postgres}\" only.", nameof(provider));
-        }
-
         if (!SchemaName.IsValid(schema))
         {
             throw new ArgumentException($"The schema name is \"{schema}\"; {SchemaName.Rule}.", nameof(schema));

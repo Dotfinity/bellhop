@@ -22,7 +22,7 @@ Then call `bellhop.UseSqlite(connectionString)`.
 
 While `Bellhop:AutoMigrate` is on, its default, the node creates or upgrades the tables when it starts, inside a SQLite write transaction. It turns on write-ahead logging (WAL) for the file, so reads run beside the one writer. A file whose file system cannot keep WAL, such as some network shares, fails the migration.
 
-To apply the tables by hand instead, turn `Bellhop:AutoMigrate` off and run the script from `BellhopSchema.GetScript(BellhopSchema.Sqlite, fromVersion)` with `sqlite3 -bail <file> < script.sql`.
+To apply the tables by hand instead, turn `Bellhop:AutoMigrate` off and run the script from `BellhopSchema.GetScript(fromVersion)` with `sqlite3 -bail <file> < script.sql`.
 
 ## Clock, writes and polling
 

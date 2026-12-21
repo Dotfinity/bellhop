@@ -50,7 +50,7 @@ public sealed class LaunchMigrationTests
         await db.ExecuteAsync(
             EmbeddedMigrations.All[0].Render("orders_jobs") + EmbeddedMigrations.All[1].Render("orders_jobs") + EmbeddedMigrations.All[2].Render("orders_jobs"));
 
-        await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", 3, "orders_jobs"));
+        await db.ExecuteAsync(BellhopSchema.GetScript(3, "orders_jobs"));
 
         (await db.SnapshotAsync("orders_jobs")).Should().Equal(await reference.SnapshotAsync("orders_jobs"))
             .And.Contain($"state version={EmbeddedMigrations.ExpectedVersion} maintenance=0");

@@ -14,7 +14,7 @@ Then call `bellhop.UsePostgres(connectionString)`. The store keeps its tables in
 
 ## Schema, migration and permissions
 
-While `Bellhop:AutoMigrate` is on, its default, the first node to start creates or upgrades the schema, under a lock so that nodes starting together migrate it once. To have a DBA apply changes instead, turn it off and give them the script from `BellhopSchema.GetScript(BellhopSchema.Postgres, fromVersion)`.
+While `Bellhop:AutoMigrate` is on, its default, the first node to start creates or upgrades the schema, under a lock so that nodes starting together migrate it once. To have a DBA apply changes instead, turn it off and give them the script from `BellhopSchema.GetScript(fromVersion)`.
 
 With `Bellhop:AutoMigrate` off, the nodes' role needs no more than:
 
@@ -44,7 +44,7 @@ Leave the database's `default_transaction_isolation` at `read committed`, Postgr
 
 ## Upgrading from an earlier release
 
-With `Bellhop:AutoMigrate` off, apply every migration up to the dashboard launches (schema version 19) before you start a node of this release: it refuses to start on any earlier version. The script from `BellhopSchema.GetScript(BellhopSchema.Postgres, fromVersion)` takes the schema from any earlier version to the newest, 20, in one run.
+With `Bellhop:AutoMigrate` off, apply every migration up to the dashboard launches (schema version 19) before you start a node of this release: it refuses to start on any earlier version. The script from `BellhopSchema.GetScript(fromVersion)` takes the schema from any earlier version to the newest, 20, in one run.
 
 <details markdown="1">
 <summary>What a node of this release needs from each schema version</summary>

@@ -299,11 +299,11 @@ public sealed class SchemaStartupTests
     [Trait("Req", "REQ-23")]
     public void AutoMigrateOff_SchemaTooOld_MessageForTwoVersionsBehind()
     {
-        var check = () => BellhopHostedService.IsMigrationDue(new StoreSchema(1, 3, "BellhopSchema.GetScript(\"postgres\", fromVersion: 1)"), autoMigrate: false);
+        var check = () => BellhopHostedService.IsMigrationDue(new StoreSchema(1, 3, "BellhopSchema.GetScript(fromVersion: 1)"), autoMigrate: false);
 
         check.Should().Throw<InvalidOperationException>().WithMessage(
             "The store's schema is version 1, but this version of Bellhop needs version 3 or 2, and Bellhop:AutoMigrate is " +
-            "false. Apply the migration script from BellhopSchema.GetScript(\"postgres\", fromVersion: 1), then restart; or set " +
+            "false. Apply the migration script from BellhopSchema.GetScript(fromVersion: 1), then restart; or set " +
             "Bellhop:AutoMigrate to true to migrate at startup.");
     }
 

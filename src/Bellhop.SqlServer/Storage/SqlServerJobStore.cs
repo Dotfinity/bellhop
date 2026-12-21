@@ -227,7 +227,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
         var script = string.Create(
             CultureInfo.InvariantCulture,
-            $"BellhopSchema.GetScript(\"{BellhopSchema.SqlServer}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.SqlServer package");
+            $"BellhopSchema.GetScript(fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.SqlServer package");
         // The API key statements need migration 2's table, every running node writes a sample to migration 3's every
         // interval, and the launch statements need migration 4's, so this release runs on no older schema. Migration 5
         // only adds an index: on 4 retention finds the same jobs, reading more of the table.
