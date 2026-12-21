@@ -2,7 +2,7 @@
 
 Bellhop is a background-job and scheduling library for .NET 10 and later. It is built to be easy to set up, easy to use, and easy to configure when you need to, and to fix the things people complain about in Hangfire and TickerQ.
 
-> **Status:** 1.0.0-rc.1 is the release candidate of 1.0.0. Unless the candidate turns up a defect, 1.0.0 follows with no code changes, and the compatibility promises start there; see the [changelog](CHANGELOG.md) and the [roadmap](ROADMAP.md).
+> **Status:** 1.0.0-rc.2 is the release candidate of 1.0.0. It removes a few APIs that 1.0.0-rc.1 had, listed in the changelog. Unless the candidate turns up a defect, 1.0.0 follows with no code changes, and the compatibility promises start there; see the [changelog](CHANGELOG.md) and the [roadmap](ROADMAP.md).
 
 ## What it does
 

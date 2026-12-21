@@ -16,4 +16,4 @@ Bellhop is maintained on a best-effort basis, so there is no guaranteed response
 
 ## Supported versions
 
-Only the latest version receives security fixes: 1.0.0-rc.1 until 1.0.0 is released, then the latest 1.x release. A fix ships as a new release, so upgrade to get it; older versions, the release candidate among them once 1.0.0 is out, are not patched.
+Only the latest version receives security fixes: 1.0.0-rc.2 until 1.0.0 is released, then the latest 1.x release. A fix ships as a new release, so upgrade to get it; older versions, the release candidate among them once 1.0.0 is out, are not patched.

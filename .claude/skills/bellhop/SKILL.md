@@ -13,7 +13,7 @@ handler is a class built by dependency injection for each run.
 This skill is for code that **uses** the packages. To change Bellhop itself, follow the
 repository's `CLAUDE.md` instead.
 
-Bellhop is new (1.0.0-rc.1). Do not guess its API from Hangfire, Quartz or memory: the names and
+Bellhop is new (1.0.0-rc.2). Do not guess its API from Hangfire, Quartz or memory: the names and
 defaults differ. Use what is written here and in `references/`, and when something is not covered,
 read the docs page named under [Where to read more](#where-to-read-more) before writing code.
 

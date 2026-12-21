@@ -14,7 +14,7 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
 - **Alerts:** `AddAlerts()` with webhook, Slack, Teams and logger channels, cooldowns, digests and alert events.
 - **Analyzers:** `BELLHOP001` to `BELLHOP005` travel in the core package, listed in [docs/diagnostics.md](docs/diagnostics.md).
 - **Stores:** SQL Server (`Bellhop.SqlServer`), SQLite (`Bellhop.Sqlite`) and Redis (`Bellhop.Redis`), beside PostgreSQL and the in-memory store.
-- **The store conformance suite:** `Bellhop.Storage.Conformance`, the checks every store in this repository passes, for a store written outside it. Its `ConformanceStore.ClockStepBack` (zero by default) tells the time checks how far a store's clock can step back between two calls when the clock cannot be frozen, as SQL Server's `SYSUTCDATETIME()` cannot.
+- **The store conformance suite:** `Bellhop.Storage.Conformance`, the checks every store in this repository passes, for a store written outside it. Its `ConformanceStore.ClockStepBack` (zero by default) tells the time checks how far a store's clock can step back between two calls when the clock cannot be frozen, as SQL Server's `SYSUTCDATETIME()` cannot. Four suites are new since 1.0.0-rc.1: `OccurrenceConformance`, `StoppedOccurrenceConformance`, `LastOutcomeConformance` and `JobCountsConformance`; their tests are virtual, so a store whose engine legitimately differs can override one.
 - **Dashboard:** roles with view and operate permissions, API keys, basic authentication with lockout, launching jobs from the dashboard, job logs and the job graph, tags and throttles pages, the nodes page, and a recurring job builder. Every list is paged. The JSON API is described by an OpenAPI document served with it.
 - **The store contract:** `IJobStore` gains the members that the features above need. A store written outside this repository implements them, and the conformance suite checks them:
   - workflows: `CreateContinuationAsync`, `CreateChainAsync`, `CreateBatchAsync`, `GetBatchAsync`, `RemoveExpiredBatchesAsync`, `CreateJobsAsync`, `CreateJobInTransactionAsync`, `GetJobResultAsync`;
@@ -46,6 +46,10 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
 ### Removed
 
 - **Redis notifications for the SQL stores:** `UseRedisNotifications` and `RedisNotificationOptions`, which were in 1.0.0-rc.1, with log events 4330 and 4331. Delete the call: SQL Server and SQLite nodes find new work at their next poll, so lower `PollInterval` if jobs must start sooner. PostgreSQL and Redis nodes are still woken when work arrives.
+
+### Fixed
+
+- **On SQL Server, the jobs that a recurring job's start cancels or supersedes are recorded at the time of that start.** Their history showed a slightly later time than the job that replaced them.
 
 ### Security
 

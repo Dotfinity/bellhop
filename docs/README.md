@@ -8,7 +8,7 @@ It is MIT licensed with no paid tier. What Hangfire users install as plugins (da
 
 **[Get started in five minutes](getting-started.md)** · [Concepts](concepts.md) · [Source on GitHub](https://github.com/Dotfinity/bellhop)
 
-> **Status:** 1.0.0-rc.1 is the release candidate of 1.0.0. Unless the candidate turns up a defect, 1.0.0 follows with no code changes, and the compatibility promises start there. See the [changelog](https://github.com/Dotfinity/bellhop/blob/main/CHANGELOG.md).
+> **Status:** 1.0.0-rc.2 is the release candidate of 1.0.0. It removes a few APIs that 1.0.0-rc.1 had, listed in the changelog. Unless the candidate turns up a defect, 1.0.0 follows with no code changes, and the compatibility promises start there. See the [changelog](https://github.com/Dotfinity/bellhop/blob/main/CHANGELOG.md).
 
 ## A job is a record and a handler
 
