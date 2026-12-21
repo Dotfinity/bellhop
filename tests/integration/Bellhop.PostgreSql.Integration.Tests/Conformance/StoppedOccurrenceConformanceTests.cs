@@ -10,5 +10,8 @@ namespace Bellhop.PostgreSql.Tests.Conformance;
 [Trait("Req", "TECH-37")]
 public sealed class StoppedOccurrenceConformanceTests(PostgresServer server) : StoppedOccurrenceConformance
 {
+    // Which write lands first is up to the server, so more rounds than the default meet both orders more surely.
+    protected override int RaceRounds => 20;
+
     protected override async Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => await PostgresConformanceStore.CreateAsync(server);
 }
