@@ -271,7 +271,7 @@ public sealed class NamespaceHostTests
             "store that keeps namespaces, or remove Bellhop:Namespace to work in the \"default\" namespace.");
         node.IsRunning.Should().BeFalse();
         node.WorkerIsRunning.Should().BeFalse();
-        node.Order.Should().NotContain(e => e == "store MigrateAsync" || e == "store AddRecurringJobAsync" || e.StartsWith("store RecordHeartbeat", StringComparison.Ordinal),
+        node.Order.Should().NotContain(e => e == "store MigrateAsync" || e == "store WriteRecurringJobAsync" || e.StartsWith("store RecordHeartbeat", StringComparison.Ordinal),
             "the node refuses before it writes to the shared store");
     }
 

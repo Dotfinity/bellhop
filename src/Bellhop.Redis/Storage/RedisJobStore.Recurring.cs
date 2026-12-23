@@ -52,31 +52,6 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One write-recurring script call: it checks the store-wide register of names, stores the job with a new version
-    /// from the namespace's version counter, and skips the occurrences of the name still waiting, in one step.
-    /// </remarks>
-    /// <exception cref="InvalidOperationException">Another namespace holds the recurring job's name.</exception>
-    public async Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
-    {
-        RecurringJobRecord.Validate(job, nameof(job));
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        var reply = await WriteRecurringAsync(
-            database, now, new RecurringScriptWrite("add", job.Name, null, job, RecurringOccurrenceSkipReason.Removed), "", ct).ConfigureAwait(false);
-        if (reply.Resp2Type is ResultType.BulkString or ResultType.SimpleString && (string?)reply == "HELD")
-        {
-            throw new InvalidOperationException(
-                $"The recurring job \"{job.Name}\" cannot be added: recurring job names are unique across the store, and " +
-                "another application's namespace holds this one. Give the recurring job another name.");
-        }
-
-        return reply.Resp2Type == ResultType.Array;
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
     /// One decide-occurrences script call, which reads the occurrences that can be in the way, the recurring job's
     /// waiting ones and its started ones whose job is unfinished, from sets the scripts that finish, cancel or requeue
     /// those jobs keep; the store reads them first to name the keys of their jobs, and reads again when they changed.
@@ -287,11 +262,12 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One write-recurring script call. Its compare-and-set is on the job's version, which every write that lands gives
-    /// anew from the namespace's version counter; a trigger also reads the store-wide maintenance pause, so the script
-    /// spans store-wide keys. The skips of a write that stops the job, a trigger's occurrences, decided as
-    /// <see cref="CreateOccurrenceAsync"/> decides one, and the miss record are written by the same call. A trigger loses,
-    /// as to another write, while the generation marker is missing or flagged as reconciling.
+    /// One write-recurring script call. An add checks the store-wide register of names; any other write's compare-and-set
+    /// is on the job's version, which every write that lands gives anew from the namespace's version counter; a trigger
+    /// also reads the store-wide maintenance pause, so the script spans store-wide keys. The skips of a write that stops
+    /// the job, a trigger's occurrences, decided as <see cref="CreateOccurrenceAsync"/> decides one, and the miss record
+    /// are written by the same call. A trigger loses, as to another write, while the generation marker is missing or
+    /// flagged as reconciling.
     /// </remarks>
     public async Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct)
     {
@@ -305,21 +281,14 @@ internal sealed partial class RedisJobStore
 
         ct.ThrowIfCancellationRequested();
 
-        var read = write.Read;
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        var reply = await WriteRecurringAsync(
-            database,
-            now,
-            new RecurringScriptWrite("write", read.Name, read, replacement, RecurringRules.StopReason(read, replacement))
-            {
-                IsTrigger = write.IsTrigger,
-                LandsBefore = write.LandsBefore,
-                Occurrences = write.Occurrences,
-                Missed = write.Missed,
-            },
-            node,
-            ct).ConfigureAwait(false);
+        var reply = await WriteRecurringAsync(database, now, write, node, ct).ConfigureAwait(false);
+        if (reply.Resp2Type is ResultType.BulkString or ResultType.SimpleString && (string?)reply == "HELD")
+        {
+            throw RecurringRules.NameHeldElsewhere(write.Name);
+        }
+
         if (reply.IsNull)
         {
             return null;
@@ -329,8 +298,8 @@ internal sealed partial class RedisJobStore
         var version = (string)parts[0]!;
         var written = replacement is null
             ? null
-            : RedisRecurringRecord.From(read.Name, RedisRecurringRecord.Fields(replacement).Append((RedisRecurringRecord.Version, version)));
-        var decisions = ((RedisResult[])parts[1]!).Select(d => DecisionOf(read.Name, d)).ToList();
+            : RedisRecurringRecord.From(write.Name, RedisRecurringRecord.Fields(replacement).Append((RedisRecurringRecord.Version, version)));
+        var decisions = ((RedisResult[])parts[1]!).Select(d => DecisionOf(write.Name, d)).ToList();
         var miss = (RedisResult[])parts[2]!;
         return new RecurringJobWriteResult(
             written,
@@ -339,7 +308,7 @@ internal sealed partial class RedisJobStore
                 ? new RecurringMiss
                 {
                     Id = RedisText.ParseInteger((string)miss[0]!),
-                    RecurringJobName = read.Name,
+                    RecurringJobName = write.Name,
                     FirstMissed = RedisText.Time(RedisText.Microseconds(missed.First)),
                     LastMissed = RedisText.Time(RedisText.Microseconds(missed.Last)),
                     MissedCount = missed.Count,
@@ -449,7 +418,7 @@ internal sealed partial class RedisJobStore
     /// Runs the write-recurring script for a write, with the recurring job's occurrences and what cancelling their jobs
     /// may resolve read first, and read again while other calls change them before the script runs. Returns its reply.
     /// </summary>
-    private async Task<RedisResult> WriteRecurringAsync(IDatabase database, long now, RecurringScriptWrite write, string node, CancellationToken ct)
+    private async Task<RedisResult> WriteRecurringAsync(IDatabase database, long now, RecurringJobWrite write, string node, CancellationToken ct)
     {
         for (var read = 1; ; read++)
         {
@@ -476,11 +445,11 @@ internal sealed partial class RedisJobStore
         }
     }
 
-    private ScriptCall WriteRecurringCall(long now, RecurringScriptWrite write, OccurrencesRead occurrences, ResolutionPlan plan, string node)
+    private ScriptCall WriteRecurringCall(long now, RecurringJobWrite write, OccurrencesRead occurrences, ResolutionPlan plan, string node)
     {
         var name = write.Name;
         var call = new ScriptCall();
-        call.Add(write.Mode);
+        call.Add(write.Read is null ? "add" : "write");
         call.Add(name);
         call.Add(_namespace);
         call.Add(call.Key(_keys.Recurring(name)));
@@ -495,9 +464,9 @@ internal sealed partial class RedisJobStore
         call.Add(write.LandsBefore is { } landsBefore ? RedisText.Integer(MicrosecondsUp(landsBefore)) : "");
         call.Add(write.IsTrigger ? "1" : "");
         call.Add(write.IsTrigger && write.Read?.NextRunAt is { } next ? RedisText.Integer(MicrosecondsUp(next)) : "");
-        call.Add(write.Stored is null ? "" : "1");
-        call.Add(write.Stored is { } stored && RedisRecurringRecord.DueAt(stored) is { } due ? RedisText.Integer(due) : "");
-        call.Add(write.Stop is { } stop ? RedisText.Integer((int)stop) : "");
+        call.Add(write.Replacement is null ? "" : "1");
+        call.Add(write.Replacement is { } stored && RedisRecurringRecord.DueAt(stored) is { } due ? RedisText.Integer(due) : "");
+        call.Add(RecurringRules.StopReason(write.Read, write.Replacement) is { } stop ? RedisText.Integer((int)stop) : "");
         var block = call.Add(0);
         var resolution = call.Add(0);
         var miss = call.Add(0);
@@ -505,7 +474,7 @@ internal sealed partial class RedisJobStore
         call.Add(call.Key(_keys.RecurringJobsByName));
         call.Add(write.Occurrences.Count);
         var decisions = write.Occurrences.Select(_ => call.Add(0)).ToList();
-        var fields = write.Stored is null ? [] : RedisRecurringRecord.Fields(write.Stored);
+        var fields = write.Replacement is null ? [] : RedisRecurringRecord.Fields(write.Replacement);
         call.Add(fields.Count);
         foreach (var (field, value) in fields)
         {
@@ -739,22 +708,6 @@ internal sealed partial class RedisJobStore
     {
         var ticks = time.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks;
         return (ticks + TimeSpan.TicksPerMicrosecond - 1) / TimeSpan.TicksPerMicrosecond;
-    }
-
-    /// <summary>
-    /// A write of a recurring job as the write-recurring script takes it: its mode ('add' or 'write'), the job as read
-    /// (none for an add), the job it stores (none for a removal), and the reason the write skips the waiting occurrences.
-    /// </summary>
-    private sealed record RecurringScriptWrite(
-        string Mode, string Name, RecurringJobRecord? Read, RecurringJobRecord? Stored, RecurringOccurrenceSkipReason? Stop)
-    {
-        public bool IsTrigger { get; init; }
-
-        public DateTimeOffset? LandsBefore { get; init; }
-
-        public IReadOnlyList<NewOccurrence> Occurrences { get; init; } = [];
-
-        public MissedInstants? Missed { get; init; }
     }
 
     /// <summary>

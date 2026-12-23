@@ -12,7 +12,7 @@ internal sealed class UncheckedTriggerStore(IJobStore inner) : ForwardingJobStor
     public override async Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct)
     {
         if (write.IsTrigger &&
-            (await Inner.GetRecurringJobsAsync(ct)).SingleOrDefault(j => j.Name == write.Read.Name) is { State: RecurringJobState.Active, NextRunAt: not null } current)
+            (await Inner.GetRecurringJobsAsync(ct)).SingleOrDefault(j => j.Name == write.Name) is { State: RecurringJobState.Active, NextRunAt: not null } current)
         {
             write = RecurringJobWrite.Trigger(current, write.Replacement!.NextRunAt, write.LandsBefore, write.Occurrences, write.Missed);
         }

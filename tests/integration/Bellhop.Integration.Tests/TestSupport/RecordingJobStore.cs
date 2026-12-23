@@ -213,13 +213,6 @@ public sealed class RecordingJobStore : IJobStore
     public Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct) =>
         Task.FromResult(RecurringJobs.FirstOrDefault(job => string.Equals(job.Name, name, StringComparison.Ordinal)));
 
-    /// <summary>Records the call and accepts the job, but keeps nothing: the recurring jobs read back are always <see cref="RecurringJobs"/>.</summary>
-    public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
-    {
-        _events.Enqueue($"store {nameof(AddRecurringJobAsync)}");
-        return Task.FromResult(true);
-    }
-
     public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
         Record<OccurrenceDecision>(nameof(CreateOccurrenceAsync));
 
@@ -239,8 +232,12 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
 
-    public Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct) =>
-        Record<RecurringJobWriteResult?>(nameof(WriteRecurringJobAsync));
+    /// <summary>Records the call and accepts the write, but keeps nothing: the recurring jobs read back are always <see cref="RecurringJobs"/>.</summary>
+    public Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct)
+    {
+        _events.Enqueue($"store {nameof(WriteRecurringJobAsync)}");
+        return Task.FromResult<RecurringJobWriteResult?>(new RecurringJobWriteResult(write.Replacement, [], null));
+    }
 
     public Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct) =>
         Record<IReadOnlyList<RecurringMiss>>(nameof(GetRecurringMissesAsync));

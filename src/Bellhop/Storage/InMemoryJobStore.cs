@@ -1011,35 +1011,6 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
-    {
-        RecurringJobRecord.Validate(job, nameof(job));
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            if (_recurring.ContainsKey(job.Name))
-            {
-                return Task.FromResult(false);
-            }
-
-            if (IsRecurringNameHeldElsewhere(job.Name))
-            {
-                throw new InvalidOperationException(
-                    $"The recurring job \"{job.Name}\" cannot be added: recurring job names are unique across the store, and " +
-                    "another application's namespace holds this one. Give the recurring job another name.");
-            }
-
-            StoreRecurring(job);
-
-            // A trigger now that landed after the name's removal may have left an occurrence waiting; it belongs to the
-            // removed job, not to this one.
-            SkipWaiting(job.Name, RecurringOccurrenceSkipReason.Removed, Now(), skipped: null);
-            return Task.FromResult(true);
-        }
-    }
-
-    /// <inheritdoc/>
     public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(occurrence);
@@ -1213,18 +1184,28 @@ public sealed class InMemoryJobStore : IJobStore
         {
             var now = Now();
             var read = write.Read;
-            if (!_recurring.TryGetValue(read.Name, out var stored) || stored.Version != read.Version ||
-                now >= write.LandsBefore || (write.IsTrigger && (_shared.Maintenance || read.NextRunAt > now)))
+            var stored = _recurring.GetValueOrDefault(write.Name);
+            if (stored?.Version != read?.Version ||
+                now >= write.LandsBefore || (write.IsTrigger && (_shared.Maintenance || read?.NextRunAt > now)))
             {
                 return Task.FromResult<RecurringJobWriteResult?>(null);
             }
 
+            if (read is null && IsRecurringNameHeldElsewhere(write.Name))
+            {
+                throw RecurringRules.NameHeldElsewhere(write.Name);
+            }
+
             // Nothing below throws, as every argument was checked before the lock: the write is all or nothing.
-            RemoveRecurring(stored);
+            if (stored is not null)
+            {
+                RemoveRecurring(stored);
+            }
+
             var written = write.Replacement is null ? null : StoreRecurring(write.Replacement);
             if (RecurringRules.StopReason(stored, write.Replacement) is { } reason)
             {
-                SkipWaiting(stored.Name, reason, now, skipped: null);
+                SkipWaiting(write.Name, reason, now, skipped: null);
             }
 
             var decisions = write.Occurrences.Select(occurrence => Decide(occurrence, now, node)).ToList();
@@ -1234,7 +1215,7 @@ public sealed class InMemoryJobStore : IJobStore
                 miss = new RecurringMiss
                 {
                     Id = ++_shared.LastMissId,
-                    RecurringJobName = read.Name,
+                    RecurringJobName = write.Name,
                     FirstMissed = missed.First,
                     LastMissed = missed.Last,
                     MissedCount = missed.Count,
@@ -1246,7 +1227,7 @@ public sealed class InMemoryJobStore : IJobStore
                 _misses.Add(miss.Id, miss);
                 var recorded = miss;
                 _shared.Events.Add(NotificationTrigger.RecurringLate, _shared.Events.Misses, position =>
-                    new AlertEvent(position, _namespace, string.Create(CultureInfo.InvariantCulture, $"miss:{recorded.Id}"), read.Name)
+                    new AlertEvent(position, _namespace, string.Create(CultureInfo.InvariantCulture, $"miss:{recorded.Id}"), write.Name)
                     {
                         MissId = recorded.Id,
                     });

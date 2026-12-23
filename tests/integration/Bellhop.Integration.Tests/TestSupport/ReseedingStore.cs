@@ -40,8 +40,10 @@ internal sealed class ReseedingStore(ObservedStore inner) : ForwardingJobStore(i
     public override Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct) =>
         RecordAsync("recurring read", () => base.GetRecurringJobsAsync(after, maxCount, ct));
 
-    public override Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) =>
-        RecordAsync("recurring add", () => base.AddRecurringJobAsync(job, ct));
+    public override Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct) =>
+        write.Read is null
+            ? RecordAsync("recurring add", () => base.WriteRecurringJobAsync(write, node, ct))
+            : base.WriteRecurringJobAsync(write, node, ct);
 
     public override Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct)
     {

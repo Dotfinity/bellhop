@@ -62,7 +62,7 @@ public sealed class RecurringNameCheckTests
         failure.Message.Should().Contain("\"nightly-export\"").And.Contain("already defined at runtime");
         node.Order.Should().Contain("store GetSchemaAsync")
             .And.NotContain("store MigrateAsync")
-            .And.NotContain("store AddRecurringJobAsync")
+            .And.NotContain("store WriteRecurringJobAsync")
             .And.NotContain("step Reconcile");
         node.Store!.StoredVersion.Should().Be(1, "nothing was migrated");
         node.Node.State.Should().Be(NodeState.StartupFailed);
@@ -83,7 +83,7 @@ public sealed class RecurringNameCheckTests
 
         var order = node.Order;
         order.IndexOf("step ReadsStoredData").Should().BeLessThan(order.IndexOf("store MigrateAsync"));
-        order.IndexOf("store MigrateAsync").Should().BeLessThan(order.IndexOf("store AddRecurringJobAsync"));
+        order.IndexOf("store MigrateAsync").Should().BeLessThan(order.IndexOf("store WriteRecurringJobAsync"));
         node.IsRunning.Should().BeTrue();
         await node.StopAsync();
     }

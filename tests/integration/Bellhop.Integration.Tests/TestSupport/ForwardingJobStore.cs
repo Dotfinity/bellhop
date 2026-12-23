@@ -222,12 +222,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.GetRecurringJobsAsync(after, maxCount, ct);
     }
 
-    public virtual Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
-    {
-        Called(nameof(AddRecurringJobAsync));
-        return Inner.AddRecurringJobAsync(job, ct);
-    }
-
     public virtual Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct)
     {
         Called(nameof(CreateOccurrenceAsync));

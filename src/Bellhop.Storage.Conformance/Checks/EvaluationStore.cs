@@ -189,7 +189,7 @@ internal sealed class EvaluationStore(ConformanceStore conformance) : IAsyncDisp
     public static async Task<RecurringJobWriteResult> WriteAsync(IJobStore store, RecurringJobWrite write)
     {
         var result = await store.WriteRecurringJobAsync(write, Runner, Ct);
-        result.Should().NotBeNull("nothing else writes {0}", write.Read.Name);
+        result.Should().NotBeNull("nothing else writes {0}", write.Name);
         return result!;
     }
 

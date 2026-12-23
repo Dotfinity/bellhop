@@ -25,7 +25,7 @@
 -- (Parts/generation.lua), which runs first: a trigger lands only while the generation marker is there and not flagged
 -- as reconciling.
 -- Returns {the generation read, the write's reply}. The write's reply is 'HELD' when another namespace holds the name
--- of an added job; 0 when this namespace does; none when a write lost; 'STALE', having changed nothing but the
+-- of an added job; none when this namespace does, or a write lost; 'STALE', having changed nothing but the
 -- generation marker and the reset record, when what the store read has changed; otherwise {the new version, or '' for a
 -- removal, the decisions, {the miss's id and time} or {}}.
 
@@ -47,7 +47,7 @@ if ARGV[2] == 'add' then
     return { g, 'HELD' }
   end
   if stored then
-    return { g, 0 }
+    return { g }
   end
 else
   if stored ~= ARGV[11] then

@@ -91,7 +91,7 @@ namespace Bellhop.Storage;
 /// the maintenance pause, the throttles with their recorded starts (a limit or a Max counts the jobs of every
 /// namespace), the notification lease, rules and deliveries, and the news that ends <see cref="WaitForWorkAsync"/>,
 /// which may then be another namespace's. Recurring job names are unique across the whole store: a name one namespace
-/// holds is not another's to add (<see cref="AddRecurringJobAsync"/>). A store that keeps namespaces reports
+/// holds is not another's to add (<see cref="WriteRecurringJobAsync"/>). A store that keeps namespaces reports
 /// <see cref="StoreCapabilities.Namespaces"/>; any other keeps only the default one,
 /// <see cref="StoreNamespace.Default"/>.
 /// </para>
@@ -802,30 +802,6 @@ public interface IJobStore : IJobIndex
     Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct);
 
     /// <summary>
-    /// Stores a new recurring job in the store's namespace, only if no recurring job of any origin, in any namespace, has
-    /// its name: the store keeps at most one per name however many callers on any number of nodes add it at once. The
-    /// store gives the record a new version and ignores the one it is given. Changes nothing else, but for an add that
-    /// lands: any occurrence of the name still waiting, which a trigger now that landed after the name's removal can
-    /// leave, belongs to the removed job and is skipped with <see cref="RecurringOccurrenceSkipReason.Removed"/> in the
-    /// same step, as <see cref="StartWaitingOccurrencesAsync"/> would skip it.
-    /// </summary>
-    /// <param name="job">The recurring job.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// True when the job was stored; false when a recurring job with its name exists in the store's namespace, which is
-    /// left as it was.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="job"/> is not one every store can keep.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// Another namespace holds a recurring job with the name, since names are unique across the store; nothing was
-    /// stored. The message does not name that namespace.
-    /// </exception>
-    /// <exception cref="NotSupportedException">The store cannot keep something the job asks for; nothing was stored.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct);
-
-    /// <summary>
     /// Creates an occurrence of a recurring job and decides it by the request's overlap policy, against the earlier
     /// occurrences of the recurring job with that name, in one atomic step. Reads the store's clock once.
     /// </summary>
@@ -1020,12 +996,14 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct);
 
     /// <summary>
-    /// Replaces or removes a recurring job, in one atomic compare-and-set: only when the stored job with the read job's
+    /// Adds, replaces or removes a recurring job, in one atomic compare-and-set. An add
+    /// (<see cref="RecurringJobWrite.Add"/>) lands only when no recurring job of any origin has its name, so the store
+    /// keeps one per name however many nodes add it at once. Any other write lands only when the stored job with the read job's
     /// name, in the store's namespace, still has the read job's version, so its state, NextRunAt and definition are all
     /// still what the writer read, and a write of a name another namespace holds loses as one of a name never stored;
     /// only while the store's clock is earlier than <see cref="RecurringJobWrite.LandsBefore"/>, when it is given; and,
     /// for a trigger, only while the maintenance pause is off and the job's NextRunAt has come by the store's clock, so a
-    /// clock gone back since the read triggers nothing early. Reads the store's clock once. The replacement gets a new
+    /// clock gone back since the read triggers nothing early. Reads the store's clock once. The job stored gets a new
     /// version; the store ignores the one it is given.
     /// </summary>
     /// <remarks>
@@ -1042,7 +1020,8 @@ public interface IJobStore : IJobIndex
     /// <see cref="RecurringJobState.Active"/> job to <see cref="RecurringJobState.Paused"/>,
     /// <see cref="RecurringOccurrenceSkipReason.Orphaned"/> when it moves a job that is not orphaned to
     /// <see cref="RecurringJobState.Orphaned"/>, and <see cref="RecurringOccurrenceSkipReason.Removed"/> when it removes
-    /// the job. Each skip is recorded as the job's last outcome (<see cref="GetLastOutcomesAsync"/>), by the store's clock.
+    /// the job. An add that lands skips them as Removed too: a trigger now that landed after the name's removal can leave
+    /// one. Each skip is recorded as the job's last outcome (<see cref="GetLastOutcomesAsync"/>), by the store's clock.
     /// Any other write, such as an edit, a resume or a restore, skips nothing, and no write changes an occurrence that
     /// started or its job.
     /// </para>
@@ -1066,6 +1045,10 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentNullException"><paramref name="write"/> or <paramref name="node"/> is null.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="node"/> is not a valid node id, or the replacement is not one every store can keep.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Another namespace holds a recurring job with the name to add, since names are unique across the store; nothing was
+    /// stored. The message does not name that namespace.
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// The store cannot keep something the replacement asks for, or the occurrences of a trigger; nothing was changed.

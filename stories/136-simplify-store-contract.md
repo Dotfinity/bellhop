@@ -66,3 +66,7 @@ Status: in progress
      store, and a property test proves it. So a read with no limit still works before the migration, and PostgreSQL keeps a
      statement for it.
    - Redis reads all from the set of names rather than the pages' index, which misses a job an earlier layout wrote.
+5. **`WriteRecurringJobAsync` adds a job too (`RecurringJobWrite.Add`), replacing `AddRecurringJobAsync`.** Redis already ran both
+   through one script, and each SQL store repeated the transaction, the lock and the skips. The add now answers the job as
+   stored, with its version. The message for a name another namespace holds is written once, not five times. An add of an
+   invalid job names the parameter `write`.

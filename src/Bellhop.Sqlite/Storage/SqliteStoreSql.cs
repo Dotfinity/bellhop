@@ -713,6 +713,7 @@ internal sealed class SqliteStoreSql
         AddRecurringJob = $"""
             INSERT INTO {RecurringJobs} ({RecurringColumns}, namespace) VALUES ({RecurringValues}, @namespace)
             ON CONFLICT (name) DO NOTHING
+            RETURNING version
             """;
 
         RecurringJobNamespace = $"SELECT namespace FROM {RecurringJobs} WHERE name = @name";
@@ -731,6 +732,7 @@ internal sealed class SqliteStoreSql
             DELETE FROM {RecurringJobs}
             WHERE name = @name AND namespace = @namespace AND version = @read_version
                 AND (@lands_before IS NULL OR @now < @lands_before)
+            RETURNING version
             """;
 
         // One indexed range read of the active recurring jobs' NextRunAt.

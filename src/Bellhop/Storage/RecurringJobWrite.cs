@@ -1,10 +1,11 @@
+using System.Runtime.CompilerServices;
 using Bellhop.Scheduling;
 
 namespace Bellhop.Storage;
 
 /// <summary>
-/// One write of a recurring job for <see cref="IJobStore.WriteRecurringJobAsync"/>: the job as the writer read it, what
-/// to store instead, and what the writer decided from its read, which the store checks at the write.
+/// One write of a recurring job for <see cref="IJobStore.WriteRecurringJobAsync"/>: a new job, or the job as the writer
+/// read it, what to store instead, and what the writer decided from its read, which the store checks at the write.
 /// </summary>
 public sealed class RecurringJobWrite
 {
@@ -26,7 +27,7 @@ public sealed class RecurringJobWrite
     /// </exception>
     public RecurringJobWrite(
         RecurringJobRecord read, RecurringJobRecord? replacement, DateTimeOffset? landsBefore = null, MissedInstants? missed = null)
-        : this(read, replacement, landsBefore, isTrigger: false, occurrences: [], missed)
+        : this(NameOf(read), read, replacement, landsBefore, isTrigger: false, occurrences: [], missed)
     {
         if (missed is not null &&
             (read.State != RecurringJobState.Active || missed.Dropped != missed.Count ||
@@ -40,21 +41,22 @@ public sealed class RecurringJobWrite
     }
 
     private RecurringJobWrite(
-        RecurringJobRecord read,
+        string name,
+        RecurringJobRecord? read,
         RecurringJobRecord? replacement,
         DateTimeOffset? landsBefore,
         bool isTrigger,
         IReadOnlyList<NewOccurrence> occurrences,
         MissedInstants? missed)
     {
-        ArgumentNullException.ThrowIfNull(read);
-        if (replacement is not null && !string.Equals(replacement.Name, read.Name, StringComparison.Ordinal))
+        if (replacement is not null && !string.Equals(replacement.Name, name, StringComparison.Ordinal))
         {
             throw new ArgumentException(
-                $"The replacement is named \"{replacement.Name}\", but the job read is \"{read.Name}\"; a write replaces the job it read.",
+                $"The replacement is named \"{replacement.Name}\", but the job read is \"{name}\"; a write replaces the job it read.",
                 nameof(replacement));
         }
 
+        Name = name;
         Read = read;
         Replacement = replacement;
         LandsBefore = landsBefore?.ToUniversalTime();
@@ -63,8 +65,11 @@ public sealed class RecurringJobWrite
         Missed = missed;
     }
 
-    /// <summary>Gets the job as the writer read it.</summary>
-    public RecurringJobRecord Read { get; }
+    /// <summary>Gets the recurring job's name.</summary>
+    public string Name { get; }
+
+    /// <summary>Gets the job as the writer read it; null for a write that adds a new one.</summary>
+    public RecurringJobRecord? Read { get; }
 
     /// <summary>Gets the job as it is to be stored; null to remove it.</summary>
     public RecurringJobRecord? Replacement { get; }
@@ -80,6 +85,13 @@ public sealed class RecurringJobWrite
 
     /// <summary>Gets the due instants the write passes over without running them; null when there are none.</summary>
     public MissedInstants? Missed { get; }
+
+    /// <summary>Creates a write that adds a new job, which lands only while no recurring job has its name.</summary>
+    /// <param name="job">The job to store.</param>
+    /// <returns>The write.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
+    public static RecurringJobWrite Add(RecurringJobRecord job) =>
+        new(NameOf(job), read: null, job, landsBefore: null, isTrigger: false, occurrences: [], missed: null);
 
     /// <summary>
     /// Creates the write of a scheduled trigger: it moves the job's next run on and creates the occurrences its misfire
@@ -127,10 +139,16 @@ public sealed class RecurringJobWrite
                 nameof(missed));
         }
 
-        return new RecurringJobWrite(read, read with { NextRunAt = nextRunAt }, landsBefore, isTrigger: true, [.. occurrences], missed);
+        return new RecurringJobWrite(read.Name, read, read with { NextRunAt = nextRunAt }, landsBefore, isTrigger: true, [.. occurrences], missed);
     }
 
     /// <inheritdoc/>
     public override string ToString() =>
-        $"{nameof(RecurringJobWrite)} of {Read.Name} ({(IsTrigger ? "trigger" : Replacement is null ? "removal" : "replacement")}, {Occurrences.Count} occurrences)";
+        $"{nameof(RecurringJobWrite)} of {Name} ({(IsTrigger ? "trigger" : Read is null ? "add" : Replacement is null ? "removal" : "replacement")}, {Occurrences.Count} occurrences)";
+
+    private static string NameOf(RecurringJobRecord job, [CallerArgumentExpression(nameof(job))] string? paramName = null)
+    {
+        ArgumentNullException.ThrowIfNull(job, paramName);
+        return job.Name;
+    }
 }

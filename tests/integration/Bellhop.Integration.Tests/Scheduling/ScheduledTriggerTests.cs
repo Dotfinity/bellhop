@@ -35,8 +35,8 @@ public sealed class ScheduledTriggerTests
         stored.NextRunAt.Should().Be(_three.AddDays(1));
         var occurrence = (await scheduler.OccurrencesAsync(_job)).Should().ContainSingle().Subject;
         (occurrence.ScheduledFor, occurrence.State).Should().Be((_three, RecurringOccurrenceState.Started));
-        var landed = scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == _job && w.Landed).Should().ContainSingle().Subject;
-        (landed.Write.IsTrigger, landed.Write.Read.Version, landed.Write.Occurrences.Count).Should().Be((true, read.Version, 1));
+        var landed = scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Name == _job && w.Landed).Should().ContainSingle().Subject;
+        (landed.Write.IsTrigger, landed.Write.Read!.Version, landed.Write.Occurrences.Count).Should().Be((true, read.Version, 1));
         scheduler.Logged("RecurringOccurrenceStarted", _job).Should().ContainSingle();
     }
 
@@ -51,7 +51,7 @@ public sealed class ScheduledTriggerTests
 
         await scheduler.PollAtAsync(_three.AddTicks(-1));
 
-        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == _job).Should().BeEmpty();
+        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Name == _job).Should().BeEmpty();
         (await scheduler.OccurrencesAsync(_job)).Should().BeEmpty();
         (await scheduler.RecurringAsync(_job))!.NextRunAt.Should().Be(_three);
     }
@@ -74,7 +74,7 @@ public sealed class ScheduledTriggerTests
         }
 
         (await scheduler.OccurrencesAsync(_job)).Should().BeEmpty();
-        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == _job).Should().BeEmpty("the trigger never even writes");
+        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Name == _job).Should().BeEmpty("the trigger never even writes");
         (await scheduler.MissesAsync(_job)).Should().BeEmpty("instants that fall due while it is stopped are not missed");
     }
 
@@ -97,7 +97,7 @@ public sealed class ScheduledTriggerTests
 
         (await scheduler.OccurrencesAsync(_job)).Should().BeEmpty();
         (await scheduler.RecurringAsync(_job))!.NextRunAt.Should().Be(_three, "no trigger advances nextRunAt while maintenance is on");
-        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Read.Name == _job).Should().BeEmpty();
+        scheduler.Node.Store.RecurringWrites.Where(w => w.Write.Name == _job).Should().BeEmpty();
 
         scheduler.StoreClock.Now = At(2026, 11, 10, 5, 10);
         await scheduler.Store.SetMaintenanceAsync(false, Ct);

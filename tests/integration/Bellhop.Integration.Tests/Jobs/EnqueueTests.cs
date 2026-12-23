@@ -822,8 +822,6 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct) => _inner.GetRecurringJobsAsync(after, maxCount, ct);
 
-        public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => _inner.AddRecurringJobAsync(job, ct);
-
         public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
             _inner.CreateOccurrenceAsync(occurrence, node, ct);
 

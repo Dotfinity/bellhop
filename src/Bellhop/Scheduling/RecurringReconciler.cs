@@ -384,7 +384,7 @@ internal sealed class RecurringReconciler(
         bool added;
         try
         {
-            added = await store.AddRecurringJobAsync(created, ct).ConfigureAwait(false);
+            added = await store.WriteRecurringJobAsync(RecurringJobWrite.Add(created), misses.Node, ct).ConfigureAwait(false) is not null;
         }
         catch (InvalidOperationException exception) when (refused is not null)
         {

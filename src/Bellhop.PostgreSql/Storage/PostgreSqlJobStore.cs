@@ -1254,51 +1254,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One transaction under the name's occurrence lock, so an occurrence left waiting by a trigger that landed after the
-    /// name's removal is skipped in the same step as the add. Recurring job names are unique across the schema: a name
-    /// another namespace holds is refused with an <see cref="InvalidOperationException"/>, read by a second statement that
-    /// sees the holder's commit, which the insert waited for.
-    /// </remarks>
-    /// <exception cref="InvalidOperationException">Another namespace holds the recurring job's name.</exception>
-    public async Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
-    {
-        RecurringJobRecord.Validate(job, nameof(job));
-        ct.ThrowIfCancellationRequested();
-
-        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-        await LockOccurrencesAsync(connection, transaction, job.Name, ct).ConfigureAwait(false);
-        int added;
-        await using (var command = Command(_sql.AddRecurringJob, connection, transaction))
-        {
-            AddRecurringJob(command.Parameters, job);
-            added = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-
-        if (added == 0)
-        {
-            await using var holder = Command(_sql.RecurringJobNamespace, connection, transaction);
-            Add(holder.Parameters, "name", NpgsqlDbType.Text, job.Name);
-            if (await holder.ExecuteScalarAsync(ct).ConfigureAwait(false) is string held &&
-                !string.Equals(held, _namespace, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    $"The recurring job \"{job.Name}\" cannot be added: recurring job names are unique across the store, and " +
-                    "another application's namespace holds this one. Give the recurring job another name.");
-            }
-        }
-
-        if (added == 1)
-        {
-            await SkipWaitingAsync(connection, transaction, job.Name, RecurringOccurrenceSkipReason.Removed, int.MaxValue, ct).ConfigureAwait(false);
-        }
-
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return added == 1;
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
     /// One transaction under an advisory lock of the recurring job's name, so the decisions for one name are made one
     /// after another on every node. Only the occurrences that can be in the way are read: the waiting ones, and the
     /// started ones whose job is still active, through an index of the active jobs of occurrences.
@@ -1489,8 +1444,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// claim does, so a change of the maintenance pause waits for it. Its first statement is the compare-and-set on the
     /// version read and on the database's <c>now()</c> being earlier than <see cref="RecurringJobWrite.LandsBefore"/>,
     /// and for a trigger on maintenance being off and the NextRunAt read having come; a write that loses ends the
-    /// transaction with nothing changed. The skips of a write that stops the job, the trigger's occurrences and the
-    /// miss record follow in the same transaction.
+    /// transaction with nothing changed. An add inserts instead, which waits for another add of the name to commit. The
+    /// skips of a write that stops the job, the trigger's occurrences and the miss record follow in the same transaction.
     /// </remarks>
     public async Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct)
     {
@@ -1514,43 +1469,45 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             await controls.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
 
-        await LockOccurrencesAsync(connection, transaction, read.Name, ct).ConfigureAwait(false);
-        RecurringJobRecord? written = null;
-        await using (var command = Command(replacement is null ? _sql.RemoveRecurringJob : _sql.ReplaceRecurringJob, connection, transaction))
+        await LockOccurrencesAsync(connection, transaction, write.Name, ct).ConfigureAwait(false);
+        long? version;
+        var statement = read is null ? _sql.AddRecurringJob : replacement is null ? _sql.RemoveRecurringJob : _sql.ReplaceRecurringJob;
+        await using (var command = Command(statement, connection, transaction))
         {
             if (replacement is null)
             {
-                Add(command.Parameters, "name", NpgsqlDbType.Text, read.Name);
+                Add(command.Parameters, "name", NpgsqlDbType.Text, write.Name);
             }
             else
             {
                 AddRecurringJob(command.Parameters, replacement);
-                Add(command.Parameters, "is_trigger", NpgsqlDbType.Boolean, write.IsTrigger);
-                Add(command.Parameters, "read_next_run_at", NpgsqlDbType.TimestampTz, read.NextRunAt?.ToUniversalTime());
             }
 
-            Add(command.Parameters, "read_version", NpgsqlDbType.Bigint, read.Version);
-            Add(command.Parameters, "lands_before", NpgsqlDbType.TimestampTz, write.LandsBefore);
-            if (replacement is null)
+            if (read is not null)
             {
-                if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
-                {
-                    return null;
-                }
+                Add(command.Parameters, "read_version", NpgsqlDbType.Bigint, read.Version);
+                Add(command.Parameters, "read_next_run_at", NpgsqlDbType.TimestampTz, read.NextRunAt?.ToUniversalTime());
+                Add(command.Parameters, "is_trigger", NpgsqlDbType.Boolean, write.IsTrigger);
+                Add(command.Parameters, "lands_before", NpgsqlDbType.TimestampTz, write.LandsBefore);
             }
-            else if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is long version)
-            {
-                written = replacement with { NextRunAt = replacement.NextRunAt?.ToUniversalTime(), Version = version };
-            }
-            else
-            {
-                return null;
-            }
+
+            version = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as long?;
         }
 
+        if (version is not { } stored)
+        {
+            if (read is null)
+            {
+                await RequireNameNotHeldElsewhereAsync(connection, transaction, write.Name, ct).ConfigureAwait(false);
+            }
+
+            return null;
+        }
+
+        var written = replacement is null ? null : replacement with { NextRunAt = replacement.NextRunAt?.ToUniversalTime(), Version = stored };
         if (RecurringRules.StopReason(read, replacement) is { } reason)
         {
-            await SkipWaitingAsync(connection, transaction, read.Name, reason, int.MaxValue, ct).ConfigureAwait(false);
+            await SkipWaitingAsync(connection, transaction, write.Name, reason, int.MaxValue, ct).ConfigureAwait(false);
         }
 
         var decisions = new List<OccurrenceDecision>(write.Occurrences.Count);
@@ -1560,10 +1517,21 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         var miss = write.Missed is { } missed
-            ? await RecordMissAsync(connection, transaction, read.Name, missed, decisions, ct).ConfigureAwait(false)
+            ? await RecordMissAsync(connection, transaction, write.Name, missed, decisions, ct).ConfigureAwait(false)
             : null;
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return new RecurringJobWriteResult(written, decisions, miss);
+    }
+
+    /// <summary>Throws when another namespace holds the name; reads in a statement of its own, so it sees the holder's commit, which the add waited for.</summary>
+    private async Task RequireNameNotHeldElsewhereAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string name, CancellationToken ct)
+    {
+        await using var command = Command(_sql.RecurringJobNamespace, connection, transaction);
+        Add(command.Parameters, "name", NpgsqlDbType.Text, name);
+        if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is string held && !string.Equals(held, _namespace, StringComparison.Ordinal))
+        {
+            throw RecurringRules.NameHeldElsewhere(name);
+        }
     }
 
     /// <inheritdoc/>

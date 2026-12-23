@@ -245,7 +245,7 @@ public sealed class RecurringInterleavingTests
         (job.Schedule, job.NextRunAt, job.DefinitionHash).Should().Be(
             ("0 2 * * *", _two, samePayloadChanged.HashOf(_job)),
             "the update lost, and read again it changed the edited schedule back, so nextRunAt is that of the schedule then stored");
-        world.Hooked.RecurringWrites.Select(w => (w.Write.Read.Schedule, w.Landed)).Should().Equal(("0 2 * * *", false), ("0 5 * * *", true));
+        world.Hooked.RecurringWrites.Select(w => (w.Write.Read!.Schedule, w.Landed)).Should().Equal(("0 2 * * *", false), ("0 5 * * *", true));
     }
 
     [Theory]

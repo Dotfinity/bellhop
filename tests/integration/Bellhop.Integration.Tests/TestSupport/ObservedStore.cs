@@ -1047,16 +1047,6 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public async Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
-    {
-        if (BeforeRecurringWrite is { } before)
-        {
-            await before(job.Name);
-        }
-
-        return await inner.AddRecurringJobAsync(job, ct);
-    }
-
     /// <summary>Thrown by CreateOccurrenceAsync instead of creating the occurrence.</summary>
     public Exception? OccurrenceFailure { get; set; }
 
@@ -1147,7 +1137,13 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     {
         if (BeforeRecurringWrite is { } before)
         {
-            await before(write.Read.Name);
+            await before(write.Name);
+        }
+
+        // The settings below are for writes of a stored job.
+        if (write.Read is null)
+        {
+            return await inner.WriteRecurringJobAsync(write, node, ct);
         }
 
         if (RecurringWriteFailure is { } failure)

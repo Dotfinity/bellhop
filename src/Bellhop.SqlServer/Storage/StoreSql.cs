@@ -2538,21 +2538,21 @@ internal sealed class StoreSql
 
         // Names are unique across the store, so a name another namespace holds is not added either; the caller tells
         // the two apart with RecurringJobNamespace. The name's row, or the gap where it would be, is locked as it is
-        // read, so two adds of one name take turns. One row: how many were added, 0 or 1.
+        // read, so two adds of one name take turns. One row with the version written, or
+        // none when the name was taken.
         AddRecurringJob = $"""
-            DECLARE @added int = 0;
+            DECLARE @version bigint;
             BEGIN TRY
                 IF NOT EXISTS (SELECT 1 FROM {s}.recurring_jobs WITH (UPDLOCK, HOLDLOCK) WHERE name = @name)
                 BEGIN
-                    INSERT INTO {s}.recurring_jobs ({RecurringColumns}, namespace)
-                    VALUES ({RecurringValues}, NEXT VALUE FOR {s}.recurring_versions, @namespace);
-                    SET @added = @@ROWCOUNT;
+                    SET @version = NEXT VALUE FOR {s}.recurring_versions;
+                    INSERT INTO {s}.recurring_jobs ({RecurringColumns}, namespace) VALUES ({RecurringValues}, @version, @namespace);
                 END
             END TRY
             BEGIN CATCH
                 THROW;
             END CATCH;
-            SELECT @added;
+            SELECT @version WHERE @version IS NOT NULL;
             """;
 
         RecurringJobNamespace = $"SELECT namespace FROM {s}.recurring_jobs WHERE name = @name";
@@ -2584,10 +2584,19 @@ internal sealed class StoreSql
             SELECT @version WHERE @written = 1;
             """;
 
+        // One row with the version removed, or none when the write lost.
         RemoveRecurringJob = $"""
-            DELETE FROM {s}.recurring_jobs
-            WHERE name = @name AND namespace = @namespace AND version = @read_version
-                AND (@lands_before IS NULL OR SYSUTCDATETIME() < @lands_before)
+            DECLARE @removed int;
+            BEGIN TRY
+                DELETE FROM {s}.recurring_jobs
+                WHERE name = @name AND namespace = @namespace AND version = @read_version
+                    AND (@lands_before IS NULL OR SYSUTCDATETIME() < @lands_before);
+                SET @removed = @@ROWCOUNT;
+            END TRY
+            BEGIN CATCH
+                THROW;
+            END CATCH;
+            SELECT @read_version WHERE @removed = 1;
             """;
 
         // One range seek of the filtered index recurring_jobs_next_run (next_run_at, name) WHERE state = 0, in its order,

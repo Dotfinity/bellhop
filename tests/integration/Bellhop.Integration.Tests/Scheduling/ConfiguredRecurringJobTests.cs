@@ -169,7 +169,7 @@ public sealed class ConfiguredRecurringJobTests
         (await Manager(node).AddOrUpdateAsync<PlainJob>("r1", "30 4 * * *", ct: Ct)).Should().BeFalse("the stored job was updated");
         var edited = (await store.RecurringAsync("r1"))!;
         (edited.Schedule, edited.DefinitionHash).Should().Be(("30 4 * * *", declared.DefinitionHash), "the edit keeps the hash");
-        var writes = node.Store.RecurringWrites.Count(w => w.Write.Read.Name == "r1");
+        var writes = node.Store.RecurringWrites.Count(w => w.Write.Name == "r1");
 
         configuration.ReloadUnchanged();
         await node.RunHeartbeatsAsync();
@@ -178,7 +178,7 @@ public sealed class ConfiguredRecurringJobTests
         await node.RunHeartbeatsAsync();
 
         (await store.RecurringAsync("r1")).Should().Be(edited, "nothing was written for r1, so the operator's edit is still stored");
-        node.Store.RecurringWrites.Count(w => w.Write.Read.Name == "r1").Should().Be(writes);
+        node.Store.RecurringWrites.Count(w => w.Write.Name == "r1").Should().Be(writes);
         (await store.RecurringAsync("r2")).Should().NotBeNull("the reload was applied");
 
         var changed = Of(Plain("r1", "0 * * * *", ("AllowRuntimeOverride", "true"), ("MisfirePolicy", "Skip")), Plain("r2", "0 3 * * *"));

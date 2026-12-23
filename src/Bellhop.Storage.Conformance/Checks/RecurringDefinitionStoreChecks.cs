@@ -23,9 +23,13 @@ internal static class RecurringDefinitionStoreChecks
         var untilOnly = Job("until-only", now) with { ActiveUntil = now.AddDays(2) };
         var unbounded = Job("unbounded", now);
 
+        var written = new Dictionary<string, RecurringJobRecord>(StringComparer.Ordinal);
         foreach (var job in new[] { windowed, fromOnly, untilOnly, unbounded })
         {
-            (await store.AddRecurringJobAsync(job, Ct)).Should().BeTrue(job.Name);
+            var added = await store.WriteRecurringJobAsync(RecurringJobWrite.Add(job), RecurringWrites.Node, Ct);
+            added.Should().NotBeNull(job.Name);
+            (added!.Occurrences.Count, added.Miss).Should().Be((0, null), "an add only stores the job");
+            written.Add(job.Name, added.Written!);
         }
 
         var all = await store.GetRecurringJobsAsync(Ct);
@@ -34,6 +38,7 @@ internal static class RecurringDefinitionStoreChecks
         {
             var expected = AsStored(job);
             all.Single(j => j.Name == job.Name).Should().BeEquivalentTo(expected, o => o.Excluding(j => j.Version), "{0}, read with every job", job.Name);
+            all.Single(j => j.Name == job.Name).Should().Be(written[job.Name], "the add answers {0} as stored, version included", job.Name);
             due.Single(j => j.Name == job.Name).Should().BeEquivalentTo(expected, o => o.Excluding(j => j.Version), "{0}, read as due", job.Name);
         }
 

@@ -5,8 +5,8 @@ namespace Bellhop.Scheduling;
 
 /// <summary>
 /// A recurring job as the store keeps it: its definition, where it was defined, its state and when it next runs. Stores
-/// read and write it through <see cref="IJobStore.GetRecurringJobsAsync"/>,
-/// <see cref="IJobStore.AddRecurringJobAsync"/> and <see cref="IJobStore.WriteRecurringJobAsync"/>.
+/// read and write it through <see cref="IJobStore.GetRecurringJobsAsync"/> and
+/// <see cref="IJobStore.WriteRecurringJobAsync"/>.
 /// </summary>
 /// <remarks>Printing it never prints the payload.</remarks>
 public sealed record RecurringJobRecord

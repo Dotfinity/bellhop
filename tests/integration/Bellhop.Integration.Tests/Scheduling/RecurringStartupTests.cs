@@ -124,8 +124,8 @@ public sealed class RecurringStartupTests
         await node.StartAsync();
 
         var order = node.Order;
-        order.IndexOf("store AddRecurringJobAsync").Should().BeGreaterThan(order.IndexOf("step ReadsStoredData"));
-        order.IndexOf("store AddRecurringJobAsync").Should().BeGreaterThan(order.LastIndexOf("store GetSchemaAsync"));
+        order.IndexOf("store WriteRecurringJobAsync").Should().BeGreaterThan(order.IndexOf("step ReadsStoredData"));
+        order.IndexOf("store WriteRecurringJobAsync").Should().BeGreaterThan(order.LastIndexOf("store GetSchemaAsync"));
         order.IndexOf("log RecurringJobCreated").Should().BeLessThan(order.IndexOf("log WorkerStarted"));
         order.IndexOf("log RecurringJobCreated").Should().BeLessThan(order.IndexOf("log NodeRunning"));
         node.IsRunning.Should().BeTrue();

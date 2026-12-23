@@ -566,8 +566,6 @@ public sealed class SchemaStartupTests
 
         public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
 
-        public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => Task.FromResult(false);
-
         public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
             throw new NotSupportedException();
 

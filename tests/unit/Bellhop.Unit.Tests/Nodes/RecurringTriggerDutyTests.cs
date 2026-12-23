@@ -320,7 +320,7 @@ public sealed class RecurringTriggerDutyTests
 
         /// <summary>How many occurrences each landed trigger write of the job created, in order.</summary>
         public IReadOnlyList<int> LandedWriteSizes(string name) =>
-            [.. Store.RecurringWrites.Where(w => w.Landed && w.Write.Read.Name == name).Select(w => w.Write.Occurrences.Count)];
+            [.. Store.RecurringWrites.Where(w => w.Landed && w.Write.Name == name).Select(w => w.Write.Occurrences.Count)];
 
         public async ValueTask DisposeAsync()
         {

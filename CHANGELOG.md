@@ -34,6 +34,7 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
   - `GetLastOutcomeAsync` is removed; `GetLastOutcomesAsync` reads one name or many. `IRecurringJobManager.GetLastOutcomeAsync` is unchanged.
   - `GetOccurrencesAsync` takes the most occurrences to read and returns the latest ones, newest first, each with its job's state and latest attempt (`RecurringOccurrenceRun`). In 1.0.0-rc.1 that read was `GetLatestOccurrencesAsync`, and `GetSamplesOfNodesAsync` is now `GetNodeSamplesAsync`. The unlimited reads that had those names, `GetApiKeysAsync` and `GetNotificationDeliveriesAsync` are removed: Bellhop never called them.
   - `GetRecurringJobsAsync` takes the name to start after and the most jobs to read, null for all, and replaces `GetRecurringJobPageAsync`. With no limit it still has to work before the store is migrated.
+  - `AddRecurringJobAsync` is removed: `WriteRecurringJobAsync` with `RecurringJobWrite.Add(job)` adds a job, and answers it as stored. `RecurringJobWrite.Read` is null for an add.
   - `CreateNotificationDeliveryAsync` and `CreateRuleNotificationDeliveryAsync` are removed with `NewNotificationDelivery` and `NotificationFiring`: Bellhop creates a rule's deliveries only through `EvaluateNotificationRuleAsync`, whose documentation now holds the cooldown rules.
   - `ClaimJobByIdAsync` returns a `JobClaimById` instead of a `ClaimedJob?`.
   - `RecoverExpiredLeasesAsync` returns a `LeaseRecovery` instead of a list of jobs.

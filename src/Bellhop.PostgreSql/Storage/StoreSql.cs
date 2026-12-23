@@ -1102,6 +1102,7 @@ internal sealed class StoreSql
             INSERT INTO {s}.recurring_jobs ({RecurringColumns}, namespace)
             VALUES ({RecurringValues}, nextval('{s}.recurring_versions'), @namespace)
             ON CONFLICT (name) DO NOTHING
+            RETURNING version
             """;
 
         RecurringJobNamespace = $"SELECT namespace FROM {s}.recurring_jobs WHERE name = @name";
@@ -1319,6 +1320,7 @@ internal sealed class StoreSql
             DELETE FROM {s}.recurring_jobs
             WHERE name = @name AND namespace = @namespace AND version = @read_version
                 AND (@lands_before IS NULL OR statement_timestamp() < @lands_before)
+            RETURNING version
             """;
 
         // The primary key has no namespace: an entry another namespace holds for the same job id is not added again.

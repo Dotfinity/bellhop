@@ -186,8 +186,6 @@ public sealed class NoWorkerDashboardTests
 
         public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct) => inner.GetRecurringJobsAsync(after, maxCount, ct);
 
-        public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => inner.AddRecurringJobAsync(job, ct);
-
         public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
             inner.CreateOccurrenceAsync(occurrence, node, ct);
 

@@ -1208,48 +1208,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One write transaction, so an occurrence left waiting by a trigger that landed after the name's removal is
-    /// skipped in the same step as the add. Recurring job names are unique across the store: a name another namespace
-    /// holds is refused with an <see cref="InvalidOperationException"/>.
-    /// </remarks>
-    /// <exception cref="InvalidOperationException">Another namespace holds the recurring job's name.</exception>
-    public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
-    {
-        RecurringJobRecord.Validate(job, nameof(job));
-        ct.ThrowIfCancellationRequested();
-        return WriteAsync(async scope =>
-        {
-            int added;
-            await using (var command = scope.Command(_sql.AddRecurringJob))
-            {
-                AddRecurringJob(command.Parameters, job);
-                Add(command.Parameters, "version", SqliteType.Integer,
-                    await NextCounterAsync(scope, SqliteStoreSql.RecurringVersionsCounter, 1, ct).ConfigureAwait(false));
-                added = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            }
-
-            if (added == 0)
-            {
-                await using var holder = scope.Command(_sql.RecurringJobNamespace);
-                Add(holder.Parameters, "name", SqliteType.Text, job.Name);
-                if (await holder.ExecuteScalarAsync(ct).ConfigureAwait(false) is string held &&
-                    !string.Equals(held, _namespace, StringComparison.Ordinal))
-                {
-                    throw new InvalidOperationException(
-                        $"The recurring job \"{job.Name}\" cannot be added: recurring job names are unique across the store, and " +
-                        "another application's namespace holds this one. Give the recurring job another name.");
-                }
-
-                return false;
-            }
-
-            await SkipWaitingAsync(scope, job.Name, RecurringOccurrenceSkipReason.Removed, int.MaxValue, ct).ConfigureAwait(false);
-            return true;
-        }, ct);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
     /// One write transaction, so the decisions for one name are made one after another. Only the occurrences that can be
     /// in the way are read: the waiting ones, and the started ones whose job is still active.
     /// </remarks>
@@ -1413,8 +1371,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// <remarks>
     /// One write transaction. Its first statement is the compare-and-set on the version read and on the store's time
     /// being earlier than <see cref="RecurringJobWrite.LandsBefore"/>, and for a trigger on maintenance being off and the
-    /// NextRunAt read having come; a write that loses ends with nothing changed. The skips of a write that stops the
-    /// job, the trigger's occurrences and the miss record follow in the same transaction.
+    /// NextRunAt read having come; a write that loses ends with nothing changed; an add inserts instead. The skips of
+    /// a write that stops the job, the trigger's occurrences and the miss record follow in the same transaction.
     /// </remarks>
     public Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct)
     {
@@ -1428,46 +1386,48 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
         ct.ThrowIfCancellationRequested();
         var read = write.Read;
+        var statement = read is null ? _sql.AddRecurringJob : replacement is null ? _sql.RemoveRecurringJob : _sql.ReplaceRecurringJob;
         return WriteAsync<RecurringJobWriteResult?>(async scope =>
         {
-            RecurringJobRecord? written = null;
-            await using (var command = scope.Command(replacement is null ? _sql.RemoveRecurringJob : _sql.ReplaceRecurringJob))
+            long? version;
+            await using (var command = scope.Command(statement))
             {
                 if (replacement is null)
                 {
-                    Add(command.Parameters, "name", SqliteType.Text, read.Name);
+                    Add(command.Parameters, "name", SqliteType.Text, write.Name);
                 }
                 else
                 {
                     AddRecurringJob(command.Parameters, replacement);
                     Add(command.Parameters, "version", SqliteType.Integer,
                         await NextCounterAsync(scope, SqliteStoreSql.RecurringVersionsCounter, 1, ct).ConfigureAwait(false));
-                    AddFlag(command.Parameters, "is_trigger", write.IsTrigger);
-                    AddTime(command.Parameters, "read_next_run_at", read.NextRunAt);
                 }
 
-                Add(command.Parameters, "read_version", SqliteType.Integer, read.Version);
-                AddTime(command.Parameters, "lands_before", write.LandsBefore);
-                if (replacement is null)
+                if (read is not null)
                 {
-                    if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
-                    {
-                        return null;
-                    }
+                    Add(command.Parameters, "read_version", SqliteType.Integer, read.Version);
+                    AddTime(command.Parameters, "read_next_run_at", read.NextRunAt);
+                    AddFlag(command.Parameters, "is_trigger", write.IsTrigger);
+                    AddTime(command.Parameters, "lands_before", write.LandsBefore);
                 }
-                else if (await ReadFirstValueAsync(command, static r => r.GetInt64(0), ct).ConfigureAwait(false) is { } version)
-                {
-                    written = replacement with { NextRunAt = replacement.NextRunAt?.ToUniversalTime(), Version = version };
-                }
-                else
-                {
-                    return null;
-                }
+
+                version = await ReadFirstValueAsync(command, static r => r.GetInt64(0), ct).ConfigureAwait(false);
             }
 
+            if (version is not { } stored)
+            {
+                if (read is null)
+                {
+                    await RequireNameNotHeldElsewhereAsync(scope, write.Name, ct).ConfigureAwait(false);
+                }
+
+                return null;
+            }
+
+            var written = replacement is null ? null : replacement with { NextRunAt = replacement.NextRunAt?.ToUniversalTime(), Version = stored };
             if (RecurringRules.StopReason(read, replacement) is { } reason)
             {
-                await SkipWaitingAsync(scope, read.Name, reason, int.MaxValue, ct).ConfigureAwait(false);
+                await SkipWaitingAsync(scope, write.Name, reason, int.MaxValue, ct).ConfigureAwait(false);
             }
 
             var decisions = new List<OccurrenceDecision>(write.Occurrences.Count);
@@ -1477,10 +1437,20 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             }
 
             var miss = write.Missed is { } missed
-                ? await RecordMissAsync(scope, read.Name, missed, decisions, ct).ConfigureAwait(false)
+                ? await RecordMissAsync(scope, write.Name, missed, decisions, ct).ConfigureAwait(false)
                 : null;
             return new RecurringJobWriteResult(written, decisions, miss);
         }, ct);
+    }
+
+    private async Task RequireNameNotHeldElsewhereAsync(Scope scope, string name, CancellationToken ct)
+    {
+        await using var command = scope.Command(_sql.RecurringJobNamespace);
+        Add(command.Parameters, "name", SqliteType.Text, name);
+        if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is string held && !string.Equals(held, _namespace, StringComparison.Ordinal))
+        {
+            throw RecurringRules.NameHeldElsewhere(name);
+        }
     }
 
     /// <inheritdoc/>

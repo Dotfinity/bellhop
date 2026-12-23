@@ -468,7 +468,7 @@ internal sealed class RecurringJobManager(
         {
             NextRunAt = Schedule.NextOccurrence(ValidityWindow.Apply(schedule, definition.ActiveFrom, definition.ActiveUntil), now, zone),
         };
-        if (!await CallStoreAsync(() => store.AddRecurringJobAsync(created, ct), action, ct).ConfigureAwait(false))
+        if (await CallStoreAsync(() => store.WriteRecurringJobAsync(RecurringJobWrite.Add(created), misses.Node, ct), action, ct).ConfigureAwait(false) is null)
         {
             BellhopLog.RecurringWriteLost(logger, definition.Name, "creation");
             return false;
@@ -488,8 +488,8 @@ internal sealed class RecurringJobManager(
             return result;
         }
 
-        BellhopLog.RecurringWriteLost(logger, request.Read.Name, write);
-        return attempt < MaxWriteAttempts ? null : throw Changed(request.Read.Name, write);
+        BellhopLog.RecurringWriteLost(logger, request.Name, write);
+        return attempt < MaxWriteAttempts ? null : throw Changed(request.Name, write);
     }
 
     /// <summary>
