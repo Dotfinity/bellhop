@@ -804,14 +804,20 @@ public sealed class InMemoryJobStore : IJobStore
 
         lock (_shared.Gate)
         {
+            var now = Now();
             _shared.Nodes[heartbeat.Node] = new NodeRecord
             {
                 Node = heartbeat.Node,
                 Names = heartbeat.Names,
                 RecurringJobs = heartbeat.RecurringJobs,
                 Namespace = _namespace,
-                LastHeartbeatAt = Now(),
+                LastHeartbeatAt = now,
             };
+            foreach (var old in _shared.Nodes.Values.Where(r => r.BelongsTo(_namespace) && now - r.LastHeartbeatAt > NodeRecord.KeptFor).ToList())
+            {
+                _shared.Nodes.Remove(old.Node);
+            }
+
             return Task.CompletedTask;
         }
     }

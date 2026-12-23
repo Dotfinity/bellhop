@@ -538,6 +538,16 @@ internal sealed class SqliteStoreSql
                 namespace = excluded.namespace, stopped_at = NULL
             """;
 
+        // Runs after the heartbeat in its transaction, so the node's own record is never old here.
+        RemoveOldNodes = $"""
+            DELETE FROM {Nodes}
+            WHERE rowid IN (
+                SELECT rowid FROM {Nodes}
+                WHERE namespace = @namespace AND last_heartbeat_at < @before
+                ORDER BY last_heartbeat_at
+                LIMIT @max_count)
+            """;
+
         RecordNodeStopped = $"UPDATE {Nodes} SET stopped_at = @now WHERE node = @node";
 
         GetUnroutableJobs = $"""
@@ -1474,6 +1484,8 @@ internal sealed class SqliteStoreSql
     public string GetQueues { get; }
 
     public string RecordHeartbeat { get; }
+
+    public string RemoveOldNodes { get; }
 
     public string RecordNodeStopped { get; }
 

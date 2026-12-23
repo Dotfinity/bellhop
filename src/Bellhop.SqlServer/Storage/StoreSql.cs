@@ -1983,6 +1983,33 @@ internal sealed class StoreSql
             END CATCH;
             """;
 
+        // Runs after the heartbeat in its transaction, so the node's own record is never old here. The old records are found
+        // first and then deleted by their key, checked again, so the delete locks each row before its index entries, as a
+        // heartbeat does: a delete straight from nodes_by_heartbeat locks them the other way round and deadlocks with the
+        // heartbeat of a node that is back. Both pass over the records another heartbeat holds. The records with no namespace,
+        // which count as the default's (@unnamed), are a range of their own: one range with an OR scans the index.
+        RemoveOldNodes = $"""
+            DECLARE @before datetime2(7) = DATEADD(day, -@kept_days, SYSUTCDATETIME());
+            DECLARE @old TABLE (node nvarchar({JobTransition.MaxNodeLength}) COLLATE {Binary} NOT NULL PRIMARY KEY);
+            BEGIN TRY
+                INSERT INTO @old (node)
+                SELECT TOP (@max_count) r.node FROM (
+                    SELECT n.node FROM {s}.nodes AS n WITH (READPAST, ROWLOCK)
+                    WHERE n.namespace = @namespace AND n.last_heartbeat_at < @before
+                    UNION ALL
+                    SELECT n.node FROM {s}.nodes AS n WITH (READPAST, ROWLOCK)
+                    WHERE @unnamed = 1 AND n.namespace IS NULL AND n.last_heartbeat_at < @before) AS r;
+                IF @@ROWCOUNT > 0
+                    DELETE n
+                    FROM {s}.nodes AS n WITH (READPAST, ROWLOCK, FORCESEEK (nodes_pkey (node)))
+                    JOIN @old AS o ON o.node = n.node
+                    WHERE n.last_heartbeat_at < @before;
+            END TRY
+            BEGIN CATCH
+                THROW;
+            END CATCH;
+            """;
+
         RecordNodeStopped = $"UPDATE {s}.nodes SET stopped_at = SYSUTCDATETIME() WHERE node = @node";
 
         var activeKey = Number(ApiKeyState.Active);
@@ -2979,6 +3006,8 @@ internal sealed class StoreSql
     public string SetJobProgress { get; }
 
     public string RecordHeartbeat { get; }
+
+    public string RemoveOldNodes { get; }
 
     public string RecordNodeStopped { get; }
 

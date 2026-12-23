@@ -822,6 +822,18 @@ internal sealed class StoreSql
                 namespace = excluded.namespace, stopped_at = NULL
             """;
 
+        // Runs after the heartbeat in its transaction, so the node's own record is never old here. The records are locked
+        // oldest first, passing over the ones another heartbeat holds: one being removed, or a node's that is back.
+        RemoveOldNodes = $"""
+            DELETE FROM {s}.nodes
+            WHERE node = ANY(ARRAY(
+                SELECT node FROM {s}.nodes
+                WHERE (namespace = @namespace OR (@unnamed AND namespace IS NULL)) AND last_heartbeat_at < now() - @kept_for
+                ORDER BY last_heartbeat_at
+                LIMIT @max_count
+                FOR UPDATE SKIP LOCKED))
+            """;
+
         RecordNodeStopped = $"UPDATE {s}.nodes SET stopped_at = now() WHERE node = @node";
 
         ReturnUnroutableJobs = $"""
@@ -2168,6 +2180,8 @@ internal sealed class StoreSql
     public string GetProcessingControls { get; }
 
     public string RecordHeartbeat { get; }
+
+    public string RemoveOldNodes { get; }
 
     public string RecordNodeStopped { get; }
 

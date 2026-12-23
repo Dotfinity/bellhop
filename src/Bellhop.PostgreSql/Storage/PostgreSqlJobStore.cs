@@ -1085,17 +1085,26 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>One round trip, one transaction: the heartbeat, then the removal of up to 500 old records.</remarks>
     public async Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(heartbeat);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = Command(_sql.RecordHeartbeat);
-        Add(command.Parameters, "node", NpgsqlDbType.Text, heartbeat.Node);
-        Add(command.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.Names.Order(StringComparer.Ordinal).ToArray());
-        Add(command.Parameters, "recurring_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.RecurringJobs.Keys.ToArray());
-        Add(command.Parameters, "recurring_values", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.RecurringJobs.Values.ToArray());
-        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        await using var batch = _dataSource.CreateBatch();
+        var record = BatchCommand(_sql.RecordHeartbeat);
+        Add(record.Parameters, "node", NpgsqlDbType.Text, heartbeat.Node);
+        Add(record.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.Names.Order(StringComparer.Ordinal).ToArray());
+        Add(record.Parameters, "recurring_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.RecurringJobs.Keys.ToArray());
+        Add(record.Parameters, "recurring_values", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.RecurringJobs.Values.ToArray());
+        batch.BatchCommands.Add(record);
+
+        var remove = BatchCommand(_sql.RemoveOldNodes);
+        Add(remove.Parameters, "unnamed", NpgsqlDbType.Boolean, string.Equals(_namespace, StoreNamespace.Default, StringComparison.Ordinal));
+        Add(remove.Parameters, "kept_for", NpgsqlDbType.Interval, NodeRecord.KeptFor);
+        Add(remove.Parameters, "max_count", NpgsqlDbType.Integer, NodeRecord.RemovedPerHeartbeat);
+        batch.BatchCommands.Add(remove);
+        await batch.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>

@@ -1013,7 +1013,10 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    /// <remarks>A heartbeat clears the node's stop mark, as the PostgreSQL store's does.</remarks>
+    /// <remarks>
+    /// One write transaction: the heartbeat, which clears the node's stop mark, as the PostgreSQL store's does, then the
+    /// removal of up to 500 old records.
+    /// </remarks>
     public Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(heartbeat);
@@ -1024,7 +1027,12 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             Add(command.Parameters, "node", SqliteType.Text, heartbeat.Node);
             Add(command.Parameters, "names", SqliteType.Text, Json.Strings(heartbeat.Names.Order(StringComparer.Ordinal)));
             Add(command.Parameters, "recurring_jobs", SqliteType.Text, Json.Map(heartbeat.RecurringJobs));
-            return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+            await using var remove = scope.Command(_sql.RemoveOldNodes);
+            AddTime(remove.Parameters, "before", TimeBefore(scope.Now, NodeRecord.KeptFor));
+            Add(remove.Parameters, "max_count", SqliteType.Integer, NodeRecord.RemovedPerHeartbeat);
+            return await remove.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }, ct);
     }
 

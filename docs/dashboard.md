@@ -154,6 +154,8 @@ A node writes samples whether or not anyone views the dashboard, and whether or 
 
 Only nodes with the worker send heartbeats, so a node with a heartbeat is shown alive, lost (no heartbeat for `NodeLostAfter`) or stopped, with its concurrency and utilisation. A client-only or dashboard-only node is listed from its samples alone, as "No worker".
 
+The store keeps a worker node's record for 31 days after its last heartbeat. A later heartbeat of any worker in the namespace then removes it, so the records do not grow with every restart. On the SQL stores the last worker's record stays for as long as none runs.
+
 ### Live updates
 
 The page reads the nodes over a stream of its own, `GET {path}/api/nodes/events`, which the server reads from the store once per `NodeSampleInterval`. Where streams do not work it reads `GET {path}/api/nodes` as often instead.

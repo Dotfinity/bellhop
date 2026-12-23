@@ -1687,12 +1687,21 @@ public interface IJobStore : IJobIndex
     /// <summary>
     /// Records a heartbeat of a running worker node. Reads the store's clock once. The node's record gets that time as
     /// its latest heartbeat, the heartbeat's names and the store's namespace (<see cref="NodeRecord.Namespace"/>),
-    /// replacing what the node's earlier heartbeat recorded. Nothing else changes, so the call costs the same however
-    /// many jobs the store holds.
+    /// replacing what the node's earlier heartbeat recorded. The call also removes records of the namespace's other nodes
+    /// (<see cref="NodeRecord.BelongsTo"/>) whose latest heartbeat is more than 31 days old. Nothing else changes, so the
+    /// call costs the same however many jobs the store holds.
     /// </summary>
     /// <remarks>
-    /// Repeating a heartbeat is harmless: it moves the latest heartbeat on. A record is kept after its node stops
-    /// sending heartbeats; whether the node counts is decided from its latest heartbeat.
+    /// <para>
+    /// Repeating a heartbeat is harmless: it moves the latest heartbeat on. A record is kept for those 31 days after its
+    /// node stops sending heartbeats, stopped cleanly or not, so every rule that watches nodes can still report it: an
+    /// evaluation's NodeLostAfter is at most <see cref="NotificationRule.MaxDuration"/>. Whether the node counts is decided
+    /// from its latest heartbeat.
+    /// </para>
+    /// <para>
+    /// A store may remove a bounded number of records a call and leave the rest to later heartbeats. Heartbeats of any
+    /// number of nodes at once never remove the record of a node whose own heartbeat is among them.
+    /// </para>
     /// </remarks>
     /// <param name="heartbeat">The node and the names it has handlers for.</param>
     /// <param name="ct">Cancels the call.</param>

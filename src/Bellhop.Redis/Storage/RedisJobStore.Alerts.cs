@@ -1,4 +1,5 @@
 using System.Globalization;
+using Bellhop.Nodes;
 using Bellhop.Notifications;
 using Bellhop.Redis.Keys;
 using Bellhop.Redis.Notifications;
@@ -264,7 +265,7 @@ internal sealed partial class RedisJobStore
 
         call.Add("1");
         call.Add(call.Key(_keys.AlertMarks(AlertLogs.Nodes)));
-        call.Add(now - RedisText.Microseconds(_nodeRecordKept));
+        call.Add(now - RedisText.Microseconds(NodeRecord.KeptFor));
         call.Add(at);
         call.Add(after);
         call.Add(taken.Count);

@@ -1,10 +1,20 @@
 using System.Collections.ObjectModel;
+using Bellhop.Notifications;
 
 namespace Bellhop.Nodes;
 
 /// <summary>A worker node as the store records it: its latest heartbeat.</summary>
 public sealed class NodeRecord
 {
+    /// <summary>
+    /// How long a store keeps a record after its latest heartbeat: the longest NodeLostAfter an evaluation of a rule that
+    /// watches nodes may give, and a day for that evaluation to come.
+    /// </summary>
+    internal static readonly TimeSpan KeptFor = NotificationRule.MaxDuration + TimeSpan.FromDays(1);
+
+    /// <summary>The most old records one heartbeat removes from a SQL store; the next heartbeats remove the rest.</summary>
+    internal const int RemovedPerHeartbeat = 500;
+
     /// <summary>Gets the id of the node.</summary>
     public required string Node { get; init; }
 

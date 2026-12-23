@@ -2,6 +2,7 @@ using System.Data;
 using System.Globalization;
 using System.Reflection;
 using Bellhop.Jobs;
+using Bellhop.Nodes;
 using Bellhop.SqlServer.Storage;
 using Bellhop.Storage;
 using Microsoft.Data.SqlClient;
@@ -43,7 +44,7 @@ internal static class InventoryCases
     private static readonly string[] _alertStatementNames = ["_getLease", "_getRules", "_getLatestDeliveries", "_getLatestDeliveriesInState"];
     private static readonly Lazy<IReadOnlyDictionary<string, string>> _alertStatements = new(ReadAlertStatements);
 
-    /// <summary>Every command of retention cleanup, by what it does.</summary>
+    /// <summary>Every command of retention cleanup and of a heartbeat's removal of old node records, by what it does.</summary>
     public static IReadOnlyList<InventoryCase> Cleanup { get; } =
     [
         // One command walks the expired jobs, locks them, removes them with their history, logs and index entries, and
@@ -82,6 +83,8 @@ internal static class InventoryCases
         new("missed instants, none expired", _ => Statement(RemoveMisses(_forever))) { Returns = 0, MaxRows = 50 },
         new("node samples, a backlog", scope => Statement(RemoveSamples(scope.Anchor - TimeSpan.FromDays(7)))) { Returns = CleanupBatch, MaxRows = 750 },
         new("node samples, none expired", scope => Statement(RemoveSamples(scope.Anchor - TimeSpan.FromDays(30)))) { Returns = 0, MaxRows = 50 },
+        new("a heartbeat's removal of old node records, a backlog", _ => Statement(RemoveOldNodes(NodeRecord.KeptFor))) { Returns = CleanupBatch, MaxRows = 1500 },
+        new("a heartbeat's removal of old node records, none old", _ => Statement(RemoveOldNodes(_forever))) { Returns = 0, MaxRows = 50 },
     ];
 
     /// <summary>Every command behind a dashboard page or JSON API read other than the jobs list and dead letters, by what it reads.</summary>
@@ -292,6 +295,14 @@ internal static class InventoryCases
         {
             Add(p, "retention", SqlDbType.BigInt, retention.Ticks);
             Add(p, "max_count", SqlDbType.Int, CleanupBatch);
+        });
+
+    private static InventoryStatement RemoveOldNodes(TimeSpan keptFor) =>
+        new(Sql.RemoveOldNodes, p =>
+        {
+            Add(p, "unnamed", SqlDbType.Bit, true);
+            Add(p, "kept_days", SqlDbType.Int, keptFor.Days);
+            Add(p, "max_count", SqlDbType.Int, NodeRecord.RemovedPerHeartbeat);
         });
 
     private static InventoryStatement RemoveSamples(DateTimeOffset before) =>

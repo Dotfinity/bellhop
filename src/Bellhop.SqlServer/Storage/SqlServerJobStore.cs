@@ -1213,7 +1213,10 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    /// <remarks>One batch in a transaction of its own, which waits while a sweep holds the nodes table.</remarks>
+    /// <remarks>
+    /// One transaction of its own, which waits while a sweep holds the nodes table: the heartbeat, then the removal of up to
+    /// 500 old records.
+    /// </remarks>
     public async Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(heartbeat);
@@ -1231,6 +1234,14 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                     Add(command.Parameters, "names", SqlDbType.NVarChar, names, _maxText);
                     Add(command.Parameters, "recurring_jobs", SqlDbType.NVarChar, recurring, _maxText);
                     await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
+                }
+
+                await using (var remove = Command(_sql.RemoveOldNodes, connection, transaction))
+                {
+                    Add(remove.Parameters, "unnamed", SqlDbType.Bit, string.Equals(_namespace, StoreNamespace.Default, StringComparison.Ordinal));
+                    Add(remove.Parameters, "kept_days", SqlDbType.Int, NodeRecord.KeptFor.Days);
+                    Add(remove.Parameters, "max_count", SqlDbType.Int, NodeRecord.RemovedPerHeartbeat);
+                    await remove.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);

@@ -41,6 +41,7 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
   - `CreateJobAsync` takes the application's transaction, or null, and replaces `CreateJobInTransactionAsync`. A store without `StoreCapabilities.TransactionalEnqueue` throws `NotSupportedException` for one.
   - Every create throws `DuplicateJobException`, storing nothing, when a job under `DuplicatePolicy.Error` finds its key held. `CreateJobAsync` and `CreateContinuationAsync` answered `Duplicate`; `CreateChainAsync` and `CreateBatchAsync` answered with lists that ended at that job. `BatchCreation.BatchId` and `State` are never null.
   - `CreateNotificationDeliveryAsync` and `CreateRuleNotificationDeliveryAsync` are removed with `NewNotificationDelivery` and `NotificationFiring`: Bellhop creates a rule's deliveries only through `EvaluateNotificationRuleAsync`, whose documentation now holds the cooldown rules.
+  - `RecordHeartbeatAsync` also removes the records of the namespace's nodes whose latest heartbeat is more than 31 days old; `NodeSampleConformance` checks it.
   - `ClaimJobByIdAsync` returns a `JobClaimById` instead of a `ClaimedJob?`.
   - `RecoverExpiredLeasesAsync` returns a `LeaseRecovery` instead of a list of jobs.
   - `RemoveExpiredJobsAsync` takes the calling node and returns a `JobRemoval`.
@@ -58,6 +59,7 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
 ### Fixed
 
 - **On SQL Server, the jobs that a recurring job's start cancels or supersedes are recorded at the time of that start.** Their history showed a slightly later time than the job that replaced them.
+- **PostgreSQL, SQL Server and SQLite no longer keep a record of every worker process that ever started.** A node has a new id at each start, and its record in the `nodes` table was never deleted, so the table grew with every restart and deploy. A worker's heartbeat now removes its namespace's records whose last heartbeat is more than 31 days old, up to 500 at a time, as the Redis store already did. The first heartbeats after an upgrade work off what has built up. No migration is needed.
 
 ### Security
 

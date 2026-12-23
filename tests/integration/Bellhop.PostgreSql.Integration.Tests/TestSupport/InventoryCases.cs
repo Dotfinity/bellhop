@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using Bellhop.Jobs;
+using Bellhop.Nodes;
 using Bellhop.PostgreSql.Storage;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -41,7 +42,7 @@ internal static class InventoryCases
     private static readonly string[] _alertStatementNames = ["_getLease", "_getRules", "_getLatestDeliveries", "_getLatestDeliveriesInState"];
     private static readonly Lazy<IReadOnlyDictionary<string, string>> _alertStatements = new(ReadAlertStatements);
 
-    /// <summary>Every statement of retention cleanup, by what it does.</summary>
+    /// <summary>Every statement of retention cleanup and of a heartbeat's removal of old node records, by what it does.</summary>
     public static IReadOnlyList<InventoryCase> Cleanup { get; } =
     [
         new("expired jobs, none expired", _ => Task.FromResult(LockExpired(_forever, _forever, _forever, CleanupBatch))) { Returns = 0, MaxRows = 50 },
@@ -108,6 +109,8 @@ internal static class InventoryCases
         new("missed instants, none expired", _ => Task.FromResult(RemoveMisses(_forever))) { Returns = 0, MaxRows = 50 },
         new("node samples, a backlog", scope => Task.FromResult(RemoveSamples(scope.Anchor - TimeSpan.FromDays(7)))) { Returns = CleanupBatch, MaxRows = 1550 },
         new("node samples, none expired", scope => Task.FromResult(RemoveSamples(scope.Anchor - TimeSpan.FromDays(30)))) { Returns = 0, MaxRows = 50 },
+        new("a heartbeat's removal of old node records, a backlog", _ => Task.FromResult(RemoveOldNodes(NodeRecord.KeptFor))) { Returns = CleanupBatch, MaxRows = 1700 },
+        new("a heartbeat's removal of old node records, none old", _ => Task.FromResult(RemoveOldNodes(_forever))) { Returns = 0, MaxRows = 50 },
     ];
 
     /// <summary>Every statement behind a dashboard page or JSON API read other than the jobs list and dead letters, by what it reads.</summary>
@@ -298,6 +301,14 @@ internal static class InventoryCases
         {
             Add(p, "retention", NpgsqlDbType.Interval, retention);
             Add(p, "max_count", NpgsqlDbType.Integer, CleanupBatch);
+        });
+
+    private static InventoryStatement RemoveOldNodes(TimeSpan keptFor) =>
+        new(Sql.RemoveOldNodes, p =>
+        {
+            Add(p, "unnamed", NpgsqlDbType.Boolean, true);
+            Add(p, "kept_for", NpgsqlDbType.Interval, keptFor);
+            Add(p, "max_count", NpgsqlDbType.Integer, NodeRecord.RemovedPerHeartbeat);
         });
 
     private static InventoryStatement RemoveSamples(DateTimeOffset before) =>

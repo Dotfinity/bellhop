@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using Bellhop.Jobs;
+using Bellhop.Nodes;
 using Bellhop.Sqlite.Storage;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -41,7 +42,7 @@ internal static class InventoryCases
     private static readonly string[] _alertStatementNames = ["_getLease", "_getRules", "_getLatestDeliveries", "_getLatestDeliveriesInState"];
     private static readonly Lazy<IReadOnlyDictionary<string, string>> _alertStatements = new(ReadAlertStatements);
 
-    /// <summary>Every statement of retention cleanup, by what it does.</summary>
+    /// <summary>Every statement of retention cleanup and of a heartbeat's removal of old node records, by what it does.</summary>
     public static IReadOnlyList<InventoryCase> Cleanup { get; } =
     [
         new("expired jobs, none expired", scope => Task.FromResult(Expired(scope, _forever, _forever, _forever, CleanupBatch))) { Returns = 0, MaxSteps = 200 },
@@ -94,6 +95,8 @@ internal static class InventoryCases
         new("missed instants, none expired", scope => Task.FromResult(RemoveMisses(scope, _forever))) { Returns = 0, MaxSteps = 200 },
         new("node samples, a backlog", scope => Task.FromResult(RemoveSamples(scope.Anchor - TimeSpan.FromDays(7)))) { Returns = CleanupBatch, MaxSteps = 17_500 },
         new("node samples, none expired", scope => Task.FromResult(RemoveSamples(scope.Anchor - TimeSpan.FromDays(30)))) { Returns = 0, MaxSteps = 200 },
+        new("a heartbeat's removal of old node records, a backlog", scope => Task.FromResult(RemoveOldNodes(scope.Anchor - NodeRecord.KeptFor))) { Returns = CleanupBatch, MaxSteps = 25_000 },
+        new("a heartbeat's removal of old node records, none old", scope => Task.FromResult(RemoveOldNodes(scope.Anchor - _forever))) { Returns = 0, MaxSteps = 200 },
     ];
 
     /// <summary>Every statement behind a dashboard page or JSON API read other than the jobs list and dead letters, by what it reads.</summary>
@@ -277,6 +280,9 @@ internal static class InventoryCases
 
     private static InventoryStatement RemoveMisses(InventoryScope scope, TimeSpan retention) =>
         new(Sql.RemoveExpiredMisses, Values(("recorded_before", scope.Anchor.UtcTicks - retention.Ticks), ("max_count", CleanupBatch)));
+
+    private static InventoryStatement RemoveOldNodes(DateTimeOffset before) =>
+        new(Sql.RemoveOldNodes, Values(("before", before.UtcTicks), ("max_count", NodeRecord.RemovedPerHeartbeat)));
 
     private static InventoryStatement RemoveSamples(DateTimeOffset before) =>
         new(Sql.RemoveNodeSamples, Values(("before", before.UtcTicks), ("max_count", CleanupBatch)));

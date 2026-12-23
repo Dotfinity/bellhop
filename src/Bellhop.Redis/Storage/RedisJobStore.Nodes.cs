@@ -1,5 +1,4 @@
 using Bellhop.Nodes;
-using Bellhop.Notifications;
 using Bellhop.Redis.Reset;
 using Bellhop.Redis.Scripts;
 using Bellhop.Storage;
@@ -10,13 +9,6 @@ namespace Bellhop.Redis.Storage;
 // The registry of the namespace's worker nodes.
 internal sealed partial class RedisJobStore
 {
-    /// <summary>
-    /// How long a node's record and its place among the heartbeats are kept after its last heartbeat: long after the
-    /// registry let it go, so the rules that watch lost nodes can still read when it was last seen and whether it stopped
-    /// cleanly: the longest NodeLostAfter an evaluation may give, and a day for the evaluation to come.
-    /// </summary>
-    private static readonly TimeSpan _nodeRecordKept = NotificationRule.MaxDuration + TimeSpan.FromDays(1);
-
     /// <summary>The most nodes one step of the read of the nodes seen since a time reads from a set.</summary>
     private const int _seenNodeStep = 1000;
 
@@ -28,7 +20,8 @@ internal sealed partial class RedisJobStore
     /// The node's registration is the registry's entry scored by the heartbeat's time, and its entry among the registry's
     /// names in byte order; the heartbeat also removes the registrations older than StaleNodeAge, up to 500 of them, from
     /// both, so any node's heartbeat lets a stopped node go, and a node let go during a long pause registers again with
-    /// its next heartbeat. On a worker node the call then runs the duties of the generation
+    /// its next heartbeat. The node's record and its place among the heartbeats outlast its registration, for the 31 days
+    /// the contract gives. On a worker node the call then runs the duties of the generation
     /// marker, as a claim does, and, while the node remembers a reset it detected, checks the reset record: writes it
     /// again when it is missing or holds an older reset, and forgets the reset once it is acknowledged. A duty that fails
     /// is logged (GenerationDutyFailed) and does not fail the recorded heartbeat, and the next call runs it again.
@@ -53,8 +46,8 @@ internal sealed partial class RedisJobStore
             RedisText.Pack(heartbeat.Names.Order(StringComparer.Ordinal)),
             RedisText.Pack(heartbeat.RecurringJobs.OrderBy(j => j.Key, StringComparer.Ordinal).SelectMany(j => new[] { j.Key, j.Value })),
             now - _staleNodeAge,
-            WholeSeconds(_nodeRecordKept),
-            now - RedisText.Microseconds(_nodeRecordKept),
+            WholeSeconds(NodeRecord.KeptFor),
+            now - RedisText.Microseconds(NodeRecord.KeptFor),
             records ? _namespace : "",
             _staleNodesPerHeartbeat).ConfigureAwait(false);
         NamespaceRecorded();
