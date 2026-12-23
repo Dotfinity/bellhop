@@ -49,7 +49,7 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migration 5 applied again leaves the schema unchanged");
 
         var lease = (await store.TakeNotificationLeaseAsync("a1", TimeSpan.FromMinutes(1), Ct))!;
-        (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = "r", Subject = "s" }, Ct)).Should().NotBeNull();
+        (await RuleFirings.FireAsync(store, lease.Token, "s", "r")).State.Should().Be(NotificationDeliveryState.Pending);
     }
 
     // Every alerts pass of this release evaluates its rules on the rule versions and marks of 16, every heartbeat clears

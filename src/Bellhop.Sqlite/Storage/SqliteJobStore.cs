@@ -1739,10 +1739,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         _alerts.GetRulesAsync(ct);
 
     /// <inheritdoc/>
-    public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
-        _alerts.CreateDeliveryAsync(leaseToken, delivery, ct);
-
-    /// <inheritdoc/>
     public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
         _alerts.UpdateDeliveryAsync(leaseToken, update, ct);
 
@@ -1757,10 +1753,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct) =>
         _alerts.GetLatestDeliveriesAsync(state, maxCount, ct);
-
-    /// <inheritdoc/>
-    public Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct) =>
-        _alerts.CreateRuleDeliveryAsync(leaseToken, firing, ct);
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>

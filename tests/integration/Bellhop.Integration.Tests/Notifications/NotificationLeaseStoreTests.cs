@@ -27,7 +27,7 @@ public sealed class NotificationLeaseStoreTests : NotificationConformance
         var ct = TestContext.Current.CancellationToken;
         var (store, passTime) = NewStoreWithExactTime();
         var lease = (await store.TakeNotificationLeaseAsync("a1", TimeSpan.FromDays(1), ct))!;
-        var delivery = (await store.CreateNotificationDeliveryAsync(lease.Token, NotificationStoreChecks.Delivery(), ct))!;
+        var delivery = await RuleFirings.FireAsync(store, lease.Token, "job-1");
         var retryAfter = TimeSpan.FromTicks(100_000_007);
         var written = (await store.UpdateNotificationDeliveryAsync(
             lease.Token, new() { Id = delivery.Id, State = NotificationDeliveryState.Pending, Attempts = 1, RetryAfter = retryAfter }, ct))!;

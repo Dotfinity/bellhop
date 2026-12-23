@@ -367,13 +367,13 @@ public sealed partial class NotificationsPageBrowserTests(BrowserFixture browser
         (await recent.Locator("tr[data-delivery]").EvaluateAllAsync<string[]>("rows => rows.map(r => r.dataset.delivery)"))
             .Should().Equal(seeded.Reverse().Select(d => Text(d.Id)), "newest first");
         (await failed.Locator("tr[data-delivery]").EvaluateAllAsync<string[]>("rows => rows.map(r => r.dataset.delivery)"))
-            .Should().Equal(new[] { seeded[3], seeded[1] }.Select(d => Text(d.Id)), "only the failed ones, newest first");
+            .Should().Equal(new[] { seeded[5], seeded[1] }.Select(d => Text(d.Id)), "only the failed ones, newest first");
         foreach (var delivery in seeded)
         {
             await ShouldShowAsync(recent, delivery);
         }
 
-        foreach (var delivery in new[] { seeded[3], seeded[1] })
+        foreach (var delivery in new[] { seeded[5], seeded[1] })
         {
             await ShouldShowAsync(failed, delivery);
         }

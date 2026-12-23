@@ -46,7 +46,6 @@ internal sealed class SqliteAlertsStore
     private readonly string _deleteRules;
     private readonly string _insertRule;
     private readonly string _getRules;
-    private readonly string _createDelivery;
     private readonly string _updateDelivery;
     private readonly string _getDueDeliveries;
     private readonly string _getLatestDeliveries;
@@ -167,12 +166,6 @@ internal sealed class SqliteAlertsStore
             FROM {sql.NotificationRuleSet} AS s
             LEFT JOIN {sql.NotificationRules} AS r ON 1
             WHERE s.id = 1
-            """;
-
-        _createDelivery = $"""
-            INSERT INTO {deliveries} ({inserted})
-            VALUES (@rule, @subject, @state, @is_test, @is_digest, 0, @now, @now, @node, @now)
-            RETURNING {DeliveryColumns(string.Empty)}
             """;
 
         // A null @next_attempt_at, for a delivery that is no longer pending, keeps the due time it had.
@@ -413,48 +406,6 @@ internal sealed class SqliteAlertsStore
                 ? new NotificationRuleSet(found.Node, found.PublishedAt, [.. rules.OrderBy(r => r.Rule.Name, StringComparer.Ordinal)])
                 : null;
         }, ct);
-    }
-
-    public Task<NotificationDelivery?> CreateDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct)
-    {
-        NewNotificationDelivery.Validate(delivery, nameof(delivery));
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ct.ThrowIfCancellationRequested();
-
-        return _store.WriteAsync<NotificationDelivery?>(async scope =>
-        {
-            if (await HolderAsync(scope, leaseToken, ct).ConfigureAwait(false) is not { } node)
-            {
-                return null;
-            }
-
-            await using var command = scope.Command(_createDelivery);
-            var p = command.Parameters;
-            Add(p, "rule", SqliteType.Text, delivery.Rule);
-            Add(p, "subject", SqliteType.Text, delivery.Subject);
-            Add(p, "state", SqliteType.Integer, (long)delivery.State);
-            AddFlag(p, "is_test", delivery.IsTest);
-            AddFlag(p, "is_digest", delivery.IsDigest);
-            Add(p, "node", SqliteType.Text, node);
-            return await ReadFirstAsync(command, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false);
-        }, ct);
-    }
-
-    /// <remarks>
-    /// One write transaction: the lease is checked first, and the decision reads every firing, digest pass and send
-    /// outcome committed before; none of those can commit until this one does.
-    /// </remarks>
-    public Task<NotificationDelivery?> CreateRuleDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct)
-    {
-        NotificationFiring.Validate(firing, nameof(firing));
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ct.ThrowIfCancellationRequested();
-
-        return _store.WriteAsync<NotificationDelivery?>(async scope =>
-            await HolderAsync(scope, leaseToken, ct).ConfigureAwait(false) is { } node
-                ? await DecideRuleDeliveryAsync(scope, node, firing, ct).ConfigureAwait(false)
-                : null,
-            ct);
     }
 
     /// <remarks>One write transaction: the lease is checked first, as for a firing, and the evaluation's reads and writes follow.</remarks>

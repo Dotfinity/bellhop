@@ -253,8 +253,8 @@ public sealed class DashboardEndpointTests
         var store = app.App.Services.GetRequiredService<IJobStore>();
         await NotificationSeed.AsHolderAsync(store, async token =>
         {
-            await NotificationSeed.CreateAsync(store, token, "dead-letters", "job-1");
-            var failed = await NotificationSeed.CreateAsync(store, token, "dead-letters", "job-2", isTest: true);
+            await RuleFirings.FireAsync(store, token, "job-1", "dead-letters");
+            var failed = await RuleFirings.FireAsync(store, token, "job-2", "dead-letters");
             return await NotificationSeed.WriteAsync(store, token, failed.Id, NotificationDeliveryState.Failed, 5, "The channel answered 503.");
         });
         // The recurring job the sample query names, so the read of one recurring job answers it, and the list holds one.

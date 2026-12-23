@@ -225,16 +225,17 @@ public sealed class DeadLetterNotificationTests
         a2.Store.NotificationLeaseFailure = new TimeoutException("a2 is paused");
         await lifecycle.RunUntilAsync(() => lifecycle.Store.GetNotificationLeaseAsync(Ct).Result?.Node == a1.Id, "a1 took the lease", TimeSpan.FromMinutes(2));
         var held = await lifecycle.LeaseAsync();
+        var evaluation = await RuleFirings.StartAsync(a1.Store, held.Token, _rule, cap: 1);
+        await RuleFirings.MissAsync(a1.Store, "job-7");
         var before = lifecycle.Deliveries();
-        var firing = new NotificationFiring { Rule = _rule, Subject = "job-7", Cooldown = TimeSpan.FromMinutes(10), MaxDeliveriesPerCooldown = 1 };
 
         foreach (var token in new[] { lost.Token, "a-token-no-node-was-given" })
         {
-            (await a2.Store.CreateRuleNotificationDeliveryAsync(token, firing, Ct)).Should().BeNull("the lease is not held under {0}", token);
+            (await RuleFirings.EvaluateAsync(a2.Store, token, evaluation)).Should().BeNull("the lease is not held under {0}", token);
         }
 
         lifecycle.Deliveries().Should().Equal(before);
-        var created = (await a1.Store.CreateRuleNotificationDeliveryAsync(held.Token, firing, Ct))!;
+        var created = (await RuleFirings.EvaluateAsync(a1.Store, held.Token, evaluation))!.Single();
         (created.State, created.IsCapped).Should().Be(
             (NotificationDeliveryState.Pending, false),
             "the refused writes opened no subject cooldown and counted towards no cap of 1");

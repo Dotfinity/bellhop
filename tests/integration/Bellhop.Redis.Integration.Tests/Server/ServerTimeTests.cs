@@ -305,8 +305,6 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             ["{_shared}:notifications"], ["renew", "another-token", "1796193116000000"], ""),
         ["publish-notification-rules, under the holder's token"] = (RedisScripts.PublishNotificationRules, HeldLease,
             NotificationKeys, [_leaseToken, "packed rules", "1", "dead-letters"], "1"),
-        ["write-notification-delivery, a rule's firing under the holder's token"] = (RedisScripts.WriteNotificationDelivery, HeldLease,
-            NotificationKeys, ["fire", _leaseToken, "dead-letters", _id1, "1796193656000000", "2"], "7 element(s)"),
         ["write-notification-delivery, a digest pass under another token"] = (RedisScripts.WriteNotificationDelivery, HeldLease,
             NotificationKeys, ["digests", "another-token", "digest", "500"], ""),
         ["write-notification-delivery, a test of a rule never published"] = (RedisScripts.WriteNotificationDelivery, (_, _) => Task.CompletedTask,

@@ -1570,39 +1570,6 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct)
-    {
-        NewNotificationDelivery.Validate(delivery, nameof(delivery));
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            var now = Now();
-            if (HeldNotificationLease(now, leaseToken) is not { } held)
-            {
-                return Task.FromResult<NotificationDelivery?>(null);
-            }
-
-            var created = new NotificationDelivery
-            {
-                Id = ++_shared.LastDeliveryId,
-                Rule = delivery.Rule,
-                Subject = delivery.Subject,
-                State = delivery.State,
-                IsTest = delivery.IsTest,
-                IsDigest = delivery.IsDigest,
-                CreatedAt = now,
-                UpdatedAt = now,
-                Node = held.Node,
-                NextAttemptAt = now,
-            };
-            _shared.Deliveries.Add(created.Id, created);
-            return Task.FromResult<NotificationDelivery?>(created);
-        }
-    }
-
-    /// <inheritdoc/>
     public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct)
     {
         NotificationDeliveryUpdate.Validate(update, nameof(update));
@@ -1698,21 +1665,6 @@ public sealed class InMemoryJobStore : IJobStore
         {
             return Task.FromResult<IReadOnlyList<NotificationDelivery>>(
                 [.. _shared.Deliveries.Values.Reverse().Where(d => state is null || d.State == state).Take(maxCount)]);
-        }
-    }
-
-    /// <inheritdoc/>
-    public Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct)
-    {
-        NotificationFiring.Validate(firing, nameof(firing));
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            var now = Now();
-            return Task.FromResult(
-                HeldNotificationLease(now, leaseToken) is { } held ? CreateRuleDelivery(firing, now, held.Node) : null);
         }
     }
 

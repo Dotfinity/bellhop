@@ -418,9 +418,8 @@ public sealed class RedisInventory : IAsyncLifetime
 
         for (var i = 0; i < 60; i++)
         {
-            var delivery = await Store.CreateNotificationDeliveryAsync(_notificationLease, new NewNotificationDelivery { Rule = "dead-letters", Subject = $"subject-{half}-{i}" }, Ct);
-            (await Store.UpdateNotificationDeliveryAsync(_notificationLease, new NotificationDeliveryUpdate { Id = delivery!.Id, State = NotificationDeliveryState.Failed, Attempts = 1, LastError = "refused" }, Ct)).Should().NotBeNull();
-            await Store.CreateNotificationDeliveryAsync(_notificationLease, new NewNotificationDelivery { Rule = "dead-letters", Subject = $"quiet-{half}-{i}", State = NotificationDeliveryState.Suppressed }, Ct);
+            var delivery = await RuleFirings.FireAsync(Store, _notificationLease, $"subject-{half}-{i}");
+            (await Store.UpdateNotificationDeliveryAsync(_notificationLease, new NotificationDeliveryUpdate { Id = delivery.Id, State = NotificationDeliveryState.Failed, Attempts = 1, LastError = "refused" }, Ct)).Should().NotBeNull();
         }
 
         for (var i = 0; i < 120; i++)

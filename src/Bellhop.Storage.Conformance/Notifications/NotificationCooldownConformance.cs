@@ -93,18 +93,6 @@ public abstract class NotificationCooldownConformance : StoreConformance
         StoreCheckAsync(s => NotificationCooldownStoreChecks.TestDeliveriesAndDigests_OpenHoldAndCountTowardsNoCooldown_AndTheirFailuresCloseNothingAsync(s.Store, PassTime(s)));
 
     /// <summary>
-    /// A delivery created with CreateNotificationDeliveryAsync is created exactly as given, outside every cooldown: it is
-    /// never suppressed by one, opens none, holds none open and takes none of the cap.
-    /// </summary>
-    [Fact]
-    [Trait("Req", "TECH-105")]
-    [Trait("Req", "INV-409")]
-    [Trait("Req", "INV-410")]
-    [Trait("Req", "TECH-31")]
-    public Task ADeliveryCreatedAsGiven_IsOutsideEveryCooldown_OpeningHoldingAndCountingTowardsNone() =>
-        StoreCheckAsync(s => NotificationCooldownStoreChecks.ADeliveryCreatedAsGiven_IsOutsideEveryCooldown_OpeningHoldingAndCountingTowardsNoneAsync(s.Store, PassTime(s)));
-
-    /// <summary>
     /// A firing or digest pass under a token that does not hold the lease, or whose lease expired, returns null and
     /// changes nothing: no delivery, no cooldown opened, no rule cooldown ended.
     /// </summary>
@@ -115,13 +103,13 @@ public abstract class NotificationCooldownConformance : StoreConformance
     public Task AFiringOrDigestPassUnderATokenThatDoesNotHoldTheLease_ReturnsNull_AndChangesNothing() =>
         StoreCheckAsync(s => NotificationCooldownStoreChecks.AFiringOrDigestPassUnderATokenThatDoesNotHoldTheLease_ReturnsNull_AndChangesNothingAsync(s.Store, PassTime(s)));
 
-    /// <summary>Firings that are not valid are refused, and nothing is written.</summary>
+    /// <summary>The longest rule name, subject and cooldown and the shortest cooldown are kept, and a digest pass with no token is refused.</summary>
     [Fact]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "INV-409")]
     [Trait("Req", "TECH-31")]
-    public Task FiringsThatAreNotValid_AreRefused_AndNothingIsWritten() =>
-        StoreCheckAsync(s => NotificationCooldownStoreChecks.FiringsThatAreNotValid_AreRefused_AndNothingIsWrittenAsync(s.Store));
+    public Task TheLongestRuleSubjectAndCooldown_AndTheShortestCooldown_AreKept_AndADigestPassWithoutATokenIsRefused() =>
+        StoreCheckAsync(s => NotificationCooldownStoreChecks.TheLongestRuleSubjectAndCooldown_AndTheShortestCooldown_AreKept_AndADigestPassWithoutATokenIsRefusedAsync(s.Store));
 
     /// <summary>
     /// One rule fires for many subjects within one rule cooldown: the first <paramref name="cap"/> are Pending, the rest

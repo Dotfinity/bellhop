@@ -52,7 +52,6 @@ internal sealed class SqlServerAlertsStore
     private readonly string _replaceRuleSet;
     private readonly string _insertRules;
     private readonly string _getRules;
-    private readonly string _createDelivery;
     private readonly string _updateDelivery;
     private readonly string _getDueDeliveries;
     private readonly string _getLatestDeliveries;
@@ -231,17 +230,6 @@ internal sealed class SqlServerAlertsStore
             FROM {s}.notification_rule_set AS s
             LEFT JOIN {s}.notification_rules AS r ON 1 = 1
             WHERE s.id = 1
-            """;
-
-        _createDelivery = $"""
-            DECLARE @now datetime2(7) = SYSUTCDATETIME();
-            DECLARE @lease_node nvarchar(200);
-            {held}
-            IF @lease_node IS NOT NULL
-                INSERT INTO {s}.notification_deliveries ([rule], subject, state, is_test, is_digest, attempts, created_at, updated_at,
-                    node, next_attempt_at)
-                OUTPUT {DeliveryColumns("inserted")}
-                VALUES (@rule, @subject, @state, @is_test, @is_digest, 0, @now, @now, @lease_node, @now);
             """;
 
         _updateDelivery = $"""
@@ -523,62 +511,6 @@ internal sealed class SqlServerAlertsStore
             ct).ConfigureAwait(false);
     }
 
-    public async Task<NotificationDelivery?> CreateDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct)
-    {
-        NewNotificationDelivery.Validate(delivery, nameof(delivery));
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ct.ThrowIfCancellationRequested();
-
-        return await _store.InTransactionAsync(
-            "notification delivery create",
-            async (connection, transaction) =>
-            {
-                NotificationDelivery? created;
-                await using (var command = new SqlCommand(_createDelivery, connection, transaction))
-                {
-                    var p = command.Parameters;
-                    AddToken(p, leaseToken);
-                    Add(p, "rule", SqlDbType.NVarChar, delivery.Rule, NewNotificationDelivery.MaxTextLength);
-                    Add(p, "subject", SqlDbType.NVarChar, delivery.Subject, NewNotificationDelivery.MaxTextLength);
-                    Add(p, "state", SqlDbType.Int, (int)delivery.State);
-                    Add(p, "is_test", SqlDbType.Bit, delivery.IsTest);
-                    Add(p, "is_digest", SqlDbType.Bit, delivery.IsDigest);
-                    created = await ReadOptionalAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false);
-                }
-
-                await transaction.CommitAsync(ct).ConfigureAwait(false);
-                return created;
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    /// <remarks>
-    /// One transaction. It first takes the lease row with <c>XLOCK</c> where it is held under the token; with no row,
-    /// nothing is written. The decision after it sees every firing, digest pass and send outcome committed before, and
-    /// none of those can commit until this one does.
-    /// </remarks>
-    public async Task<NotificationDelivery?> CreateRuleDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct)
-    {
-        NotificationFiring.Validate(firing, nameof(firing));
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ct.ThrowIfCancellationRequested();
-
-        return await _store.InTransactionAsync(
-            "notification rule delivery",
-            async (connection, transaction) =>
-            {
-                if (await LockLeaseForDecisionAsync(connection, transaction, leaseToken, ct).ConfigureAwait(false) is not { } node)
-                {
-                    return null;
-                }
-
-                var created = await DecideRuleDeliveryAsync(connection, transaction, node, firing, ct).ConfigureAwait(false);
-                await transaction.CommitAsync(ct).ConfigureAwait(false);
-                return created;
-            },
-            ct).ConfigureAwait(false);
-    }
-
     /// <remarks>
     /// One transaction: the lease row is taken with <c>XLOCK</c> first, as for a firing, and the evaluation's reads and
     /// writes run after it, so they see every firing, evaluation and send outcome committed before.
@@ -614,8 +546,8 @@ internal sealed class SqlServerAlertsStore
     {
         await using var command = new SqlCommand(_decideRuleDelivery, connection, transaction);
         var p = command.Parameters;
-        Add(p, "rule", SqlDbType.NVarChar, firing.Rule, NewNotificationDelivery.MaxTextLength);
-        Add(p, "subject", SqlDbType.NVarChar, firing.Subject, NewNotificationDelivery.MaxTextLength);
+        Add(p, "rule", SqlDbType.NVarChar, firing.Rule, NotificationDelivery.MaxTextLength);
+        Add(p, "subject", SqlDbType.NVarChar, firing.Subject, NotificationDelivery.MaxTextLength);
         Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
         Add(p, "cooldown", SqlDbType.BigInt, firing.Cooldown.Ticks);
         Add(p, "cap", SqlDbType.Int, firing.MaxDeliveriesPerCooldown);
@@ -644,7 +576,7 @@ internal sealed class SqlServerAlertsStore
                 IReadOnlyList<NotificationDelivery> created;
                 await using (var command = new SqlCommand(_createDigests, connection, transaction))
                 {
-                    Add(command.Parameters, "subject", SqlDbType.NVarChar, NotificationDelivery.DigestSubject, NewNotificationDelivery.MaxTextLength);
+                    Add(command.Parameters, "subject", SqlDbType.NVarChar, NotificationDelivery.DigestSubject, NotificationDelivery.MaxTextLength);
                     Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
                     created = await ReadAllAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false);
                 }
@@ -731,7 +663,7 @@ internal sealed class SqlServerAlertsStore
                 await using (var command = new SqlCommand(_requestTest, connection, transaction))
                 {
                     Add(command.Parameters, "rule", SqlDbType.NVarChar, rule, NotificationRule.MaxNameLength);
-                    Add(command.Parameters, "subject", SqlDbType.NVarChar, NotificationDelivery.TestSubject, NewNotificationDelivery.MaxTextLength);
+                    Add(command.Parameters, "subject", SqlDbType.NVarChar, NotificationDelivery.TestSubject, NotificationDelivery.MaxTextLength);
                     Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
                     delivery = await ReadOptionalAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false);
                 }

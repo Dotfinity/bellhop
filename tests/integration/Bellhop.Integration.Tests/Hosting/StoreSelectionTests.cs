@@ -437,9 +437,6 @@ internal sealed class DisposableJobStore(StoreCapabilities capabilities = StoreC
 
     public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct) => Task.FromResult<NotificationRuleSet?>(null);
 
-    public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
-        Task.FromResult<NotificationDelivery?>(null);
-
     public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
         Task.FromResult<NotificationDelivery?>(null);
 
@@ -451,9 +448,6 @@ internal sealed class DisposableJobStore(StoreCapabilities capabilities = StoreC
 
     public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<NotificationDelivery>>([]);
-
-    public Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct) =>
-        Task.FromResult<NotificationDelivery?>(null);
 
     public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<NotificationDelivery>?>(null);

@@ -29,7 +29,7 @@ public sealed class NotificationSendingStoreTests(PostgresServer server)
         var ids = new List<long>();
         for (var i = 0; i < 4; i++)
         {
-            ids.Add((await store.CreateNotificationDeliveryAsync(lease.Token, NotificationStoreChecks.Delivery($"job-{i}"), Ct))!.Id);
+            ids.Add((await RuleFirings.FireAsync(store, lease.Token, $"job-{i}")).Id);
         }
 
         // Rewritten last to first, so their rows lie on the heap in the reverse of their id order.

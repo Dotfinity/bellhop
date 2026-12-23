@@ -106,7 +106,8 @@ public sealed class NotificationDutyTests
 
         // A long pause: a1's checks no longer reach the store, and it has a write ready from before.
         a1.Store.NotificationFailure = new TimeoutException("a1 is paused");
-        var prepared = NotificationStoreChecks.Delivery("job-1");
+        var prepared = await RuleFirings.StartAsync(store, held.Token, "prepared", cap: 1);
+        await RuleFirings.MissAsync(store, "job-1");
         clock.Now += _lease;
         await RunChecksAsync([a1, a2], 1);
         (await store.GetNotificationLeaseAsync(Ct))!.Token.Should().Be(held.Token, "at exactly LeaseDuration after the last renewal the lease still holds");
@@ -122,7 +123,7 @@ public sealed class NotificationDutyTests
         await RunChecksAsync(a1, 1);
         a1.Logged("NotificationLeaseLost").Should().ContainSingle("a1 learns at its renewal that its lease ended");
         a1.Logged("NotificationRulesEvaluated").Should().HaveCount(2, "a1 evaluated at its two checks before its pause, and not since");
-        (await store.CreateNotificationDeliveryAsync(held.Token, prepared, Ct)).Should().BeNull("a write a1 prepared under its old lease fails");
+        (await RuleFirings.EvaluateAsync(store, held.Token, prepared)).Should().BeNull("a write a1 prepared under its old lease fails");
         (await store.AllDeliveriesAsync(Ct)).Should().BeEmpty();
         (await store.GetNotificationLeaseAsync(Ct))!.Token.Should().Be(taken.Token, "a1 does not take the lease back while a2 holds it");
     }
@@ -404,6 +405,7 @@ public sealed class NotificationDutyTests
         var (store, clock) = NewStore();
         var nodes = new List<JobNode>();
         var lastHeld = new Dictionary<string, string>(StringComparer.Ordinal);
+        NotificationEvaluation? prepared = null;
         try
         {
             for (var i = 0; i < count; i++)
@@ -450,13 +452,15 @@ public sealed class NotificationDutyTests
                         continue;
                     }
 
-                    var written = await store.CreateNotificationDeliveryAsync(token, NotificationStoreChecks.Delivery($"{node.Id}-{step}"), Ct);
+                    await RuleFirings.MissAsync(store, $"{node.Id}-{step}");
+                    var written = await RuleFirings.EvaluateAsync(store, token, prepared!);
                     (written is not null).Should().Be(lease?.Token == token, "seed {0}, step {1}: a prepared write lands only under the lease held", seed, step);
                 }
 
                 if (lease is not null)
                 {
                     lastHeld[lease.Node] = lease.Token;
+                    prepared ??= await RuleFirings.StartAsync(store, lease.Token, "prepared", cap: 1000);
                 }
             }
         }

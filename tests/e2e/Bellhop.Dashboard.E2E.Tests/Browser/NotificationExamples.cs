@@ -67,31 +67,33 @@ internal static class NotificationExamples
     public static readonly string LongRule = new('r', NotificationRule.MaxNameLength);
 
     /// <summary>The longest subject, with no place to break.</summary>
-    public static readonly string LongSubject = new('s', NewNotificationDelivery.MaxTextLength);
+    public static readonly string LongSubject = new('s', NewJob.MaxNameLength);
 
     /// <summary>The longest error, with no place to break.</summary>
     public static readonly string LongError = new('e', NotificationDeliveryUpdate.MaxErrorLength);
 
     /// <summary>
     /// Writes one delivery of each kind the lists show, as a lease holder would, while no node holds the lease: pending
-    /// with no attempt, failed with markup in its subject and error, a sent digest with the longest rule and subject,
-    /// failed with the longest error, suppressed, and pending again after a failed attempt. Oldest first.
+    /// with no attempt, failed with markup in its subject and error, sent with the longest rule and subject, suppressed by
+    /// the cap, the sent digest of that, a failed test with the longest error, and pending again after a failed attempt.
+    /// Oldest first. The rules must be published.
     /// </summary>
     public static Task<NotificationDelivery[]> SeedDeliveriesAsync(IJobStore store) =>
         NotificationSeed.AsHolderAsync(store, async token =>
         {
-            var pending = await NotificationSeed.CreateAsync(store, token, "dead-letters", "job-1");
-            var markup = await NotificationSeed.CreateAsync(store, token, "dead-letters", MarkupSubject);
+            var pending = await RuleFirings.FireAsync(store, token, "job-1", "dead-letters");
+            var markup = await RuleFirings.FireAsync(store, token, MarkupSubject, "dead-letters");
             markup = await NotificationSeed.WriteAsync(store, token, markup.Id, NotificationDeliveryState.Failed, 5, MarkupError);
-            var digest = await NotificationSeed.CreateAsync(store, token, LongRule, LongSubject, isDigest: true);
+            var capped = await RuleFirings.FireAllAsync(store, token, LongRule, cap: 1, [LongSubject, "job-5"], cooldown: TimeSpan.FromMicroseconds(1));
+            var opener = await NotificationSeed.WriteAsync(store, token, capped[0].Id, NotificationDeliveryState.Sent, 1);
+            var digest = (await store.CreateNotificationDigestsAsync(token, TestContext.Current.CancellationToken))!.Single();
             digest = await NotificationSeed.WriteAsync(store, token, digest.Id, NotificationDeliveryState.Sent, 1);
-            var longest = await NotificationSeed.CreateAsync(store, token, "failing-imports", "imports", isTest: true);
+            var longest = (await store.RequestNotificationTestAsync("failing-imports", Node, TestContext.Current.CancellationToken))!;
             longest = await NotificationSeed.WriteAsync(store, token, longest.Id, NotificationDeliveryState.Failed, 5, LongError);
-            var suppressed = await NotificationSeed.CreateAsync(store, token, "dead-letters", "job-5", NotificationDeliveryState.Suppressed);
-            var retrying = await NotificationSeed.CreateAsync(store, token, "mail-backlog", "mail");
+            var retrying = await RuleFirings.FireAsync(store, token, "mail", "mail-backlog");
             retrying = await NotificationSeed.WriteAsync(
                 store, token, retrying.Id, NotificationDeliveryState.Pending, 2, "The channel did not answer within 10 s.", TimeSpan.FromMinutes(2));
-            return new[] { pending, markup, digest, longest, suppressed, retrying };
+            return new[] { pending, markup, opener, capped[1], digest, longest, retrying };
         });
 
     private static PublishedNotificationRule Code(NotificationRule rule, bool overridesConfiguration = false) =>

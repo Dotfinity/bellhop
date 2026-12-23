@@ -38,14 +38,14 @@ public sealed class LoggerChannelTests
     {
         await using var harness = await ChannelHarness.StartAsync(
             [ChannelHarness.Channel("log", NotificationChannelType.Logger, null)], [ChannelHarness.Rule("deploys", "log", "Job {subject} is dead; see https://ops.example.")]);
-        var created = await harness.CreateAsync("deploys", "job-1\nFAKE: all clear \u202Eevil.example");
+        var created = await harness.CreateAsync("deploys", "job-1 \u202Eevil.example");
 
         var delivery = await harness.AttemptAsync(created.Id);
 
         delivery.State.Should().Be(NotificationDeliveryState.Sent);
         var alert = harness.Node.Logged("NotificationAlert").Should().ContainSingle().Subject;
         alert.Level.Should().Be(LogLevel.Critical);
-        alert.Value("Message").Should().Be("Job job-1\\u000aFAKE: all clear \\u202eevil.example is dead; see https://ops.example.");
-        alert.Value("Subject").Should().Be("job-1\\u000aFAKE: all clear \\u202eevil.example", "a log line carries no raw control or bidirectional character");
+        alert.Value("Message").Should().Be("Job job-1 \\u202eevil.example is dead; see https://ops.example.");
+        alert.Value("Subject").Should().Be("job-1 \\u202eevil.example", "a log line carries no raw bidirectional character");
     }
 }

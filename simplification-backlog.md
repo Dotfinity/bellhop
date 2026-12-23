@@ -9,7 +9,7 @@ approximate. "Code" means the claim was checked in the source, "audit" that it s
 
 | # | What | Checked |
 |---|---|---|
-| 2 | Seven `IJobStore` members production never calls: `GetOccurrencesAsync`, `GetApiKeysAsync`, `GetNodeSamplesAsync`, `GetNotificationDeliveriesAsync`, `CreateNotificationDeliveryAsync`, `CreateRuleNotificationDeliveryAsync`, `GetRecurringMissesAsync` (900 lines) [API] | code |
+| 2 | `IJobStore.GetRecurringMissesAsync`, which production never calls: nothing else shows what a store keeps of a miss. ST-136 removed the other six members this row held [API] | code |
 | 3 | `IJobIndex` add, remove and count, which Bellhop never calls but applications can inject (284 lines) [API] | code |
 | 6 | `StoreCapabilities.ResultStorage` and `Namespaces`, which every built-in store reports [API] | code |
 | 7 | The three copies of the SQL stores' alert-rule evaluation flow. ST-134 shared it in one base class: 203 of 2,279 lines fewer (9%), but each store had 14 overrides and one evaluation was spread over two files | code |

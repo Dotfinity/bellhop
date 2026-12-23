@@ -1295,16 +1295,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>The delivery updates the inner store answered, each with its answer, in order.</summary>
     public ConcurrentQueue<(NotificationDeliveryUpdate Update, NotificationDelivery? Written)> DeliveryUpdates { get; } = new();
 
-    /// <summary>
-    /// Called with each rule's firing before it reaches the inner store; an exception it returns is thrown instead of
-    /// writing, or after the write when <see cref="FiringAnswersLost"/> is set.
-    /// </summary>
-    public Func<NotificationFiring, Exception?>? FailFiring { get; set; }
-
-    /// <summary>True makes a firing <see cref="FailFiring"/> fails reach the inner store first, as a write whose answer was lost.</summary>
-    public bool FiringAnswersLost { get; set; }
-
-    /// <summary>The rules' firings that reached this store, each with the inner store's answer, or null when it failed or refused it.</summary>
+    /// <summary>The firings the inner store's evaluations made, each with the delivery it created.</summary>
     public ConcurrentQueue<(NotificationFiring Firing, NotificationDelivery? Created)> Firings { get; } = new();
 
     /// <summary>
@@ -1367,9 +1358,6 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct) => inner.GetNotificationRulesAsync(ct);
 
-    public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
-        NotificationFailure is { } failure ? Task.FromException<NotificationDelivery?>(failure) : inner.CreateNotificationDeliveryAsync(leaseToken, delivery, ct);
-
     public async Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct)
     {
         if ((NotificationFailure ?? FailDeliveryUpdate?.Invoke(update)) is { } failure)
@@ -1422,26 +1410,6 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct) =>
         inner.GetLatestNotificationDeliveriesAsync(state, maxCount, ct);
-
-    public async Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct)
-    {
-        if (NotificationFailure is { } failure)
-        {
-            Firings.Enqueue((firing, null));
-            throw failure;
-        }
-
-        var injected = FailFiring?.Invoke(firing);
-        if (injected is not null && !FiringAnswersLost)
-        {
-            Firings.Enqueue((firing, null));
-            throw injected;
-        }
-
-        var created = await inner.CreateRuleNotificationDeliveryAsync(leaseToken, firing, ct);
-        Firings.Enqueue((firing, injected is null ? created : null));
-        return injected is null ? created : throw injected;
-    }
 
     public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct)
     {

@@ -351,15 +351,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.GetNotificationRulesAsync(ct);
     }
 
-    public virtual Task<NotificationDelivery?> CreateNotificationDeliveryAsync(
-        string leaseToken,
-        NewNotificationDelivery delivery,
-        CancellationToken ct)
-    {
-        Called(nameof(CreateNotificationDeliveryAsync));
-        return Inner.CreateNotificationDeliveryAsync(leaseToken, delivery, ct);
-    }
-
     public virtual Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(
         string leaseToken,
         NotificationDeliveryUpdate update,
@@ -470,15 +461,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
     {
         Called(nameof(AddJobTagAsync));
         return Inner.AddJobTagAsync(jobId, leaseToken, tag, ct);
-    }
-
-    public virtual Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(
-        string leaseToken,
-        NotificationFiring firing,
-        CancellationToken ct)
-    {
-        Called(nameof(CreateRuleNotificationDeliveryAsync));
-        return Inner.CreateRuleNotificationDeliveryAsync(leaseToken, firing, ct);
     }
 
     public virtual Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct)

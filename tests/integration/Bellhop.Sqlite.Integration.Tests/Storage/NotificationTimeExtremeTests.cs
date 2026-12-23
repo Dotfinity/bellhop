@@ -27,22 +27,6 @@ public sealed class NotificationTimeExtremeTests
     [Fact]
     [Trait("Req", "TECH-12")]
     [Trait("Req", "TECH-42")]
-    public async Task ARuleFiringATickBeforeTheLatestTime_ThrowsArgumentOutOfRange_AndWritesNoDeliveryOrCooldown()
-    {
-        await using var db = SqliteTestDatabase.Create();
-        var (store, clock, lease) = await LeasedStoreAsync(db, DateTimeOffset.MaxValue - _day);
-        clock.Advance(_day - TimeSpan.FromTicks(1));
-        var firing = new NotificationFiring { Rule = "dead-letters", Subject = "job-1", Cooldown = TimeSpan.FromMinutes(10), MaxDeliveriesPerCooldown = 5 };
-
-        await FluentActions.Awaiting(() => store.CreateRuleNotificationDeliveryAsync(lease.Token, firing, Ct))
-            .Should().ThrowAsync<ArgumentOutOfRangeException>().WithParameterName("firing");
-
-        (await db.ReadAsync(_deliveriesAndCooldowns)).Should().Equal(["0,0"]);
-    }
-
-    [Fact]
-    [Trait("Req", "TECH-12")]
-    [Trait("Req", "TECH-42")]
     public async Task AnEvaluationThatFiresATickBeforeTheLatestTime_ThrowsArgumentOutOfRange_AndWritesNoDeliveryOrCooldown()
     {
         await using var db = SqliteTestDatabase.Create();

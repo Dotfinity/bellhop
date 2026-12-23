@@ -76,8 +76,8 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "TECH-105")]
     [Trait("Req", "INV-411")]
     [Trait("Req", "TECH-31")]
-    public Task DeliveriesAndUpdatesThatAreNotValid_AreRefused_AndNothingIsWritten() =>
-        StoreCheckAsync(s => NotificationStoreChecks.DeliveriesAndUpdatesThatAreNotValid_AreRefused_AndNothingIsWrittenAsync(s.Store));
+    public Task UpdatesLeasesAndRulesThatAreNotValid_AreRefused_AndNothingIsWritten() =>
+        StoreCheckAsync(s => NotificationStoreChecks.UpdatesLeasesAndRulesThatAreNotValid_AreRefused_AndNothingIsWrittenAsync(s.Store));
 
     /// <summary>Published rules replace the ones before, and are read back with every setting.</summary>
     [Fact]

@@ -124,13 +124,12 @@ internal sealed class ChannelHarness : IAsyncDisposable
         await Store.RequestNotificationTestAsync(rule, DashboardNode, TestContext.Current.CancellationToken)
             ?? throw new InvalidOperationException($"No published rule is named {rule}.");
 
-    /// <summary>Creates a pending delivery for the rule and subject under the holder's lease, as the rules' evaluation will.</summary>
+    /// <summary>Creates a pending delivery for the rule and subject under the holder's lease, by an evaluation of its own.</summary>
     public async Task<NotificationDelivery> CreateAsync(string rule, string subject)
     {
         var ct = TestContext.Current.CancellationToken;
         var lease = await Store.GetNotificationLeaseAsync(ct) ?? throw new InvalidOperationException("No node holds the notification lease.");
-        return await Store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = rule, Subject = subject }, ct)
-            ?? throw new InvalidOperationException("The holder's lease did not let the delivery be created.");
+        return await RuleFirings.FireAsync(Store, lease.Token, subject, rule);
     }
 
     /// <summary>The delivery as the store has it now.</summary>

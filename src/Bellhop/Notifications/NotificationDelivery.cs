@@ -3,6 +3,9 @@ namespace Bellhop.Notifications;
 /// <summary>A notification delivery as the store keeps it: one notification for one rule and subject.</summary>
 public sealed record NotificationDelivery
 {
+    /// <summary>The longest rule name or subject a delivery has.</summary>
+    public const int MaxTextLength = 500;
+
     /// <summary>The subject of every test delivery.</summary>
     public const string TestSubject = "test";
 
@@ -33,10 +36,7 @@ public sealed record NotificationDelivery
     /// </summary>
     public bool IsCapped { get; init; }
 
-    /// <summary>
-    /// Gets what a digest says; null for every other delivery, and for a digest created with
-    /// <see cref="Storage.IJobStore.CreateNotificationDeliveryAsync"/>.
-    /// </summary>
+    /// <summary>Gets what a digest says; null for every other delivery.</summary>
     public NotificationDigest? Digest { get; init; }
 
     /// <summary>Gets the attempts made to send it.</summary>

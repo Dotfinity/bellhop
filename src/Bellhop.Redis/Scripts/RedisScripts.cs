@@ -153,8 +153,7 @@ internal static class RedisScripts
     public static RedisScript PublishNotificationRules { get; } = Load("publish-notification-rules", spansStoreWideKeys: false, _notify);
 
     /// <summary>
-    /// Creates, decides or updates a notification delivery, ends the rule cooldowns that ended with their digests, or
-    /// creates a test delivery.
+    /// Updates a notification delivery, ends the rule cooldowns that ended with their digests, or creates a test delivery.
     /// </summary>
     public static RedisScript WriteNotificationDelivery { get; } = Load("write-notification-delivery", spansStoreWideKeys: false, _notify);
 

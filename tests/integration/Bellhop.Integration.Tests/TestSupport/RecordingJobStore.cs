@@ -277,9 +277,6 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct) => Record<NotificationRuleSet?>(nameof(GetNotificationRulesAsync));
 
-    public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
-        Record<NotificationDelivery?>(nameof(CreateNotificationDeliveryAsync));
-
     public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
         Record<NotificationDelivery?>(nameof(UpdateNotificationDeliveryAsync));
 
@@ -291,9 +288,6 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct) =>
         Record<IReadOnlyList<NotificationDelivery>>(nameof(GetLatestNotificationDeliveriesAsync));
-
-    public Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct) =>
-        Record<NotificationDelivery?>(nameof(CreateRuleNotificationDeliveryAsync));
 
     public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>
         Record<IReadOnlyList<NotificationDelivery>?>(nameof(CreateNotificationDigestsAsync));

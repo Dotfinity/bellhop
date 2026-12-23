@@ -43,7 +43,7 @@ public sealed class NotificationSendingHostTests(PostgresServer server)
         {
             var lease = (await store.GetNotificationLeaseAsync(Ct))!;
             lease.Node.Should().Be(a1.Id, "a1 started first");
-            var delivery = (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = _rule, Subject = "job-1" }, Ct))!;
+            var delivery = await RuleFirings.FireAsync(store, lease.Token, "job-1", _rule);
 
             await PollUntilAsync(a1, store, delivery.Id, d => d is { Attempts: 1, LastError: not null }, "a1's first attempt was rejected");
             await a1.DisposeAsync();
@@ -103,7 +103,7 @@ public sealed class NotificationSendingHostTests(PostgresServer server)
         try
         {
             var lease = (await store.GetNotificationLeaseAsync(Ct))!;
-            var delivery = (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = _rule, Subject = "job-1" }, Ct))!;
+            var delivery = await RuleFirings.FireAsync(store, lease.Token, "job-1", _rule);
             await PollAsync(a1);
             await Eventually.Async(() => writing.Task.IsCompleted, "a1 sent the delivery and is writing its outcome");
 

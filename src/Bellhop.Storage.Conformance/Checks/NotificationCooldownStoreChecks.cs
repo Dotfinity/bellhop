@@ -41,9 +41,6 @@ internal static class NotificationCooldownStoreChecks
         _ => delivery.IsCapped ? $"{delivery.State}, capped" : delivery.State.ToString(),
     };
 
-    public static NotificationFiring Firing(string subject, int cap, string rule = RuleName, TimeSpan? cooldown = null) =>
-        new() { Rule = rule, Subject = subject, Cooldown = cooldown ?? Cooldown, MaxDeliveriesPerCooldown = cap };
-
     /// <summary>
     /// Each branch of the decision: Pending opens the subject and the rule cooldown, a firing for the same subject is a
     /// duplicate, one for another subject is Pending inside the open rule cooldown until the cap is reached and capped
@@ -246,38 +243,6 @@ internal static class NotificationCooldownStoreChecks
     }
 
     /// <summary>
-    /// A delivery created with CreateNotificationDeliveryAsync is created exactly as given, outside every cooldown: it is
-    /// never suppressed by one, opens none, holds none open and takes none of the cap.
-    /// </summary>
-    public static async Task ADeliveryCreatedAsGiven_IsOutsideEveryCooldown_OpeningHoldingAndCountingTowardsNoneAsync(
-        IJobStore store, Func<TimeSpan, Task> passTime)
-    {
-        var lease = await TakeAsync(store);
-        var plain = (await store.CreateNotificationDeliveryAsync(lease.Token, Given("a"), Ct))!;
-        Kind(plain).Should().Be(Pending);
-
-        var a = await FireAsync(store, lease, "a", cap: 2);
-        Kind(a).Should().Be(Pending, "the delivery created as given opened no subject cooldown");
-        var inside = (await store.CreateNotificationDeliveryAsync(lease.Token, Given("a"), Ct))!;
-        Kind(inside).Should().Be(Pending, "a delivery created as given is not suppressed by a's open subject cooldown");
-        var suppressed = (await store.CreateNotificationDeliveryAsync(lease.Token, Given("z", NotificationDeliveryState.Suppressed), Ct))!;
-        Kind(suppressed).Should().Be(Duplicate, "it is Suppressed as given, and never capped");
-        var b = await FireAsync(store, lease, "b", cap: 2);
-        Kind(b).Should().Be(Pending, "the two created as given took none of the cap");
-        Kind(await FireAsync(store, lease, "c", cap: 2)).Should().Be(Capped);
-
-        await SendAsync(store, lease, a.Id);
-        await SendAsync(store, lease, b.Id);
-        await passTime(Cooldown);
-        ExpectDigest((await DigestsAsync(store, lease)).Should().ContainSingle("pending deliveries created as given hold no rule cooldown open").Subject, RuleName, 1, 1, "c");
-        Kind(await FireAsync(store, lease, "a", cap: 2)).Should().Be(Pending, "nor do they hold a's subject cooldown open");
-        (await AllAsync(store)).Where(x => x.Id == plain.Id || x.Id == inside.Id).Should().OnlyContain(x => x.State == NotificationDeliveryState.Pending);
-
-        static NewNotificationDelivery Given(string subject, NotificationDeliveryState state = NotificationDeliveryState.Pending) =>
-            new() { Rule = RuleName, Subject = subject, State = state };
-    }
-
-    /// <summary>
     /// A firing or digest pass under a token that does not hold the lease, or whose lease expired, returns null and
     /// changes nothing: no delivery, no cooldown opened, no rule cooldown ended.
     /// </summary>
@@ -291,18 +256,21 @@ internal static class NotificationCooldownStoreChecks
         await SendAsync(store, a1, a.Id);
         var before = Rows(await AllAsync(store));
 
+        var evaluation = await RuleFirings.StartAsync(store, a1.Token, RuleName, cap: 1);
+        await RuleFirings.MissAsync(store, "c");
+
         const string NotTheHolders = "0000000000000999999";
-        (await store.CreateRuleNotificationDeliveryAsync(NotTheHolders, Firing("c", 1), Ct)).Should().BeNull("no take issued that token");
+        (await RuleFirings.EvaluateAsync(store, NotTheHolders, evaluation)).Should().BeNull("no take issued that token");
         (await store.CreateNotificationDigestsAsync(NotTheHolders, Ct)).Should().BeNull();
 
         await passTime(shortLease + TimeSpan.FromSeconds(1));
-        (await store.CreateRuleNotificationDeliveryAsync(a1.Token, Firing("c", 1), Ct)).Should().BeNull("a1's lease expired, though nobody took it yet");
+        (await RuleFirings.EvaluateAsync(store, a1.Token, evaluation)).Should().BeNull("a1's lease expired, though nobody took it yet");
         (await store.CreateNotificationDigestsAsync(a1.Token, Ct)).Should().BeNull();
         var a2 = (await store.TakeNotificationLeaseAsync("a2", _longLease, Ct))!;
-        (await store.CreateRuleNotificationDeliveryAsync(a1.Token, Firing("d", 1), Ct)).Should().BeNull("a2 holds the lease");
+        (await RuleFirings.EvaluateAsync(store, a1.Token, evaluation)).Should().BeNull("a2 holds the lease");
         Rows(await AllAsync(store)).Should().Equal(before, "a refused firing writes no delivery; the store's time moved, so the times are not compared");
 
-        Kind(await FireAsync(store, a2, "c", cap: 1)).Should().Be(Capped, "the refused firing for c opened no subject cooldown and took none of the cap");
+        (await RuleFirings.EvaluateAsync(store, a2.Token, evaluation))!.Select(d => (d.Subject, Kind(d))).Should().Equal([("c", Capped)], "the refused firing for c opened no subject cooldown and took none of the cap");
         await passTime(Cooldown);
         (await store.CreateNotificationDigestsAsync(a1.Token, Ct)).Should().BeNull("a1 can no longer end a rule cooldown");
         var digest = (await DigestsAsync(store, a2)).Should().ContainSingle("the refused passes ended nothing").Subject;
@@ -310,49 +278,25 @@ internal static class NotificationCooldownStoreChecks
         digest.Node.Should().Be("a2");
     }
 
-    /// <summary>A firing that is not valid is refused before anything is written, and so is a missing token.</summary>
-    public static async Task FiringsThatAreNotValid_AreRefused_AndNothingIsWrittenAsync(IJobStore store)
+    /// <summary>
+    /// The longest rule name, subject and cooldown are kept, and so is a cooldown of one microsecond. A digest pass with no
+    /// token, or cancelled, is refused.
+    /// </summary>
+    public static async Task TheLongestRuleSubjectAndCooldown_AndTheShortestCooldown_AreKept_AndADigestPassWithoutATokenIsRefusedAsync(IJobStore store)
     {
         var lease = await TakeAsync(store);
-        var valid = Firing("a", 1);
-
-        await Refused<ArgumentNullException>(null!, "no firing");
-        await Refused<ArgumentNullException>(valid with { Rule = null! }, "no rule");
-        await Refused<ArgumentNullException>(valid with { Subject = null! }, "no subject");
-        await Refused<ArgumentException>(valid with { Rule = "" }, "an empty rule");
-        await Refused<ArgumentException>(valid with { Rule = "  " }, "a blank rule");
-        await Refused<ArgumentException>(valid with { Subject = "\t" }, "a blank subject");
-        await Refused<ArgumentException>(valid with { Rule = new string('r', NewNotificationDelivery.MaxTextLength + 1) }, "an over-long rule");
-        await Refused<ArgumentException>(valid with { Subject = new string('s', NewNotificationDelivery.MaxTextLength + 1) }, "an over-long subject");
-        await Refused<ArgumentException>(valid with { Subject = "job\0" + "1" }, "a subject with a NUL");
-        await Refused<ArgumentException>(valid with { Subject = "job" + (char)0xD800 }, "a subject with a lone surrogate");
-        await Refused<ArgumentException>(valid with { Cooldown = TimeSpan.Zero }, "a cooldown of zero");
-        await Refused<ArgumentException>(valid with { Cooldown = TimeSpan.FromTicks(-1) }, "a negative cooldown");
-        await Refused<ArgumentException>(valid with { Cooldown = NotificationRule.MaxDuration + TimeSpan.FromTicks(1) }, "a cooldown over the longest");
-        await Refused<ArgumentException>(valid with { Cooldown = TimeSpan.MaxValue }, "the longest TimeSpan");
-        await Refused<ArgumentException>(valid with { MaxDeliveriesPerCooldown = 0 }, "a cap of 0");
-        await Refused<ArgumentException>(valid with { MaxDeliveriesPerCooldown = -1 }, "a negative cap");
-        await FluentActions.Awaiting(() => store.CreateRuleNotificationDeliveryAsync(null!, valid, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.CreateNotificationDigestsAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
         using (var cancelled = new CancellationTokenSource())
         {
             await cancelled.CancelAsync();
-            await FluentActions.Awaiting(() => store.CreateRuleNotificationDeliveryAsync(lease.Token, valid, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
             await FluentActions.Awaiting(() => store.CreateNotificationDigestsAsync(lease.Token, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         }
 
-        (await AllAsync(store)).Should().BeEmpty("a refused firing writes nothing");
-        Kind(await FireAsync(store, lease, "a", cap: 1)).Should().Be(Pending, "no refused firing opened a cooldown");
-
-        var longest = valid with { Rule = new string('r', NewNotificationDelivery.MaxTextLength), Subject = new string('s', NewNotificationDelivery.MaxTextLength), Cooldown = NotificationRule.MaxDuration };
-        Kind((await store.CreateRuleNotificationDeliveryAsync(lease.Token, longest, Ct))!).Should().Be(Pending, "the longest rule, subject and cooldown are kept");
-        Kind((await store.CreateRuleNotificationDeliveryAsync(lease.Token, longest, Ct))!).Should().Be(Duplicate);
-        Kind((await store.CreateRuleNotificationDeliveryAsync(lease.Token, Firing("tiny", 1, "tiny-rule", TimeSpan.FromTicks(TimeSpan.TicksPerMicrosecond)), Ct))!)
+        var (rule, subject) = (new string('r', NotificationRule.MaxNameLength), new string('s', NewJob.MaxNameLength));
+        (await RuleFirings.FireAllAsync(store, lease.Token, rule, 1, [subject, subject], NotificationRule.MaxDuration)).Select(Kind)
+            .Should().Equal([Pending, Duplicate], "the longest rule, subject and cooldown are kept");
+        Kind(await RuleFirings.FireAsync(store, lease.Token, "tiny", "tiny-rule", 1, TimeSpan.FromTicks(TimeSpan.TicksPerMicrosecond)))
             .Should().Be(Pending, "a cooldown of one microsecond is valid");
-
-        async Task Refused<T>(NotificationFiring firing, string because)
-            where T : Exception =>
-            await FluentActions.Awaiting(() => store.CreateRuleNotificationDeliveryAsync(lease.Token, firing, Ct)).Should().ThrowAsync<T>("{0} is not valid", because);
     }
 
     /// <summary>
@@ -363,11 +307,7 @@ internal static class NotificationCooldownStoreChecks
         IJobStore store, Func<TimeSpan, Task> passTime, int cap, int subjects)
     {
         var lease = await TakeAsync(store);
-        var created = new List<NotificationDelivery>();
-        for (var s = 1; s <= subjects; s++)
-        {
-            created.Add(await FireAsync(store, lease, $"s{s}", cap));
-        }
+        var created = await FireAllAsync(store, lease, [.. Enumerable.Range(1, subjects).Select(s => $"s{s}")], cap);
 
         created.Select(Kind).Should().Equal([.. Enumerable.Repeat(Pending, cap), .. Enumerable.Repeat(Capped, subjects - cap)]);
         foreach (var pending in created.Where(d => d.State == NotificationDeliveryState.Pending))
@@ -522,11 +462,7 @@ internal static class NotificationCooldownStoreChecks
     {
         var lease = await TakeAsync(store);
         var cap = new BellhopOptions().NotificationMaxDeliveriesPerCooldown;
-        var created = new List<NotificationDelivery>();
-        foreach (var subject in Enumerable.Range(1, 15).Select(s => $"s{s}").Append("s12"))
-        {
-            created.Add(await FireAsync(store, lease, subject, cap));
-        }
+        var created = await FireAllAsync(store, lease, [.. Enumerable.Range(1, 15).Select(s => $"s{s}"), "s12"], cap);
 
         created.Count(d => d.IsCapped).Should().Be(6);
         (await DigestsAsync(store, lease)).Should().BeEmpty("the rule cooldown is open");
@@ -605,10 +541,7 @@ internal static class NotificationCooldownStoreChecks
         var lease = await TakeAsync(store);
         var opener = await FireAsync(store, lease, "opener", cap: 1);
         var subjects = Enumerable.Range(0, NotificationDigest.MaxSubjects + 30).Select(i => $"job-{(i * 37) % 1000:D3}").ToList();
-        foreach (var subject in subjects.Concat(subjects.Take(5)))
-        {
-            Kind(await FireAsync(store, lease, subject, cap: 1)).Should().Be(Capped);
-        }
+        (await FireAllAsync(store, lease, [.. subjects, .. subjects.Take(5)], cap: 1)).Should().OnlyContain(d => d.IsCapped);
 
         await SendAsync(store, lease, opener.Id);
         await passTime(Cooldown);
@@ -648,9 +581,11 @@ internal static class NotificationCooldownStoreChecks
         aAgain.Should().BeEquivalentTo(new { State = NotificationDeliveryState.Suppressed, IsCapped = false, Node = "a2" }, "a's subject cooldown, opened under a1, is still open");
         Kind(await FireAsync(store, a2, "b", cap: 2)).Should().Be(Duplicate, "b is still pending");
         Kind(await FireAsync(store, a2, "d", cap: 2)).Should().Be(Capped, "the count of the rule cooldown a1 opened was not reset");
+        var evaluation = await RuleFirings.StartAsync(store, a2.Token, RuleName, cap: 2);
+        await RuleFirings.MissAsync(store, "e");
         var before = await AllAsync(store);
 
-        (await store.CreateRuleNotificationDeliveryAsync(a1.Token, Firing("e", 2), Ct)).Should().BeNull("a1 no longer holds the lease");
+        (await RuleFirings.EvaluateAsync(store, a1.Token, evaluation)).Should().BeNull("a1 no longer holds the lease");
         (await store.CreateNotificationDigestsAsync(a1.Token, Ct)).Should().BeNull();
         (await store.UpdateNotificationDeliveryAsync(a1.Token, new() { Id = b.Id, State = NotificationDeliveryState.Sent, Attempts = 1 }, Ct)).Should().BeNull();
         (await AllAsync(store)).Should().Equal(before, "a1's stale token writes nothing");
@@ -673,9 +608,11 @@ internal static class NotificationCooldownStoreChecks
         for (var round = 0; round < rounds; round++)
         {
             var subject = $"job-{round}";
-            var created = await RaceGate.RunAsync(2, n => stores[(round + n) % stores.Count].CreateRuleNotificationDeliveryAsync(lease.Token, Firing(subject, 1000), Ct));
+            var evaluation = await RuleFirings.StartAsync(stores[0], lease.Token, RuleName, cap: 1000);
+            await RuleFirings.MissAsync(stores[0], subject, subject);
+            var created = await RaceGate.RunAsync(2, n => RuleFirings.EvaluateAsync(stores[(round + n) % stores.Count], lease.Token, evaluation));
 
-            created.Select(d => Kind(d!)).Should().BeEquivalentTo([Pending, Duplicate], "round {0}: the two firings took turns", round);
+            created.Select(d => Kind(d!.Single())).Should().BeEquivalentTo([Pending, Duplicate], "round {0}: the two firings took turns", round);
         }
 
         var stored = await AllAsync(stores[0]);
@@ -695,10 +632,12 @@ internal static class NotificationCooldownStoreChecks
             var cap = 1 + (round % 5);
             var firings = round % 2 == 0 ? cap + 1 : 2 * cap + 1;
             var rule = $"rule-{round}";
-            var created = await RaceGate.RunAsync(firings, n => stores[n % stores.Count].CreateRuleNotificationDeliveryAsync(lease.Token, Firing($"job-{n}", cap, rule), Ct));
+            var evaluation = await RuleFirings.StartAsync(stores[0], lease.Token, rule, cap);
+            await RuleFirings.MissAsync(stores[0], [.. Enumerable.Range(0, firings).Select(n => $"job-{n}")]);
+            var created = await RaceGate.RunAsync(firings, n => RuleFirings.EvaluateAsync(stores[n % stores.Count], lease.Token, evaluation));
 
-            created.Count(d => Kind(d!) == Pending).Should().Be(cap, "round {0}: {1} firings at once against a cap of {2}", round, firings, cap);
-            created.Count(d => Kind(d!) == Capped).Should().Be(firings - cap, "round {0}", round);
+            created.Count(d => Kind(d!.Single()) == Pending).Should().Be(cap, "round {0}: {1} firings at once against a cap of {2}", round, firings, cap);
+            created.Count(d => Kind(d!.Single()) == Capped).Should().Be(firings - cap, "round {0}", round);
         }
     }
 
@@ -721,10 +660,18 @@ internal static class NotificationCooldownStoreChecks
             }
 
             await passTime(Cooldown);
+            var evaluations = new List<NotificationEvaluation>();
+            foreach (var rule in rulesList)
+            {
+                evaluations.Add(await RuleFirings.StartAsync(stores[0], lease.Token, rule, cap: 1));
+            }
+
+            // Each rule fires for all three, one a call.
+            await RuleFirings.MissAsync(stores[0], "c0", "c1", "c2");
             var calls = await RaceGate.RunAsync(
                 (Rules * 3) + 3,
                 async n => n < Rules * 3
-                    ? (Fired: await stores[n % stores.Count].CreateRuleNotificationDeliveryAsync(lease.Token, Firing($"c{n / Rules}", 1, rulesList[n % Rules]), Ct), Digests: (IReadOnlyList<NotificationDelivery>?)null)
+                    ? (Fired: (await RuleFirings.EvaluateAsync(stores[n % stores.Count], lease.Token, evaluations[n % Rules]))!.Single(), Digests: (IReadOnlyList<NotificationDelivery>?)null)
                     : (Fired: null, Digests: await stores[n % stores.Count].CreateNotificationDigestsAsync(lease.Token, Ct)));
 
             var digests = calls.SelectMany(c => c.Digests ?? []).ToList();
@@ -759,13 +706,11 @@ internal static class NotificationCooldownStoreChecks
 
     public static async Task<NotificationLease> TakeAsync(IJobStore store) => (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
 
-    public static async Task<NotificationDelivery> FireAsync(IJobStore store, NotificationLease lease, string subject, int cap, string rule = RuleName)
-    {
-        var created = await store.CreateRuleNotificationDeliveryAsync(lease.Token, Firing(subject, cap, rule), Ct);
-        created.Should().NotBeNull("{0} holds the lease", lease.Node);
-        (created!.Rule, created.Subject, created.IsTest, created.IsDigest, created.Attempts).Should().Be((rule, subject, false, false, 0));
-        return created;
-    }
+    public static Task<NotificationDelivery> FireAsync(IJobStore store, NotificationLease lease, string subject, int cap, string rule = RuleName) =>
+        RuleFirings.FireAsync(store, lease.Token, subject, rule, cap, Cooldown);
+
+    private static Task<IReadOnlyList<NotificationDelivery>> FireAllAsync(IJobStore store, NotificationLease lease, IReadOnlyList<string> subjects, int cap) =>
+        RuleFirings.FireAllAsync(store, lease.Token, RuleName, cap, subjects, Cooldown);
 
     public static async Task<IReadOnlyList<NotificationDelivery>> DigestsAsync(IJobStore store, NotificationLease lease)
     {

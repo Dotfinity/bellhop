@@ -110,23 +110,6 @@ internal sealed partial class RedisJobStore
     }
 
     /// <inheritdoc/>
-    public async Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct)
-    {
-        NewNotificationDelivery.Validate(delivery, nameof(delivery));
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ct.ThrowIfCancellationRequested();
-
-        return await WriteDeliveryAsync(
-            "given",
-            leaseToken,
-            delivery.Rule,
-            delivery.Subject,
-            RedisText.Integer((int)delivery.State),
-            RedisNotificationRecords.Flags(delivery.IsTest, delivery.IsDigest),
-            ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     public async Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct)
     {
         NotificationDeliveryUpdate.Validate(update, nameof(update));
@@ -209,34 +192,6 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The script that checks the lease reads the open cooldowns, decides, opens the cooldowns and creates the delivery
-    /// in one step: subject cooldowns and rule cooldowns are store-wide hashes, and the deliveries that hold them open are
-    /// read in that step.
-    /// </remarks>
-    public async Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct)
-    {
-        NotificationFiring.Validate(firing, nameof(firing));
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        RequireRepresentable(now, firing.Cooldown, "the cooldown");
-        var reply = await RedisScripts.WriteNotificationDelivery.EvaluateAsync(
-            database,
-            _keys.NotificationKeys,
-            now,
-            "fire",
-            leaseToken,
-            firing.Rule,
-            firing.Subject,
-            now + RedisText.Microseconds(firing.Cooldown),
-            firing.MaxDeliveriesPerCooldown).ConfigureAwait(false);
-        return reply.IsNull ? null : RedisNotificationRecords.Delivery(reply);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
     /// The rule cooldowns not yet ended are a store-wide set scored by their end; one pass looks at up to 500 of those
     /// whose end has come, and ends each in which nothing created Pending is still pending, with its digest. A pass also
     /// drops up to 500 subject cooldowns past their end that are closed.
@@ -251,16 +206,6 @@ internal sealed partial class RedisJobStore
         var reply = await RedisScripts.WriteNotificationDelivery.EvaluateAsync(
             database, _keys.NotificationKeys, now, "digests", leaseToken, NotificationDelivery.DigestSubject, _maxCooldownsPerPass).ConfigureAwait(false);
         return reply.IsNull ? null : [.. ((RedisResult[])reply!).Select(RedisNotificationRecords.Delivery)];
-    }
-
-    private async Task<NotificationDelivery?> WriteDeliveryAsync(
-        string mode, string leaseToken, string rule, string subject, string state, string flags, CancellationToken ct)
-    {
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        var reply = await RedisScripts.WriteNotificationDelivery.EvaluateAsync(
-            database, _keys.NotificationKeys, now, mode, leaseToken, rule, subject, state, flags).ConfigureAwait(false);
-        return reply.IsNull ? null : RedisNotificationRecords.Delivery(reply);
     }
 
     /// <summary>The deliveries the ids name, in their order, that <paramref name="keep"/> accepts; one with no record is left out.</summary>

@@ -95,8 +95,8 @@ public sealed class DashboardNotificationTestTests
         await NotificationSeed.PublishAsync(app.Store, NotificationSeed.Rule(_rule));
         var real = await NotificationSeed.AsHolderAsync(app.Store, async token => new[]
         {
-            await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-41"),
-            await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-42", NotificationDeliveryState.Suppressed),
+            await RuleFirings.FireAsync(app.Store, token, "job-41", _rule),
+            await RuleFirings.FireAsync(app.Store, token, "job-41", _rule),
         });
 
         var test = await app.RequestTestAsync(_rule);

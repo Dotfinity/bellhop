@@ -90,7 +90,7 @@ public sealed class NotificationCooldownPropertyTests
         {
             var now = time.GetUtcNow();
             var expected = model.Fire(rule, subject, now);
-            var created = (await store.CreateRuleNotificationDeliveryAsync(lease.Token, NotificationCooldownStoreChecks.Firing(subject, bounds.Cap, rule), Ct))!;
+            var created = await NotificationCooldownStoreChecks.FireAsync(store, lease, subject, bounds.Cap, rule);
             (created.State, created.IsCapped).Should().Be(expected, "the firing for ({0}, {1}) at {2} is decided as the model decides", rule, subject, now);
             model.Created(created.Id, rule, subject, expected.State, expected.IsCapped, now);
             Count(NotificationCooldownStoreChecks.Kind(created));

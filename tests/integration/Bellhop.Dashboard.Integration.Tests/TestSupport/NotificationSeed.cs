@@ -46,20 +46,6 @@ internal static class NotificationSeed
     public static NotificationRule Rule(string name, string channel = "ops-mail") =>
         new() { Name = name, Trigger = NotificationTrigger.DeadLettered, Channel = channel };
 
-    public static async Task<NotificationDelivery> CreateAsync(
-        IJobStore store,
-        string token,
-        string rule,
-        string subject,
-        NotificationDeliveryState state = NotificationDeliveryState.Pending,
-        bool isTest = false,
-        bool isDigest = false)
-    {
-        var created = await store.CreateNotificationDeliveryAsync(
-            token, new NewNotificationDelivery { Rule = rule, Subject = subject, State = state, IsTest = isTest, IsDigest = isDigest }, Ct);
-        return created ?? throw new InvalidOperationException("The store refused the delivery, so the seed no longer holds the lease.");
-    }
-
     /// <summary>Writes a pending delivery's outcome: still pending after a retry delay, sent or failed.</summary>
     public static async Task<NotificationDelivery> WriteAsync(
         IJobStore store, string token, long id, NotificationDeliveryState state, int attempts, string? error = null, TimeSpan retryAfter = default)

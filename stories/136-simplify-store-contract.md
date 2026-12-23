@@ -47,3 +47,15 @@ Status: in progress
    - Redis lost the handling of samples that share one time: the read is of one node now, which has one sample of a time.
    - **`GetRecurringMissesAsync` stays**, although production never calls it. A miss's counts, times and reason are readable
      through nothing else: an alert carries only the job's name. Without it no check could tell what an outside store keeps.
+3. **`CreateNotificationDeliveryAsync` and `CreateRuleNotificationDeliveryAsync` are gone.** Only tests called them; a node
+   creates deliveries by evaluating a rule.
+   - The cooldown checks now fire a rule through `EvaluateNotificationRuleAsync`, so they prove the path a node takes. A
+     recorded miss of a recurring job is the event, since its subject is a name the check picks and one job can miss many
+     times (`RuleFirings`). Every rule of the cap, the duplicates and the digest is still proven one at a time, races
+     included, and so is the random run against the reference model.
+   - Gone with the members: the check that a delivery created as given is outside every cooldown, and the argument checks of
+     a firing. Evaluation checks its own arguments, and its subjects come from names the store already checked.
+   - `NewNotificationDelivery` is removed and `NotificationFiring` is internal. The cooldown rules are now described on
+     `EvaluateNotificationRuleAsync`.
+   - Tests can no longer store a subject with a line break, which no name a store takes can hold. The message tests cover
+     how one is written.

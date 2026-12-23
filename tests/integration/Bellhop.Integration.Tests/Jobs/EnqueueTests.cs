@@ -876,9 +876,6 @@ public sealed class EnqueueTests
 
         public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct) => _inner.GetNotificationRulesAsync(ct);
 
-        public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
-            _inner.CreateNotificationDeliveryAsync(leaseToken, delivery, ct);
-
         public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
             _inner.UpdateNotificationDeliveryAsync(leaseToken, update, ct);
 
@@ -890,9 +887,6 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct) =>
             _inner.GetLatestNotificationDeliveriesAsync(state, maxCount, ct);
-
-        public Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct) =>
-            _inner.CreateRuleNotificationDeliveryAsync(leaseToken, firing, ct);
 
         public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>
             _inner.CreateNotificationDigestsAsync(leaseToken, ct);

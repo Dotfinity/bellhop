@@ -29,6 +29,9 @@ public sealed class NotificationCooldownStoreTests(PostgresServer server) : Noti
         var (db, store) = (postgres.Db, postgres.Store);
         var lease = await NotificationCooldownStoreChecks.TakeAsync(store);
         var opener = await NotificationCooldownStoreChecks.FireAsync(store, lease, "a", cap: 10);
+        var evaluation = await RuleFirings.StartAsync(store, lease.Token, NotificationCooldownStoreChecks.RuleName, cap: 10);
+        await RuleFirings.MissAsync(store, "a");
+        await postgres.SettleAsync(Ct);
         await using var outcome = await db.OpenAsync();
         await using var transaction = await outcome.BeginTransactionAsync(Ct);
         await ExecuteAsync(outcome, transaction, Invariant(
@@ -37,12 +40,12 @@ public sealed class NotificationCooldownStoreTests(PostgresServer server) : Noti
             UPDATE bellhop.notification_deliveries SET state = {(int)NotificationDeliveryState.Failed}, attempts = 5, updated_at = now() WHERE id = {opener.Id};
             """));
 
-        var firing = Task.Run(() => store.CreateRuleNotificationDeliveryAsync(lease.Token, NotificationCooldownStoreChecks.Firing("a", 10), Ct), Ct);
+        var firing = Task.Run(() => RuleFirings.EvaluateAsync(store, lease.Token, evaluation), Ct);
         await WaitForLockWaitAsync(db, "the firing waits for the send outcome that holds the lease row");
         firing.IsCompleted.Should().BeFalse();
         await transaction.CommitAsync(Ct);
 
-        NotificationCooldownStoreChecks.Kind((await firing)!).Should().Be(
+        NotificationCooldownStoreChecks.Kind((await firing)!.Single()).Should().Be(
             NotificationCooldownStoreChecks.Pending, "the firing decided once the failure had committed, and the failure closed a's subject cooldown");
     }
 

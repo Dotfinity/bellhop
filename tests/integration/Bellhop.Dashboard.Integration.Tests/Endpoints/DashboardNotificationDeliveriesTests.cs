@@ -28,19 +28,20 @@ public sealed class DashboardNotificationDeliveriesTests
         var minute = TimeSpan.FromMinutes(1);
         var seeded = await NotificationSeed.AsHolderAsync(app.Store, async token =>
         {
-            var pending = await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-1");
+            var pending = await RuleFirings.FireAsync(app.Store, token, "job-1", _rule);
             app.Clock.Advance(minute);
-            var failed = await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-2");
+            var failed = await RuleFirings.FireAsync(app.Store, token, "job-2", _rule);
             app.Clock.Advance(minute);
             failed = await NotificationSeed.WriteAsync(app.Store, token, failed.Id, NotificationDeliveryState.Failed, 5, "The channel answered 503.");
-            var digest = await NotificationSeed.CreateAsync(app.Store, token, "queue-backlog", "mail", isDigest: true);
+            var capped = await RuleFirings.FireAllAsync(app.Store, token, "queue-backlog", cap: 1, ["mail", "sms"], cooldown: minute);
+            var opener = await NotificationSeed.WriteAsync(app.Store, token, capped[0].Id, NotificationDeliveryState.Sent, 1);
             app.Clock.Advance(minute);
+            var digest = (await app.Store.CreateNotificationDigestsAsync(token, Ct))!.Single();
             digest = await NotificationSeed.WriteAsync(app.Store, token, digest.Id, NotificationDeliveryState.Sent, 1);
-            var retrying = await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-4");
+            var retrying = await RuleFirings.FireAsync(app.Store, token, "job-4", _rule);
             retrying = await NotificationSeed.WriteAsync(
                 app.Store, token, retrying.Id, NotificationDeliveryState.Pending, 2, "The channel did not answer within 10 s.", TimeSpan.FromMinutes(2));
-            var suppressed = await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-5", NotificationDeliveryState.Suppressed);
-            return new[] { pending, failed, digest, retrying, suppressed };
+            return new[] { pending, failed, opener, capped[1], digest, retrying };
         });
 
         var notifications = await app.NotificationsAsync();
@@ -48,16 +49,17 @@ public sealed class DashboardNotificationDeliveriesTests
         var deliveries = notifications.GetProperty("deliveries").EnumerateArray().ToList();
         deliveries.Select(d => d.GetProperty("id").GetInt64()).Should().Equal(seeded.Reverse().Select(d => d.Id), "newest first, by id");
         var start = NotificationApp.Start;
-        ShouldBe(deliveries[4], seeded[0], "pending", attempts: 0, nextAttemptAt: start, lastError: null);
-        ShouldBe(deliveries[3], seeded[1], "failed", attempts: 5, nextAttemptAt: null, lastError: "The channel answered 503.");
-        ShouldBe(deliveries[2], seeded[2], "sent", attempts: 1, nextAttemptAt: null, lastError: null);
-        ShouldBe(deliveries[1], seeded[3], "pending", attempts: 2, nextAttemptAt: start + TimeSpan.FromMinutes(5), lastError: "The channel did not answer within 10 s.");
-        ShouldBe(deliveries[0], seeded[4], "suppressed", attempts: 0, nextAttemptAt: null, lastError: null);
-        deliveries[2].GetProperty("isDigest").GetBoolean().Should().BeTrue();
-        deliveries[3].GetProperty("createdAt").GetDateTimeOffset().Should().Be(start + minute);
-        deliveries[3].GetProperty("updatedAt").GetDateTimeOffset().Should().Be(start + (2 * minute), "the failure was written a minute later");
+        ShouldBe(deliveries[5], seeded[0], "pending", attempts: 0, nextAttemptAt: start, lastError: null);
+        ShouldBe(deliveries[4], seeded[1], "failed", attempts: 5, nextAttemptAt: null, lastError: "The channel answered 503.");
+        ShouldBe(deliveries[3], seeded[2], "sent", attempts: 1, nextAttemptAt: null, lastError: null);
+        ShouldBe(deliveries[2], seeded[3], "suppressed", attempts: 0, nextAttemptAt: null, lastError: null);
+        ShouldBe(deliveries[1], seeded[4], "sent", attempts: 1, nextAttemptAt: null, lastError: null);
+        ShouldBe(deliveries[0], seeded[5], "pending", attempts: 2, nextAttemptAt: start + TimeSpan.FromMinutes(5), lastError: "The channel did not answer within 10 s.");
+        deliveries.Select(d => d.GetProperty("isDigest").GetBoolean()).Should().Equal([false, true, false, false, false, false]);
+        deliveries[4].GetProperty("createdAt").GetDateTimeOffset().Should().Be(start + minute);
+        deliveries[4].GetProperty("updatedAt").GetDateTimeOffset().Should().Be(start + (2 * minute), "the failure was written a minute later");
         var failed = notifications.GetProperty("failed").EnumerateArray().Should().ContainSingle().Subject;
-        failed.GetRawText().Should().Be(deliveries[3].GetRawText(), "a failed delivery is written the same in both lists");
+        failed.GetRawText().Should().Be(deliveries[4].GetRawText(), "a failed delivery is written the same in both lists");
     }
 
     [Fact]
@@ -67,12 +69,12 @@ public sealed class DashboardNotificationDeliveriesTests
         await using var app = await NotificationApp.StartAsync();
         var (failedId, newer) = await NotificationSeed.AsHolderAsync(app.Store, async token =>
         {
-            var failed = await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-1");
+            var failed = await RuleFirings.FireAsync(app.Store, token, "job-1", _rule);
             await NotificationSeed.WriteAsync(app.Store, token, failed.Id, NotificationDeliveryState.Failed, 5, "The channel answered 500.");
             var ids = new List<long>();
             for (var i = 0; i < DashboardNotifications.MaxListedDeliveries + 5; i++)
             {
-                ids.Add((await NotificationSeed.CreateAsync(app.Store, token, _rule, $"job-{i + 2}")).Id);
+                ids.Add((await RuleFirings.FireAsync(app.Store, token, $"job-{i + 2}", _rule)).Id);
             }
 
             return (failed.Id, ids);
@@ -100,7 +102,7 @@ public sealed class DashboardNotificationDeliveriesTests
             var created = new List<long>();
             for (var i = 0; i < count; i++)
             {
-                var delivery = await NotificationSeed.CreateAsync(app.Store, token, _rule, $"job-{i}");
+                var delivery = await RuleFirings.FireAsync(app.Store, token, $"job-{i}", _rule);
                 await NotificationSeed.WriteAsync(app.Store, token, delivery.Id, NotificationDeliveryState.Failed, 1, "The channel answered 400.");
                 created.Add(delivery.Id);
             }
@@ -126,9 +128,9 @@ public sealed class DashboardNotificationDeliveriesTests
         await using var app = await NotificationApp.StartAsync();
         var seeded = await NotificationSeed.AsHolderAsync(app.Store, async token => new[]
         {
-            await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-1"),
-            await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-2"),
-            await NotificationSeed.CreateAsync(app.Store, token, _rule, "job-3"),
+            await RuleFirings.FireAsync(app.Store, token, "job-1", _rule),
+            await RuleFirings.FireAsync(app.Store, token, "job-2", _rule),
+            await RuleFirings.FireAsync(app.Store, token, "job-3", _rule),
         });
         app.Store.ChangeDeliveries = d => d.Id == seeded[1].Id ? d with { State = (NotificationDeliveryState)9 } : d;
 

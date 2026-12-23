@@ -171,9 +171,6 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
     public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct) =>
         Rules is { } rules ? Task.FromResult<NotificationRuleSet?>(rules) : inner.GetNotificationRulesAsync(ct);
 
-    public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
-        inner.CreateNotificationDeliveryAsync(leaseToken, delivery, ct);
-
     public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
         inner.UpdateNotificationDeliveryAsync(leaseToken, update, ct);
 
@@ -198,9 +195,6 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
         var deliveries = await inner.GetLatestNotificationDeliveriesAsync(state, maxCount, ct);
         return ChangeDeliveries is { } change ? [.. deliveries.Select(change)] : deliveries;
     }
-
-    public Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct) =>
-        inner.CreateRuleNotificationDeliveryAsync(leaseToken, firing, ct);
 
     public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>
         inner.CreateNotificationDigestsAsync(leaseToken, ct);

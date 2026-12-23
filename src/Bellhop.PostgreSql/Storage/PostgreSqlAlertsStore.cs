@@ -52,7 +52,6 @@ internal sealed class PostgreSqlAlertsStore
     private readonly string _deleteRules;
     private readonly string _insertRules;
     private readonly string _getRules;
-    private readonly string _createDelivery;
     private readonly string _updateDelivery;
     private readonly string _getDueDeliveries;
     private readonly string _getLatestDeliveries;
@@ -171,14 +170,6 @@ internal sealed class PostgreSqlAlertsStore
             FROM {s}.notification_rule_set AS s
             LEFT JOIN {s}.notification_rules AS r ON true
             WHERE s.id = 1
-            """;
-
-        _createDelivery = $"""
-            WITH lease AS ({held})
-            INSERT INTO {s}.notification_deliveries AS d (rule, subject, state, is_test, is_digest, attempts, created_at, updated_at, node,
-                next_attempt_at)
-            SELECT @rule, @subject, @state, @is_test, @is_digest, 0, now(), now(), lease.node, now() FROM lease
-            RETURNING {DeliveryColumns}
             """;
 
         // The delay is whole microseconds times a microsecond, an interval of time only: an interval of days would be
@@ -417,46 +408,6 @@ internal sealed class PostgreSqlAlertsStore
         return publisher is { } found
             ? new NotificationRuleSet(found.Node, found.PublishedAt, [.. rules.OrderBy(r => r.Rule.Name, StringComparer.Ordinal)])
             : null;
-    }
-
-    public async Task<NotificationDelivery?> CreateDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct)
-    {
-        NewNotificationDelivery.Validate(delivery, nameof(delivery));
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ct.ThrowIfCancellationRequested();
-
-        await using var command = _dataSource.CreateCommand(_createDelivery);
-        var p = command.Parameters;
-        Add(p, "token", NpgsqlDbType.Text, leaseToken);
-        Add(p, "rule", NpgsqlDbType.Text, delivery.Rule);
-        Add(p, "subject", NpgsqlDbType.Text, delivery.Subject);
-        Add(p, "state", NpgsqlDbType.Integer, (int)delivery.State);
-        Add(p, "is_test", NpgsqlDbType.Boolean, delivery.IsTest);
-        Add(p, "is_digest", NpgsqlDbType.Boolean, delivery.IsDigest);
-        return await ReadOptionalAsync(command, StoreRows.ReadDelivery<PgRows>, ct).ConfigureAwait(false);
-    }
-
-    /// <remarks>
-    /// One transaction. Its first statement locks the lease row FOR UPDATE where it is held under the token; with no row,
-    /// nothing is written. The statements after it run on snapshots taken once the lock was granted, so they see every
-    /// firing, digest pass and send outcome committed before, and none of those can commit until this one does.
-    /// </remarks>
-    public async Task<NotificationDelivery?> CreateRuleDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct)
-    {
-        NotificationFiring.Validate(firing, nameof(firing));
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ct.ThrowIfCancellationRequested();
-
-        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).ConfigureAwait(false);
-        if (await LockLeaseForDecisionAsync(connection, transaction, leaseToken, ct).ConfigureAwait(false) is not { } node)
-        {
-            return null;
-        }
-
-        var created = await DecideRuleDeliveryAsync(connection, transaction, node, firing, ct).ConfigureAwait(false);
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return created;
     }
 
     /// <remarks>

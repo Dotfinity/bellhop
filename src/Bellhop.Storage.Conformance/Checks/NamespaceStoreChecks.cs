@@ -519,10 +519,9 @@ internal static class NamespaceStoreChecks
         var rule = new PublishedNotificationRule(NotificationStoreChecks.Rule("dead-letters"), NotificationRuleOrigin.Code, false);
         (await a.PublishNotificationRulesAsync(aLease.Token, [rule], ct)).Should().BeTrue();
         (await b.GetNotificationRulesAsync(ct))!.Rules.Select(r => r.Rule.Name).Should().Equal(["dead-letters"], "the rules are the store's");
-        var delivery = await a.CreateNotificationDeliveryAsync(aLease.Token, NotificationStoreChecks.Delivery("a-subject"), ct);
-        delivery.Should().NotBeNull();
+        var delivery = await RuleFirings.FireAsync(a, aLease.Token, "a-subject");
         await StepBackPass.RunAsync(clockStepBack, passTime);
-        (await b.AllDeliveriesAsync(ct)).Select(d => (d.Id, d.Subject)).Should().Equal([(delivery!.Id, "a-subject")], "the deliveries are the store's");
+        (await b.AllDeliveriesAsync(ct)).Select(d => (d.Id, d.Subject)).Should().Equal([(delivery.Id, "a-subject")], "the deliveries are the store's");
         (await b.GetDueNotificationDeliveriesAsync(10, ct)).Select(d => d.Id).Should().Equal([delivery.Id], "a's pending delivery is due for the store's one sender");
         (await b.GetLatestNotificationDeliveriesAsync(NotificationDeliveryState.Pending, 10, ct)).Select(d => d.Id).Should().Equal(delivery.Id);
         var test = await b.RequestNotificationTestAsync("dead-letters", "dashboard-b", ct);

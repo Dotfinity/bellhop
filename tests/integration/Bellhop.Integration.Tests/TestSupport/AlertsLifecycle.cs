@@ -134,8 +134,7 @@ internal sealed class AlertsLifecycle : IAsyncDisposable
     public async Task<NotificationDelivery> CreateDeliveryAsync(string rule, string subject = "job-1")
     {
         var lease = await LeaseAsync();
-        return await Store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = rule, Subject = subject }, Ct)
-            ?? throw new InvalidOperationException("The store refused the delivery.");
+        return await RuleFirings.FireAsync(Store, lease.Token, subject, rule);
     }
 
     /// <summary>
