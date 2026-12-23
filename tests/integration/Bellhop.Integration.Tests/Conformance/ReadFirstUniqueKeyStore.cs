@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Bellhop.Jobs;
 using Bellhop.Storage;
@@ -17,11 +18,11 @@ internal sealed class ReadFirstUniqueKeyStore(IJobStore inner) : ForwardingJobSt
     private readonly SemaphoreSlim _gate = new(1, 1);
     private (JobId Job, string Key)? _unfiled;
 
-    public override async Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    public override async Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct)
     {
         if (job.UniqueKey is not { } key)
         {
-            return await base.CreateJobAsync(job, node, ct);
+            return await base.CreateJobAsync(job, transaction, node, ct);
         }
 
         await _gate.WaitAsync(ct);
@@ -39,7 +40,7 @@ internal sealed class ReadFirstUniqueKeyStore(IJobStore inner) : ForwardingJobSt
                 return new JobCreation(holders[0], JobCreationOutcome.Duplicate);
             }
 
-            var created = await base.CreateJobAsync(NewJobCopy.With(job, uniqueKey: null, job.Parameters), node, ct);
+            var created = await base.CreateJobAsync(NewJobCopy.With(job, uniqueKey: null, job.Parameters), transaction, node, ct);
             _unfiled = (created.JobId, key);
             return created;
         }

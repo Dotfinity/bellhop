@@ -97,10 +97,7 @@ public sealed class NoWorkerDashboardTests
 
         public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => inner.GetCapabilitiesAsync(ct);
 
-        public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) => inner.CreateJobAsync(job, node, ct);
-
-        public Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct) =>
-            inner.CreateJobInTransactionAsync(job, transaction, node, ct);
+        public Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct) => inner.CreateJobAsync(job, transaction, node, ct);
 
         public Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct) =>
             inner.CreateContinuationAsync(job, condition, node, ct);

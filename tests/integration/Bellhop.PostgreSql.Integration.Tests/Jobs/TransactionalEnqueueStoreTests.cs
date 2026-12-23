@@ -37,7 +37,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var app = await db.OpenAsync();
         await using var transaction = await app.BeginTransactionAsync(Ct);
 
-        var creation = await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct);
+        var creation = await store.CreateJobAsync(Plain(), transaction, "client", Ct);
 
         creation.Outcome.Should().Be(JobCreationOutcome.Created);
         (await other.GetJobAsync(creation.JobId, Ct)).Should().BeNull("another session cannot see an uncommitted job");
@@ -65,7 +65,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var listener = await ChannelListener.StartAsync(db);
         await using var app = await db.OpenAsync();
         await using var transaction = await app.BeginTransactionAsync(Ct);
-        var creation = await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct);
+        var creation = await store.CreateJobAsync(Plain(), transaction, "client", Ct);
 
         await transaction.RollbackAsync(Ct);
 
@@ -91,7 +91,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var app = await db.OpenAsync();
         await using var transaction = await app.BeginTransactionAsync(Ct);
 
-        var creation = await store.CreateJobInTransactionAsync(job, transaction, "client", Ct);
+        var creation = await store.CreateJobAsync(job, transaction, "client", Ct);
         (await store.GetJobAsync(creation.JobId, Ct)).Should().BeNull();
         await transaction.CommitAsync(Ct);
 
@@ -123,7 +123,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
             await order.ExecuteNonQueryAsync(Ct);
         }
 
-        var creation = await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct);
+        var creation = await store.CreateJobAsync(Plain(), transaction, "client", Ct);
         if (failure == "session ended")
         {
             await db.TerminateAsync(app.ProcessID);
@@ -154,7 +154,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         using var transaction = new ForeignTransaction();
 
-        var refused = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+        var refused = await FluentActions.Awaiting(() => store.CreateJobAsync(Plain(), transaction, "client", Ct))
             .Should().ThrowAsync<ArgumentException>()
             .WithMessage("The transaction is a Bellhop.Storage.Conformance.Checks.ForeignTransaction, but the PostgreSQL store writes only through an NpgsqlTransaction*nothing was written*");
 
@@ -181,7 +181,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var app = await elsewhere.OpenAsync();
         await using var transaction = await app.BeginTransactionAsync(Ct);
 
-        var refused = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+        var refused = await FluentActions.Awaiting(() => store.CreateJobAsync(Plain(), transaction, "client", Ct))
             .Should().ThrowAsync<ArgumentException>()
             .WithMessage("The transaction is on a connection to a different database than the PostgreSQL store's*nothing was written*");
 
@@ -229,7 +229,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
                 break;
         }
 
-        var refused = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+        var refused = await FluentActions.Awaiting(() => store.CreateJobAsync(Plain(), transaction, "client", Ct))
             .Should().ThrowAsync<ArgumentException>();
 
         refused.Which.ParamName.Should().Be("transaction");
@@ -251,7 +251,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
             await FluentActions.Awaiting(() => broken.ExecuteScalarAsync(Ct)).Should().ThrowAsync<PostgresException>();
         }
 
-        (await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+        (await FluentActions.Awaiting(() => store.CreateJobAsync(Plain(), transaction, "client", Ct))
             .Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(PostgresErrorCodes.InFailedSqlTransaction);
 
         await transaction.RollbackAsync(Ct);
@@ -260,7 +260,6 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
 
     [Theory]
     [InlineData("null job")]
-    [InlineData("null transaction")]
     [InlineData("invalid node")]
     [InlineData("cancelled")]
     [Trait("Req", "INV-101")]
@@ -273,9 +272,9 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        var call = () => store.CreateJobInTransactionAsync(
+        var call = () => store.CreateJobAsync(
             fault == "null job" ? null! : Plain(),
-            fault == "null transaction" ? null! : transaction,
+            transaction,
             fault == "invalid node" ? "" : "client",
             fault == "cancelled" ? cancelled.Token : Ct);
 
@@ -286,7 +285,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         else
         {
             (await call.Should().ThrowAsync<ArgumentException>()).Which.ParamName
-                .Should().Be(fault switch { "null job" => "job", "null transaction" => "transaction", _ => "node" });
+                .Should().Be(fault == "null job" ? "job" : "node");
         }
 
         await using (var usable = new NpgsqlCommand("SELECT 1", app, transaction))
@@ -308,8 +307,8 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var app = await db.OpenAsync();
         await using var transaction = await app.BeginTransactionAsync(Ct);
 
-        var first = await store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct);
-        var second = await store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct);
+        var first = await store.CreateJobAsync(Plain(_key), transaction, "client", Ct);
+        var second = await store.CreateJobAsync(Plain(_key), transaction, "client", Ct);
         await transaction.CommitAsync(Ct);
 
         (first.Outcome, second.Outcome, second.JobId).Should().Be((JobCreationOutcome.Created, JobCreationOutcome.Duplicate, first.JobId));
@@ -328,7 +327,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var outsider = db.CreateStore();
         await using var app = await db.OpenAsync();
         await using var transaction = await app.BeginTransactionAsync(Ct);
-        var inside = await store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct);
+        var inside = await store.CreateJobAsync(Plain(_key), transaction, "client", Ct);
 
         var outside = Task.Run(() => outsider.CreateJobAsync(Plain(_key), "other", Ct), Ct);
         await Polling.UntilAsync(
@@ -372,7 +371,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var app = await db.OpenAsync();
         await using var transaction = await app.BeginTransactionAsync(Ct);
 
-        var creation = await store.CreateJobInTransactionAsync(Plain(_key, DuplicatePolicy.ReplaceSchedule, TimeSpan.FromDays(3)), transaction, "client", Ct);
+        var creation = await store.CreateJobAsync(Plain(_key, DuplicatePolicy.ReplaceSchedule, TimeSpan.FromDays(3)), transaction, "client", Ct);
 
         creation.Should().BeEquivalentTo(new JobCreation(holder, JobCreationOutcome.Rescheduled));
         (await store.GetJobAsync(holder, Ct))!.ScheduledAt.Should().Be(before, "another session sees the move only once it commits");
@@ -394,9 +393,9 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var app = await db.OpenAsync();
         await using var transaction = await app.BeginTransactionAsync(Ct);
 
-        (await store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct))
+        (await store.CreateJobAsync(Plain(_key), transaction, "client", Ct))
             .Should().BeEquivalentTo(new JobCreation(enqueued, JobCreationOutcome.Duplicate));
-        (await store.CreateJobInTransactionAsync(Plain("scheduled-key", DuplicatePolicy.ReplaceSchedule, TimeSpan.FromDays(2)), transaction, "client", Ct))
+        (await store.CreateJobAsync(Plain("scheduled-key", DuplicatePolicy.ReplaceSchedule, TimeSpan.FromDays(2)), transaction, "client", Ct))
             .Outcome.Should().Be(JobCreationOutcome.Rescheduled);
 
         (await LockedAsync(db, enqueued)).Should().BeFalse("a duplicate read the holder without a row lock");
@@ -422,7 +421,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
 
         var taken = await store.CreateJobAsync(Plain(_key), "other", Ct);
 
-        (await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct))
+        (await FluentActions.Awaiting(() => store.CreateJobAsync(Plain(_key), transaction, "client", Ct))
             .Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(PostgresErrorCodes.SerializationFailure);
 
         await transaction.RollbackAsync(Ct);
@@ -453,7 +452,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var app = await db.OpenAsync();
         await using var transaction = await app.BeginTransactionAsync(Ct);
         var create = Task.Run(
-            () => store.CreateJobInTransactionAsync(Plain(_key, DuplicatePolicy.ReplaceSchedule, TimeSpan.FromDays(3)), transaction, "client", Ct), Ct);
+            () => store.CreateJobAsync(Plain(_key, DuplicatePolicy.ReplaceSchedule, TimeSpan.FromDays(3)), transaction, "client", Ct), Ct);
         await WaitForALockAsync(db, "the move waits on the holder the promotion holds");
         await promotion.CommitAsync(Ct);
 
@@ -477,11 +476,11 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         await using var otherApp = await db.OpenAsync();
         await using var other = await otherApp.BeginTransactionAsync(Ct);
-        var first = await store.CreateJobInTransactionAsync(Plain(_key), other, "other", Ct);
+        var first = await store.CreateJobAsync(Plain(_key), other, "other", Ct);
         await using var app = await db.OpenAsync();
         await using var transaction = await app.BeginTransactionAsync(Ct);
 
-        var create = Task.Run(() => store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct), Ct);
+        var create = Task.Run(() => store.CreateJobAsync(Plain(_key), transaction, "client", Ct), Ct);
         await WaitForALockAsync(db, "the create waits on the key the other transaction took");
         if (commit)
         {
@@ -535,7 +534,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         await using var app = await db.OpenAsync();
         await using var transaction = await app.BeginTransactionAsync(Ct);
 
-        var call = () => store.CreateJobInTransactionAsync(Plain(delay: value), transaction, "client", Ct);
+        var call = () => store.CreateJobAsync(Plain(delay: value), transaction, "client", Ct);
 
         if (outOfRange)
         {
@@ -547,7 +546,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
             (await call()).Outcome.Should().Be(JobCreationOutcome.Created);
         }
 
-        (await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct)).Outcome
+        (await store.CreateJobAsync(Plain(), transaction, "client", Ct)).Outcome
             .Should().Be(JobCreationOutcome.Created, "the refusal left the application's transaction usable");
         await transaction.CommitAsync(Ct);
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(outOfRange ? 1 : 2);
@@ -576,8 +575,8 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
         }
 
         var delay = TimeSpan.FromHours(1);
-        var scheduled = await store.CreateJobInTransactionAsync(Plain(delay: delay), transaction, "client", Ct);
-        var enqueued = await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct);
+        var scheduled = await store.CreateJobAsync(Plain(delay: delay), transaction, "client", Ct);
+        var enqueued = await store.CreateJobAsync(Plain(), transaction, "client", Ct);
         await transaction.CommitAsync(Ct);
 
         var job = (await store.GetJobAsync(scheduled.JobId, Ct))!;
@@ -616,7 +615,7 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
             (await check.ExecuteScalarAsync(Ct)).Should().Be("Pacific/Chatham", "the session's time zone differs from the store's");
         }
 
-        var creation = await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct);
+        var creation = await store.CreateJobAsync(Plain(), transaction, "client", Ct);
         await transaction.CommitAsync(Ct);
 
         creation.Outcome.Should().Be(JobCreationOutcome.Created);

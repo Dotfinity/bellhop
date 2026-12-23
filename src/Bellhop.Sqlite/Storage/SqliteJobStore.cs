@@ -326,15 +326,16 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// One write transaction. The unique index refuses a second active job with the key; the holder is then read in the
     /// same transaction, which no other write can change in between.
     /// </remarks>
-    public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    public Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        return WriteAsync(scope => CreateAsync(scope, job, node, ct), ct);
+        return transaction is null
+            ? WriteAsync(scope => CreateAsync(scope, job, node, ct), ct)
+            : CreateJobInTransactionAsync(job, transaction, node, ct);
     }
 
-    /// <inheritdoc/>
     /// <remarks>
     /// <para>
     /// The transaction must be a <see cref="SqliteTransaction"/> whose open connection is on the store's own database
@@ -360,12 +361,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// The job's times are the store's clock at the call, not at the commit, which is when workers first see the job.
     /// </para>
     /// </remarks>
-    public async Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
+    private async Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(job);
-        ArgumentNullException.ThrowIfNull(transaction);
-        JobTransition.RequireNode(node, nameof(node));
-        ct.ThrowIfCancellationRequested();
         ThrowIfDisposed();
         var connection = await RequireStoreTransactionAsync(transaction, ct).ConfigureAwait(false);
         var sqlite = (SqliteTransaction)transaction;

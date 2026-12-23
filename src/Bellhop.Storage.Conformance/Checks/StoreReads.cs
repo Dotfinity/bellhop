@@ -5,9 +5,13 @@ using Bellhop.Storage;
 
 namespace Bellhop.Storage.Conformance.Checks;
 
-/// <summary>Everything a store holds of one kind, read through the limited reads the contract has, for checks and tests that compare it whole.</summary>
+/// <summary>The contract's calls as most tests make them: a create of its own transaction, and reads of everything a store holds of one kind.</summary>
 internal static class StoreReads
 {
+    /// <summary>Creates the job in a write of its own.</summary>
+    public static Task<JobCreation> CreateJobAsync(this IJobStore store, NewJob job, string node, CancellationToken ct) =>
+        store.CreateJobAsync(job, null, node, ct);
+
     /// <summary>Every occurrence of the recurring job named, oldest first.</summary>
     public static async Task<IReadOnlyList<RecurringOccurrence>> AllOccurrencesAsync(this IJobStore store, string recurringJobName, CancellationToken ct) =>
         [.. (await store.GetOccurrencesAsync(recurringJobName, int.MaxValue, ct)).Select(run => run.Occurrence).Reverse()];

@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Redis.Keys;
@@ -277,20 +276,6 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
     {
         ct.ThrowIfCancellationRequested();
         return Task.FromResult(StoreCapabilities.PushNotifications | StoreCapabilities.ResultStorage | StoreCapabilities.Namespaces);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>Always throws: Redis cannot take part in the application's database transaction. Nothing is sent to the server.</remarks>
-    public Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(job);
-        ArgumentNullException.ThrowIfNull(transaction);
-        JobTransition.RequireNode(node, nameof(node));
-        ct.ThrowIfCancellationRequested();
-        throw new NotSupportedException(
-            $"The store {GetType().FullName} does not support transactional enqueue " +
-            $"({nameof(StoreCapabilities)}.{nameof(StoreCapabilities.TransactionalEnqueue)}): Redis cannot take part in the " +
-            "application's database transaction, so a job cannot be created inside one on it, and nothing was stored.");
     }
 
     /// <inheritdoc/>

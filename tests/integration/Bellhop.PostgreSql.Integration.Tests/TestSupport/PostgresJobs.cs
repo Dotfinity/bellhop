@@ -43,7 +43,7 @@ internal static class PostgresJobs
         var queue = string.Create(CultureInfo.InvariantCulture, $"holders-{Interlocked.Increment(ref _queues)}");
         var delay = state == JobState.Scheduled ? TimeSpan.FromDays(1) : (TimeSpan?)null;
         var maxAttempts = state == JobState.DeadLettered ? 1 : 5;
-        var creation = await store.CreateJobAsync(new NewJob("PlainJob", Payload, queue, delay: delay, maxAttempts: maxAttempts, uniqueKey: key), "client", Ct);
+        var creation = await store.CreateJobAsync(new NewJob("PlainJob", Payload, queue, delay: delay, maxAttempts: maxAttempts, uniqueKey: key), null, "client", Ct);
         creation.Outcome.Should().Be(JobCreationOutcome.Created, "the test needs a new job in {0}", state);
         var id = creation.JobId;
         switch (state)

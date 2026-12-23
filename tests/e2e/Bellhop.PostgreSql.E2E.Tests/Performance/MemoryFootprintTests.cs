@@ -135,14 +135,14 @@ public sealed class MemoryFootprintTests(PostgresServer server)
         var job = new NewJob(_heldJobName, "{}", "default", timeout: _heldTimeout);
         if (succeeded > 0)
         {
-            var finished = (await store.CreateJobAsync(job, "seeder", Ct)).JobId;
+            var finished = (await store.CreateJobAsync(job, null, "seeder", Ct)).JobId;
             var claimed = await store.ClaimJobAsync(new JobClaim("seeder", ["default"], [_heldJobName], TimeSpan.FromMinutes(1)), Ct);
             claimed!.Job.Id.Should().Be(finished);
             (await store.EndRunAsync(finished, claimed.LeaseToken, "seeder", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
             await CloneAsync(db, finished, succeeded - 1, createdAt: "now() - (g % 1440) * interval '1 minute'", enqueueOrder: "t.enqueue_order");
         }
 
-        var waiting = (await store.CreateJobAsync(job, "seeder", Ct)).JobId;
+        var waiting = (await store.CreateJobAsync(job, null, "seeder", Ct)).JobId;
         await CloneAsync(db, waiting, enqueued - 1, createdAt: "now()", enqueueOrder: "nextval('bellhop.enqueue_order')");
         await db.ExecuteAsync("ANALYZE bellhop.jobs");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(enqueued + succeeded);

@@ -284,15 +284,16 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// key; when the batch loses to a create it could not see yet, it runs again and then finds that job as the holder.
     /// So does a batch SQL Server chose as a deadlock's victim.
     /// </remarks>
-    public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    public Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        return RunCreateJobAsync(job, node, connection: null, transaction: null, ct);
+        return transaction is null
+            ? RunCreateJobAsync(job, node, connection: null, transaction: null, ct)
+            : CreateJobInTransactionAsync(job, transaction, node, ct);
     }
 
-    /// <inheritdoc/>
     /// <remarks>
     /// <para>
     /// The transaction must be a <see cref="SqlTransaction"/>. Before it writes, the store reads, in the transaction,
@@ -321,12 +322,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// which is when workers first see the job.
     /// </para>
     /// </remarks>
-    public async Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
+    private async Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(job);
-        ArgumentNullException.ThrowIfNull(transaction);
-        JobTransition.RequireNode(node, nameof(node));
-        ct.ThrowIfCancellationRequested();
         if (transaction is not SqlTransaction sql)
         {
             throw new ArgumentException(

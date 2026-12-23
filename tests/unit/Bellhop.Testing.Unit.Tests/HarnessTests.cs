@@ -326,7 +326,7 @@ public sealed class HarnessTests
         var queues = harness.Services.GetRequiredService<IQueueManager>();
         await queues.PauseAsync("held", Ct);
         await harness.Client.EnqueueAsync(new ScriptedJob(1), new EnqueueOptions { Queue = "held" }, Ct);
-        var unhandled = (await harness.Store.CreateJobAsync(new NewJob("no-handler-here", "{}", "default"), "another-node", Ct)).JobId;
+        var unhandled = (await harness.Store.CreateJobAsync(new NewJob("no-handler-here", "{}", "default"), null, "another-node", Ct)).JobId;
 
         await harness.RunPendingAsync(Ct);
         script.RunsOf(1).Should().Be(0);

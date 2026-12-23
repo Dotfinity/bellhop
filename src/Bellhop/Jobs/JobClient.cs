@@ -812,12 +812,8 @@ internal sealed class JobClient(
         try
         {
             var creation = await CallStoreAsync(
-                async () => await (transaction is null
-                    ? store.CreateJobAsync(request, identity.Id, ct)
-                    : store.CreateJobInTransactionAsync(request, transaction, identity.Id, ct)).ConfigureAwait(false) ?? throw new InvalidOperationException(
-                    $"The store {store.GetType().FullName} returned no id from " +
-                    $"{(transaction is null ? nameof(IJobStore.CreateJobAsync) : nameof(IJobStore.CreateJobInTransactionAsync))}; it must " +
-                    "return the new job's id, or the id of the active job that holds its unique key."),
+                async () => await store.CreateJobAsync(request, transaction, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned no id from {nameof(IJobStore.CreateJobAsync)}; it must return the new job's id, or the id of the active job that holds its unique key."),
                 request.Name,
                 request.Queue,
                 ct,

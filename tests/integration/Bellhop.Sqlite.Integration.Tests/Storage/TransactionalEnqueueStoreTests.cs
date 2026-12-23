@@ -39,7 +39,7 @@ public sealed class TransactionalEnqueueStoreTests
         var store = await MigratedStoreAsync(db);
         await using var app = await db.OpenAsync();
         await using var transaction = app.BeginTransaction();
-        var id = (await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct)).JobId;
+        var id = (await store.CreateJobAsync(Plain(), transaction, "client", Ct)).JobId;
 
         var watch = Stopwatch.StartNew();
         var claimed = await Task.Run(() => store.ClaimJobAsync(_claim, Ct), Ct).WaitAsync(_prompt, Ct);
@@ -66,7 +66,7 @@ public sealed class TransactionalEnqueueStoreTests
         JobId id;
         await using (var transaction = app.BeginTransaction())
         {
-            id = (await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct)).JobId;
+            id = (await store.CreateJobAsync(Plain(), transaction, "client", Ct)).JobId;
             (await RowsAsync(app, transaction, "bellhop_job_transitions")).Should().Be(1, "the job's Created transition is written in the transaction");
             await transaction.RollbackAsync(Ct);
         }
@@ -99,7 +99,7 @@ public sealed class TransactionalEnqueueStoreTests
             () => trace.HasRun("BEGIN"),
             "the store's write, holding the store's write gate, begins its transaction and waits for SQLite's write lock",
             timeout: _prompt);
-        var inside = await Task.Run(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct), Ct).WaitAsync(_prompt, Ct);
+        var inside = await Task.Run(() => store.CreateJobAsync(Plain(), transaction, "client", Ct), Ct).WaitAsync(_prompt, Ct);
         outside.IsCompleted.Should().BeFalse("the store's own write still waits for the application's transaction");
         await transaction.CommitAsync(Ct);
         var after = await outside.WaitAsync(_prompt, Ct);
@@ -119,7 +119,7 @@ public sealed class TransactionalEnqueueStoreTests
         var store = await MigratedStoreAsync(db);
         using var transaction = new ForeignTransaction();
 
-        var refused = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+        var refused = await FluentActions.Awaiting(() => store.CreateJobAsync(Plain(), transaction, "client", Ct))
             .Should().ThrowAsync<ArgumentException>()
             .WithMessage("The transaction is a Bellhop.Storage.Conformance.Checks.ForeignTransaction, but the SQLite store writes only through a SqliteTransaction*nothing was written*");
 
@@ -146,7 +146,7 @@ public sealed class TransactionalEnqueueStoreTests
         await using var app = await elsewhere.OpenAsync();
         await using var transaction = app.BeginTransaction();
 
-        var refused = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+        var refused = await FluentActions.Awaiting(() => store.CreateJobAsync(Plain(), transaction, "client", Ct))
             .Should().ThrowAsync<ArgumentException>()
             .WithMessage("The transaction is on a connection to a different database file than the SQLite store's*nothing was written*");
 
@@ -194,7 +194,7 @@ public sealed class TransactionalEnqueueStoreTests
                 break;
         }
 
-        var refused = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+        var refused = await FluentActions.Awaiting(() => store.CreateJobAsync(Plain(), transaction, "client", Ct))
             .Should().ThrowAsync<ArgumentException>();
 
         refused.Which.ParamName.Should().Be("transaction");
@@ -222,7 +222,7 @@ public sealed class TransactionalEnqueueStoreTests
         await ExecuteAsync(
             app, transaction, $"CREATE TEMP TRIGGER refuse AFTER INSERT ON main.\"{failingTable}\" BEGIN SELECT RAISE(ABORT, 'refused by the test'); END");
 
-        var failure = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Tagged(), transaction, "client", Ct))
+        var failure = await FluentActions.Awaiting(() => store.CreateJobAsync(Tagged(), transaction, "client", Ct))
             .Should().ThrowAsync<SqliteException>();
         await ExecuteAsync(app, transaction, "INSERT INTO orders VALUES (2)");
         await transaction.CommitAsync(Ct);
@@ -244,8 +244,8 @@ public sealed class TransactionalEnqueueStoreTests
         await ExecuteAsync(app, transaction, "CREATE TABLE orders (id INTEGER PRIMARY KEY)");
         await ExecuteAsync(app, transaction, "INSERT INTO orders VALUES (1)");
 
-        var first = await store.CreateJobInTransactionAsync(Tagged(), transaction, "client", Ct);
-        var second = await store.CreateJobInTransactionAsync(Tagged(), transaction, "client", Ct);
+        var first = await store.CreateJobAsync(Tagged(), transaction, "client", Ct);
+        var second = await store.CreateJobAsync(Tagged(), transaction, "client", Ct);
         await ExecuteAsync(app, transaction, "INSERT INTO orders VALUES (2)");
         await transaction.CommitAsync(Ct);
 

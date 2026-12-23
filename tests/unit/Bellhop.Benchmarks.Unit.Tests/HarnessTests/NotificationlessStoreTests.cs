@@ -22,7 +22,7 @@ public sealed class NotificationlessStoreTests
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         var wait = store.WaitForWorkAsync(cts.Token);
-        await store.CreateJobAsync(new NewJob("bench-job", "{}", "default"), _node, ct);
+        await store.CreateJobAsync(new NewJob("bench-job", "{}", "default"), null, _node, ct);
         await Task.Delay(_settle, ct);
 
         wait.IsCompleted.Should().BeFalse();
@@ -109,7 +109,7 @@ public sealed class NotificationlessStoreTests
 
         // The in-memory store checks its arguments before it returns a task, so the throw is synchronous, where
         // reflection would wrap it in a TargetInvocationException.
-        Action noJob = () => _ = store.CreateJobAsync(null!, _node, ct);
+        Action noJob = () => _ = store.CreateJobAsync(null!, null, _node, ct);
         Action blankIndex = () => _ = store.CountAsync(string.Empty, "value", ct);
 
         noJob.Should().ThrowExactly<ArgumentNullException>().WithParameterName("job");
@@ -136,7 +136,7 @@ public sealed class NotificationlessStoreTests
         var ct = TestContext.Current.CancellationToken;
         var store = NotificationlessStore.Wrap(_inner);
 
-        var created = await store.CreateJobAsync(new NewJob("bench-job", "{}", "default"), _node, ct);
+        var created = await store.CreateJobAsync(new NewJob("bench-job", "{}", "default"), null, _node, ct);
         var read = await store.GetJobAsync(created.JobId, ct);
 
         created.Outcome.Should().Be(JobCreationOutcome.Created);
@@ -153,7 +153,7 @@ public sealed class NotificationlessStoreTests
     {
         var ct = TestContext.Current.CancellationToken;
         var store = NotificationlessStore.Wrap(_inner);
-        var created = await _inner.CreateJobAsync(new NewJob("bench-job", "{}", "default"), _node, ct);
+        var created = await _inner.CreateJobAsync(new NewJob("bench-job", "{}", "default"), null, _node, ct);
 
         var added = await store.AddAsync(created.JobId, "bench-index", "a", ct);
         var addedAgain = await store.AddAsync(created.JobId, "bench-index", "a", ct);

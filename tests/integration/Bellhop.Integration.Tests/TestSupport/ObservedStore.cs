@@ -257,16 +257,16 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>The job of every CreateJobAsync call that reached this store, in order.</summary>
     public ConcurrentQueue<NewJob> Creates { get; } = new();
 
-    /// <summary>The job and transaction of every CreateJobInTransactionAsync call that reached this store, in order.</summary>
+    /// <summary>The job and transaction of every CreateJobAsync call with one that reached this store, in order.</summary>
     public ConcurrentQueue<(NewJob Job, DbTransaction Transaction)> TransactionalCreates { get; } = new();
 
     /// <summary>
-    /// True makes CreateJobInTransactionAsync store the job with the inner store's CreateJobAsync, as a store with
-    /// transactional enqueue would once the application commits; false passes the call on to the inner store.
+    /// True keeps the transaction from the inner store, which stores the job at once, as a store with transactional
+    /// enqueue would once the application commits; false passes it on.
     /// </summary>
     public bool CreatesInTransactionThroughInner { get; init; }
 
-    /// <summary>Thrown by CreateJobAsync, CreateJobInTransactionAsync, CreateContinuationAsync, CreateChainAsync and CreateBatchAsync instead of storing anything.</summary>
+    /// <summary>Thrown by CreateJobAsync, CreateContinuationAsync, CreateChainAsync and CreateBatchAsync instead of storing anything.</summary>
     public Exception? CreateFailure { get; set; }
 
     /// <summary>Thrown by GetJobAsync, GetJobHistoryAsync and QueryJobsAsync.</summary>
@@ -299,7 +299,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by PromoteDueJobsAsync instead of promoting.</summary>
     public Exception? PromoteFailure { get; set; }
 
-    /// <summary>Awaited by CreateJobAsync, CreateJobInTransactionAsync, CreateContinuationAsync, CreateChainAsync and CreateBatchAsync before they store anything.</summary>
+    /// <summary>Awaited by CreateJobAsync, CreateContinuationAsync, CreateChainAsync and CreateBatchAsync before they store anything.</summary>
     public Task? HoldCreation { get; set; }
 
     /// <summary>Thrown by RecordLaunchAsync instead of recording the launch.</summary>
@@ -431,9 +431,17 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return Capabilities ?? await inner.GetCapabilitiesAsync(ct);
     }
 
-    public async Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    public async Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct)
     {
-        Creates.Enqueue(job);
+        if (transaction is null)
+        {
+            Creates.Enqueue(job);
+        }
+        else
+        {
+            TransactionalCreates.Enqueue((job, transaction));
+        }
+
         if (HoldCreation is { } hold)
         {
             await hold.WaitAsync(ct);
@@ -444,27 +452,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             throw failure;
         }
 
-        var creation = await inner.CreateJobAsync(job, node, ct);
-        return ChangeCreation is { } change ? change(creation) : creation;
-    }
-
-    // The same holds, failures and changes as an ordinary create.
-    public async Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
-    {
-        TransactionalCreates.Enqueue((job, transaction));
-        if (HoldCreation is { } hold)
-        {
-            await hold.WaitAsync(ct);
-        }
-
-        if (CreateFailure is { } failure)
-        {
-            throw failure;
-        }
-
-        var creation = CreatesInTransactionThroughInner
-            ? await inner.CreateJobAsync(job, node, ct)
-            : await inner.CreateJobInTransactionAsync(job, transaction, node, ct);
+        var creation = await inner.CreateJobAsync(job, CreatesInTransactionThroughInner ? null : transaction, node, ct);
         return ChangeCreation is { } change ? change(creation) : creation;
     }
 

@@ -59,7 +59,7 @@ namespace Bellhop.Storage;
 /// released in its <see cref="ResolvedContinuations"/>.
 /// </para>
 /// <para>
-/// Every member that creates a job (<see cref="CreateJobAsync"/>, <see cref="CreateJobInTransactionAsync"/>,
+/// Every member that creates a job (<see cref="CreateJobAsync"/>,
 /// <see cref="CreateJobsAsync"/>, <see cref="CreateContinuationAsync"/>, <see cref="CreateChainAsync"/>,
 /// <see cref="CreateBatchAsync"/>, and <see cref="CreateOccurrenceAsync"/> and <see cref="StartWaitingOccurrencesAsync"/>
 /// for an occurrence's job) stores the job's <see cref="NewJob.Tags"/>, <see cref="NewJob.CorrelationId"/> and
@@ -190,10 +190,23 @@ public interface IJobStore : IJobIndex
     /// can store a second one unless the job has a unique key.
     /// </para>
     /// <para>
+    /// With a <paramref name="transaction"/>, the store writes through it: the job and its history exist, and workers can
+    /// see or claim it, only once that transaction commits. A rollback leaves nothing, and wakes no worker. The store never
+    /// commits, rolls back or disposes the transaction: the application does. While it is open, a unique key it took is
+    /// held against other creates, which wait for it to end; they find the job as the key's holder once it commits, and the
+    /// key free once it rolls back. Every error the database raises inside the transaction aborts it, as PostgreSQL does,
+    /// and the application rolls it back. A transaction the store cannot write through is rejected before anything is
+    /// written through it, and is left usable. Only a store whose capabilities include
+    /// <see cref="StoreCapabilities.TransactionalEnqueue"/> takes one.
+    /// </para>
+    /// <para>
     /// A store that cannot keep something the job asks for throws <see cref="NotSupportedException"/> and stores nothing.
     /// </para>
     /// </remarks>
     /// <param name="job">The job to store.</param>
+    /// <param name="transaction">
+    /// The application's open transaction, on a connection to the store's own database; null = a write of its own.
+    /// </param>
     /// <param name="node">The id of the node that creates it.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
@@ -201,11 +214,18 @@ public interface IJobStore : IJobIndex
     /// holds its unique key, and what the call did to it.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="job"/> or <paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="node"/> is not a valid node id; or the store cannot write through <paramref name="transaction"/>:
+    /// it is not of the store's provider, it has completed (committed, rolled back or disposed) or its connection is not
+    /// open, or its connection is to a database other than the store's. Nothing was written, and the transaction is left
+    /// usable.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The store's current time plus the delay is not a representable time.</exception>
-    /// <exception cref="NotSupportedException">The store cannot keep something the job asks for; nothing was stored.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The store cannot keep something the job asks for, or takes no transaction; nothing was stored.
+    /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct);
+    Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct);
 
     /// <summary>Reads one job. Changes nothing.</summary>
     /// <param name="jobId">The job's id.</param>
@@ -1453,51 +1473,6 @@ public interface IJobStore : IJobIndex
     /// <exception cref="NotSupportedException">The store cannot keep something a step asks for; nothing was stored.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Stores a new job exactly as <see cref="CreateJobAsync"/> does, with the same unique-key, schedule, history and
-    /// outcome rules, but through the application's open <paramref name="transaction"/>: the job and its history exist,
-    /// and workers can see or claim it, only once that transaction commits. A rollback leaves nothing, and no worker is
-    /// woken by a job whose transaction rolls back.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The store never commits, rolls back or disposes the transaction: the application does. While the transaction is
-    /// open, a unique key it took is held against other creates, which wait for the transaction to end; they find the job
-    /// as the key's holder once it commits, and the key free once it rolls back.
-    /// </para>
-    /// <para>
-    /// Every error the database raises inside the transaction aborts it, as PostgreSQL does, and the application rolls it
-    /// back. A transaction the store cannot write through is rejected before anything is written through it, and is left
-    /// usable.
-    /// </para>
-    /// <para>
-    /// Only a store whose capabilities include <see cref="StoreCapabilities.TransactionalEnqueue"/> implements it; any
-    /// other throws <see cref="NotSupportedException"/>.
-    /// </para>
-    /// </remarks>
-    /// <param name="job">The job to store.</param>
-    /// <param name="transaction">The application's open transaction, on a connection to the store's own database.</param>
-    /// <param name="node">The id of the node that creates it.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// The job's id as <see cref="JobCreationOutcome.Created"/>, stored once the transaction commits; otherwise the id of
-    /// the active job that holds its unique key, and what the call did to it, as <see cref="CreateJobAsync"/> returns it.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="job"/>, <paramref name="transaction"/> or <paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="node"/> is not a valid node id; or the store cannot write through <paramref name="transaction"/>:
-    /// it is not of the store's provider, it has completed (committed, rolled back or disposed) or its connection is not
-    /// open, or its connection is to a database other than the store's. Nothing was written, and the transaction is left
-    /// usable.
-    /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException">The store's current time plus the delay is not a representable time.</exception>
-    /// <exception cref="NotSupportedException">
-    /// The store's capabilities do not include <see cref="StoreCapabilities.TransactionalEnqueue"/>, or it cannot keep
-    /// something the job asks for; nothing was stored.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct);
 
     /// <summary>
     /// Sets or removes a concurrency key's Max for every node sharing the store: the most jobs with the key that a claim

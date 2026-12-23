@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
@@ -6,8 +7,8 @@ namespace Bellhop.Tests.Conformance;
 /// <summary>A store that persists no parameters: creates drop the job's, and a run's outcome drops the ones it gives.</summary>
 internal sealed class ParameterDroppingStore(IJobStore inner) : ForwardingJobStore(inner)
 {
-    public override Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) =>
-        base.CreateJobAsync(Dropped(job), node, ct);
+    public override Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct) =>
+        base.CreateJobAsync(Dropped(job), transaction, node, ct);
 
     public override Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct) =>
         base.CreateJobsAsync([.. jobs.Select(Dropped)], node, ct);

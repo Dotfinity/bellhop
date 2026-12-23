@@ -269,15 +269,16 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// One statement decides and writes. The unique index refuses a second active job with the key; when the statement
     /// loses to a create it could not see yet, it runs again and then finds that job as the holder.
     /// </remarks>
-    public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    public Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        return RunCreateJobAsync(job, node, () => Command(_sql.CreateJob), ct);
+        return transaction is null
+            ? RunCreateJobAsync(job, node, () => Command(_sql.CreateJob), ct)
+            : CreateJobInTransactionAsync(job, transaction, node, ct);
     }
 
-    /// <inheritdoc/>
     /// <remarks>
     /// <para>
     /// The transaction must be an <see cref="NpgsqlTransaction"/>. Before it writes, the store reads, in the transaction,
@@ -298,12 +299,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// which is when workers first see the job.
     /// </para>
     /// </remarks>
-    public async Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
+    private async Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(job);
-        ArgumentNullException.ThrowIfNull(transaction);
-        JobTransition.RequireNode(node, nameof(node));
-        ct.ThrowIfCancellationRequested();
         if (transaction is not NpgsqlTransaction npgsql)
         {
             throw new ArgumentException(

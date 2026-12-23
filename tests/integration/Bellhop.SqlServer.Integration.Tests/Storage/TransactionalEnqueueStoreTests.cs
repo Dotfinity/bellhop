@@ -43,7 +43,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         await using var app = await db.OpenAsync();
         await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
 
-        var creation = await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct);
+        var creation = await store.CreateJobAsync(Plain(), transaction, "client", Ct);
 
         creation.Outcome.Should().Be(JobCreationOutcome.Created);
         (await other.GetJobAsync(creation.JobId, Ct).WaitAsync(_noWait, Ct)).Should().BeNull("another session cannot see an uncommitted job, and does not wait for it");
@@ -68,7 +68,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         await using var app = await db.OpenAsync();
         await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
-        var creation = await store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct);
+        var creation = await store.CreateJobAsync(Plain(_key), transaction, "client", Ct);
 
         await transaction.RollbackAsync(Ct);
 
@@ -90,7 +90,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         await using var app = await db.OpenAsync();
         await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
 
-        var creation = await store.CreateJobInTransactionAsync(Plain(delay: TimeSpan.FromDays(1)), transaction, "client", Ct);
+        var creation = await store.CreateJobAsync(Plain(delay: TimeSpan.FromDays(1)), transaction, "client", Ct);
         (await store.GetJobAsync(creation.JobId, Ct)).Should().BeNull();
         await transaction.CommitAsync(Ct);
 
@@ -107,7 +107,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         await using var app = await db.OpenAsync();
         await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
-        var creation = await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct);
+        var creation = await store.CreateJobAsync(Plain(), transaction, "client", Ct);
 
         await db.KillAsync(app.ServerProcessId);
 
@@ -125,7 +125,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         using var transaction = new ForeignTransaction();
 
-        var refused = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+        var refused = await FluentActions.Awaiting(() => store.CreateJobAsync(Plain(), transaction, "client", Ct))
             .Should().ThrowAsync<ArgumentException>()
             .WithMessage("The transaction is a Bellhop.Storage.Conformance.Checks.ForeignTransaction, but the SQL Server store writes only through a SqlTransaction*nothing was written*");
 
@@ -150,7 +150,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         await using var app = await elsewhere.OpenAsync();
         await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
 
-        await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+        await FluentActions.Awaiting(() => store.CreateJobAsync(Plain(), transaction, "client", Ct))
             .Should().ThrowAsync<ArgumentException>().WithMessage("The transaction is on a connection to a different database*nothing was written*");
 
         await using (var command = new SqlCommand("CREATE TABLE orders (id int PRIMARY KEY); INSERT INTO orders VALUES (1);", app, transaction))
@@ -191,7 +191,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
                 break;
         }
 
-        await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+        await FluentActions.Awaiting(() => store.CreateJobAsync(Plain(), transaction, "client", Ct))
             .Should().ThrowAsync<ArgumentException>().WithMessage("The transaction has completed*nothing was written*");
         (await db.ScalarAsync<int>("SELECT COUNT(*) FROM bellhop.jobs")).Should().Be(0);
         await transaction.DisposeAsync();
@@ -207,8 +207,8 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         await using var app = await db.OpenAsync();
         await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
 
-        var first = await store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct);
-        var second = await store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct);
+        var first = await store.CreateJobAsync(Plain(_key), transaction, "client", Ct);
+        var second = await store.CreateJobAsync(Plain(_key), transaction, "client", Ct);
         await transaction.CommitAsync(Ct);
 
         (first.Outcome, second.Outcome, second.JobId).Should().Be((JobCreationOutcome.Created, JobCreationOutcome.Duplicate, first.JobId));
@@ -229,7 +229,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         await using var outsider = db.CreateStore(applicationName: "outsider");
         await using var app = await db.OpenAsync();
         await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
-        var inside = await store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct);
+        var inside = await store.CreateJobAsync(Plain(_key), transaction, "client", Ct);
 
         var outside = Task.Run(() => outsider.CreateJobAsync(Plain(_key), "other", Ct), Ct);
         await Polling.UntilAsync(async () => (await db.BlockedByAsync(app.ServerProcessId)).Count > 0, "the outside create waits on the key the transaction took");
@@ -279,7 +279,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         await db.ExecuteAsync("CREATE TABLE dbo.orders (id int PRIMARY KEY);");
         await using var holderSession = await db.OpenAsync();
         await using var holding = (SqlTransaction)await holderSession.BeginTransactionAsync(Ct);
-        var holder = await store.CreateJobInTransactionAsync(Plain(_key), holding, "client", Ct);
+        var holder = await store.CreateJobAsync(Plain(_key), holding, "client", Ct);
         await using var app = await db.OpenAsync();
         if (xactAbort)
         {
@@ -293,7 +293,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
             await order.ExecuteNonQueryAsync(Ct);
         }
 
-        var create = Task.Run(() => store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct), Ct);
+        var create = Task.Run(() => store.CreateJobAsync(Plain(_key), transaction, "client", Ct), Ct);
         await Polling.UntilAsync(async () => (await db.BlockedByAsync(holderSession.ServerProcessId)).Count > 0, "the create waits for the other transaction's key");
         await holding.CommitAsync(Ct);
 
@@ -329,7 +329,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         await using var holderSession = await db.OpenAsync();
         await using var holding = (SqlTransaction)await holderSession.BeginTransactionAsync(Ct);
-        var holder = await store.CreateJobInTransactionAsync(Plain(_key), holding, "client", Ct);
+        var holder = await store.CreateJobAsync(Plain(_key), holding, "client", Ct);
         await using var app = await db.OpenAsync();
         // Not a parameter: SqlClient would run the command through sp_executesql, and the setting would end with it.
         await using (var set = new SqlCommand($"SET LANGUAGE N'{language}'; SELECT @@LANGUAGE;", app))
@@ -338,7 +338,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         }
 
         await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
-        var create = Task.Run(() => store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct), Ct);
+        var create = Task.Run(() => store.CreateJobAsync(Plain(_key), transaction, "client", Ct), Ct);
         await Polling.UntilAsync(async () => (await db.BlockedByAsync(holderSession.ServerProcessId)).Count > 0, "the create waits for the other transaction's key");
         await holding.CommitAsync(Ct);
 
@@ -386,7 +386,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
 
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var tagged = new NewJob("PlainJob", _payload, "default", uniqueKey: _key, tags: ["blue"], correlationId: "order-7");
-        var create = store.CreateJobInTransactionAsync(tagged, transaction, "client", cancel.Token);
+        var create = store.CreateJobAsync(tagged, transaction, "client", cancel.Token);
         await Polling.UntilAsync(async () => (await db.BlockedByAsync(blocker.ServerProcessId)).Count > 0, $"the create waits to write {blockedTable}");
         await cancel.CancelAsync();
 
@@ -426,7 +426,7 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         await using var app = await db.OpenAsync();
         await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
 
-        (await store.CreateJobInTransactionAsync(Plain(_key), transaction, "client", Ct))
+        (await store.CreateJobAsync(Plain(_key), transaction, "client", Ct))
             .Should().BeEquivalentTo(new JobCreation(enqueued, JobCreationOutcome.Duplicate));
 
         var claimed = await worker.ClaimJobAsync(Claim(), Ct).WaitAsync(_noWait, Ct);

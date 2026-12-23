@@ -74,7 +74,7 @@ public sealed class ThrottleKeyRoundTripStoreTests(PostgresServer server)
                 await using (var app = await db.OpenAsync())
                 {
                     await using var transaction = await app.BeginTransactionAsync(Ct);
-                    var created = (await store.CreateJobInTransactionAsync(Job(throttled), transaction, "client", Ct)).JobId;
+                    var created = (await store.CreateJobAsync(Job(throttled), transaction, "client", Ct)).JobId;
                     await transaction.CommitAsync(Ct);
                     return created;
                 }

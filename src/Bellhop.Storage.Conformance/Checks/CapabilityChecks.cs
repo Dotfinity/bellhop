@@ -32,7 +32,7 @@ internal static class CapabilityChecks
         JobCreation creation;
         await using (var transaction = await conformance.BeginTransactionAsync(Ct))
         {
-            creation = await store.CreateJobInTransactionAsync(Job(), transaction, "client", Ct);
+            creation = await store.CreateJobAsync(Job(), transaction, "client", Ct);
 
             creation.Outcome.Should().Be(JobCreationOutcome.Created);
             (await store.GetJobAsync(creation.JobId, Ct)).Should().BeNull("the job exists only once its transaction commits");
@@ -55,7 +55,7 @@ internal static class CapabilityChecks
         JobCreation creation;
         await using (var transaction = await conformance.BeginTransactionAsync(Ct))
         {
-            creation = await store.CreateJobInTransactionAsync(Job(Key), transaction, "client", Ct);
+            creation = await store.CreateJobAsync(Job(Key), transaction, "client", Ct);
             creation.Outcome.Should().Be(JobCreationOutcome.Created);
             await transaction.RollbackAsync(Ct);
         }
@@ -71,7 +71,7 @@ internal static class CapabilityChecks
     {
         await using var transaction = new ForeignTransaction();
 
-        await FluentActions.Awaiting(() => conformance.Store.CreateJobInTransactionAsync(Job(), transaction, "client", Ct))
+        await FluentActions.Awaiting(() => conformance.Store.CreateJobAsync(Job(), transaction, "client", Ct))
             .Should().ThrowAsync<NotSupportedException>("only a store that reports TransactionalEnqueue implements it");
 
         (await conformance.ReadAllJobsAsync(Ct)).Should().BeEmpty();

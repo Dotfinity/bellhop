@@ -293,10 +293,7 @@ internal sealed class DisposableJobStore(StoreCapabilities capabilities = StoreC
 
     public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => Task.FromResult(capabilities);
 
-    public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
-
-    public Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct) =>
-        throw new NotSupportedException("This store keeps no jobs.");
+    public Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
 
     public Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct) =>
         throw new NotSupportedException("This store keeps no jobs.");

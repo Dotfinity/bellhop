@@ -32,7 +32,7 @@ public sealed class MyStoreJobCountsTests : JobCountsConformance
 
     private static async Task<ClaimedJob> ClaimedAsync(IJobStore store, CancellationToken ct)
     {
-        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", ct)).JobId;
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), null, "client", ct)).JobId;
         return (await store.ClaimJobByIdAsync(id, "node-a", TimeSpan.FromMinutes(1), ct)).Claimed!;
     }
 }

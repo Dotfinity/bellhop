@@ -130,7 +130,7 @@ public sealed class UniqueKeyStoreTests(SqlServerServer server)
         await db.ExecuteAsync($"UPDATE bellhop.jobs SET state = {(int)JobState.Succeeded} WHERE id = {Number(finished)}");
         await using var app = await db.OpenAsync();
         await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
-        var holder = await store.CreateJobInTransactionAsync(Keyed(), transaction, "client", Ct);
+        var holder = await store.CreateJobAsync(Keyed(), transaction, "client", Ct);
 
         var requeue = Task.Run(() => localised.RequeueJobAsync(finished, "admin", requiredState: null, Ct), Ct);
         await Polling.UntilAsync(async () => (await db.BlockedByAsync(app.ServerProcessId)).Count > 0, "the requeue waits on the key the transaction took");

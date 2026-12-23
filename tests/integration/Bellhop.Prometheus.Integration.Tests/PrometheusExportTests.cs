@@ -31,7 +31,7 @@ public sealed class PrometheusExportTests
         var store = new InMemoryJobStore(clock);
 
         // A job a crashed node had claimed, so this node recovers it once its lease has expired: an interruption.
-        var crashed = (await store.CreateJobAsync(new NewJob("Succeeds", "{}", "default"), "client", Ct)).JobId;
+        var crashed = (await store.CreateJobAsync(new NewJob("Succeeds", "{}", "default"), null, "client", Ct)).JobId;
         await store.ClaimJobAsync(new JobClaim("crashed-node", ["default"], ["Succeeds"], TimeSpan.FromSeconds(30)), Ct);
 
         var builder = WebApplication.CreateBuilder();

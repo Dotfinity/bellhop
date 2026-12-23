@@ -73,10 +73,10 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.GetCapabilitiesAsync(ct);
     }
 
-    public virtual Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    public virtual Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct)
     {
         Called(nameof(CreateJobAsync));
-        return Inner.CreateJobAsync(job, node, ct);
+        return Inner.CreateJobAsync(job, transaction, node, ct);
     }
 
     public virtual Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct)
@@ -362,12 +362,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
     {
         Called(nameof(CreateChainAsync));
         return Inner.CreateChainAsync(steps, node, ct);
-    }
-
-    public virtual Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
-    {
-        Called(nameof(CreateJobInTransactionAsync));
-        return Inner.CreateJobInTransactionAsync(job, transaction, node, ct);
     }
 
     public virtual Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct)

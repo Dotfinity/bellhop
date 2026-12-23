@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
@@ -24,11 +25,18 @@ internal sealed partial class RedisJobStore
     /// sequence and the holder of the job's unique key to name the keys the script writes, and reads again when another
     /// create changed them meanwhile. An enqueued job is published on its queue's wake channel and the namespace's.
     /// </remarks>
-    public async Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    public async Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
+        if (transaction is not null)
+        {
+            throw new NotSupportedException(
+                $"The store {GetType().FullName} does not support transactional enqueue " +
+                $"({nameof(StoreCapabilities)}.{nameof(StoreCapabilities.TransactionalEnqueue)}): Redis cannot take part in the " +
+                "application's database transaction, so a job cannot be created inside one on it, and nothing was stored.");
+        }
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);

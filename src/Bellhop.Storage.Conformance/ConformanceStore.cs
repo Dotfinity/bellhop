@@ -66,7 +66,7 @@ public abstract class ConformanceStore : IAsyncDisposable
 
     /// <summary>
     /// Begins a transaction on a connection of its own to the store's database, as an application begins one to create a
-    /// job in it (<see cref="IJobStore.CreateJobInTransactionAsync"/>). The suite asks it only of a store that reports
+    /// job in it (<see cref="IJobStore.CreateJobAsync"/>). The suite asks it only of a store that reports
     /// <see cref="StoreCapabilities.TransactionalEnqueue"/>, and commits or rolls back and disposes the transaction itself;
     /// the connection is this instance's to dispose.
     /// </summary>

@@ -88,6 +88,10 @@ Status: in progress
    - `NotificationDuty.FindLostTakeAsync` is gone (row 11b of the backlog): the node's next pass gets that lease. A node that
      stops before that pass leaves the lease to expire, so the next holder starts up to one LeaseDuration later.
    - An expired lease still always gets a new token, so a write prepared under the old one cannot land.
+8. **`CreateJobAsync` takes the application's transaction, replacing `CreateJobInTransactionAsync`.** Its contract was "exactly as
+   `CreateJobAsync`, but through the transaction", and the client chose between two calls with one meaning. A null transaction
+   is a write of its own. The client still refuses a transaction on a store without the capability before it reaches the store,
+   and the conformance suite checks that such a store refuses one, so none can silently ignore it.
 
 ### Stopped
 
@@ -95,3 +99,8 @@ Status: in progress
   jobs committed would lose the answer, and a node logs each job retention removed exactly once. A call that takes batches only
   when no job has expired would never reach them on a store where jobs expire all the time. So nothing joins them either: the
   removals of misses and of node samples stay as they are.
+- **One member for every create.** The plan merged the remaining forms (many jobs, a continuation, a chain, a batch) into
+  `CreateJobsAsync(NewJobs)`. Read side by side, the forms share no more than a dispatch to the methods each store has today:
+  they lock different rows, resolve different states and answer different things. One contract would have said "for a chain" or
+  "for a batch" in most sentences, with an answer whose fields belong to one form each. That is a bag of options, not a
+  simplification.

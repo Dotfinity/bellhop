@@ -147,7 +147,6 @@ public sealed class TransactionalEnqueueTests
     [Theory]
     [InlineData("none")]
     [InlineData("null job")]
-    [InlineData("null transaction")]
     [InlineData("invalid node")]
     [InlineData("cancelled")]
     [Trait("Req", "REQ-153")]
@@ -159,19 +158,15 @@ public sealed class TransactionalEnqueueTests
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
         var job = fault == "null job" ? null! : new NewJob("PlainJob", "{}", "default");
-        var passed = fault == "null transaction" ? null! : transaction;
         var node = fault == "invalid node" ? " " : "node-1";
         var ct = fault == "cancelled" ? cancelled.Token : Ct;
 
-        var call = () => store.CreateJobInTransactionAsync(job, passed, node, ct);
+        var call = () => store.CreateJobAsync(job, transaction, node, ct);
 
         switch (fault)
         {
             case "null job":
                 (await call.Should().ThrowAsync<ArgumentNullException>()).Which.ParamName.Should().Be("job");
-                break;
-            case "null transaction":
-                (await call.Should().ThrowAsync<ArgumentNullException>()).Which.ParamName.Should().Be("transaction");
                 break;
             case "invalid node":
                 (await call.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("node");

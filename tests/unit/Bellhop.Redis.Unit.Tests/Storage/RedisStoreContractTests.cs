@@ -56,7 +56,7 @@ public sealed class RedisStoreContractTests
         await using var store = UnreachableStore();
         await using var transaction = new ForeignTransaction();
 
-        var refusal = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(new NewJob("PlainJob", "{}", "default"), transaction, "client", Ct))
+        var refusal = await FluentActions.Awaiting(() => store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), transaction, "client", Ct))
             .Should().ThrowAsync<NotSupportedException>();
 
         refusal.Which.Message.Should().StartWith("The store Bellhop.Redis.Storage.RedisJobStore does not support transactional enqueue (StoreCapabilities.TransactionalEnqueue)")

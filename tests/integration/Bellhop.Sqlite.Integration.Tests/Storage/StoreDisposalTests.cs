@@ -18,7 +18,7 @@ public sealed class StoreDisposalTests
     {
         "GetJobAsync",
         "CreateJobAsync",
-        "CreateJobInTransactionAsync",
+        "CreateJobAsync in a transaction",
         "MigrateAsync",
         "ForNamespace GetJobAsync",
         "ForNamespace CreateJobAsync",
@@ -45,7 +45,7 @@ public sealed class StoreDisposalTests
         {
             "GetJobAsync" => () => store.GetJobAsync(id, Ct),
             "CreateJobAsync" => () => store.CreateJobAsync(Plain(), "client", Ct),
-            "CreateJobInTransactionAsync" => () => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct),
+            "CreateJobAsync in a transaction" => () => store.CreateJobAsync(Plain(), transaction, "client", Ct),
             "MigrateAsync" => () => store.MigrateAsync(Ct),
             "ForNamespace GetJobAsync" => () => other.GetJobAsync(id, Ct),
             _ => () => other.CreateJobAsync(Plain(), "client", Ct),
