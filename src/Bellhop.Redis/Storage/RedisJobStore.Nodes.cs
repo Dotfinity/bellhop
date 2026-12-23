@@ -94,17 +94,16 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One ZRANGE of the registry's last rank, its newest entry, as the registry scores each node by its latest
-    /// heartbeat; an entry older than StaleNodeAge counts as none, as <see cref="GetNodesAsync"/> leaves it out.
+    /// One ZRANGE of the last rank of the namespace's heartbeats. Not of the registry, which <see cref="GetNodesAsync"/>
+    /// reads: a namespace whose workers are all older than StaleNodeAge would then read as one that never had any.
     /// </remarks>
     public async Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        var newest = await database.SortedSetRangeByRankWithScoresAsync(_keys.Nodes, -1, -1).ConfigureAwait(false);
-        return newest.Length == 0 || (long)newest[0].Score < now - _staleNodeAge ? null : RedisText.Time((long)newest[0].Score);
+        var newest = await database.SortedSetRangeByRankWithScoresAsync(_keys.NodeHeartbeats, -1, -1).ConfigureAwait(false);
+        return newest.Length == 0 ? null : RedisText.Time((long)newest[0].Score);
     }
 
     /// <inheritdoc/>

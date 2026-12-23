@@ -131,7 +131,7 @@ The table follows these conventions:
 | `<prefix>{_shared}{<namespace>}:misses:recorded` | sorted set | the namespace's miss records, which retention removes; members: their ids; score: the time they were recorded | the write-recurring and remove-misses scripts |
 | `<prefix>{_shared}{<namespace>}:misses:records` | hash | the namespace's miss records: field the record's id, value the record, as "Recurring jobs" below lays it out | the write-recurring and remove-misses scripts |
 | `<prefix>{_shared}{<namespace>}:nodes` | sorted set | the node registry; members: node ids; score: the node's last heartbeat. A node whose last heartbeat is older than StaleNodeAge is removed by the next heartbeat of any node, up to 500 such nodes a heartbeat | heartbeat scripts |
-| `<prefix>{_shared}{<namespace>}:node-heartbeats` | sorted set | members: node ids; score: the node's last heartbeat, kept for 31 days after it (the longest NodeLostAfter and a day), also once the registry let the node go, for the rules that watch lost nodes | heartbeat scripts |
+| `<prefix>{_shared}{<namespace>}:node-heartbeats` | sorted set | members: node ids; score: the node's last heartbeat, kept for 31 days after it (the longest NodeLostAfter and a day), also once the registry let the node go, for the rules that watch lost nodes and the time the last worker was seen | heartbeat scripts |
 | `<prefix>{_shared}{<namespace>}:node:<node>` | hash | one node's record: fields `heartbeat` (its last heartbeat), `names` (the job names it has handlers for, packed), `recurring` (its recurring jobs, packed as name and hash pairs) and `stopped` (when it stopped cleanly); it expires 31 days after the node's last heartbeat | heartbeat scripts |
 | `<prefix>{_shared}{<namespace>}:concurrency:<key>:holders` | sorted set | the namespace's Processing jobs that hold the concurrency key; score: the job's sequence number, so the throttles page lists the first by rank | claim scripts, and the scripts that end a run |
 | `<prefix>{_shared}{<namespace>}:concurrency:<key>:waiting` | sorted set | the namespace's Enqueued jobs of the concurrency key; score: the time the job last entered Enqueued, as in `enqueued` | the scripts that move jobs into or out of Enqueued ("Throttle keys" below) |
@@ -585,7 +585,7 @@ The nodes page pages the nodes seen in its window instead:
 2. It chooses the page among them by code point.
 3. It reads the page's node records.
 
-The samples of a page's nodes are read from each node's own `node-samples:node:<node>` ([Node samples](#node-samples)), never from every node's. The overview's latest heartbeat is one `ZRANGE` of the registry's last rank.
+The samples of a page's nodes are read from each node's own `node-samples:node:<node>` ([Node samples](#node-samples)), never from every node's. The overview's latest heartbeat is one `ZRANGE` of the last rank of `node-heartbeats`, not of the registry, so it is still read once every worker is older than StaleNodeAge.
 
 A reset erases the three sets of names with the rest of the store, and the writes after it enter the names again.
 

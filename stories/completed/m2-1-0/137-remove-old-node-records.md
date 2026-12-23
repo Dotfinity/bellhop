@@ -60,8 +60,10 @@ the two core ones passed. The other core failure and the Redis harness's check o
 parent commit too;
 `stories/bugs-to-fix.md` has both.
 
-### Follow-up
+### Follow-up: the no-worker banner on Redis
 
-- On Redis, `GetLatestHeartbeatAsync` reads the routing registry and answers null once StaleNodeAge (60 seconds) has passed.
-  Read from the code, not run: the no-worker banner then shows after 1 minute instead of NodeLostAfter's 5, and says that
-  no worker has ever connected. The set of heartbeats, kept for 31 days, has the time.
+Fixed in a commit of its own (2026-12-23). `GetLatestHeartbeatAsync` read the routing registry and answered null once
+StaleNodeAge (60 seconds) had passed. The banner (dashboard REQ-341) then showed after 1 minute instead of NodeLostAfter's
+5, and said that no worker had ever connected. It now reads `node-heartbeats`, which every release has written and whose
+newest entry only a newer heartbeat can remove. The new check in `NodeSampleConformance` failed on Redis before the fix.
+`GetNodesAsync` still leaves such nodes out there: routing counts on it.

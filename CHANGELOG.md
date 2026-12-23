@@ -60,6 +60,7 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
 
 - **On SQL Server, the jobs that a recurring job's start cancels or supersedes are recorded at the time of that start.** Their history showed a slightly later time than the job that replaced them.
 - **PostgreSQL, SQL Server and SQLite no longer keep a record of every worker process that ever started.** A node has a new id at each start, and its record in the `nodes` table was never deleted, so the table grew with every restart and deploy. A worker's heartbeat now removes its namespace's records whose last heartbeat is more than 31 days old, up to 500 at a time, as the Redis store already did. The first heartbeats after an upgrade work off what has built up. No migration is needed.
+- **On Redis, the dashboard's no-worker banner says when the last worker was seen.** One minute after the last worker's heartbeat (`StaleNodeAge`), the banner appeared and said that no worker had ever connected. It now appears after `NodeLostAfter` (5 minutes by default), as on the other stores, with the time the last worker was seen. `NodeSampleConformance` checks that `GetLatestHeartbeatAsync` answers however long ago the heartbeat was.
 
 ### Security
 

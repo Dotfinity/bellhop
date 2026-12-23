@@ -141,6 +141,17 @@ public abstract class NodeSampleConformance : StoreConformance
             StoreCapabilities.Namespaces);
 
     /// <summary>
+    /// The latest heartbeat is still read once no worker has run for days, or for longer than records are kept, so a
+    /// namespace whose last worker is gone never reads as one that had none.
+    /// </summary>
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "TECH-31")]
+    [Trait("Req", "REQ-341")]
+    public Task LatestHeartbeat_IsStillRead_HoweverLongAgoItWas() =>
+        StoreCheckAsync(LatestHeartbeat_IsStillRead_HoweverLongAgoItWasAsync);
+
+    /// <summary>
     /// Heartbeats from several nodes at once, each of a node whose own record is old, remove the other old records and
     /// never the record of a node among them.
     /// </summary>

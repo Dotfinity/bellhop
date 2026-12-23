@@ -1735,9 +1735,10 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct);
 
     /// <summary>
-    /// Reads the latest heartbeat among the node records <see cref="GetNodesAsync(CancellationToken)"/> reads that count
-    /// as the store namespace's (<see cref="NodeRecord.BelongsTo"/>), stopped nodes' included: whether a worker runs, and
-    /// when one was last seen. Changes nothing.
+    /// Reads the latest heartbeat among the node records that count as the store namespace's
+    /// (<see cref="NodeRecord.BelongsTo"/>), stopped nodes' included: whether a worker runs, and when one was last seen.
+    /// It is read however long ago it was, also once a store leaves its node out of
+    /// <see cref="GetNodesAsync(CancellationToken)"/>. Changes nothing.
     /// </summary>
     /// <remarks>The read costs one seek however many nodes the store has records of, through what it keeps them by.</remarks>
     /// <param name="ct">Cancels the call.</param>

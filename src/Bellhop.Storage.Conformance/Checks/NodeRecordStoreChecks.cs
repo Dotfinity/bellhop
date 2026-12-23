@@ -49,6 +49,22 @@ internal static class NodeRecordStoreChecks
         (await SeenAsync(a)).Should().Equal(["a-live"]);
     }
 
+    public static async Task LatestHeartbeat_IsStillRead_HoweverLongAgoItWasAsync(ConformanceStore s)
+    {
+        await HeartbeatAsync(s.Store, "earlier");
+        await s.PassTimeAsync(_hour, Ct);
+        await HeartbeatAsync(s.Store, "last");
+
+        foreach (var silence in new[] { TimeSpan.FromMinutes(2), TimeSpan.FromDays(2), _kept })
+        {
+            await s.PassTimeAsync(silence, Ct);
+            // Read again each time: a store may let time pass by moving its stored times back.
+            var seen = await s.Store.GetSeenNodePageAsync(ConformanceTime.Start.AddYears(-20), null, null, 1000, Ct);
+            var last = seen.Single(n => n.Node == "last").Record!.LastHeartbeatAt;
+            (await s.Store.GetLatestHeartbeatAsync(Ct)).Should().Be(last, "no worker has run for another {0}, and the last one can still be shown", silence);
+        }
+    }
+
     public static async Task HeartbeatsAtOnce_RemoveTheOldRecords_AndKeepEveryNodeThatSentOneAsync(
         ConformanceStore s, IReadOnlyList<IJobStore> nodes, int callers, int rounds)
     {
