@@ -241,7 +241,6 @@ internal static class PagedReadStoreChecks
         await store.SetQueuePausedAsync("q-resumed", true, Ct);
         await store.SetQueuePausedAsync("q-resumed", false, Ct);
 
-        var depths = await store.GetQueueDepthsAsync(Ct);
         var settings = (await store.GetProcessingControlsAsync(Ct)).Queues.ToDictionary(q => q.Name, StringComparer.Ordinal);
         await ShouldPageAsync(
             (after, count) => store.GetQueuesAsync(after, count, Ct),
@@ -252,13 +251,12 @@ internal static class PagedReadStoreChecks
                 new QueueSummary
                 {
                     Name = queue.Name,
-                    Depth = depths.GetValueOrDefault(queue.Name),
+                    Depth = queue.Name == queues[0] ? 2 : queues.Contains(queue.Name) ? 1 : 0,
                     IsPaused = settings.GetValueOrDefault(queue.Name)?.IsPaused ?? false,
                     ConcurrencyLimit = settings.GetValueOrDefault(queue.Name)?.ConcurrencyLimit,
                 },
-                "{0} has the depth GetQueueDepthsAsync counts and the settings GetProcessingControlsAsync reads",
+                "{0} has the depth of its enqueued jobs and the settings GetProcessingControlsAsync reads",
                 what));
-        (await store.GetQueuesAsync(null, MaxCount, Ct)).Single(q => q.Name == queues[0]).Depth.Should().Be(2);
     }
 
     public static async Task SamplesOfNodes_AreThoseOfTheNodesNamed_OrderedByNodeThenTimeAsync(IJobStore store)

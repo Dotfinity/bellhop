@@ -27,6 +27,10 @@ internal static class StoreReads
         }
     }
 
+    /// <summary>Each queue that has an enqueued job, with how many it has.</summary>
+    public static async Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(this IJobStore store, CancellationToken ct) =>
+        (await store.GetQueuesAsync(null, 1000, ct)).Where(q => q.Depth > 0).ToDictionary(q => q.Name, q => q.Depth, StringComparer.Ordinal);
+
     /// <summary>Every occurrence of the recurring job named, oldest first.</summary>
     public static async Task<IReadOnlyList<RecurringOccurrence>> AllOccurrencesAsync(this IJobStore store, string recurringJobName, CancellationToken ct) =>
         [.. (await store.GetOccurrencesAsync(recurringJobName, int.MaxValue, ct)).Select(run => run.Occurrence).Reverse()];

@@ -141,8 +141,6 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
     public Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
         inner.ClaimJobByIdAsync(jobId, node, leaseDuration, ct);
 
-    public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) => inner.GetQueueDepthsAsync(ct);
-
     public Task WaitForWorkAsync(CancellationToken ct) => inner.WaitForWorkAsync(ct);
 
     public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) => inner.GetJobCountsAsync(window, ct);
@@ -226,8 +224,6 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
         inner.GetSeenNodePageAsync(heartbeatSince, sampleSince, after, maxCount, ct);
     public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct) => inner.GetLatestHeartbeatAsync(ct);
     public Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct) => inner.GetRecurringJobAsync(name, ct);
-
-
 
 
 

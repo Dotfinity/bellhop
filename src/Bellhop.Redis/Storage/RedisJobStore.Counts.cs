@@ -44,20 +44,6 @@ internal sealed partial class RedisJobStore
         return new JobCounts(RedisText.Time(now), window, byState, (long)reply[states.Length], (long)reply[states.Length + 1]);
     }
 
-    /// <inheritdoc/>
-    /// <remarks>
-    /// Three round trips: the namespace's queues, each queue's priorities, and the length of each of their ready lists,
-    /// whose sum is the queue's depth. The reads take no job's hash, so their cost follows the number of queues and
-    /// priorities, not of jobs.
-    /// </remarks>
-    public async Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        return await QueueDepthsAsync(database, _keys).ConfigureAwait(false);
-    }
-
     /// <summary>The Enqueued jobs of each of a namespace's queues that has any, from the lengths of its ready lists.</summary>
     private static async Task<Dictionary<string, long>> QueueDepthsAsync(IDatabaseAsync database, RedisKeys keys)
     {
@@ -98,8 +84,8 @@ internal sealed partial class RedisJobStore
     /// <remarks>
     /// The queues come from the namespace's queues in byte order, a page at a time by the page-names script, merged with
     /// the queues that have a setting, read with the processing controls in one HGETALL, which the operators' settings
-    /// bound; each step's depths are read from the ready lists of its queues alone, as
-    /// <see cref="GetQueueDepthsAsync"/> reads them. A queue every job of the namespace has left, and that has no setting,
+    /// bound; each step's depths are read from the ready lists of its queues alone, so their cost
+    /// follows the number of queues and priorities, not of jobs. A queue every job of the namespace has left, and that has no setting,
     /// is passed over, so a page may read past such queues. Names are compared by Unicode code point, the byte order of
     /// their UTF-8 text. A queue whose jobs were all created by a build of the layout before the names' set is not in it
     /// until a job is created in it again.

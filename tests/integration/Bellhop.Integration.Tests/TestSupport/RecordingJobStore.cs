@@ -245,9 +245,6 @@ public sealed class RecordingJobStore : IJobStore
     public Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
         Task.FromResult(new JobClaimById(JobClaimByIdOutcome.NotEnqueued));
 
-    public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) =>
-        Record<IReadOnlyDictionary<string, long>>(nameof(GetQueueDepthsAsync));
-
     // Never completes, and is not recorded: an idle node waits on it between polls.
     public Task WaitForWorkAsync(CancellationToken ct) => new TaskCompletionSource().Task.WaitAsync(ct);
 
@@ -317,7 +314,6 @@ public sealed class RecordingJobStore : IJobStore
     public Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct) => Task.FromResult<ApiKeyInfo?>(null);
     public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<SeenNode>>([]);
     public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct) => Task.FromResult<DateTimeOffset?>(null);
-
 
 
 

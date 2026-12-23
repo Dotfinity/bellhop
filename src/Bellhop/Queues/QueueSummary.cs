@@ -12,8 +12,8 @@ public sealed class QueueSummary
     public required string Name { get; init; }
 
     /// <summary>
-    /// Gets how many of the store namespace's jobs are <see cref="Jobs.JobState.Enqueued"/> in the queue, as
-    /// <see cref="IJobStore.GetQueueDepthsAsync"/> counts them: those its pause or its limit holds back included; 0 for a
+    /// Gets how many of the store namespace's jobs are <see cref="Jobs.JobState.Enqueued"/> in the queue:
+    /// those its pause or its limit holds back included; 0 for a
     /// queue listed for its settings alone.
     /// </summary>
     public required long Depth { get; init; }

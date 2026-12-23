@@ -847,8 +847,6 @@ public sealed class EnqueueTests
         public Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
             _inner.ClaimJobByIdAsync(jobId, node, leaseDuration, ct);
 
-        public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) => _inner.GetQueueDepthsAsync(ct);
-
         public Task WaitForWorkAsync(CancellationToken ct) => _inner.WaitForWorkAsync(ct);
 
         public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) => _inner.GetJobCountsAsync(window, ct);
@@ -918,8 +916,6 @@ public sealed class EnqueueTests
             _inner.GetSeenNodePageAsync(heartbeatSince, sampleSince, after, maxCount, ct);
         public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct) => _inner.GetLatestHeartbeatAsync(ct);
         public Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct) => _inner.GetRecurringJobAsync(name, ct);
-
-
 
 
 

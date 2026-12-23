@@ -26,7 +26,7 @@ public sealed partial class HistoryFootprintTests
         { nameof(SqliteStoreSql.GetStaleJobs), "bellhop_jobs_enqueued_at" },
         { nameof(SqliteStoreSql.GetUnroutableJobs), "bellhop_jobs_unroutable" },
         { nameof(SqliteStoreSql.GetSchedulingLag), "bellhop_jobs_enqueued_at" },
-        { nameof(SqliteStoreSql.GetQueueDepths), "bellhop_jobs_enqueued" },
+        { nameof(SqliteStoreSql.GetQueuePage), "bellhop_jobs_enqueued" },
     };
 
     [Theory]
@@ -55,12 +55,12 @@ public sealed partial class HistoryFootprintTests
             nameof(SqliteStoreSql.GetStaleJobs) => sql.GetStaleJobs,
             nameof(SqliteStoreSql.GetUnroutableJobs) => sql.GetUnroutableJobs,
             nameof(SqliteStoreSql.GetSchedulingLag) => sql.GetSchedulingLag,
-            nameof(SqliteStoreSql.GetQueueDepths) => sql.GetQueueDepths,
+            nameof(SqliteStoreSql.GetQueuePage) => sql.GetQueuePage,
             _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No such poll statement."),
         };
     }
 
     // A step that reads the jobs table row by row without an index, under its name or the aliases the statements give it.
-    [GeneratedRegex("^SCAN (bellhop_jobs|j|w|p)$")]
+    [GeneratedRegex("^SCAN (bellhop_jobs|j|w|p|e|m|d)$")]
     private static partial Regex FullJobsScan();
 }

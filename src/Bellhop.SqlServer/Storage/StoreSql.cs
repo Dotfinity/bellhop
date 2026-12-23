@@ -2395,13 +2395,6 @@ internal sealed class StoreSql
                 AND NOT EXISTS (SELECT 1 FROM {s}.queues AS c WHERE c.name = j.queue AND c.is_paused = 1)
             """;
 
-        GetQueueDepths = $"""
-            SELECT j.queue, COUNT_BIG(*)
-            FROM {s}.jobs AS j WITH (READPAST)
-            WHERE j.state = {enqueued} AND j.namespace = @namespace
-            GROUP BY j.queue
-            """;
-
         // The dashboard's page of queues. The loop steps from queue to queue that holds an enqueued job of any namespace,
         // each step one TOP (1) seek of the filtered index jobs_enqueued_namespace, and keeps the namespace's, one probe
         // each, until it has @max_count of them, so it reads the queues up to the page's last and none of their backlogs; a
@@ -3049,8 +3042,6 @@ internal sealed class StoreSql
     public string GetLatestHeartbeat { get; }
 
     public string GetSchedulingLag { get; }
-
-    public string GetQueueDepths { get; }
 
     /// <summary>
     /// The queues after <c>@after</c> (null for the first), at most <c>@max_count</c>, that hold an enqueued job of the

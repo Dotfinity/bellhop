@@ -962,8 +962,6 @@ internal sealed class StoreSql
                 AND NOT EXISTS (SELECT 1 FROM {s}.queues AS c WHERE c.name = j.queue AND c.is_paused)
             """;
 
-        GetQueueDepths = $"SELECT j.queue, count(*) FROM {s}.jobs AS j WHERE j.state = {enqueued} AND j.namespace = @namespace GROUP BY j.queue";
-
         // The first queue past the one given that holds an enqueued job of any namespace: one entry of jobs_enqueued, the
         // first of the next queue, so the walk never reads a queue's backlog.
         string NextEnqueuedQueue(string previous) => $"""
@@ -2192,8 +2190,6 @@ internal sealed class StoreSql
     public string GetLatestHeartbeat { get; }
 
     public string GetSchedulingLag { get; }
-
-    public string GetQueueDepths { get; }
 
     /// <summary>
     /// The queues after <c>@after</c> (null for the first) in byte order, at most <c>@max_count</c>, that hold an enqueued

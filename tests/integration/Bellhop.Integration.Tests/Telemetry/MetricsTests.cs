@@ -243,6 +243,29 @@ public sealed class MetricsTests
 
     [Fact]
     [Trait("Req", "NFR-55")]
+    public async Task QueueDepth_WithMoreQueuesThanOneReadReturns_ReportsEveryQueue_AndNoneForASettingAlone()
+    {
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await store.SetQueuePausedAsync("paused-only", true, Ct);
+        await using var node = JobNode.Create(store);
+        using var metrics = new RecordingMeterListener(Scope(node));
+        await node.Host.StartAsync(Ct);
+        await store.CreateJobsAsync([.. Enumerable.Range(0, 1000).Select(i => new NewJob("PlainJob", "{}", $"q{i:D4}"))], "client", Ct);
+        for (var i = 0; i < 2; i++)
+        {
+            // Through the client, which waits for the node to start: a collection before that reads nothing.
+            await node.Client.EnqueueAsync(new PlainJob("ada", 1), new EnqueueOptions { Queue = "q1000" }, Ct);
+        }
+
+        await Eventually.Async(() => Depths(metrics.Collect()).Count > 0, "the first collection's read came back");
+
+        var depths = Depths(metrics.Collect());
+        (depths.Count, depths["q0000"], depths["q1000"], depths.ContainsKey("paused-only")).Should().Be((1001, 1, 2, false));
+        node.Store.QueueDepthCalls.Should().Be(2, "1000 queues are one page");
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-55")]
     public async Task QueueDepth_IsZeroForAnEmptyQueueTheWorkerClaimsFrom_AndActiveWorkersCountsTheJobsItRunsNow()
     {
         var gate = new WaitGate();

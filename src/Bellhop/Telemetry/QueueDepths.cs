@@ -94,10 +94,7 @@ internal sealed class QueueDepths(NodeStore node, TimeProvider time, IOptions<Be
                 return;
             }
 
-            var read = await store.GetQueueDepthsAsync(_disposed.Token).ConfigureAwait(false)
-                ?? throw new InvalidOperationException(
-                    $"The store {store.GetType().FullName} returned no depths from GetQueueDepthsAsync; it must return a count for each queue with enqueued jobs.");
-            var depths = new Dictionary<string, long>(read, StringComparer.Ordinal);
+            var depths = await ReadAllAsync(store, _disposed.Token).ConfigureAwait(false);
             lock (_gate)
             {
                 _depths = depths;
@@ -125,6 +122,29 @@ internal sealed class QueueDepths(NodeStore node, TimeProvider time, IOptions<Be
             {
                 _reading = false;
             }
+        }
+    }
+
+    private static async Task<Dictionary<string, long>> ReadAllAsync(IJobStore store, CancellationToken ct)
+    {
+        var depths = new Dictionary<string, long>(StringComparer.Ordinal);
+        string? after = null;
+        while (true)
+        {
+            var page = await store.GetQueuesAsync(after, StorePages.MaxCount, ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned no list from {nameof(IJobStore.GetQueuesAsync)}; it must return the queues after the name given.");
+            foreach (var queue in page.Where(q => q.Depth > 0))
+            {
+                depths[queue.Name] = queue.Depth;
+            }
+
+            if (page.Count < StorePages.MaxCount)
+            {
+                return depths;
+            }
+
+            after = page[^1].Name;
         }
     }
 }

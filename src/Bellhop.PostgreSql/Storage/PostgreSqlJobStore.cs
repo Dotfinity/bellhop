@@ -1591,15 +1591,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        await using var command = Command(_sql.GetQueueDepths);
-        var depths = await ReadAllAsync(command, static reader => (Queue: reader.GetString(0), Count: reader.GetInt64(1)), ct).ConfigureAwait(false);
-        return depths.ToDictionary(depth => depth.Queue, depth => depth.Count, StringComparer.Ordinal);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>
     /// One statement. It walks the queues that hold an enqueued job of any namespace through the claim's index, one entry
     /// per queue, keeping the namespace's, so it reads past the queues only other namespaces use between the page's

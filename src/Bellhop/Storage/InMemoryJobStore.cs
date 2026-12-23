@@ -1312,19 +1312,6 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            return Task.FromResult<IReadOnlyDictionary<string, long>>(_enqueued
-                .Where(queue => queue.Value.Count > 0)
-                .ToDictionary(queue => queue.Key, queue => (long)queue.Value.Count, StringComparer.Ordinal));
-        }
-    }
-
-    /// <inheritdoc/>
     /// <remarks>This store compares names ordinally, by UTF-16 code unit.</remarks>
     public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct)
     {

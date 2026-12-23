@@ -282,12 +282,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.ClaimJobByIdAsync(jobId, node, leaseDuration, ct);
     }
 
-    public virtual Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
-    {
-        Called(nameof(GetQueueDepthsAsync));
-        return Inner.GetQueueDepthsAsync(ct);
-    }
-
     public virtual Task WaitForWorkAsync(CancellationToken ct)
     {
         Called(nameof(WaitForWorkAsync));
@@ -575,8 +569,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         Called(nameof(GetRecurringJobAsync));
         return Inner.GetRecurringJobAsync(name, ct);
     }
-
-
 
 
 

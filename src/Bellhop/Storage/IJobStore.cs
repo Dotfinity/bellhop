@@ -1271,8 +1271,8 @@ public interface IJobStore : IJobIndex
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A queue's depth counts its jobs as <see cref="GetQueueDepthsAsync"/> does; its settings are shared by every
-    /// namespace, as <see cref="GetProcessingControlsAsync"/> reads them, so a queue with a setting is listed in every
+    /// A queue's depth counts its <see cref="JobState.Enqueued"/> jobs, those its pause or its concurrency limit holds
+    /// back included; scheduled, failed and unroutable jobs are not counted. Its settings are shared by every namespace, as <see cref="GetProcessingControlsAsync"/> reads them, so a queue with a setting is listed in every
     /// namespace, also with no job. A queue that only held jobs, none of them enqueued now, is not listed.
     /// </para>
     /// <para>
@@ -1283,7 +1283,8 @@ public interface IJobStore : IJobIndex
     /// </para>
     /// <para>
     /// Finding the page's queues costs one page however many jobs wait; each listed queue's depth may cost that queue's
-    /// enqueued jobs. The depths and settings need not be one consistent snapshot across queues. While a caller pages
+    /// enqueued jobs. The queue-depth gauge reads every page while metrics are collected, at most once per PollInterval on
+    /// each node, so a page must be cheap. The depths and settings need not be one consistent snapshot across queues. While a caller pages
     /// through, passing the last name of each page as <paramref name="after"/>, a queue listed the whole time is returned
     /// exactly once; one that comes or goes meanwhile may or may not be.
     /// </para>
@@ -1296,20 +1297,6 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Counts the <see cref="JobState.Enqueued"/> jobs of each queue that has any, waiting to be claimed: those in a
-    /// paused queue and those a queue's concurrency limit holds back included; scheduled, failed and unroutable jobs not.
-    /// Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// The queue-depth gauge reads it while metrics are collected, at most once per PollInterval on each node, so it must
-    /// be one cheap query. The counts need not be one consistent snapshot across queues.
-    /// </remarks>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>Each queue with at least one enqueued job, and how many it has; empty when no job is enqueued.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct);
 
     /// <summary>
     /// Reads how long the job that has waited longest to be claimed has waited: the store's current time minus when it

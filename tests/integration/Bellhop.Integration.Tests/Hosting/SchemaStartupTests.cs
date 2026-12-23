@@ -590,9 +590,6 @@ public sealed class SchemaStartupTests
         public Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
             Task.FromResult(new JobClaimById(JobClaimByIdOutcome.NotEnqueued));
 
-        public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) =>
-            Task.FromResult<IReadOnlyDictionary<string, long>>(new Dictionary<string, long>());
-
         public Task WaitForWorkAsync(CancellationToken ct) => new TaskCompletionSource().Task.WaitAsync(ct);
 
         public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
@@ -661,8 +658,6 @@ public sealed class SchemaStartupTests
         public Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<SeenNode>>([]);
         public Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct) => Task.FromResult<DateTimeOffset?>(null);
         public Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct) => Task.FromResult<RecurringJobRecord?>(null);
-
-
 
 
 

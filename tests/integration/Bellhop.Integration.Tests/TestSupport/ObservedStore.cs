@@ -1158,17 +1158,6 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
         inner.ClaimJobByIdAsync(jobId, node, leaseDuration, ct);
 
-    public async Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
-    {
-        Interlocked.Increment(ref _queueDepthCalls);
-        if (QueueDepthFailure is { } failure)
-        {
-            throw failure;
-        }
-
-        return await inner.GetQueueDepthsAsync(ct);
-    }
-
     /// <summary>The WaitForWorkAsync calls that reached this store.</summary>
     public int WorkWaits => Volatile.Read(ref _workWaits);
 
@@ -1594,8 +1583,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
 
 
-    public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct) =>
-        CallAsync(() => inner.GetQueuesAsync(after, maxCount, ct), null);
+    public Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _queueDepthCalls);
+        return CallAsync(() => QueueDepthFailure is { } failure ? throw failure : inner.GetQueuesAsync(after, maxCount, ct), null);
+    }
 
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));

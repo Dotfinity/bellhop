@@ -1527,18 +1527,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        var depths = await ReadAsync(async connection =>
-        {
-            await using var command = Command(_sql.GetQueueDepths, connection);
-            return await ReadAllAsync(command, static r => (Queue: r.GetString(0), Count: r.GetInt64(1)), ct).ConfigureAwait(false);
-        }, ct).ConfigureAwait(false);
-        return depths.ToDictionary(static depth => depth.Queue, static depth => depth.Count, StringComparer.Ordinal);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>
     /// One statement. It walks the queues that hold an enqueued job of any namespace through the claim's index, one entry
     /// per queue, keeping the namespace's, so it reads past the queues only other namespaces use between the page's

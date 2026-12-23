@@ -71,8 +71,8 @@ public abstract class PagedReadConformance : StoreConformance
         StoreCheckAsync(s => ApiKeys_ArePagedPerDashboard_AndNoPageOrCursorHoldsAnotherDashboardsKeyAsync(s.Store));
 
     /// <summary>
-    /// Queues are paged by name, those with an enqueued job of the namespace or a setting alone, each with the depth
-    /// GetQueueDepthsAsync counts and the settings GetProcessingControlsAsync reads; a queue whose jobs are scheduled,
+    /// Queues are paged by name, those with an enqueued job of the namespace or a setting alone, each with the
+    /// count of its enqueued jobs and the settings GetProcessingControlsAsync reads; a queue whose jobs are scheduled,
     /// processing or finished, or whose setting was removed, is not listed.
     /// </summary>
     [Fact]

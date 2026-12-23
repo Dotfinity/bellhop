@@ -1816,21 +1816,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        var depths = await OnConnectionAsync(
-            "queue depths read",
-            async connection =>
-            {
-                await using var command = Command(_sql.GetQueueDepths, connection);
-                return await ReadAllAsync(command, static reader => (Queue: reader.GetString(0), Count: reader.GetInt64(1)), ct).ConfigureAwait(false);
-            },
-            ct).ConfigureAwait(false);
-        return depths.ToDictionary(depth => depth.Queue, depth => depth.Count, StringComparer.Ordinal);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>
     /// One batch. It walks the queues that hold an enqueued job of any namespace through the claim's index, one seek per
     /// queue, keeping the namespace's, so it reads past the queues only other namespaces use between the page's queues;
