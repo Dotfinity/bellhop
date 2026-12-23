@@ -392,8 +392,8 @@ public sealed class BatchRemovalRaceTests(PostgresServer server)
                 : await store.EndRunAsync(member, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct);
         }
 
-        (await store.GetBatchAsync(creation.BatchId!, Ct))!.State.Should().Be(completed ? BatchState.Completed : BatchState.Succeeded);
-        return new Finished(creation.BatchId!, members, creation.Continuations[0].JobId, own, completed);
+        (await store.GetBatchAsync(creation.BatchId, Ct))!.State.Should().Be(completed ? BatchState.Completed : BatchState.Succeeded);
+        return new Finished(creation.BatchId, members, creation.Continuations[0].JobId, own, completed);
     }
 
     /// <summary>Moves every stored time back 40 days, past each state's retention.</summary>

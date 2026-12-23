@@ -92,6 +92,11 @@ Status: in progress
    `CreateJobAsync`, but through the transaction", and the client chose between two calls with one meaning. A null transaction
    is a write of its own. The client still refuses a transaction on a store without the capability before it reaches the store,
    and the conformance suite checks that such a store refuses one, so none can silently ignore it.
+9. **Every create refuses a duplicate the same way.** Under `DuplicatePolicy.Error` a held key makes the store throw
+   `DuplicateJobException` with nothing stored. Before, one member answered Duplicate and left the refusal to the caller, one
+   threw, and a chain or a batch answered with a list cut off at the refused job, which the client recognised by its shape.
+   `BatchCreation` always has an id and a state now. A refusal leaves the application's transaction usable, which a new
+   conformance check proves on the three SQL stores.
 
 ### Stopped
 

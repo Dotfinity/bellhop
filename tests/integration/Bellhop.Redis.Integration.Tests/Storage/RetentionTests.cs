@@ -66,12 +66,12 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
 
         var firstClaim = (await store.ClaimJobByIdAsync(first, _node, _lease, Ct)).Claimed!;
         (await store.EndRunAsync(first, firstClaim.LeaseToken, _node, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
-        (await store.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(BatchState.Open);
+        (await store.GetBatchAsync(batch.BatchId, Ct))!.State.Should().Be(BatchState.Open);
         (await Admin.KeyTimeToLiveAsync(store.Keys.Job(first))).Should().BeNull("a member of an open batch is kept for the batch");
 
         var secondClaim = (await store.ClaimJobByIdAsync(second, _node, _lease, Ct)).Claimed!;
         (await store.EndRunAsync(second, secondClaim.LeaseToken, _node, RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct)).Should().NotBeNull();
-        (await store.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(BatchState.Completed);
+        (await store.GetBatchAsync(batch.BatchId, Ct))!.State.Should().Be(BatchState.Completed);
         (await Admin.KeyTimeToLiveAsync(store.Keys.Job(second))).Should().BeNull("a member of a completed batch is kept for the batch");
 
         Scope.PassTime(TimeSpan.FromHours(2));
@@ -173,7 +173,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         var lines = await CallRecording.RecordAsync(Scope, async () => removals = await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, _node, Ct));
 
         removals!.Select(r => r.Batch.Id).Should().Equal([expired.BatchId], "the other batch has a member that succeeded again an hour ago");
-        (await store.GetBatchAsync(kept.BatchId!, Ct)).Should().NotBeNull();
+        (await store.GetBatchAsync(kept.BatchId, Ct)).Should().NotBeNull();
         CallRecording.Sent(lines).Where(l => l.Command == "SMEMBERS").Select(l => l.Arguments[1])
             .Should().BeEquivalentTo(expired.Members.Select(m => store.Keys.Entries(m.JobId!.Value).ToString()), "only the batch removed has its members' entries read");
     }

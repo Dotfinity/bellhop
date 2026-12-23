@@ -71,11 +71,15 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
             case 0 or 1 or 2:
                 return await CreateBatchAsync();
             case 3:
-                Remember((await Store.CreateJobAsync(Job(), "client", Ct)).JobId);
+                if (await Store.NullIfRefusedAsync(store => store.CreateJobAsync(Job(), "client", Ct)) is { } created)
+                {
+                    Remember(created.JobId);
+                }
+
                 return "create";
             case 4:
                 var parent = random.Pick(_ever);
-                var added = await Store.CreateContinuationAsync(Job(parent), random.Pick(_jobConditions), "client", Ct);
+                var added = await Store.NullIfRefusedAsync(store => store.CreateContinuationAsync(Job(parent), random.Pick(_jobConditions), "client", Ct));
                 if (added is not null)
                 {
                     Remember(added.JobId);
@@ -289,9 +293,7 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
             .ToList();
         var before = (await s.AllJobsAsync()).Count;
 
-        var creation = await Store.CreateBatchAsync(new NewBatch("batch", members, continuations), "client", Ct);
-
-        if (creation.BatchId is null)
+        if (await Store.NullIfRefusedAsync(store => store.CreateBatchAsync(new NewBatch("batch", members, continuations), "client", Ct)) is not { } creation)
         {
             (await s.AllJobsAsync()).Should().HaveCount(before, "a batch refused under the Error policy stores nothing");
             return "batch refused";

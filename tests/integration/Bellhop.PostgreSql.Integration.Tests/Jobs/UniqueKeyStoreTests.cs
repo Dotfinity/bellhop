@@ -32,7 +32,7 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
     [Trait("Req", "REQ-150")]
     [Trait("Req", "TECH-31")]
     [MemberData(nameof(ActiveStates))]
-    public async Task Create_WithAKeyAnActiveJobHolds_StoresNothing_AndAnswersTheHoldersId(JobState state)
+    public async Task Create_WithAKeyAnActiveJobHolds_StoresNothing_AndNamesTheHolder(JobState state)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
@@ -45,11 +45,13 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
             await store.CreateJobAsync(Keyed(), "client", Ct),
             await store.CreateJobAsync(new NewJob("SendWelcomeEmail", "{}", "mail", uniqueKey: _key), "client", Ct),
             await store.CreateJobAsync(Keyed(delay: TimeSpan.FromHours(2)), "client", Ct),
-            await store.CreateJobAsync(Keyed(DuplicatePolicy.Error), "client", Ct),
         };
+        var refused = (await FluentActions.Awaiting(() => store.CreateJobAsync(Keyed(DuplicatePolicy.Error), "client", Ct))
+            .Should().ThrowAsync<DuplicateJobException>()).Which;
 
         creations.Select(c => (c.JobId, c.Outcome, c.WasDuplicate)).Should().AllBeEquivalentTo(
             (holder, JobCreationOutcome.Duplicate, true), "a {0} job holds its key, whatever the other job's name or queue", state);
+        refused.ExistingJobId.Should().Be(holder);
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(1, "nothing was stored");
         (await store.GetJobAsync(holder, Ct)).Should().BeEquivalentTo(before, "the holder is left as it was");
         (await store.GetJobHistoryAsync(holder, Ct))!.Should().HaveCount(history);

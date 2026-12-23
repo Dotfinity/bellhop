@@ -414,16 +414,24 @@ internal static class ContinuationStoreChecks
             .Should().Be(JobCreationOutcome.Created, "a refused continuation took no key");
     }
 
-    public static async Task AContinuationWhoseKeyAnActiveJobHolds_StoresNothing_AndReturnsTheHolder_WhateverThePolicyAsync(
-        ContinuationStore s, DuplicatePolicy policy)
+    public static async Task AContinuationWhoseKeyAnActiveJobHolds_StoresNothing_AndNamesTheHolderAsync(ContinuationStore s, DuplicatePolicy policy)
     {
         var holder = (await s.Store.CreateJobAsync(ContinuationStore.Parent(uniqueKey: "k"), "client", Ct)).JobId;
         var parent = await s.CreateAsync(JobState.Enqueued);
         var before = await s.AllIdsAsync();
 
-        var creation = await s.AddAsync(parent, ContinuationCondition.OnSuccess, uniqueKey: "k", policy: policy);
+        var add = () => s.AddAsync(parent, ContinuationCondition.OnSuccess, uniqueKey: "k", policy: policy);
 
-        (creation!.JobId, creation.Outcome, creation.State).Should().Be((holder, JobCreationOutcome.Duplicate, (JobState?)null));
+        if (policy == DuplicatePolicy.Error)
+        {
+            (await add.Should().ThrowAsync<DuplicateJobException>()).Which.ExistingJobId.Should().Be(holder);
+        }
+        else
+        {
+            var creation = (await add())!;
+            (creation.JobId, creation.Outcome, creation.State).Should().Be((holder, JobCreationOutcome.Duplicate, (JobState?)null));
+        }
+
         (await s.AllIdsAsync()).Should().BeEquivalentTo(before);
     }
 
@@ -449,21 +457,20 @@ internal static class ContinuationStoreChecks
         }
     }
 
-    public static async Task AChainStepWhoseKeyIsHeld_UnderError_StoresNoStep_AndTheAnswerEndsAtThatStepAsync(ContinuationStore s)
+    public static async Task AChainStepWhoseKeyIsHeld_UnderError_FailsTheCall_NamingTheHolder_AndStoresNoStepAsync(ContinuationStore s)
     {
         var holder = (await s.Store.CreateJobAsync(ContinuationStore.Parent(uniqueKey: "k"), "client", Ct)).JobId;
         var before = await s.AllIdsAsync();
 
-        var refused = await s.Store.CreateChainAsync(
-            [ContinuationStore.Child(), ContinuationStore.Child(uniqueKey: "k", policy: DuplicatePolicy.Error), ContinuationStore.Child()], ContinuationStore.Client, Ct);
-        var refusedWithinTheChain = await s.Store.CreateChainAsync(
-            [ContinuationStore.Child(uniqueKey: "chain-key"), ContinuationStore.Child(uniqueKey: "chain-key", policy: DuplicatePolicy.Error)], ContinuationStore.Client, Ct);
+        var refused = await FluentActions.Awaiting(() => s.Store.CreateChainAsync(
+                [ContinuationStore.Child(), ContinuationStore.Child(uniqueKey: "k", policy: DuplicatePolicy.Error), ContinuationStore.Child()], ContinuationStore.Client, Ct))
+            .Should().ThrowAsync<DuplicateJobException>();
+        var refusedWithinTheChain = await FluentActions.Awaiting(() => s.Store.CreateChainAsync(
+                [ContinuationStore.Child(uniqueKey: "chain-key"), ContinuationStore.Child(uniqueKey: "chain-key", policy: DuplicatePolicy.Error)], ContinuationStore.Client, Ct))
+            .Should().ThrowAsync<DuplicateJobException>("an earlier step of the chain holds the key");
 
-        refused.Should().HaveCount(2, "the answer ends at the refused step");
-        (refused[1].JobId, refused[1].Outcome).Should().Be((holder, JobCreationOutcome.Duplicate));
-        refusedWithinTheChain.Should().HaveCount(2);
-        (refusedWithinTheChain[1].JobId, refusedWithinTheChain[1].Outcome)
-            .Should().Be((refusedWithinTheChain[0].JobId, JobCreationOutcome.Duplicate), "an earlier step of the chain holds the key");
+        (refused.Which.ExistingJobId, refused.Which.UniqueKey).Should().Be((holder, "k"), "the exception names the job that holds the key");
+        refusedWithinTheChain.Which.UniqueKey.Should().Be("chain-key");
         (await s.AllIdsAsync()).Should().BeEquivalentTo(before, "no step of a refused chain is stored");
         (await s.Store.CreateJobAsync(ContinuationStore.Child(uniqueKey: "chain-key"), "client", Ct)).Outcome
             .Should().Be(JobCreationOutcome.Created, "the refused chain holds no key");

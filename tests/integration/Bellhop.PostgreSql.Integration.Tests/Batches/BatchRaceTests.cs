@@ -68,7 +68,7 @@ public sealed class BatchRaceTests(PostgresServer server)
             var (a, b) = await Race.RunAsync(round, firstSpin, _spin, first, second);
 
             var expected = succeeds ? BatchState.Succeeded : BatchState.Completed;
-            (await nodeA.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(expected, $"round {round}");
+            (await nodeA.GetBatchAsync(batch.BatchId, Ct))!.State.Should().Be(expected, $"round {round}");
             var writes = new[] { ("node-a", a), ("node-b", b) };
             var mover = writes.Should().ContainSingle(w => w.Item2.Batches.Count > 0, $"round {round}: exactly one write moves the batch").Which;
             mover.Item2.Batches.Should().ContainSingle().Which.State.Should().Be(expected, $"round {round}");
@@ -123,7 +123,7 @@ public sealed class BatchRaceTests(PostgresServer server)
                 finish,
                 async () => (await nodeB.DeleteJobAsync(deleted, "node-b", Ct))!);
 
-            (await nodeA.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(BatchState.Completed, $"round {round}: a deleted member counts as finished and not succeeded");
+            (await nodeA.GetBatchAsync(batch.BatchId, Ct))!.State.Should().Be(BatchState.Completed, $"round {round}: a deleted member counts as finished and not succeeded");
             deletion.Job.State.Should().Be(JobState.Enqueued);
             var writes = new[] { ("node-a", finishing), ("node-b", deletion.Continuations) };
             var mover = writes.Should().ContainSingle(w => w.Item2.Batches.Count > 0, $"round {round}: exactly one write moves the batch").Which;
@@ -191,7 +191,7 @@ public sealed class BatchRaceTests(PostgresServer server)
             foreach (var batch in created)
             {
                 var continuation = batch.Continuations[0].JobId;
-                (await nodeA.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(BatchState.Completed, $"round {round}");
+                (await nodeA.GetBatchAsync(batch.BatchId, Ct))!.State.Should().Be(BatchState.Completed, $"round {round}");
                 (await nodeA.GetJobHistoryAsync(continuation, Ct))!.Count(t => t.To == JobState.Enqueued)
                     .Should().Be(1, $"round {round}: the continuation of batch {batch.BatchId} is released once");
             }

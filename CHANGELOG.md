@@ -38,6 +38,7 @@ The first supported release. The compatibility promises start here. The 0.1.0 pr
   - `ExpireApiKeysAsync` is removed: a key is expired once its expiry has passed, which `ApiKeyInfo.StateAt` tells. `RevokeApiKeyAsync` takes the time to judge the expiry by, and stores a key past it as Expired. The debug log of a refused key past its expiry now says it is expired.
   - `HoldNotificationLeaseAsync` replaces `TakeNotificationLeaseAsync` and `RenewNotificationLeaseAsync`: it extends the lease the node has, or takes it when it is free.
   - `CreateJobAsync` takes the application's transaction, or null, and replaces `CreateJobInTransactionAsync`. A store without `StoreCapabilities.TransactionalEnqueue` throws `NotSupportedException` for one.
+  - Every create throws `DuplicateJobException`, storing nothing, when a job under `DuplicatePolicy.Error` finds its key held. `CreateJobAsync` and `CreateContinuationAsync` answered `Duplicate`; `CreateChainAsync` and `CreateBatchAsync` answered with lists that ended at that job. `BatchCreation.BatchId` and `State` are never null.
   - `CreateNotificationDeliveryAsync` and `CreateRuleNotificationDeliveryAsync` are removed with `NewNotificationDelivery` and `NotificationFiring`: Bellhop creates a rule's deliveries only through `EvaluateNotificationRuleAsync`, whose documentation now holds the cooldown rules.
   - `ClaimJobByIdAsync` returns a `JobClaimById` instead of a `ClaimedJob?`.
   - `RecoverExpiredLeasesAsync` returns a `LeaseRecovery` instead of a list of jobs.

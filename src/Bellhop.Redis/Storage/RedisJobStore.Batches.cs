@@ -42,7 +42,6 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
 
-        // No job of a batch has a time to reschedule, so only DuplicatePolicy.Error differs from ignoring the held key.
         var planned = batch.Members
             .Select(member => new PlannedJob(member, Code(JobState.Enqueued), null, PolicyOf(member)) { BatchRole = "m" })
             .Concat(batch.Continuations.Select(c => new PlannedJob(c.Job, _batchContinuationCode, null, PolicyOf(c.Job))
@@ -53,21 +52,8 @@ internal sealed partial class RedisJobStore
             .ToList();
         var reply = await CreateAsync(database, now, planned, batch.Name, node, ct).ConfigureAwait(false);
         var count = batch.Members.Count;
-        if (reply.RefusedAt is { } refused)
-        {
-            var before = reply.Outcomes
-                .Select((o, i) => o[0] == 'c'
-                    ? new JobCreation(new JobId(o[2..]), JobCreationOutcome.Created, i < count ? JobState.Enqueued : JobState.Awaiting)
-                    : Creation(o, withState: false))
-                .Append(new JobCreation(new JobId(reply.Holder!), JobCreationOutcome.Duplicate))
-                .ToList();
-            return refused < count
-                ? new BatchCreation(null, null, before, [])
-                : new BatchCreation(null, null, before[..count], before[count..]);
-        }
-
         var creations = reply.Outcomes.Select(o => Creation(o, withState: true)).ToList();
-        return new BatchCreation(reply.BatchId, reply.BatchState, creations[..count], creations[count..]);
+        return new BatchCreation(reply.BatchId!, reply.BatchState!.Value, creations[..count], creations[count..]);
     }
 
     /// <inheritdoc/>
@@ -84,8 +70,6 @@ internal sealed partial class RedisJobStore
         var fields = await database.HashGetAllAsync(_keys.Batch(batchId)).ConfigureAwait(false);
         return fields.Length == 0 ? null : BatchRecord(batchId, fields.ToStringDictionary());
     }
-
-    private static char PolicyOf(NewJob job) => job.DuplicatePolicy == DuplicatePolicy.Error ? 'e' : 'i';
 
     /// <summary>A batch from a script's reply that is an HGETALL's flat list of its hash's fields and values.</summary>
     private static BatchInfo BatchRecord(string id, RedisResult reply) => BatchRecord(id, RedisJobRecord.FieldsOf((RedisResult[])reply!));

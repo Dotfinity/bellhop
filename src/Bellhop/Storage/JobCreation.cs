@@ -63,6 +63,16 @@ public sealed class JobCreation
     /// <summary>Gets whether an active job held the unique key, so the call stored no job.</summary>
     public bool WasDuplicate => Outcome != JobCreationOutcome.Created;
 
+    /// <summary>
+    /// The answer for a job whose unique key <paramref name="holder"/> holds. Every store takes it from here, so a job
+    /// under <see cref="DuplicatePolicy.Error"/> fails its whole call the same way everywhere.
+    /// </summary>
+    /// <exception cref="DuplicateJobException">The job's policy is <see cref="DuplicatePolicy.Error"/>.</exception>
+    internal static JobCreation DuplicateOf(NewJob job, JobId holder) =>
+        job.DuplicatePolicy == DuplicatePolicy.Error
+            ? throw new DuplicateJobException(job.Name, job.UniqueKey!, holder)
+            : new JobCreation(holder, JobCreationOutcome.Duplicate);
+
     /// <inheritdoc/>
     public override string ToString() => $"{nameof(JobCreation)} {JobId} {Outcome}{(State is { } state ? $" {state}" : string.Empty)}";
 }

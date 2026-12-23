@@ -142,7 +142,7 @@ public abstract class ContinuationConformance : StoreConformance
     public Task AContinuationOfAParentNoStoredJobHas_IsRefused_AndNothingIsStored(string how) =>
         ContinuationCheckAsync(s => AContinuationOfAParentNoStoredJobHas_IsRefused_AndNothingIsStoredAsync(s, Enum.Parse<MissingParent>(how)));
 
-    /// <summary>A continuation whose key an active job holds stores nothing, and returns the holder, whatever the policy.</summary>
+    /// <summary>A continuation whose key an active job holds stores nothing, and names the holder: in its answer, or under Error in the exception.</summary>
     [Theory]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-150")]
@@ -150,8 +150,8 @@ public abstract class ContinuationConformance : StoreConformance
     [InlineData(DuplicatePolicy.Ignore)]
     [InlineData(DuplicatePolicy.Error)]
     [InlineData(DuplicatePolicy.ReplaceSchedule)]
-    public Task AContinuationWhoseKeyAnActiveJobHolds_StoresNothing_AndReturnsTheHolder_WhateverThePolicy(DuplicatePolicy policy) =>
-        ContinuationCheckAsync(s => AContinuationWhoseKeyAnActiveJobHolds_StoresNothing_AndReturnsTheHolder_WhateverThePolicyAsync(s, policy));
+    public Task AContinuationWhoseKeyAnActiveJobHolds_StoresNothing_AndNamesTheHolder(DuplicatePolicy policy) =>
+        ContinuationCheckAsync(s => AContinuationWhoseKeyAnActiveJobHolds_StoresNothing_AndNamesTheHolderAsync(s, policy));
 
     /// <summary>An awaiting continuation holds its key, and one stored cancelled holds none.</summary>
     [Fact]
@@ -161,13 +161,13 @@ public abstract class ContinuationConformance : StoreConformance
     public Task AnAwaitingContinuationHoldsItsKey_AndOneStoredCancelledHoldsNone() =>
         ContinuationCheckAsync(AnAwaitingContinuationHoldsItsKey_AndOneStoredCancelledHoldsNoneAsync);
 
-    /// <summary>A chain step whose key is held under error stores no step, and the answer ends at that step.</summary>
+    /// <summary>A chain step whose key is held under Error fails the call, naming the holder, and no step is stored.</summary>
     [Fact]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-152")]
     [Trait("Req", "REQ-176")]
-    public Task AChainStepWhoseKeyIsHeld_UnderError_StoresNoStep_AndTheAnswerEndsAtThatStep() =>
-        ContinuationCheckAsync(AChainStepWhoseKeyIsHeld_UnderError_StoresNoStep_AndTheAnswerEndsAtThatStepAsync);
+    public Task AChainStepWhoseKeyIsHeld_UnderError_FailsTheCall_NamingTheHolder_AndStoresNoStep() =>
+        ContinuationCheckAsync(AChainStepWhoseKeyIsHeld_UnderError_FailsTheCall_NamingTheHolder_AndStoresNoStepAsync);
 
     /// <summary>A chain step whose key is held under another policy is not stored, and the next step continues the holder.</summary>
     [Theory]

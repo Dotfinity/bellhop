@@ -30,7 +30,7 @@ internal static class UniqueKeyRaceChecks
 
     /// <summary>
     /// Each round, <paramref name="callers"/> callers spread over <paramref name="nodes"/>, under every duplicate policy and no
-    /// time, create a job with one key at once: one is created, every other answer is a duplicate naming it, and the store
+    /// time, create a job with one key at once: one is created, every other call finds it holding the key, and the store
     /// holds one active job with the key. The holder then finishes in turn by being cancelled, succeeding, being dead-lettered
     /// or being deleted, and the next round finds the key free.
     /// </summary>
@@ -41,7 +41,20 @@ internal static class UniqueKeyRaceChecks
         var holders = new HashSet<JobId>();
         for (var round = 0; round < rounds; round++)
         {
-            var answers = await RaceGate.RunAsync(callers, c => nodes[c % nodes.Count].CreateJobAsync(Keyed(_policies[c % _policies.Length]), $"node-{c}", Ct));
+            var answers = await RaceGate.RunAsync(callers, async c =>
+            {
+                var policy = _policies[c % _policies.Length];
+                try
+                {
+                    var creation = await nodes[c % nodes.Count].CreateJobAsync(Keyed(policy), $"node-{c}", Ct);
+                    (policy == DuplicatePolicy.Error && creation.WasDuplicate).Should().BeFalse("a duplicate under Error is thrown, not answered");
+                    return creation;
+                }
+                catch (DuplicateJobException refused) when (policy == DuplicatePolicy.Error)
+                {
+                    return new JobCreation(refused.ExistingJobId!, JobCreationOutcome.Duplicate);
+                }
+            });
 
             var holder = answers.Where(a => a.Outcome == JobCreationOutcome.Created).Should()
                 .ContainSingle("round {0}: one create stores the job, though the key was free", round).Subject.JobId;

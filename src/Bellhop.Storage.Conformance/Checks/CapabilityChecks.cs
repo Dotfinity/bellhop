@@ -66,6 +66,27 @@ internal static class CapabilityChecks
         (await store.CreateJobAsync(Job(Key), "client", Ct)).Outcome.Should().Be(JobCreationOutcome.Created, "the rolled-back job holds no key");
     }
 
+    /// <summary>
+    /// A create refused in a transaction because an active job holds its key leaves the transaction usable: what the
+    /// application writes in it, here another job, commits.
+    /// </summary>
+    public static async Task ADuplicateRefusedInATransaction_LeavesTheTransactionUsableAsync(ConformanceStore conformance)
+    {
+        var store = conformance.Store;
+        var holder = (await store.CreateJobAsync(Job(Key), "client", Ct)).JobId;
+        JobCreation other;
+        await using (var transaction = await conformance.BeginTransactionAsync(Ct))
+        {
+            var strict = new NewJob(Name, "{}", Queue, uniqueKey: Key, duplicatePolicy: DuplicatePolicy.Error);
+            (await FluentActions.Awaiting(() => store.CreateJobAsync(strict, transaction, "client", Ct)).Should().ThrowAsync<DuplicateJobException>())
+                .Which.ExistingJobId.Should().Be(holder);
+            other = await store.CreateJobAsync(Job(), transaction, "client", Ct);
+            await transaction.CommitAsync(Ct);
+        }
+
+        (await conformance.ReadAllJobsAsync(Ct)).Select(j => j.Id).Should().Equal([holder, other.JobId], "the refused job is not stored, and the other one is");
+    }
+
     /// <summary>A store without transactional enqueue refuses a create in a transaction, and stores nothing.</summary>
     public static async Task CreatingInATransaction_WithoutTheCapability_IsNotSupported_AndStoresNothingAsync(ConformanceStore conformance)
     {

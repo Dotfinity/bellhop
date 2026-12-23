@@ -398,7 +398,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
             if (row.Holder is { } holder)
             {
-                return new JobCreation(SqlStoreIds.ToJobId(holder), row.Rescheduled ? JobCreationOutcome.Rescheduled : JobCreationOutcome.Duplicate);
+                return row.Rescheduled
+                    ? new JobCreation(SqlStoreIds.ToJobId(holder), JobCreationOutcome.Rescheduled)
+                    : JobCreation.DuplicateOf(job, SqlStoreIds.ToJobId(holder));
             }
 
             lostRaces++;
@@ -2391,7 +2393,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
                 return stored.IsCreated
                     ? new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Created, state)
-                    : new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate);
+                    : JobCreation.DuplicateOf(job, SqlStoreIds.ToJobId(stored.Id));
             },
             ct).ConfigureAwait(false);
     }
@@ -2702,9 +2704,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <summary>
-    /// Stores the batch in one transaction of its own and commits it; returns what it did, with nothing stored when a
-    /// job under <see cref="DuplicatePolicy.Error"/> found its key held, or null, with nothing stored, when a job lost the
-    /// unique index to a create it could not see.
+    /// Stores the batch in one transaction of its own and commits it; returns what it did, or null, with
+    /// nothing stored, when a job lost the unique index to a create it could not see.
     /// </summary>
     private async Task<BatchCreation?> TryCreateBatchAsync(NewBatch batch, string node, CancellationToken ct)
     {
@@ -2724,14 +2725,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         var planned = batch.Members
             .Select(static m => new StoredJobPlan(m, JobState.Enqueued, JobTransitionReason.Created, null, m.ParentId?.Value, null))
             .ToList();
-        if (await StoreJobsAsync(connection, transaction, planned, batchId, createdAt, node, members, ct).ConfigureAwait(false) is not { } membersStored)
+        if (!await StoreJobsAsync(connection, transaction, planned, batchId, createdAt, node, members, ct).ConfigureAwait(false))
         {
             return null;
-        }
-
-        if (!membersStored)
-        {
-            return new BatchCreation(null, null, members, []);
         }
 
         var memberCount = members.Count(static c => c.Outcome == JobCreationOutcome.Created);
@@ -2742,14 +2738,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 ? new StoredJobPlan(c.Job, JobState.Enqueued, reason, c.Condition, null, null)
                 : new StoredJobPlan(c.Job, JobState.Awaiting, JobTransitionReason.Created, c.Condition, null, null))
             .ToList();
-        if (await StoreJobsAsync(connection, transaction, plannedContinuations, batchId, createdAt, node, continuations, ct).ConfigureAwait(false) is not { } continuationsStored)
+        if (!await StoreJobsAsync(connection, transaction, plannedContinuations, batchId, createdAt, node, continuations, ct).ConfigureAwait(false))
         {
             return null;
-        }
-
-        if (!continuationsStored)
-        {
-            return new BatchCreation(null, null, members, continuations);
         }
 
         await using (var finish = Command(_sql.SetBatchMembers, connection, transaction))
@@ -3416,9 +3407,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <summary>
-    /// Stores the chain in one transaction of its own and commits it; returns the creations, ending at a step refused
-    /// under <see cref="DuplicatePolicy.Error"/> with nothing stored, or null, with nothing stored, when the holder a
-    /// step continues was gone or finished once locked.
+    /// Stores the chain in one transaction of its own and commits it; returns the creations, or null, with
+    /// nothing stored, when the holder a step continues was gone or finished once locked.
     /// </summary>
     private async Task<IReadOnlyList<JobCreation>?> TryCreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct)
     {
@@ -3451,12 +3441,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 continue;
             }
 
-            creations.Add(new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate));
-            if (step.DuplicatePolicy == DuplicatePolicy.Error)
-            {
-                // Disposing the transaction rolls back the steps before this one.
-                return creations;
-            }
+            // When it throws, disposing the transaction rolls back the steps before this one.
+            creations.Add(JobCreation.DuplicateOf(step, SqlStoreIds.ToJobId(stored.Id)));
 
             if (i == steps.Count - 1)
             {
@@ -3516,12 +3502,10 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <summary>
     /// Stores jobs of a batch in the caller's transaction, all in one round trip, each as planned and at the batch's
-    /// creation time, and adds one creation per job decided to <paramref name="creations"/>. Returns true when every job
-    /// was decided; false when a job under <see cref="DuplicatePolicy.Error"/> found its key held, its creation being the
-    /// last added; null when a job lost the unique index to a create it could not see, so the batch must be created
-    /// again. The caller rolls back on anything but true.
+    /// creation time, and adds one creation per job decided to <paramref name="creations"/>. Returns false when a job lost the
+    /// unique index to a create it could not see, so the caller rolls back and creates the batch again.
     /// </summary>
-    private async Task<bool?> StoreJobsAsync(
+    private async Task<bool> StoreJobsAsync(
         SqlConnection connection,
         SqlTransaction transaction,
         IReadOnlyList<StoredJobPlan> planned,
@@ -3548,17 +3532,12 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             switch (stored[i])
             {
                 case null:
-                    return null;
+                    return false;
                 case { IsCreated: true } created:
                     creations.Add(new JobCreation(SqlStoreIds.ToJobId(created.Id), JobCreationOutcome.Created, planned[i].State));
                     break;
                 case { } holder:
-                    creations.Add(new JobCreation(SqlStoreIds.ToJobId(holder.Id), JobCreationOutcome.Duplicate));
-                    if (planned[i].Job.DuplicatePolicy == DuplicatePolicy.Error)
-                    {
-                        return false;
-                    }
-
+                    creations.Add(JobCreation.DuplicateOf(planned[i].Job, SqlStoreIds.ToJobId(holder.Id)));
                     break;
             }
         }

@@ -409,7 +409,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
         await removedPage.GotoAsync(JobUrl(host, batch.Continuations[0].JobId));
         var removed = removedPage.GetByTestId("job-batch");
         await Expect(removed).ToContainTextAsync("no longer stored", new LocatorAssertionsToContainTextOptions { Timeout = DashboardPages.Timeout });
-        await Expect(removed).ToContainTextAsync(batch.BatchId!);
+        await Expect(removed).ToContainTextAsync(batch.BatchId);
         await Expect(removed.Locator("[data-batch-state]")).ToHaveCountAsync(0);
         await Expect(removed).Not.ToContainTextAsync("nightly-export");
     }

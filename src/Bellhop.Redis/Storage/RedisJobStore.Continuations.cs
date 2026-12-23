@@ -32,8 +32,7 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
 
-        // A continuation has no time to reschedule, so a held key returns its holder whatever the policy.
-        var planned = new PlannedJob(job, _continuationCode, null, 'i') { Condition = condition, Continues = parentId.Value };
+        var planned = new PlannedJob(job, _continuationCode, null, PolicyOf(job)) { Condition = condition, Continues = parentId.Value };
         var reply = await CreateAsync(database, now, [planned], null, node, ct).ConfigureAwait(false);
         return reply.IsNoParent ? null : Creation(reply.Outcomes[0], withState: true);
     }
@@ -68,27 +67,15 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
 
-        // A chain step has no time to reschedule, so only DuplicatePolicy.Error differs from ignoring the held key.
         var planned = steps
             .Select((step, i) => new PlannedJob(
-                step, i == 0 ? Code(JobState.Enqueued) : Code(JobState.Awaiting), null, step.DuplicatePolicy == DuplicatePolicy.Error ? 'e' : 'i')
+                step, i == 0 ? Code(JobState.Enqueued) : Code(JobState.Awaiting), null, PolicyOf(step))
             {
                 Condition = i == 0 ? null : ContinuationCondition.OnSuccess,
                 ContinuesStep = i,
             })
             .ToList();
         var reply = await CreateAsync(database, now, planned, null, node, ct).ConfigureAwait(false);
-        if (reply.RefusedAt is { } refused)
-        {
-            return
-            [
-                .. reply.Outcomes.Select((o, i) => o[0] == 'c'
-                    ? new JobCreation(new JobId(o[2..]), JobCreationOutcome.Created, i == 0 ? JobState.Enqueued : JobState.Awaiting)
-                    : Creation(o, withState: false)),
-                new JobCreation(new JobId(reply.Holder!), JobCreationOutcome.Duplicate),
-            ];
-        }
-
         return [.. reply.Outcomes.Select(o => Creation(o, withState: true))];
     }
 

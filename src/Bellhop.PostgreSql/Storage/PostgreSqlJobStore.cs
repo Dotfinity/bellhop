@@ -368,7 +368,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
             if (row.Holder is { } holder)
             {
-                return new JobCreation(SqlStoreIds.ToJobId(holder), row.Rescheduled ? JobCreationOutcome.Rescheduled : JobCreationOutcome.Duplicate);
+                return row.Rescheduled
+                    ? new JobCreation(SqlStoreIds.ToJobId(holder), JobCreationOutcome.Rescheduled)
+                    : JobCreation.DuplicateOf(job, SqlStoreIds.ToJobId(holder));
             }
         }
 
@@ -2054,7 +2056,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return stored.IsCreated
             ? new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Created, state)
-            : new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate);
+            : JobCreation.DuplicateOf(job, SqlStoreIds.ToJobId(stored.Id));
     }
 
     /// <inheritdoc/>
@@ -2340,9 +2342,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <summary>
-    /// Stores the batch in one transaction of its own and commits it; returns what it did, with nothing stored when a
-    /// job under <see cref="DuplicatePolicy.Error"/> found its key held, or null, with nothing stored, when a job lost the
-    /// unique index to a create it could not see.
+    /// Stores the batch in one transaction of its own and commits it; returns what it did, or null, with
+    /// nothing stored, when a job lost the unique index to a create it could not see.
     /// </summary>
     private async Task<BatchCreation?> TryCreateBatchAsync(NewBatch batch, string node, CancellationToken ct)
     {
@@ -2357,14 +2358,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         var members = new List<JobCreation>(batch.Members.Count);
         var planned = batch.Members.Select(static m => (Job: m, State: JobState.Enqueued, Reason: JobTransitionReason.Created, Condition: (ContinuationCondition?)null));
-        if (await StoreBatchJobsAsync(connection, transaction, planned, batchId, node, members, finish: null, ct).ConfigureAwait(false) is not { } membersStored)
+        if (!await StoreBatchJobsAsync(connection, transaction, planned, batchId, node, members, finish: null, ct).ConfigureAwait(false))
         {
             return null;
-        }
-
-        if (!membersStored)
-        {
-            return new BatchCreation(null, null, members, []);
         }
 
         var memberCount = members.Count(static c => c.Outcome == JobCreationOutcome.Created);
@@ -2377,14 +2373,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(finish.Parameters, "id", NpgsqlDbType.Bigint, batchId);
         Add(finish.Parameters, "state", NpgsqlDbType.Integer, (int)state);
         Add(finish.Parameters, "member_count", NpgsqlDbType.Integer, memberCount);
-        if (await StoreBatchJobsAsync(connection, transaction, plannedContinuations, batchId, node, continuations, finish, ct).ConfigureAwait(false) is not { } continuationsStored)
+        if (!await StoreBatchJobsAsync(connection, transaction, plannedContinuations, batchId, node, continuations, finish, ct).ConfigureAwait(false))
         {
             return null;
-        }
-
-        if (!continuationsStored)
-        {
-            return new BatchCreation(null, null, members, continuations);
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -2394,11 +2385,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <summary>
     /// Stores jobs of a batch in the caller's transaction, all in one round trip, each in the state planned for it, and
     /// adds one creation per job decided to <paramref name="creations"/>, then runs <paramref name="finish"/> in the same
-    /// round trip. Returns true when every job was decided; false when a job under <see cref="DuplicatePolicy.Error"/>
-    /// found its key held, its creation being the last added; null when a job lost the unique index to a create it could
-    /// not see, so the batch must be created again. The caller rolls back on anything but true.
+    /// round trip. Returns false when a job lost the
+    /// unique index to a create it could not see, so the caller rolls back and creates the batch again.
     /// </summary>
-    private async Task<bool?> StoreBatchJobsAsync(
+    private async Task<bool> StoreBatchJobsAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         IEnumerable<(NewJob Job, JobState State, JobTransitionReason Reason, ContinuationCondition? Condition)> jobs,
@@ -2435,17 +2425,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             switch (ReadStoredJob(reader))
             {
                 case null:
-                    return null;
+                    return false;
                 case { IsCreated: true } created:
                     creations.Add(new JobCreation(SqlStoreIds.ToJobId(created.Id), JobCreationOutcome.Created, state));
                     break;
                 case { } holder:
-                    creations.Add(new JobCreation(SqlStoreIds.ToJobId(holder.Id), JobCreationOutcome.Duplicate));
-                    if (job.DuplicatePolicy == DuplicatePolicy.Error)
-                    {
-                        return false;
-                    }
-
+                    creations.Add(JobCreation.DuplicateOf(job, SqlStoreIds.ToJobId(holder.Id)));
                     break;
             }
 
@@ -3268,9 +3253,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <summary>
-    /// Stores the chain in one transaction of its own and commits it; returns the creations, ending at a step refused
-    /// under <see cref="DuplicatePolicy.Error"/> with nothing stored, or null, with nothing stored, when the holder a
-    /// step continues was gone or finished once locked.
+    /// Stores the chain in one transaction of its own and commits it; returns the creations, or null, with
+    /// nothing stored, when the holder a step continues was gone or finished once locked.
     /// </summary>
     private async Task<IReadOnlyList<JobCreation>?> TryCreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct)
     {
@@ -3302,12 +3286,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 continue;
             }
 
-            creations.Add(new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate));
-            if (step.DuplicatePolicy == DuplicatePolicy.Error)
-            {
-                // Disposing the transaction rolls back the steps before this one.
-                return creations;
-            }
+            // When it throws, disposing the transaction rolls back the steps before this one.
+            creations.Add(JobCreation.DuplicateOf(step, SqlStoreIds.ToJobId(stored.Id)));
 
             if (i == steps.Count - 1)
             {

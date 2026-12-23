@@ -113,7 +113,7 @@ internal static class BatchStoreChecks
             (JobCreationOutcome.Created, JobState.Enqueued), (JobCreationOutcome.Created, JobState.Enqueued));
         creation.Continuations.Select(c => (c.Outcome, c.State)).Should().Equal(
             (JobCreationOutcome.Created, JobState.Awaiting), (JobCreationOutcome.Created, JobState.Awaiting));
-        var id = creation.BatchId!;
+        var id = creation.BatchId;
         var batch = await BatchAsync(s, id);
         (batch.Id, batch.Name, batch.State, batch.MemberCount).Should().Be((id, BatchName, BatchState.Open, 2));
 
@@ -200,11 +200,10 @@ internal static class BatchStoreChecks
         await FluentActions.Awaiting(() => s.Store.GetBatchAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
     }
 
-    public static async Task AnEntryWhoseKeyIsHeld_UnderError_StoresNothingOfTheBatch_AndTheAnswerEndsAtThatEntryAsync(ContinuationStore s, string heldBy)
+    public static async Task AnEntryWhoseKeyIsHeld_UnderError_FailsTheCall_NamingTheHolder_AndStoresNothingOfTheBatchAsync(ContinuationStore s, string heldBy)
     {
         var holder = heldBy == "an earlier member" ? null : (JobId?)await s.CreateAsync(JobState.Enqueued, uniqueKey: "k");
         var before = await s.AllIdsAsync();
-        var refusedMember = heldBy is "an active job" or "an earlier member";
         IReadOnlyList<NewJob> members = heldBy switch
         {
             "an earlier member" => [Member(), Member(key: "k"), Member(key: "k", policy: DuplicatePolicy.Error), Member()],
@@ -217,25 +216,15 @@ internal static class BatchStoreChecks
                 new(ContinuationStore.Child(), ContinuationCondition.OnBatchSucceeded)]
             : [new(ContinuationStore.Child(), ContinuationCondition.OnBatchSucceeded)];
 
-        var creation = await s.Store.CreateBatchAsync(new NewBatch(BatchName, members, continuations), ContinuationStore.Client, Ct);
+        var refused = (await FluentActions.Awaiting(() => s.Store.CreateBatchAsync(new NewBatch(BatchName, members, continuations), ContinuationStore.Client, Ct))
+            .Should().ThrowAsync<DuplicateJobException>()).Which;
 
-        (creation.BatchId, creation.State).Should().Be(((string?)null, (BatchState?)null), "nothing was stored");
-        var refused = refusedMember ? creation.Members[^1] : creation.Continuations[^1];
-        refused.Outcome.Should().Be(JobCreationOutcome.Duplicate);
-        refused.JobId.Should().Be(holder ?? creation.Members[1].JobId, "the answer names the job that holds the key");
-        if (refusedMember)
+        (refused.JobName, refused.UniqueKey).Should().Be((Member().Name, "k"));
+        if (holder is not null)
         {
-            creation.Members.Should().HaveCount(heldBy == "an earlier member" ? 3 : 2, "the answer ends at the refused member");
-            creation.Continuations.Should().BeEmpty();
-        }
-        else
-        {
-            creation.Members.Should().HaveCount(2);
-            creation.Continuations.Should().HaveCount(2, "the answer ends at the refused continuation");
+            refused.ExistingJobId.Should().Be(holder, "the exception names the job that holds the key");
         }
 
-        creation.Members.Concat(creation.Continuations).Where(c => c != refused)
-            .Should().OnlyContain(c => c.Outcome == JobCreationOutcome.Created);
         (await s.AllIdsAsync()).Should().Equal(before, "neither the batch nor any of its jobs is stored");
         if (holder is { } held)
         {
@@ -264,13 +253,13 @@ internal static class BatchStoreChecks
         creation.Members[1].JobId.Should().Be(holder);
         creation.Continuations.Select(c => c.Outcome).Should().Equal(JobCreationOutcome.Created, JobCreationOutcome.Duplicate);
         creation.Continuations[1].JobId.Should().Be(otherHolder);
-        (await BatchAsync(s, creation.BatchId!)).MemberCount.Should().Be(1, "only the member it created counts");
+        (await BatchAsync(s, creation.BatchId)).MemberCount.Should().Be(1, "only the member it created counts");
         (await s.JobAsync(holder)).BatchId.Should().BeNull("the holder does not become a member");
         (await s.JobAsync(otherHolder)).BatchId.Should().BeNull();
 
         var resolved = await SucceedAsync(s, creation.Members[0].JobId);
 
-        var batch = await BatchAsync(s, creation.BatchId!);
+        var batch = await BatchAsync(s, creation.BatchId);
         batch.State.Should().Be(BatchState.Succeeded, "every member it was created with has succeeded, while the holder still waits");
         resolved.Batches.Should().ContainSingle().Which.Should().BeEquivalentTo(batch);
         resolved.Jobs.Select(j => (j.Id, j.State)).Should().Equal((creation.Continuations[0].JobId, JobState.Enqueued));
@@ -294,7 +283,7 @@ internal static class BatchStoreChecks
         creation.Members.Should().OnlyContain(c => c.Outcome == JobCreationOutcome.Duplicate && c.JobId == holder);
         creation.Continuations.Select(c => (c.Outcome, c.State)).Should().Equal(
             (JobCreationOutcome.Created, JobState.Enqueued), (JobCreationOutcome.Created, JobState.Enqueued));
-        var batch = await BatchAsync(s, creation.BatchId!);
+        var batch = await BatchAsync(s, creation.BatchId);
         (batch.State, batch.MemberCount).Should().Be((BatchState.Succeeded, 0));
         foreach (var continuation in creation.Continuations)
         {
@@ -952,7 +941,7 @@ internal static class BatchStoreChecks
             Ct);
         creation.BatchId.Should().NotBeNull();
         creation.Members.Concat(creation.Continuations).Should().OnlyContain(c => c.Outcome == JobCreationOutcome.Created);
-        var batch = await BatchAsync(s, creation.BatchId!);
+        var batch = await BatchAsync(s, creation.BatchId);
         return new Created(batch.Id, [.. creation.Members.Select(c => c.JobId)], [.. creation.Continuations.Select(c => c.JobId)], batch.CreatedAt);
     }
 

@@ -992,7 +992,7 @@ internal static class JobsApiChecks
             "client",
             Ct);
         creation.BatchId.Should().NotBeNull();
-        return (creation.BatchId!, [.. creation.Members.Select(m => m.JobId)], [.. creation.Continuations.Select(c => c.JobId)]);
+        return (creation.BatchId, [.. creation.Members.Select(m => m.JobId)], [.. creation.Continuations.Select(c => c.JobId)]);
     }
 
     private static async Task SucceedAsync(IJobStore store, JobId id)

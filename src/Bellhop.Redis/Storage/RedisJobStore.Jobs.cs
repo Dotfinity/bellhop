@@ -57,7 +57,7 @@ internal sealed partial class RedisJobStore
         }
 
         var state = scheduledAt > now ? JobState.Scheduled : JobState.Enqueued;
-        var policy = job.DuplicatePolicy == DuplicatePolicy.ReplaceSchedule ? 'r' : 'i';
+        var policy = job.DuplicatePolicy == DuplicatePolicy.ReplaceSchedule ? 'r' : PolicyOf(job);
         var created = await StoreJobsAsync(database, now, [new PlannedJob(job, Code(state), scheduledAt, policy)], node, ct).ConfigureAwait(false);
         return created[0];
     }
@@ -82,10 +82,13 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var planned = jobs
-            .Select(job => new PlannedJob(job, Code(JobState.Enqueued), null, job.DuplicatePolicy == DuplicatePolicy.Error ? 'e' : 'i'))
+            .Select(job => new PlannedJob(job, Code(JobState.Enqueued), null, PolicyOf(job)))
             .ToList();
         return await StoreJobsAsync(database, now, planned, node, ct).ConfigureAwait(false);
     }
+
+    /// <summary>The create script's code of what a held key does to a job with no time: ends the call, or leaves the job out.</summary>
+    private static char PolicyOf(NewJob job) => job.DuplicatePolicy == DuplicatePolicy.Error ? 'e' : 'i';
 
     /// <summary>The create script's record code of a state a job is created in.</summary>
     private static char Code(JobState state) => (char)('0' + (int)state);
@@ -139,19 +142,12 @@ internal sealed partial class RedisJobStore
 
     /// <summary>
     /// Stores the jobs with one create script call, reading the sequence and the unique keys' holders again while other
-    /// creates change them first; throws <see cref="DuplicateJobException"/> for the first job under
-    /// <see cref="DuplicatePolicy.Error"/> whose key is held, having stored nothing.
+    /// creates change them first.
     /// </summary>
     private async Task<IReadOnlyList<JobCreation>> StoreJobsAsync(
         IDatabase database, long now, IReadOnlyList<PlannedJob> jobs, string node, CancellationToken ct)
     {
         var reply = await CreateAsync(database, now, jobs, null, node, ct).ConfigureAwait(false);
-        if (reply.RefusedAt is { } refused)
-        {
-            var job = jobs[refused].Job;
-            throw new DuplicateJobException(job.Name, job.UniqueKey!, new JobId(reply.Holder!));
-        }
-
         return [.. reply.Outcomes.Select(o => Creation(o, withState: false))];
     }
 
@@ -159,6 +155,7 @@ internal sealed partial class RedisJobStore
     /// Runs the create script for the jobs and, when given, the batch they belong to: reads the sequences, the unique
     /// keys' holders, and the jobs the new ones continue, and reads them again while other calls change them first.
     /// </summary>
+    /// <exception cref="DuplicateJobException">A job under <see cref="DuplicatePolicy.Error"/> found its key held; nothing was stored.</exception>
     private async Task<CreateReply> CreateAsync(
         IDatabase database, long now, IReadOnlyList<PlannedJob> jobs, string? batch, string node, CancellationToken ct)
     {
@@ -223,9 +220,10 @@ internal sealed partial class RedisJobStore
             }
 
             var results = ((RedisResult[])reply!).Select(r => (string)r!).ToList();
-            if (results.Count >= 3 && results[0] == "ERROR")
+            if (results is ["ERROR", var refusedAt, var heldBy])
             {
-                return new CreateReply(results.Skip(3).ToList(), int.Parse(results[1], NumberStyles.None, CultureInfo.InvariantCulture) - 1, results[2]);
+                var refused = jobs[int.Parse(refusedAt, NumberStyles.None, CultureInfo.InvariantCulture) - 1].Job;
+                throw new DuplicateJobException(refused.Name, refused.UniqueKey!, new JobId(heldBy));
             }
 
             NamespaceRecorded();
@@ -558,11 +556,10 @@ internal sealed partial class RedisJobStore
     }
 
     /// <summary>
-    /// The create script's answer: each job's outcome; for a call refused under DuplicatePolicy.Error, the job refused
-    /// and its key's holder, with the outcomes of the jobs before it; for a batch, its id and state.
+    /// The create script's answer: each job's outcome and, for a batch, its id and state.
     /// </summary>
     private sealed record CreateReply(
-        IReadOnlyList<string> Outcomes, int? RefusedAt = null, string? Holder = null, string? BatchId = null, BatchState? BatchState = null)
+        IReadOnlyList<string> Outcomes, string? BatchId = null, BatchState? BatchState = null)
     {
         public static CreateReply NoParent { get; } = new([]) { IsNoParent = true };
 

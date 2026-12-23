@@ -36,7 +36,7 @@ public abstract class BatchConformance : StoreConformance
     public Task BatchArguments_ThatBreakTheContract_AreRefused_AndNothingIsStored() =>
         ContinuationCheckAsync(BatchArguments_ThatBreakTheContract_AreRefused_AndNothingIsStoredAsync);
 
-    /// <summary>An entry whose key is held under error stores nothing of the batch, and the answer ends at that entry.</summary>
+    /// <summary>An entry whose key is held under Error fails the call, naming the holder, and nothing of the batch is stored.</summary>
     [Theory]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-177")]
@@ -44,8 +44,8 @@ public abstract class BatchConformance : StoreConformance
     [InlineData("an active job")]
     [InlineData("an earlier member")]
     [InlineData("an active job, from a continuation")]
-    public Task AnEntryWhoseKeyIsHeld_UnderError_StoresNothingOfTheBatch_AndTheAnswerEndsAtThatEntry(string heldBy) =>
-        ContinuationCheckAsync(s => AnEntryWhoseKeyIsHeld_UnderError_StoresNothingOfTheBatch_AndTheAnswerEndsAtThatEntryAsync(s, heldBy));
+    public Task AnEntryWhoseKeyIsHeld_UnderError_FailsTheCall_NamingTheHolder_AndStoresNothingOfTheBatch(string heldBy) =>
+        ContinuationCheckAsync(s => AnEntryWhoseKeyIsHeld_UnderError_FailsTheCall_NamingTheHolder_AndStoresNothingOfTheBatchAsync(s, heldBy));
 
     /// <summary>A member whose key is held under another policy is not created, and is no member, so the batch waits only for the others.</summary>
     [Theory]

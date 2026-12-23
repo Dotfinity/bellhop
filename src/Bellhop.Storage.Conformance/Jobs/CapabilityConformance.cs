@@ -30,6 +30,15 @@ public abstract class CapabilityConformance : StoreConformance
     public Task AJobCreatedInATransactionThatRollsBack_LeavesNothing_AndItsKeyIsFree() =>
         StoreCheckAsync(AJobCreatedInATransactionThatRollsBack_LeavesNothing_AndItsKeyIsFreeAsync, StoreCapabilities.TransactionalEnqueue);
 
+    /// <summary>A create refused in a transaction for a held key leaves the transaction usable, and nothing of the job.</summary>
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "INV-101")]
+    [Trait("Req", "INV-100")]
+    [Trait("Req", "TECH-33")]
+    public Task ADuplicateRefusedInATransaction_LeavesTheTransactionUsable() =>
+        StoreCheckAsync(ADuplicateRefusedInATransaction_LeavesTheTransactionUsableAsync, StoreCapabilities.TransactionalEnqueue);
+
     /// <summary>A store without transactional enqueue refuses a create in a transaction as not supported, and stores nothing.</summary>
     [Fact]
     [Trait("Req", "TECH-105")]

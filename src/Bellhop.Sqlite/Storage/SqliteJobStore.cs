@@ -478,13 +478,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                         "The Bellhop SQLite store's unique index refused a job whose key no active job holds; the tables may have been changed by hand.");
                 }
 
-                // Thrown from the write, which then rolls back: nothing of the call is kept.
-                if (job.DuplicatePolicy == DuplicatePolicy.Error)
-                {
-                    throw new DuplicateJobException(job.Name, key, SqlStoreIds.ToJobId(holder));
-                }
-
-                creations[i] = new JobCreation(SqlStoreIds.ToJobId(holder), JobCreationOutcome.Duplicate);
+                // When it throws, the write rolls back: nothing of the call is kept.
+                creations[i] = JobCreation.DuplicateOf(job, SqlStoreIds.ToJobId(holder));
             }
 
             return creations;
@@ -2042,7 +2037,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                 .ConfigureAwait(false);
             return stored.IsCreated
                 ? new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Created, state)
-                : new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate);
+                : JobCreation.DuplicateOf(job, SqlStoreIds.ToJobId(stored.Id));
         }, ct);
     }
 
@@ -2100,12 +2095,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                     continue;
                 }
 
-                creations.Add(new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate));
-                if (step.DuplicatePolicy == DuplicatePolicy.Error)
-                {
-                    scope.Discard();
-                    return creations;
-                }
+                // When it throws, the write rolls back the steps before this one.
+                creations.Add(JobCreation.DuplicateOf(step, SqlStoreIds.ToJobId(stored.Id)));
 
                 // The next step continues the holder, an active job, in the state the holder is in.
                 previous = (stored.Id, stored.HolderState!.Value);
@@ -2208,12 +2199,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                     .ConfigureAwait(false);
                 members.Add(stored.IsCreated
                     ? new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Created, JobState.Enqueued)
-                    : new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate));
-                if (!stored.IsCreated && member.DuplicatePolicy == DuplicatePolicy.Error)
-                {
-                    scope.Discard();
-                    return new BatchCreation(null, null, members, []);
-                }
+                    : JobCreation.DuplicateOf(member, SqlStoreIds.ToJobId(stored.Id)));
             }
 
             var memberCount = members.Count(static c => c.Outcome == JobCreationOutcome.Created);
@@ -2237,12 +2223,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                     .ConfigureAwait(false);
                 continuations.Add(stored.IsCreated
                     ? new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Created, continuationState)
-                    : new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate));
-                if (!stored.IsCreated && continuation.Job.DuplicatePolicy == DuplicatePolicy.Error)
-                {
-                    scope.Discard();
-                    return new BatchCreation(null, null, members, continuations);
-                }
+                    : JobCreation.DuplicateOf(continuation.Job, SqlStoreIds.ToJobId(stored.Id)));
             }
 
             return new BatchCreation(SqlStoreIds.ToBatchId(batchId), state, members, continuations);
@@ -2670,15 +2651,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                 connection, static c => c.BeginTransaction(deferred: false), WriteLockAttempts(connection), waiting: null, ct);
             var scope = new Scope(this, connection, transaction, Now());
             var result = await write(scope).ConfigureAwait(false);
-            if (scope.Discarded)
-            {
-                await transaction.RollbackAsync(ct).ConfigureAwait(false);
-            }
-            else
-            {
-                await transaction.CommitAsync(ct).ConfigureAwait(false);
-            }
-
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
             return result;
         }
         finally
@@ -3006,7 +2979,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             return new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Rescheduled);
         }
 
-        return new JobCreation(SqlStoreIds.ToJobId(stored.Id), JobCreationOutcome.Duplicate);
+        return JobCreation.DuplicateOf(job, SqlStoreIds.ToJobId(stored.Id));
     }
 
     /// <summary>
@@ -3868,12 +3841,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     internal sealed class Scope(SqliteJobStore store, SqliteConnection connection, SqliteTransaction transaction, DateTimeOffset now)
     {
         public DateTimeOffset Now { get; } = now;
-
-        /// <summary>Whether the write is to be rolled back when it returns, rather than committed.</summary>
-        public bool Discarded { get; private set; }
-
-        /// <summary>Rolls the write back when it returns: nothing it wrote is kept.</summary>
-        public void Discard() => Discarded = true;
 
         public SqliteCommand Command(string sql)
         {

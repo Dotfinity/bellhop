@@ -91,7 +91,7 @@ public sealed class ContinuationPropertyTests
                     var steps = Enumerable.Range(0, random.Next(1, 5))
                         .Select(_ => new NewJob("PlainJob", "{}", "default", maxAttempts: random.Next(1, 3), uniqueKey: random.Pick(_keys), duplicatePolicy: random.Pick(_policies)))
                         .ToList();
-                    foreach (var created in await Store.CreateChainAsync(steps, "client", Ct))
+                    foreach (var created in await Store.NullIfRefusedAsync(store => store.CreateChainAsync(steps, "client", Ct)) ?? [])
                     {
                         Remember(created.JobId);
                     }
@@ -229,7 +229,7 @@ public sealed class ContinuationPropertyTests
             var before = Store.ListJobs().Count;
             var job = new NewJob("PlainJob", "{}", "default", parentId: parent, maxAttempts: random.Next(1, 3), uniqueKey: random.Pick(_keys), duplicatePolicy: random.Pick(_policies));
 
-            var creation = await Store.CreateContinuationAsync(job, random.Pick(_conditions), "client", Ct);
+            var creation = await Store.NullIfRefusedAsync(store => store.CreateContinuationAsync(job, random.Pick(_conditions), "client", Ct));
 
             if (!stored)
             {
@@ -238,7 +238,14 @@ public sealed class ContinuationPropertyTests
                 return "add to a missing parent";
             }
 
-            Remember(creation!.JobId);
+            if (creation is null)
+            {
+                job.DuplicatePolicy.Should().Be(DuplicatePolicy.Error);
+                Store.ListJobs().Should().HaveCount(before, "a refused continuation stores nothing");
+                return "add";
+            }
+
+            Remember(creation.JobId);
             return "add";
         }
 

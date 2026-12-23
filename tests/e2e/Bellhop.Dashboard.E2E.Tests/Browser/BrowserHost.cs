@@ -308,7 +308,7 @@ internal sealed class BrowserHost : IAsyncDisposable
             children.Add((await Store.CreateJobAsync(new NewJob("PlainJob", "{}", queue, parentId: job), "node-b", ct)).JobId);
         }
 
-        return new JobFamily(parent, job, children, batch.BatchId!, batch.Members[1].JobId);
+        return new JobFamily(parent, job, children, batch.BatchId, batch.Members[1].JobId);
     }
 
     private async Task<OperatedExamples> StoreExamplesAsync()

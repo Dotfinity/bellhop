@@ -236,7 +236,7 @@ public sealed class InMemoryJobStore : IJobStore
                 if (job.DuplicatePolicy != DuplicatePolicy.ReplaceSchedule || scheduledAt is not { } replacement ||
                     holder.State != JobState.Scheduled)
                 {
-                    return Task.FromResult(new JobCreation(holder.Id, JobCreationOutcome.Duplicate));
+                    return Task.FromResult(JobCreation.DuplicateOf(job, holder.Id));
                 }
 
                 if (holder.ScheduledAt is { } previous)
@@ -267,28 +267,21 @@ public sealed class InMemoryJobStore : IJobStore
         lock (_shared.Gate)
         {
             // Every holder is found, and an Error refusal thrown, before the first insert, so a refused call stores nothing.
-            var holders = new StoredJob?[jobs.Count];
+            var creations = new JobCreation?[jobs.Count];
             for (var index = 0; index < jobs.Count; index++)
             {
                 var job = jobs[index];
                 if (job.UniqueKey is { } key && FindKeyHolder(key) is { } holder)
                 {
-                    if (job.DuplicatePolicy == DuplicatePolicy.Error)
-                    {
-                        throw new DuplicateJobException(job.Name, key, holder.Id);
-                    }
-
-                    holders[index] = holder;
+                    creations[index] = JobCreation.DuplicateOf(job, holder.Id);
                 }
             }
 
             var now = Now();
-            var creations = new JobCreation[jobs.Count];
             for (var index = 0; index < jobs.Count; index++)
             {
-                if (holders[index] is { } holder)
+                if (creations[index] is not null)
                 {
-                    creations[index] = new JobCreation(holder.Id, JobCreationOutcome.Duplicate);
                     continue;
                 }
 
@@ -297,7 +290,7 @@ public sealed class InMemoryJobStore : IJobStore
                 creations[index] = new JobCreation(stored.Id, JobCreationOutcome.Created);
             }
 
-            return Task.FromResult<IReadOnlyList<JobCreation>>(creations);
+            return Task.FromResult<IReadOnlyList<JobCreation>>(creations!);
         }
     }
 
@@ -2097,7 +2090,7 @@ public sealed class InMemoryJobStore : IJobStore
 
             if (job.UniqueKey is { } key && FindKeyHolder(key) is { } holder)
             {
-                return Task.FromResult<JobCreation?>(new JobCreation(holder.Id, JobCreationOutcome.Duplicate));
+                return Task.FromResult<JobCreation?>(JobCreation.DuplicateOf(job, holder.Id));
             }
 
             var now = Now();
@@ -2151,11 +2144,7 @@ public sealed class InMemoryJobStore : IJobStore
                     : FindKeyHolder(key)?.Id;
                 if (holder is not null)
                 {
-                    creations.Add(new JobCreation(holder, JobCreationOutcome.Duplicate));
-                    if (step.DuplicatePolicy == DuplicatePolicy.Error)
-                    {
-                        return Task.FromResult<IReadOnlyList<JobCreation>>(creations);
-                    }
+                    creations.Add(JobCreation.DuplicateOf(step, holder));
 
                     // The holder is active, so the next step awaits it as it would await a step of its own.
                     previous = holder;
@@ -2233,19 +2222,13 @@ public sealed class InMemoryJobStore : IJobStore
             var members = new List<JobCreation>(batch.Members.Count);
             var continuations = new List<JobCreation>(batch.Continuations.Count);
 
-            // Null when the job is planned; otherwise whether its key's holder ends the call under the Error policy.
-            bool? Duplicate(NewJob job, List<JobCreation> creations)
+            // The answer for a job whose key is held; null for one to be stored.
+            JobCreation? Duplicate(NewJob job)
             {
                 var holder = job.UniqueKey is not { } key ? null
                     : keysInBatch.TryGetValue(key, out var earlier) ? earlier
                     : FindKeyHolder(key)?.Id;
-                if (holder is null)
-                {
-                    return null;
-                }
-
-                creations.Add(new JobCreation(holder, JobCreationOutcome.Duplicate));
-                return job.DuplicatePolicy == DuplicatePolicy.Error;
+                return holder is null ? null : JobCreation.DuplicateOf(job, holder);
             }
 
             JobId Plan(NewJob job, ContinuationCondition? condition)
@@ -2262,31 +2245,16 @@ public sealed class InMemoryJobStore : IJobStore
 
             foreach (var member in batch.Members)
             {
-                switch (Duplicate(member, members))
-                {
-                    case true:
-                        return Task.FromResult(new BatchCreation(null, null, members, continuations));
-                    case null:
-                        members.Add(new JobCreation(Plan(member, condition: null), JobCreationOutcome.Created, JobState.Enqueued));
-                        break;
-                }
+                members.Add(Duplicate(member) ?? new JobCreation(Plan(member, condition: null), JobCreationOutcome.Created, JobState.Enqueued));
             }
 
             var memberCount = planned.Count;
             var state = BatchRules.StateAtCreation(memberCount);
             foreach (var continuation in batch.Continuations)
             {
-                switch (Duplicate(continuation.Job, continuations))
-                {
-                    case true:
-                        return Task.FromResult(new BatchCreation(null, null, members, continuations));
-                    case null:
-                        var released = BatchRules.Release(state, continuation.Condition) is not null;
-                        continuations.Add(new JobCreation(
-                            Plan(continuation.Job, continuation.Condition), JobCreationOutcome.Created,
-                            released ? JobState.Enqueued : JobState.Awaiting));
-                        break;
-                }
+                var released = BatchRules.Release(state, continuation.Condition) is not null;
+                continuations.Add(Duplicate(continuation.Job) ?? new JobCreation(
+                    Plan(continuation.Job, continuation.Condition), JobCreationOutcome.Created, released ? JobState.Enqueued : JobState.Awaiting));
             }
 
             var now = Now();

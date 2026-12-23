@@ -336,8 +336,8 @@ public sealed class BatchTests
     }
 
     public static TheoryData<string> BrokenAnswers => new(
-        "no answer", "no batch id", "a member missing", "a continuation missing", "a null creation", "the wrong state",
-        "a member stored awaiting", "a continuation stored enqueued", "a refusal with a batch id", "a duplicate of a job without a key");
+        "no answer", "a member missing", "a continuation missing", "a null creation", "the wrong state",
+        "a member stored awaiting", "a continuation stored enqueued", "a duplicate under Error", "a duplicate of a job without a key");
 
     [Theory]
     [Trait("Req", "REQ-177")]
@@ -349,7 +349,6 @@ public sealed class BatchTests
         store.ChangeBatchCreation = c => broken switch
         {
             "no answer" => null!,
-            "no batch id" => new BatchCreation(null, null, c.Members, c.Continuations),
             "a member missing" => new BatchCreation(c.BatchId, c.State, [c.Members[0]], c.Continuations),
             "a continuation missing" => new BatchCreation(c.BatchId, c.State, c.Members, []),
             "a null creation" => new BatchCreation(c.BatchId, c.State, [c.Members[0], null!], c.Continuations),
@@ -358,7 +357,7 @@ public sealed class BatchTests
                 c.BatchId, c.State, [new JobCreation(c.Members[0].JobId, JobCreationOutcome.Created, JobState.Awaiting), c.Members[1]], c.Continuations),
             "a continuation stored enqueued" => new BatchCreation(
                 c.BatchId, c.State, c.Members, [new JobCreation(c.Continuations[0].JobId, JobCreationOutcome.Created, JobState.Enqueued)]),
-            "a refusal with a batch id" => new BatchCreation(
+            "a duplicate under Error" => new BatchCreation(
                 c.BatchId, c.State, [c.Members[0], new JobCreation(new JobId("holder"), JobCreationOutcome.Duplicate)], c.Continuations),
             _ => new BatchCreation(c.BatchId, c.State, [new JobCreation(new JobId("holder"), JobCreationOutcome.Duplicate), c.Members[1]], c.Continuations),
         };

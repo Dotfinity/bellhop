@@ -222,7 +222,7 @@ internal static class NamespaceStoreChecks
     public static async Task ABatchOfB_IsUnknownToA_AndAsMembersMoveOnlyAsBatchAsync(IJobStore a, IJobStore b, CancellationToken ct)
     {
         var bBatch = await BatchAsync(b, "b", ct);
-        (await a.GetBatchAsync(bBatch.BatchId!, ct)).Should().BeNull("the batch is b's");
+        (await a.GetBatchAsync(bBatch.BatchId, ct)).Should().BeNull("the batch is b's");
         foreach (var member in bBatch.Members.Concat(bBatch.Continuations))
         {
             (await a.GetJobAsync(member.JobId, ct)).Should().BeNull("job {0} of the batch is b's", member.JobId);
@@ -230,14 +230,14 @@ internal static class NamespaceStoreChecks
 
         var aBatch = await BatchAsync(a, "a", ct);
         aBatch.BatchId.Should().NotBe(bBatch.BatchId, "batch ids are unique across the store");
-        (await b.GetBatchAsync(aBatch.BatchId!, ct)).Should().BeNull("the batch is a's");
+        (await b.GetBatchAsync(aBatch.BatchId, ct)).Should().BeNull("the batch is a's");
         var aMember = aBatch.Members.Single().JobId;
         var claim = (await a.ClaimJobByIdAsync(aMember, "runner", Lease, ct)).Claimed!;
         var resolved = (await a.EndRunAsync(aMember, claim.LeaseToken, "runner", RunOutcome.Succeeded(), ct))?.Continuations;
 
         resolved!.Jobs.Select(j => j.Id).Should().Equal([aBatch.Continuations.Single().JobId], "a's batch releases only a's continuation");
-        (await a.GetBatchAsync(aBatch.BatchId!, ct))!.State.Should().Be(BatchState.Succeeded);
-        var stillOpen = await b.GetBatchAsync(bBatch.BatchId!, ct);
+        (await a.GetBatchAsync(aBatch.BatchId, ct))!.State.Should().Be(BatchState.Succeeded);
+        var stillOpen = await b.GetBatchAsync(bBatch.BatchId, ct);
         (stillOpen!.State, stillOpen.MemberCount).Should().Be((BatchState.Open, 1), "b's batch waits for b's member");
         (await b.GetJobAsync(bBatch.Continuations.Single().JobId, ct))!.State.Should().Be(JobState.Awaiting);
         (await b.GetJobAsync(bBatch.Members.Single().JobId, ct))!.State.Should().Be(JobState.Enqueued);
@@ -820,8 +820,8 @@ internal static class NamespaceStoreChecks
         var member = batch.Members.Single().JobId;
         var claim = (await store.ClaimJobByIdAsync(member, "runner", Lease, ct)).Claimed!;
         (await store.EndRunAsync(member, claim.LeaseToken, "runner", RunOutcome.Succeeded(), ct)).Should().NotBeNull();
-        (await store.GetBatchAsync(batch.BatchId!, ct))!.State.Should().Be(BatchState.Succeeded);
-        return batch.BatchId!;
+        (await store.GetBatchAsync(batch.BatchId, ct))!.State.Should().Be(BatchState.Succeeded);
+        return batch.BatchId;
     }
 
     private static async Task<List<(JobInfo? Job, IReadOnlyList<JobTransition>? History)>> SnapshotAsync(

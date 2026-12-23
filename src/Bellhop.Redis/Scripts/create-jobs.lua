@@ -42,7 +42,7 @@
 -- A job with a parent id enters its parent's set of children by its index entries; a chain step, whose parent the
 -- script decides, enters the set of the job the step before it stands for, and records it in its entries set.
 -- Returns 'STALE' when what the store read has changed, so it reads again; 'NOPARENT' when the job a continuation
--- continues is not stored, having written nothing; {'ERROR', j, holder, then the outcome of each job before j} when the
+-- continues is not stored, having written nothing; {'ERROR', j, holder} when the
 -- policy of job j is 'e' and an active job, or an earlier job of the call, holds its key, having written nothing;
 -- otherwise, per job in order, 'c', the state and ':' with the new job's id, 'd:' and the id of the job holding its
 -- key, or 'r:' and the id of the scheduled holder whose time it moved; then, for a batch, its id and its state.
@@ -84,15 +84,6 @@ end
 local decided = {}
 local outcomes = {}
 
--- The refusal of job j, whose key the holder holds, with what the jobs before it would have been.
-local function refuse(j, holder)
-  local reply = { 'ERROR', j, holder }
-  for k = 1, j - 1 do
-    reply[#reply + 1] = outcomes[k]
-  end
-  return reply
-end
-
 local seqs = {}
 local stands = {}
 local parentStates = {}
@@ -122,7 +113,7 @@ for j = 1, count do
   if unique > 0 and taken[unique] then
     local k = taken[unique]
     if ARGV[r + 10] == 'e' then
-      return refuse(j, idOf(seqs[k]))
+      return { 'ERROR', j, idOf(seqs[k]) }
     end
     held = 'd:' .. idOf(seqs[k])
     stands[j] = stands[k]
@@ -136,7 +127,7 @@ for j = 1, count do
       local state = redis.call('HGET', KEYS[hk], 'state')
       if state and active[state] then
         if ARGV[r + 10] == 'e' then
-          return refuse(j, holder)
+          return { 'ERROR', j, holder }
         elseif ARGV[r + 10] == 'r' and ARGV[r] == '0' and state == '0' then
           held = 'r:' .. holder
         else

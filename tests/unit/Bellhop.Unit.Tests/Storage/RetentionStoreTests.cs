@@ -152,7 +152,7 @@ public sealed class RetentionStoreTests
         await ClaimAndEndAsync(store, member, succeeded ? JobState.Succeeded : JobState.DeadLettered);
         await ClaimAndEndAsync(store, other, JobState.Succeeded);
         var loner = await DeadLetters.FinishedAsync(store, JobState.Succeeded);
-        (await store.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(Enum.Parse<BatchState>(batchState));
+        (await store.GetBatchAsync(batch.BatchId, Ct))!.State.Should().Be(Enum.Parse<BatchState>(batchState));
         clock.Now += _month + TimeSpan.FromDays(1);
 
         var removed = (await RemoveAsync(store)).Select(j => j.Id).ToList();
@@ -172,7 +172,7 @@ public sealed class RetentionStoreTests
                 await ClaimAndEndAsync(store, id, JobState.Succeeded);
             }
 
-            (await store.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(BatchState.Succeeded);
+            (await store.GetBatchAsync(batch.BatchId, Ct))!.State.Should().Be(BatchState.Succeeded);
             clock.Now += _week + TimeSpan.FromDays(1);
             (await RemoveAsync(store)).Select(j => j.Id).Should().BeEquivalentTo(
                 finishing.Append(other), "once the batch has succeeded its members go");

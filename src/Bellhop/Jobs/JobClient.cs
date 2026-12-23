@@ -644,7 +644,7 @@ internal sealed class JobClient(
                 batchContinuations.Select((job, i) => new NewBatchContinuation(job.Request, continuations[i].Condition)).ToList());
             var creation = await CallStoreAsync(
                 async () => await store.CreateBatchAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw StoreBreach(
-                    store, "returned no answer from CreateBatchAsync; it must return the batch it stored, or the entry it was refused at"),
+                    store, "returned no answer from CreateBatchAsync; it must return the batch it stored"),
                 first.Name,
                 first.Queue,
                 ct,
@@ -682,8 +682,7 @@ internal sealed class JobClient(
     }
 
     /// <summary>
-    /// Reads the store's answer to a batch and reports each job it created. A job refused under
-    /// <see cref="DuplicatePolicy.Error"/> ends the answer, and the call, with nothing stored.
+    /// Reads the store's answer to a batch and reports each job it created.
     /// </summary>
     /// <returns>What the call returns, and the state the batch was stored in.</returns>
     private async Task<(BatchResult Result, BatchState State)> ReadBatchAsync(
@@ -704,36 +703,12 @@ internal sealed class JobClient(
             throw StoreBreach(store, "returned a creation list that holds no creation for a job");
         }
 
-        var refusedAt = -1;
-        for (var i = 0; i < creations.Count && i < prepared.Count; i++)
-        {
-            if (creations[i].Outcome == JobCreationOutcome.Duplicate && prepared[i].Request.DuplicatePolicy == DuplicatePolicy.Error)
-            {
-                refusedAt = i;
-                break;
-            }
-        }
-
-        var shapeKept = refusedAt >= 0
-            ? creation.BatchId is null && creations.Count == refusedAt + 1 &&
-              memberCreations.Count == Math.Min(refusedAt + 1, members.Count)
-            : creation.BatchId is not null && memberCreations.Count == members.Count && continuationCreations.Count == continuations.Count;
-        if (!shapeKept)
+        if (memberCreations.Count != members.Count || continuationCreations.Count != continuations.Count)
         {
             throw StoreBreach(
                 store,
-                $"answered a batch of {members.Count} jobs and {continuations.Count} continuations with batch id " +
-                $"{creation.BatchId ?? "none"}, {memberCreations.Count} member creations and {continuationCreations.Count} " +
-                "continuation creations; it must store the batch and return one creation for each job, or store nothing and end at " +
-                $"the job refused under {nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.Error)}");
-        }
-
-        if (refusedAt >= 0)
-        {
-            prepared[refusedAt].Producer?.SetTag(TelemetryNames.MessageId, creations[refusedAt].JobId.Value);
-
-            // Throws DuplicateJobException, after the check that the job has a unique key at all.
-            ResolveDuplicate(prepared[refusedAt], creations[refusedAt], hasTime: false);
+                $"answered a batch of {members.Count} jobs and {continuations.Count} continuations with {memberCreations.Count} member " +
+                $"creations and {continuationCreations.Count} continuation creations; it must return one for each job");
         }
 
         var results = new List<EnqueueResult>(prepared.Count);
@@ -750,7 +725,7 @@ internal sealed class JobClient(
         {
             throw StoreBreach(
                 store,
-                $"reported batch {creation.BatchId} as stored {creation.State?.ToString() ?? "in no state"} with " +
+                $"reported batch {creation.BatchId} as stored {creation.State} with " +
                 $"{memberResults.Count(job => !job.WasDuplicate)} members created; it must store it {state}");
         }
 
@@ -776,7 +751,7 @@ internal sealed class JobClient(
         // Only once the whole answer is known to keep the contract, so no event names a job the store did not keep.
         await ReportCreatedAsync(prepared, results, ct).ConfigureAwait(false);
 
-        return (new BatchResult(creation.BatchId!, memberResults, results.Skip(members.Count).ToList()), state);
+        return (new BatchResult(creation.BatchId, memberResults, results.Skip(members.Count).ToList()), state);
     }
 
     private async Task<EnqueueResult> CreateAsync(
@@ -892,21 +867,12 @@ internal sealed class JobClient(
 
             // The store's own rule, checked here too, so the caller's mistake is thrown before the store is reached.
             NewJob.RequireBulkEnqueue(requests, nameof(jobs));
-            IReadOnlyList<JobCreation> creations;
-            try
-            {
-                creations = await StoreCalls.LoggedAsync(
-                    async () => OnePerJob(store, await store.CreateJobsAsync(requests, identity.Id, ct).ConfigureAwait(false), requests.Count),
-                    exception => BellhopLog.JobsCreationFailed(logger, requests.Count, exception),
-                    ct,
-                    isRejection: static exception => exception is NotSupportedException or DuplicateJobException)
-                    .ConfigureAwait(false);
-            }
-            catch (DuplicateJobException exception) when (exception is { JobName: { } name, ExistingJobId: { } holder })
-            {
-                BellhopLog.DuplicateJobRejected(logger, name, holder);
-                throw;
-            }
+            var creations = await CallStoreAsync(
+                async () => OnePerJob(store, await store.CreateJobsAsync(requests, identity.Id, ct).ConfigureAwait(false), requests.Count),
+                exception => BellhopLog.JobsCreationFailed(logger, requests.Count, exception),
+                isRejection: static exception => exception is NotSupportedException,
+                ct)
+                .ConfigureAwait(false);
 
             results = await ReadBulkAsync(prepared, creations, ct).ConfigureAwait(false);
         }
@@ -965,16 +931,6 @@ internal sealed class JobClient(
         {
             var (job, creation) = (prepared[i], creations[i]);
             job.Producer?.SetTag(TelemetryNames.MessageId, creation.JobId.Value);
-
-            // The store refuses an Error call as a whole, by throwing; a duplicate answered for one means it stored the rest.
-            if (creation.Outcome == JobCreationOutcome.Duplicate && job.Request is { UniqueKey: not null, DuplicatePolicy: DuplicatePolicy.Error })
-            {
-                throw new InvalidOperationException(
-                    $"The store {job.Store.GetType().FullName} reported job {creation.JobId} as holding the unique key of a job " +
-                    $"under {nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.Error)} in CreateJobsAsync; it must store none " +
-                    $"of the call's jobs and throw {nameof(DuplicateJobException)}.");
-            }
-
             results.Add(ResolveDuplicate(job, creation, hasTime: false) ?? new EnqueueResult(creation.JobId, WasDuplicate: false));
         }
 
@@ -1146,43 +1102,25 @@ internal sealed class JobClient(
     }
 
     /// <summary>
-    /// Reads the store's answer to a chain, step by step, and reports each step it created. A step refused under
-    /// <see cref="DuplicatePolicy.Error"/> ends the answer, and the call, with nothing stored.
+    /// Reads the store's answer to a chain, step by step, and reports each step it created.
     /// </summary>
     /// <returns>What the call returns, and the state each step was stored in; null for a duplicate.</returns>
     private async Task<(List<EnqueueResult> Results, List<JobState?> States)> ReadChainAsync(
         List<PreparedJob> prepared, IReadOnlyList<JobCreation> creations, CancellationToken ct)
     {
         var store = prepared[0].Store;
-        var refusedAt = -1;
-        for (var i = 0; i < creations.Count && i < prepared.Count; i++)
+        for (var i = 0; i < creations.Count; i++)
         {
-            if (creations[i] is not { } creation)
+            if (creations[i] is null)
             {
                 throw StoreBreach(store, $"returned no creation for step {i}");
             }
-
-            if (creation.Outcome == JobCreationOutcome.Duplicate && prepared[i].Request.DuplicatePolicy == DuplicatePolicy.Error)
-            {
-                refusedAt = i;
-                break;
-            }
         }
 
-        if (refusedAt >= 0 ? refusedAt != creations.Count - 1 : creations.Count != prepared.Count)
+        if (creations.Count != prepared.Count)
         {
             throw StoreBreach(
-                store,
-                $"returned {creations.Count} creations for a chain of {prepared.Count} steps; it must return one for each step, or " +
-                $"end at a step refused under {nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.Error)}");
-        }
-
-        if (refusedAt >= 0)
-        {
-            prepared[refusedAt].Producer?.SetTag(TelemetryNames.MessageId, creations[refusedAt].JobId.Value);
-
-            // Throws DuplicateJobException, after the check that the step has a unique key at all.
-            ResolveDuplicate(prepared[refusedAt], creations[refusedAt], hasTime: false);
+                store, $"returned {creations.Count} creations for a chain of {prepared.Count} steps; it must return one for each step");
         }
 
         var results = new List<EnqueueResult>(prepared.Count);
@@ -1330,8 +1268,8 @@ internal sealed class JobClient(
     }
 
     /// <summary>
-    /// What a creation the store did not make means for the call: the existing job's id as a duplicate, or the
-    /// <see cref="DuplicateJobException"/> the Error policy asks for; null when the store created the job. Without a time
+    /// What a creation the store did not make means for the call: the existing job's id as a duplicate; null when the
+    /// store created the job. Without a time
     /// or a delay (<paramref name="hasTime"/>), the store cannot have rescheduled.
     /// </summary>
     /// <exception cref="InvalidOperationException">The answer breaks the store's contract.</exception>
@@ -1343,7 +1281,7 @@ internal sealed class JobClient(
             return null;
         }
 
-        if (request.UniqueKey is not { } uniqueKey)
+        if (request.UniqueKey is null)
         {
             throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} reported job {id} as holding the unique key of a job that has none; " +
@@ -1357,8 +1295,10 @@ internal sealed class JobClient(
                     $"The store {store.GetType().FullName} reported job {id} as rescheduled for a call that cannot move a job's time; " +
                     $"it must reschedule only for a call with a time or a delay under {nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.ReplaceSchedule)}.");
             case JobCreationOutcome.Duplicate when request.DuplicatePolicy == DuplicatePolicy.Error:
-                BellhopLog.DuplicateJobRejected(logger, request.Name, id);
-                throw new DuplicateJobException(request.Name, uniqueKey, id);
+                throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} reported job {id} as holding the unique key of a job under " +
+                    $"{nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.Error)}; it must store nothing of the call and throw " +
+                    $"{nameof(DuplicateJobException)}.");
             case JobCreationOutcome.Duplicate:
                 BellhopLog.DuplicateJobIgnored(logger, request.Name, id, request.DuplicatePolicy);
                 return new EnqueueResult(id, WasDuplicate: true);
@@ -1458,11 +1398,26 @@ internal sealed class JobClient(
         new($"The store {store.GetType().FullName} answered a requeue with the outcome {outcome}, which is not one of " +
             $"{nameof(JobRequeueOutcome)}'s; it must answer with a defined value.");
 
-    // isRejection picks out what the store's contract documents as rejecting the call before anything is stored: the
-    // caller's mistake, thrown without the log entry that says the job may have been stored.
     private Task<T> CallStoreAsync<T>(
         Func<Task<T>> call, string jobName, string queue, CancellationToken ct, Func<Exception, bool>? isRejection = null) =>
-        StoreCalls.LoggedAsync(call, exception => BellhopLog.JobCreationFailed(logger, jobName, queue, exception), ct, isRejection);
+        CallStoreAsync(call, exception => BellhopLog.JobCreationFailed(logger, jobName, queue, exception), isRejection, ct);
+
+    // isRejection picks out what the store's contract documents as rejecting the call before anything is stored: the
+    // caller's mistake, thrown without the log entry that says the job may have been stored. A refused duplicate is one.
+    private async Task<T> CallStoreAsync<T>(
+        Func<Task<T>> call, Action<Exception> logFailure, Func<Exception, bool>? isRejection, CancellationToken ct)
+    {
+        try
+        {
+            return await StoreCalls.LoggedAsync(
+                call, logFailure, ct, exception => exception is DuplicateJobException || isRejection?.Invoke(exception) == true).ConfigureAwait(false);
+        }
+        catch (DuplicateJobException exception) when (exception is { JobName: { } name, ExistingJobId: { } holder })
+        {
+            BellhopLog.DuplicateJobRejected(logger, name, holder);
+            throw;
+        }
+    }
 
     private static void RejectTransaction(IJobStore store, StoreCapabilities capabilities, string? refusal)
     {

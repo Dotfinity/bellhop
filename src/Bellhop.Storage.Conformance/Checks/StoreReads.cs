@@ -1,3 +1,4 @@
+using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
 using Bellhop.Scheduling;
@@ -11,6 +12,20 @@ internal static class StoreReads
     /// <summary>Creates the job in a write of its own.</summary>
     public static Task<JobCreation> CreateJobAsync(this IJobStore store, NewJob job, string node, CancellationToken ct) =>
         store.CreateJobAsync(job, null, node, ct);
+
+    /// <summary>What a create answers; null when it is refused because a job under the Error policy found its key held.</summary>
+    public static async Task<T?> NullIfRefusedAsync<T>(this IJobStore store, Func<IJobStore, Task<T>> create)
+        where T : class?
+    {
+        try
+        {
+            return await create(store);
+        }
+        catch (DuplicateJobException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Every occurrence of the recurring job named, oldest first.</summary>
     public static async Task<IReadOnlyList<RecurringOccurrence>> AllOccurrencesAsync(this IJobStore store, string recurringJobName, CancellationToken ct) =>

@@ -174,8 +174,8 @@ public interface IJobStore : IJobIndex
     /// <see cref="JobState.Scheduled"/>, <see cref="JobState.Enqueued"/>, <see cref="JobState.Processing"/>,
     /// <see cref="JobState.Awaiting"/>, <see cref="JobState.Failed"/> or <see cref="JobState.Unroutable"/> in the store's
     /// namespace, whatever its name or queue. Keys are compared ordinally. When one does, the call stores nothing and
-    /// returns that job's id as <see cref="JobCreationOutcome.Duplicate"/>, leaving the job as it was, whatever the
-    /// policy; the caller fails the call under <see cref="DuplicatePolicy.Error"/>. The one exception: under
+    /// returns that job's id as <see cref="JobCreationOutcome.Duplicate"/>, leaving the job as it was; under
+    /// <see cref="DuplicatePolicy.Error"/> it throws <see cref="DuplicateJobException"/> instead. The one exception: under
     /// <see cref="DuplicatePolicy.ReplaceSchedule"/>,
     /// a job with a time or a delay whose key a <see cref="JobState.Scheduled"/> job holds moves that job's scheduledAt to
     /// the requested time, past or future, and changes nothing else, so it stays scheduled until it is promoted; the call
@@ -221,6 +221,10 @@ public interface IJobStore : IJobIndex
     /// usable.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The store's current time plus the delay is not a representable time.</exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds the unique key of a job whose policy is <see cref="DuplicatePolicy.Error"/>; nothing was stored
+    /// or changed.
+    /// </exception>
     /// <exception cref="NotSupportedException">
     /// The store cannot keep something the job asks for, or takes no transaction; nothing was stored.
     /// </exception>
@@ -1400,9 +1404,8 @@ public interface IJobStore : IJobIndex
     /// Its correlation id is the parent's, read in the same atomic step, so every continuation carries the correlation id
     /// of the job it continues, wherever it is created; the request's <see cref="NewJob.CorrelationId"/> is stored only
     /// when the parent has none, as a job stored by an older version may. A unique key is
-    /// decided as there, before the parent's state: when an active job holds it, nothing is stored and that job's id is
-    /// returned as <see cref="JobCreationOutcome.Duplicate"/>, whatever the policy, since a continuation has no time to
-    /// reschedule. A continuation stored cancelled holds no key.
+    /// decided as there, before the parent's state; a continuation has no time to reschedule. A continuation stored
+    /// cancelled holds no key.
     /// </para>
     /// </remarks>
     /// <param name="job">
@@ -1424,6 +1427,10 @@ public interface IJobStore : IJobIndex
     /// <paramref name="condition"/> is not <see cref="ContinuationCondition.OnSuccess"/>,
     /// <see cref="ContinuationCondition.OnFailure"/> or <see cref="ContinuationCondition.OnCompletion"/>.
     /// </exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds the unique key of a job whose policy is <see cref="DuplicatePolicy.Error"/>; nothing was stored
+    /// or changed.
+    /// </exception>
     /// <exception cref="NotSupportedException">The store cannot keep something the job asks for; nothing was stored.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct);
@@ -1443,8 +1450,8 @@ public interface IJobStore : IJobIndex
     /// </para>
     /// <para>
     /// Each step's unique key is decided as by <see cref="CreateJobAsync"/>, in the chain's order, against the active jobs
-    /// and the steps before it. When a step's key is held and its policy is <see cref="DuplicatePolicy.Error"/>, nothing at
-    /// all is stored. Under any other policy that step is not stored, and the next step continues the job that holds the
+    /// and the steps before it. When a step's key is held and its policy is <see cref="DuplicatePolicy.Error"/>, the call
+    /// throws and nothing at all is stored. Under any other policy that step is not stored, and the next step continues the job that holds the
     /// key in its place, so the rest of the chain waits for that job; a chain step has no time to reschedule.
     /// </para>
     /// <para>
@@ -1462,13 +1469,15 @@ public interface IJobStore : IJobIndex
     /// <returns>
     /// One creation for each step, in order, once the chain is stored: <see cref="JobCreationOutcome.Created"/> with the
     /// state it was stored in, or <see cref="JobCreationOutcome.Duplicate"/> with the id of the job that holds its key.
-    /// When a step under DuplicatePolicy.Error found its key held, the list ends at that step, whose creation is Duplicate
-    /// with the holder's id; nothing was stored, so no id of an earlier Created entry names a job.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="steps"/>, a step or <paramref name="node"/> is null.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="node"/> is not a valid node id; <paramref name="steps"/> is empty; or a step has a time or a delay,
     /// or a step after the first has a parent id.
+    /// </exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds the unique key of a job whose policy is <see cref="DuplicatePolicy.Error"/>; nothing was stored
+    /// or changed.
     /// </exception>
     /// <exception cref="NotSupportedException">The store cannot keep something a step asks for; nothing was stored.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
@@ -1596,7 +1605,7 @@ public interface IJobStore : IJobIndex
     /// <para>
     /// Each job's unique key is decided as by <see cref="CreateJobAsync"/>, members first and then continuations, each in
     /// order, against the active jobs and the batch's earlier jobs. When a job's key is held and its policy is
-    /// <see cref="DuplicatePolicy.Error"/>, nothing at all is stored. Under any other policy that job is not created and is
+    /// <see cref="DuplicatePolicy.Error"/>, the call throws and nothing at all is stored. Under any other policy that job is not created and is
     /// no member, and the batch waits only for the members it created; no job of a batch has a time to reschedule. When no
     /// member is created, the batch is stored <see cref="BatchState.Succeeded"/> and its continuations
     /// <see cref="JobState.Enqueued"/>, each with one transition from no state, reason
@@ -1615,9 +1624,7 @@ public interface IJobStore : IJobIndex
     /// <returns>
     /// Once the batch is stored, its id and state, and one creation for each member and each continuation, in order:
     /// <see cref="JobCreationOutcome.Created"/> with the state it was stored in, or <see cref="JobCreationOutcome.Duplicate"/>
-    /// with the id of the job that holds its key. When a job under DuplicatePolicy.Error found its key held, the batch id
-    /// and state are null, and the lists end at that job, members first, whose creation is Duplicate with the holder's id;
-    /// nothing was stored, so no id of an earlier Created entry names a job.
+    /// with the id of the job that holds its key.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="batch"/> or <paramref name="node"/> is null.</exception>
     /// <exception cref="ArgumentException">
@@ -1627,6 +1634,10 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentOutOfRangeException">
     /// A continuation's condition is not <see cref="ContinuationCondition.OnBatchSucceeded"/> or
     /// <see cref="ContinuationCondition.OnBatchCompleted"/>.
+    /// </exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds the unique key of a job whose policy is <see cref="DuplicatePolicy.Error"/>; nothing was stored
+    /// or changed.
     /// </exception>
     /// <exception cref="NotSupportedException">The store cannot keep something a job asks for; nothing was stored.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>

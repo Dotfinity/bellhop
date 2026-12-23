@@ -178,8 +178,8 @@ internal static class FloorSchemaChecks
         var member = creation.Members.Should().ContainSingle().Subject.JobId;
         var claim = await s.ClaimAsync(member);
         (await s.Store.EndRunAsync(member, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
-        (await s.Store.GetBatchAsync(creation.BatchId!, Ct))!.State.Should().Be(BatchState.Succeeded);
-        return (creation.BatchId!, member);
+        (await s.Store.GetBatchAsync(creation.BatchId, Ct))!.State.Should().Be(BatchState.Succeeded);
+        return (creation.BatchId, member);
     }
 
     // A miss record of the recurring job, written as an operator's change of its schedule.

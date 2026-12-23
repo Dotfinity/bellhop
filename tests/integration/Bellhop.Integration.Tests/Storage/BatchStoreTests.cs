@@ -34,7 +34,7 @@ public sealed class BatchStoreTests : BatchConformance
         var resolved = (await s.Store.EndRunAsync(creation.Members[0].JobId, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))?.Continuations;
 
         (resolved!.Batches.Count, resolved.Jobs.Count).Should().Be((0, 0), "member {0} is still {1}", held, state);
-        var batch = await s.Store.GetBatchAsync(creation.BatchId!, Ct);
+        var batch = await s.Store.GetBatchAsync(creation.BatchId, Ct);
         (batch!.State, batch.MemberCount).Should().Be((BatchState.Open, 2));
     }
 
@@ -51,7 +51,7 @@ public sealed class BatchStoreTests : BatchConformance
 
         (await s.Store.RemoveExpiredBatchesAsync(tick, tick, tick, 100, Cleaner, Ct)).Should().BeEmpty(
             "only a completed or succeeded batch is removed, however few members it still has");
-        (await s.Store.GetBatchAsync(creation.BatchId!, Ct))!.State.Should().Be(BatchState.Open);
+        (await s.Store.GetBatchAsync(creation.BatchId, Ct))!.State.Should().Be(BatchState.Open);
     }
 
     [Fact]

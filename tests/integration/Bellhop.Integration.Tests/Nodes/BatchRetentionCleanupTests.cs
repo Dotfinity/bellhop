@@ -122,12 +122,12 @@ public sealed class BatchRetentionCleanupTests
         await using var node = await StartAsync(store);
         await EndAsync(store, kept, JobState.DeadLettered);
         (await node.Client.DeleteAsync(deleted, Ct)).Should().BeTrue();
-        (await store.GetBatchAsync(creation.BatchId!, Ct))!.State.Should().Be(BatchState.Completed, "a deleted member counts as finished");
+        (await store.GetBatchAsync(creation.BatchId, Ct))!.State.Should().Be(BatchState.Completed, "a deleted member counts as finished");
 
         storeClock.Now = _.AddDays(30) + _second;
         await RunCleanupAsync(node);
 
-        (await store.GetBatchAsync(creation.BatchId!, Ct)).Should().BeNull();
+        (await store.GetBatchAsync(creation.BatchId, Ct)).Should().BeNull();
         node.Logged("BatchRemoved").Single().Value("MemberCount").Should().Be(1, "only the stored member is removed with it");
         node.Logged("RetentionDeadLetterRemoved").Single().Value("JobId").Should().Be(kept);
     }
@@ -246,7 +246,7 @@ public sealed class BatchRetentionCleanupTests
             await EndAsync(store, ids[i], members[i].State);
         }
 
-        return (creation.BatchId!, ids, [.. creation.Continuations.Select(c => c.JobId)]);
+        return (creation.BatchId, ids, [.. creation.Continuations.Select(c => c.JobId)]);
     }
 
     private static async Task EndAsync(InMemoryJobStore store, JobId id, JobState state)
