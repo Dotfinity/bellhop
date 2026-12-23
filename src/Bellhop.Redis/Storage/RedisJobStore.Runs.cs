@@ -21,6 +21,7 @@ internal sealed partial class RedisJobStore
         RedisJobFields.State, RedisJobFields.LeaseToken, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey,
         RedisJobFields.UniqueKey, RedisJobFields.LeaseOwner, RedisJobFields.LongRunning, RedisJobFields.BatchId, RedisJobFields.Condition,
         RedisJobFields.Recurring, RedisJobFields.Attempt, RedisJobFields.Name, RedisJobFields.RateLimitKey,
+        RedisJobFields.CancellationRequested,
     ];
 
     private static readonly RedisValue _processing = ((int)JobState.Processing).ToString(CultureInfo.InvariantCulture);
@@ -98,13 +99,6 @@ internal sealed partial class RedisJobStore
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        long? retryAt = null;
-        if (outcome.RetryDelay is { } delay)
-        {
-            RequireRepresentable(now, delay, nameof(outcome));
-            retryAt = RedisText.Microseconds(RedisText.Time(now) + delay);
-        }
-
         // A hand-back at shutdown has no outcome to keep once a reset erased the record.
         var keepsOutcome = outcome.State != JobState.Enqueued;
         var mode = ModeOf(outcome);
@@ -138,6 +132,14 @@ internal sealed partial class RedisJobStore
             {
                 _runs.Forget(leaseToken);
                 return null;
+            }
+
+            // A requested cancellation is never withdrawn from a run, so the script stores no retry for it.
+            long? retryAt = null;
+            if (outcome.RetryDelay is { } delay && fields[^1] != "1")
+            {
+                RequireRepresentable(now, delay, nameof(outcome));
+                retryAt = RedisText.Microseconds(RedisText.Time(now) + delay);
             }
 
             end = end with

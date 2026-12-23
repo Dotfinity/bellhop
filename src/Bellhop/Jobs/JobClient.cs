@@ -808,6 +808,11 @@ internal sealed class JobClient(
         }
         catch (Exception exception)
         {
+            if (exception is DuplicateJobException { ExistingJobId: { } holder })
+            {
+                prepared.Producer?.SetTag(TelemetryNames.MessageId, holder.Value);
+            }
+
             BellhopTracing.Failed(prepared.Producer, exception);
             throw;
         }
@@ -1007,6 +1012,11 @@ internal sealed class JobClient(
         }
         catch (Exception exception)
         {
+            if (exception is DuplicateJobException { ExistingJobId: { } holder })
+            {
+                prepared.Producer?.SetTag(TelemetryNames.MessageId, holder.Value);
+            }
+
             BellhopTracing.Failed(prepared.Producer, exception);
             throw;
         }

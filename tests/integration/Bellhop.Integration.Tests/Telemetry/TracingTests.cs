@@ -66,6 +66,22 @@ public sealed class TracingTests
 
     [Fact]
     [Trait("Req", "NFR-54")]
+    public async Task AnEnqueueRefusedAsADuplicate_FailsItsProducerSpan_WhichNamesTheHolder()
+    {
+        using var spans = new RecordingActivityListener();
+        await using var node = await JobNode.StartAsync(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+        var holder = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), new EnqueueOptions { UniqueKey = "k" }, Ct)).JobId;
+
+        var refused = () => node.Client.EnqueueAsync(
+            new PlainJob("ada", 1), new EnqueueOptions { UniqueKey = "k", DuplicatePolicy = DuplicatePolicy.Error }, Ct);
+        await refused.Should().ThrowAsync<DuplicateJobException>();
+
+        spans.Stopped.Where(a => a.Source.Name == "Bellhop" && Equals(a.GetTagItem("messaging.message.id"), holder.Value))
+            .Select(a => (a.Kind, a.Status)).Should().Equal([(ActivityKind.Producer, ActivityStatusCode.Unset), (ActivityKind.Producer, ActivityStatusCode.Error)]);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-54")]
     public async Task EnqueueMadeInsideAnApplicationSpan_IsItsChild_AndTheExecutionJoinsThatTrace()
     {
         using var spans = new RecordingActivityListener();

@@ -274,6 +274,7 @@ internal static class ClaimRaceChecks
         [
             ("a retry", RunOutcome.Failed(failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, parameters), JobState.Cancelled),
             ("a timeout to be retried", RunOutcome.Failed(failure, TimeSpan.FromMinutes(1), JobTransitionReason.Timeout, parameters), JobState.Cancelled),
+            ("a retry past the latest time", RunOutcome.Failed(failure, TimeSpan.MaxValue, JobTransitionReason.Failed, parameters), JobState.Cancelled),
             ("a last timeout", RunOutcome.Failed(failure, null, JobTransitionReason.Timeout, parameters), JobState.Cancelled),
             ("a hand-back", RunOutcome.HandedBack, JobState.Cancelled),
             ("a last attempt's failure", RunOutcome.Failed(failure, null, JobTransitionReason.AttemptsExhausted, parameters), JobState.DeadLettered),
@@ -294,6 +295,14 @@ internal static class ClaimRaceChecks
                 if (isRequested)
                 {
                     (await store.CancelJobAsync(id, "operator", Ct))!.Job.CancellationRequested.Should().BeTrue(because);
+                }
+
+                if (!isRequested && outcome.RetryDelay == TimeSpan.MaxValue)
+                {
+                    var end = () => store.EndRunAsync(id, claimed.LeaseToken, "runner", outcome, Ct);
+                    await end.Should().ThrowAsync<ArgumentOutOfRangeException>(because);
+                    (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Processing, because);
+                    continue;
                 }
 
                 var ended = await store.EndRunAsync(id, claimed.LeaseToken, "runner", outcome, Ct);
