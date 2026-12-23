@@ -28,8 +28,8 @@ internal sealed class StatelessRevokeStore(IJobStore inner) : ForwardingJobStore
     public override async Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct) =>
         await base.FindApiKeyAsync(keyHash, ct) is { } key ? AsWritten(key) : null;
 
-    public override async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct) =>
-        [.. (await base.GetApiKeysAsync(ct)).Select(AsWritten)];
+    public override async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct) =>
+        [.. (await base.GetApiKeyPageAsync(dashboard, after, maxCount, ct)).Select(AsWritten)];
 
     private ApiKeyInfo AsWritten(ApiKeyInfo key) => !_overwritten.ContainsKey(key.Name) ? key : new()
     {

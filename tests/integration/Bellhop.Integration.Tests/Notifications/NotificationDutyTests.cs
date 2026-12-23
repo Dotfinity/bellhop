@@ -1,5 +1,6 @@
 using Bellhop.Hosting;
 using Bellhop.Notifications;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -122,7 +123,7 @@ public sealed class NotificationDutyTests
         a1.Logged("NotificationLeaseLost").Should().ContainSingle("a1 learns at its renewal that its lease ended");
         a1.Logged("NotificationRulesEvaluated").Should().HaveCount(2, "a1 evaluated at its two checks before its pause, and not since");
         (await store.CreateNotificationDeliveryAsync(held.Token, prepared, Ct)).Should().BeNull("a write a1 prepared under its old lease fails");
-        (await store.GetNotificationDeliveriesAsync(0, 10, Ct)).Should().BeEmpty();
+        (await store.AllDeliveriesAsync(Ct)).Should().BeEmpty();
         (await store.GetNotificationLeaseAsync(Ct))!.Token.Should().Be(taken.Token, "a1 does not take the lease back while a2 holds it");
     }
 
@@ -233,7 +234,7 @@ public sealed class NotificationDutyTests
         plain.Store.NotificationLeaseCalls.Should().Be(0);
         (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull();
         (await store.GetNotificationRulesAsync(Ct)).Should().BeNull();
-        (await store.GetNotificationDeliveriesAsync(0, 10, Ct)).Should().BeEmpty();
+        (await store.AllDeliveriesAsync(Ct)).Should().BeEmpty();
         plain.Logs.Entries.Where(e => e.EventId.Id is >= 1035 and <= 1044).Should().BeEmpty();
 
         await using var alerts = await StartAsync(store, b => b.AddAlerts(), configuration: configured);

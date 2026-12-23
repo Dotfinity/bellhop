@@ -1,6 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.PostgreSql.Storage;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -72,7 +73,7 @@ public sealed class StoreFailureTests(PostgresServer server)
         await FluentActions.Awaiting(() => write).Should().ThrowAsync<NpgsqlException>();
         await holding.RollbackAsync(Ct);
         (await store.GetRecurringJobsAsync(Ct)).Single().Should().Be(read, "its version and next run are as they were");
-        (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty();
+        (await store.AllOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty();
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);
         (await store.LastOutcomeAsync("nightly-cleanup", Ct)).Should().BeNull();
 
@@ -131,7 +132,7 @@ public sealed class StoreFailureTests(PostgresServer server)
         first.Should().NotBeNull();
         second.Should().BeNull("the first moved the version on");
         (await store.GetRecurringJobsAsync(Ct)).Single().Should().Be(after);
-        (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().ContainSingle();
+        (await store.AllOccurrencesAsync("nightly-cleanup", Ct)).Should().ContainSingle();
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(1);
         (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle("the lost repeat records no miss");
     }

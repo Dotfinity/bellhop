@@ -79,7 +79,9 @@ internal static class ApiKeyStoreChecks
             Key("root", dashboard: "/"),
         ];
 
-        (await store.GetApiKeysAsync(Ct)).Should().BeEmpty("a new store holds no key");
+        string[] dashboards = [.. keys.Select(k => k.Dashboard)];
+
+        (await store.AllApiKeysAsync(Ct, dashboards)).Should().BeEmpty("a new store holds no key");
         foreach (var key in keys)
         {
             (await store.CreateApiKeyAsync(key, Ct)).Should().BeTrue("the namespace holds neither the name {0} nor its hash", key.Name);
@@ -94,7 +96,7 @@ internal static class ApiKeyStoreChecks
         var held = keys[0].KeyHash;
         (await store.FindApiKeyAsync(OneDigitOff(held, 0), Ct)).Should().BeNull("a hash that differs in its first digit is another hash");
         (await store.FindApiKeyAsync(OneDigitOff(held, NewApiKey.KeyHashLength - 1), Ct)).Should().BeNull("a hash that differs in its last digit is another hash");
-        ShouldMatchAll(await store.GetApiKeysAsync(Ct), [.. keys.Select(k => Stored(k))], resolution, "the keys, listed");
+        ShouldMatchAll(await store.AllApiKeysAsync(Ct, dashboards), [.. keys.Select(k => Stored(k))], resolution, "the keys, listed");
     }
 
     public static async Task EveryKey_InEveryState_IsListed_OrderedByNameOrdinallyAsync(IJobStore store, TimeSpan resolution)
@@ -129,7 +131,7 @@ internal static class ApiKeyStoreChecks
             expected[name] = Stored(created.Single(k => k.Name == name), ApiKeyState.Expired);
         }
 
-        var listed = await store.GetApiKeysAsync(Ct);
+        var listed = await store.AllApiKeysAsync(Ct);
         listed.Select(k => k.Name).Should().Equal(["a-b", "a.b", "a0", "a_b", "ab", "b", "z"], "every key is listed, active, revoked or expired, ordered by name ordinally");
         ShouldMatchAll(listed, [.. expected.Values], resolution, "the keys in every state");
     }
@@ -169,7 +171,7 @@ internal static class ApiKeyStoreChecks
         }
 
         (await store.CreateApiKeyAsync(Key(active.Name, revoked.KeyHash, createdAt: later), Ct)).Should().BeFalse("both the name and the hash are held, by two keys");
-        ShouldMatchAll(await store.GetApiKeysAsync(Ct), expected, resolution, "the keys after every refused create");
+        ShouldMatchAll(await store.AllApiKeysAsync(Ct, Dashboard, "/support"), expected, resolution, "the keys after every refused create");
     }
 
     public static async Task InvalidArguments_AreRefusedWithTheDocumentedException_WithoutQuotingThem_AndNothingIsStoredAsync(IJobStore store, TimeSpan resolution)
@@ -206,11 +208,11 @@ internal static class ApiKeyStoreChecks
         var fresh = Key("cancelled");
         await FluentActions.Awaiting(() => store.CreateApiKeyAsync(fresh, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.FindApiKeyAsync(valid.KeyHash, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.GetApiKeysAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.AllApiKeysAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.RevokeApiKeyAsync(valid.Name, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.ExpireApiKeysAsync(_at.AddDays(2), cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
-        ShouldMatchAll(await store.GetApiKeysAsync(Ct), [Stored(valid)], resolution, "the one valid key, after every refused or cancelled call");
+        ShouldMatchAll(await store.AllApiKeysAsync(Ct), [Stored(valid)], resolution, "the one valid key, after every refused or cancelled call");
         (await store.FindApiKeyAsync(fresh.KeyHash, Ct)).Should().BeNull("a cancelled create stores nothing");
     }
 
@@ -239,7 +241,7 @@ internal static class ApiKeyStoreChecks
                 expected[name] = Stored(keys.Single(k => k.Name == name), ApiKeyState.Revoked);
             }
 
-            ShouldMatchAll(await store.GetApiKeysAsync(Ct), [.. expected.Values], resolution, $"the keys after: {because}");
+            ShouldMatchAll(await store.AllApiKeysAsync(Ct), [.. expected.Values], resolution, $"the keys after: {because}");
         }
 
         await RevokeAsync("later", ApiKeyRevocationOutcome.Revoked, "an active key is revoked, and no other key changes");
@@ -252,7 +254,7 @@ internal static class ApiKeyStoreChecks
         await RevokeAsync("due", ApiKeyRevocationOutcome.NotActive, "an expired key is not active, and stays expired");
 
         (await store.ExpireApiKeysAsync(_at.AddYears(100), Ct)).Should().Be(0, "a revoked key is never marked expired, and never has no expiry to pass");
-        ShouldMatchAll(await store.GetApiKeysAsync(Ct), [.. expected.Values], resolution, "the keys once every expiry has passed");
+        ShouldMatchAll(await store.AllApiKeysAsync(Ct), [.. expected.Values], resolution, "the keys once every expiry has passed");
         await RevokeAsync("never", ApiKeyRevocationOutcome.Revoked, "an active key that never expires is revoked");
     }
 
@@ -283,7 +285,7 @@ internal static class ApiKeyStoreChecks
                 expected[name] = Stored(keys.Single(k => k.Name == name), ApiKeyState.Expired);
             }
 
-            ShouldMatchAll(await store.GetApiKeysAsync(Ct), [.. expected.Values], resolution, $"the keys after: {because}");
+            ShouldMatchAll(await store.AllApiKeysAsync(Ct), [.. expected.Values], resolution, $"the keys after: {because}");
         }
 
         await ExpireAsync(_at, 0, "no key has expired at its creation");
@@ -309,7 +311,7 @@ internal static class ApiKeyStoreChecks
 
             var winner = Enumerable.Range(0, callers).Where(c => byName[c]).Should()
                 .ContainSingle("round {0}: of the creates with one name, exactly one stores its key", round).Subject;
-            var named = (await store.GetApiKeysAsync(Ct)).Where(k => k.Name == name).Should().ContainSingle("round {0}: one key holds the name", round).Subject;
+            var named = (await store.AllApiKeysAsync(Ct)).Where(k => k.Name == name).Should().ContainSingle("round {0}: one key holds the name", round).Subject;
             (named.KeyHash, named.CreatedBy).Should().Be((Hash($"{name} by {winner}"), $"caller-{winner}"), "round {0}: the stored key is the one whose create answered true", round);
             foreach (var loser in Enumerable.Range(0, callers).Where(c => c != winner))
             {
@@ -323,7 +325,7 @@ internal static class ApiKeyStoreChecks
             winner = Enumerable.Range(0, callers).Where(c => byHash[c]).Should()
                 .ContainSingle("round {0}: of the creates with one hash, exactly one stores its key", round).Subject;
             (await store.FindApiKeyAsync(hash, Ct))!.Name.Should().Be($"shared-{round}-{winner}", "round {0}: the hash names the key whose create answered true", round);
-            (await store.GetApiKeysAsync(Ct)).Where(k => k.Name.StartsWith($"shared-{round}-", StringComparison.Ordinal)).Should()
+            (await store.AllApiKeysAsync(Ct)).Where(k => k.Name.StartsWith($"shared-{round}-", StringComparison.Ordinal)).Should()
                 .ContainSingle("round {0}: one key holds the hash", round);
         }
     }
@@ -385,10 +387,10 @@ internal static class ApiKeyStoreChecks
         (await a.CreateApiKeyAsync(ofA, Ct)).Should().BeTrue();
 
         (await b.FindApiKeyAsync(ofA.KeyHash, Ct)).Should().BeNull("B holds no key of A");
-        (await b.GetApiKeysAsync(Ct)).Should().BeEmpty("B lists no key of A");
+        (await b.AllApiKeysAsync(Ct)).Should().BeEmpty("B lists no key of A");
         (await b.RevokeApiKeyAsync(ofA.Name, Ct)).Should().Be(ApiKeyRevocationOutcome.NotFound, "B has no key with A's key's name");
         (await b.ExpireApiKeysAsync(_at.AddHours(2), Ct)).Should().Be(0, "B's marking finds no key of A");
-        ShouldMatchAll(await a.GetApiKeysAsync(Ct), [Stored(ofA)], resolution, "A's key, untouched by B");
+        ShouldMatchAll(await a.AllApiKeysAsync(Ct), [Stored(ofA)], resolution, "A's key, untouched by B");
 
         var sameName = Key(ofA.Name, Hash("deploy of b"), expiresAt: _at.AddHours(1), createdBy: "operator:b");
         var sameHash = Key("other", ofA.KeyHash, expiresAt: _at.AddDays(1), createdBy: "operator:b");
@@ -400,10 +402,10 @@ internal static class ApiKeyStoreChecks
         ShouldMatch(await b.FindApiKeyAsync(ofA.KeyHash, Ct), Stored(sameHash), resolution, "B's key, found in B by the hash A's key also has");
 
         (await a.ExpireApiKeysAsync(_at.AddHours(2), Ct)).Should().Be(1, "A's marking marks A's key alone");
-        ShouldMatchAll(await b.GetApiKeysAsync(Ct), [Stored(sameName), Stored(sameHash)], resolution, "B's keys, after A's marking");
+        ShouldMatchAll(await b.AllApiKeysAsync(Ct), [Stored(sameName), Stored(sameHash)], resolution, "B's keys, after A's marking");
         (await b.RevokeApiKeyAsync(ofA.Name, Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked, "B's own key of that name is active");
-        ShouldMatchAll(await a.GetApiKeysAsync(Ct), [Stored(ofA, ApiKeyState.Expired)], resolution, "A's key, after B revoked its own of that name");
-        ShouldMatchAll(await b.GetApiKeysAsync(Ct), [Stored(sameName, ApiKeyState.Revoked), Stored(sameHash)], resolution, "B's keys");
+        ShouldMatchAll(await a.AllApiKeysAsync(Ct), [Stored(ofA, ApiKeyState.Expired)], resolution, "A's key, after B revoked its own of that name");
+        ShouldMatchAll(await b.AllApiKeysAsync(Ct), [Stored(sameName, ApiKeyState.Revoked), Stored(sameHash)], resolution, "B's keys");
     }
 
     /// <summary>
@@ -500,7 +502,7 @@ internal static class ApiKeyStoreChecks
                 }
             }
 
-            ShouldMatchAll(await store.GetApiKeysAsync(Ct), [.. model.Values], resolution, $"the keys after step {step}");
+            ShouldMatchAll(await store.AllApiKeysAsync(Ct, [.. _dashboards]), [.. model.Values], resolution, $"the keys after step {step}");
         }
     }
 

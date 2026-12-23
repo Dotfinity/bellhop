@@ -1,6 +1,7 @@
 using System.Net;
 using Bellhop.Dashboard.Security;
 using Bellhop.Jobs;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.Playwright;
@@ -36,7 +37,7 @@ public sealed class ApiKeysPageBrowserTests(BrowserFixture browser)
         await Expect(shown).ToHaveTextAsync(new System.Text.RegularExpressions.Regex("^bellhop_[0-9a-f]{64}$"), new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Visible.Timeout });
         var key = (await shown.TextContentAsync())!;
         ApiKeySecrets.Add(key);
-        var record = (await host.Store.GetApiKeysAsync(Ct)).Should().ContainSingle().Subject;
+        var record = (await host.Store.AllApiKeysAsync(Ct)).Should().ContainSingle().Subject;
         (record.Name, record.Scope, record.ExpiresAt, record.KeyHash).Should().Be(("browser-script", ApiKeyScope.Operate, (DateTimeOffset?)null, ApiKeySecrets.Hash(key)));
         using (var client = new HttpClient { BaseAddress = host.Address })
         {

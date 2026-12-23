@@ -56,8 +56,8 @@ public abstract class PagedReadConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     [Trait("Req", "NFR-16")]
     [Trait("Req", "REQ-337")]
-    public Task ApiKeys_ArePagedByName_EachOnce_Ordinally_AsTheUnpagedReadGivesThem() =>
-        StoreCheckAsync(s => ApiKeys_ArePagedByName_EachOnce_Ordinally_AsTheUnpagedReadGivesThemAsync(s.Store));
+    public Task ApiKeys_ArePagedByName_EachOnce_Ordinally_AsTheReadByNameGivesThem() =>
+        StoreCheckAsync(s => ApiKeys_ArePagedByName_EachOnce_Ordinally_AsTheReadByNameGivesThemAsync(s.Store));
 
     /// <summary>
     /// A dashboard's page of API keys holds its own keys alone, compared exactly, however the others' names interleave
@@ -93,8 +93,8 @@ public abstract class PagedReadConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     [Trait("Req", "NFR-16")]
     [Trait("Req", "REQ-314")]
-    public Task SamplesOfNodes_AreTheUnpagedReadsSamplesOfTheNodesNamed_InItsOrder() =>
-        StoreCheckAsync(s => SamplesOfNodes_AreTheUnpagedReadsSamplesOfTheNodesNamed_InItsOrderAsync(s.Store));
+    public Task SamplesOfNodes_AreThoseOfTheNodesNamed_OrderedByNodeThenTime() =>
+        StoreCheckAsync(s => SamplesOfNodes_AreThoseOfTheNodesNamed_OrderedByNodeThenTimeAsync(s.Store));
 
     /// <summary>
     /// The last outcomes of the names given are those of their latest runs to end, a removed job's included; a name with

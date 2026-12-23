@@ -177,16 +177,6 @@ internal sealed partial class RedisJobStore
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(recurringJobName);
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        return RedisOccurrences.All(recurringJobName, await database.HashGetAllAsync(_keys.Occurrences(recurringJobName)).ConfigureAwait(false));
-    }
-
-    /// <inheritdoc/>
     /// <remarks>
     /// <para>
     /// Three round trips, not one consistent read: the newest ids of the name's occurrence ids, one ZRANGE by rank; their
@@ -199,7 +189,7 @@ internal sealed partial class RedisJobStore
     /// not read: docs/redis-key-layout.md says why no backfill runs.
     /// </para>
     /// </remarks>
-    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);

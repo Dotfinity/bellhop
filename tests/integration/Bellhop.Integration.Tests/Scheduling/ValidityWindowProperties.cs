@@ -1,4 +1,5 @@
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using static Bellhop.Tests.Scheduling.ScheduleTesting;
 
@@ -77,7 +78,7 @@ public sealed class ValidityWindowProperties
                     expected.Add(instant);
                 }
 
-                var occurrences = (await store.GetOccurrencesAsync(_name, Ct)).Select(o => o.ScheduledFor).ToList();
+                var occurrences = (await store.AllOccurrencesAsync(_name, Ct)).Select(o => o.ScheduledFor).ToList();
                 occurrences.Should().NotContain(o => from != null && o < from, because);
                 occurrences.Should().NotContain(o => until != null && o > until, because);
                 occurrences.Should().Equal(expected, $"{because}: one occurrence for each instant in the window the job was active at, by INV-201 none while paused");

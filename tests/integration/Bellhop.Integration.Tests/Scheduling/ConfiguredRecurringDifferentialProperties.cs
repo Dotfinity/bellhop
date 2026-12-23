@@ -1,5 +1,6 @@
 using Bellhop.Nodes;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using static Bellhop.Tests.Scheduling.RecurringConfiguration;
 using static Bellhop.Tests.Scheduling.ScheduleTesting;
@@ -245,7 +246,7 @@ public sealed class ConfiguredRecurringDifferentialProperties
 
         /// <summary>The stored job and its occurrences.</summary>
         public async Task<(RecurringJobRecord? Job, IReadOnlyList<(DateTimeOffset, RecurringOccurrenceState)> Occurrences)> ObserveAsync() =>
-            (await _store.RecurringAsync(_name), [.. (await _store.GetOccurrencesAsync(_name, Ct)).Select(o => (o.ScheduledFor, o.State))]);
+            (await _store.RecurringAsync(_name), [.. (await _store.AllOccurrencesAsync(_name, Ct)).Select(o => (o.ScheduledFor, o.State))]);
 
         /// <summary>
         /// Starts the node on the definition: it reconciles what it declares, as a worker node's start does, and

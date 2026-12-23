@@ -1,4 +1,5 @@
 using Bellhop.Execution;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -28,7 +29,7 @@ public sealed class NodeSamplerTests
 
         await NodeSampling.RunIntervalsAsync(node, 4);
 
-        var samples = await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct);
+        var samples = await store.AllNodeSamplesAsync(DateTimeOffset.MinValue, Ct);
         samples.Select(s => (s.Node, s.TakenAt)).Should().Equal(
             Enumerable.Range(1, 4).Select(i => (node.Id, JobNode.Start + (i * DefaultInterval))),
             "a sample each interval, the first one interval after the node is running");
@@ -46,7 +47,7 @@ public sealed class NodeSamplerTests
 
         await NodeSampling.RunIntervalsAsync(node, 4);
 
-        (await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Select(s => s.TakenAt).Should().Equal(
+        (await store.AllNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Select(s => s.TakenAt).Should().Equal(
             Enumerable.Range(1, 4).Select(i => JobNode.Start + TimeSpan.FromSeconds(5 * i)));
         node.Store.SampleWrites.Should().Be(4);
     }
@@ -155,7 +156,7 @@ public sealed class NodeSamplerTests
         await NodeSampling.RunIntervalsAsync(node, 2);
         await Eventually.Async(() => node.Logged("NodeSampleWriteRecovered").Count == 1, "the recovery was logged");
 
-        (await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Select(s => s.TakenAt).Should().Equal(
+        (await store.AllNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Select(s => s.TakenAt).Should().Equal(
             [JobNode.Start + (6 * DefaultInterval), JobNode.Start + (7 * DefaultInterval)],
             "the failed samples were dropped, not carried into a later write");
         observed.SamplesSent.Select(s => s.TakenAt).Should().Equal(

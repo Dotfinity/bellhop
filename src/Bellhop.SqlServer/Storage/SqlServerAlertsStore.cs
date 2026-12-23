@@ -54,7 +54,6 @@ internal sealed class SqlServerAlertsStore
     private readonly string _getRules;
     private readonly string _createDelivery;
     private readonly string _updateDelivery;
-    private readonly string _getDeliveries;
     private readonly string _getDueDeliveries;
     private readonly string _getLatestDeliveries;
     private readonly string _getLatestDeliveriesInState;
@@ -257,13 +256,6 @@ internal sealed class SqlServerAlertsStore
                 OUTPUT {DeliveryColumns("inserted")}
                 FROM {s}.notification_deliveries AS d
                 WHERE d.id = @id AND d.state = {pending};
-            """;
-
-        _getDeliveries = $"""
-            SELECT TOP (@max_count) {DeliveryColumns("d")}
-            FROM {s}.notification_deliveries AS d
-            WHERE d.id > @after
-            ORDER BY d.id
             """;
 
         // The state is written out, not a parameter, so the filtered index of the pending deliveries serves the read in
@@ -691,24 +683,6 @@ internal sealed class SqlServerAlertsStore
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
                 return updated;
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    public async Task<IReadOnlyList<NotificationDelivery>> GetDeliveriesAsync(long after, int maxCount, CancellationToken ct)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(after);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
-        ct.ThrowIfCancellationRequested();
-
-        return await _store.OnConnectionAsync(
-            "notification deliveries read",
-            async connection =>
-            {
-                await using var command = new SqlCommand(_getDeliveries, connection);
-                Add(command.Parameters, "after", SqlDbType.BigInt, after);
-                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-                return await ReadAllAsync(command, StoreRows.ReadDelivery<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }

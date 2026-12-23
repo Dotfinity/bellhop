@@ -1,6 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.SqlServer.Schema;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 
 namespace Bellhop.SqlServer.Tests.Schema;
@@ -37,7 +38,7 @@ public sealed class NodeSampleMigrationTests(SqlServerServer server)
         (atVersionTwo.StoredVersion, atVersionTwo.MinimumVersion).Should().Be((2, 4), "every running node of this release writes samples to version 3's table, and its launch statements need version 4");
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(old, Ct))!.State.Should().Be(JobState.Enqueued, "the old job reads as it was");
-        (await store.GetNodeSamplesAsync(_takenAt.AddDays(-1), Ct)).Should().BeEmpty("the samples' table is added empty");
+        (await store.AllNodeSamplesAsync(_takenAt.AddDays(-1), Ct)).Should().BeEmpty("the samples' table is added empty");
         var before = await db.SnapshotAsync();
         before.Should().Contain(l => l.StartsWith("column node_samples.node #2 nvarchar", StringComparison.Ordinal) && l.Contains("collation=Latin1_General_100_BIN2", StringComparison.Ordinal))
             .And.Contain(l => l.StartsWith("index node_samples.node_samples_pkey CLUSTERED unique=1 primary-key=1", StringComparison.Ordinal) && l.Contains("keys=namespace,node,taken_at ", StringComparison.Ordinal))
@@ -50,7 +51,7 @@ public sealed class NodeSampleMigrationTests(SqlServerServer server)
 
         await store.WriteNodeSampleAsync(Sample("node-1"), Ct);
         await store.ForNamespace("billing").WriteNodeSampleAsync(Sample("node-1"), Ct);
-        (await store.GetNodeSamplesAsync(_takenAt, Ct)).Should().ContainSingle().Which.Node.Should().Be("node-1");
+        (await store.AllNodeSamplesAsync(_takenAt, Ct)).Should().ContainSingle().Which.Node.Should().Be("node-1");
         (await store.ForNamespace("billing").RemoveNodeSamplesAsync(_takenAt.AddSeconds(1), 10, Ct))
             .Should().Be(1, "a namespace removes its own sample alone");
         (await db.ScalarAsync<int>("SELECT COUNT(*) FROM bellhop.node_samples")).Should().Be(1);

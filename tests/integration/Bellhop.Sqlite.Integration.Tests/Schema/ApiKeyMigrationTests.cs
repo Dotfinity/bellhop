@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Sqlite.Schema;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Data.Sqlite;
 
@@ -35,7 +36,7 @@ public sealed class ApiKeyMigrationTests
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(before, Ct))!.State.Should().Be(JobState.Enqueued, "the migration only adds a table");
         (await SchemaAsync(db)).Should().Equal(await SchemaAsync(reference), "a file migrated from version 1 has the schema of one migrated from 0");
-        (await store.GetApiKeysAsync(Ct)).Should().BeEmpty();
+        (await store.AllApiKeysAsync(Ct)).Should().BeEmpty();
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using System.Globalization;
 using Bellhop.PostgreSql.Schema;
 using Bellhop.PostgreSql.Storage;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 
 namespace Bellhop.PostgreSql.Tests.Recurring;
@@ -98,7 +99,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
             (first.AddHours(1), RecurringOccurrenceState.Started, (RecurringOccurrenceSkipReason?)null),
             (first.AddHours(2), RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Overlap));
         (await store.GetJobHistoryAsync(result.Occurrences[0].Job!.Id, Ct))!.Single().Node.Should().Be(_node);
-        (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().Equal(result.Occurrences.Select(d => d.Occurrence));
+        (await store.AllOccurrencesAsync("nightly-cleanup", Ct)).Should().Equal(result.Occurrences.Select(d => d.Occurrence));
 
         var miss = result.Miss!;
         (miss.RecurringJobName, miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount, miss.DroppedBy)
@@ -153,7 +154,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
                     () => { barrier.SignalAndWait(Ct); return node.WriteRecurringJobAsync(trigger, $"node-{n}", Ct); }, Ct)));
 
                 results.Count(r => r is not null).Should().Be(1, $"round {round}: of the writes prepared from one read, exactly one lands");
-                (await setup.GetOccurrencesAsync(read.Name, Ct)).Should().ContainSingle($"round {round}").Which.ScheduledFor.Should().Be(due);
+                (await setup.AllOccurrencesAsync(read.Name, Ct)).Should().ContainSingle($"round {round}").Which.ScheduledFor.Should().Be(due);
                 (await db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.jobs WHERE queue = '{read.Name}'")).Should().Be(1, $"round {round}");
                 (await setup.GetRecurringJobsAsync(Ct)).Single(j => j.Name == read.Name).NextRunAt.Should().Be(due.AddHours(1));
             }
@@ -195,14 +196,14 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
 
             await JobNode.RunTriggersAsync(nodes);
 
-            var occurrences = await stores[0].GetOccurrencesAsync("daily", Ct);
+            var occurrences = await stores[0].AllOccurrencesAsync("daily", Ct);
             occurrences.Select(o => o.ScheduledFor).Should().Contain(instant).And.OnlyHaveUniqueItems("no instant gets a second occurrence, however many nodes trigger");
             occurrences.Should().OnlyContain(o => o.ScheduledFor <= now.AddMinutes(1), "only instants that came while the test ran are due");
             // The nodes' declared hourly job also gets an occurrence when the hour passes while the test runs.
             var allOccurrences = 0;
             foreach (var job in await stores[0].GetRecurringJobsAsync(Ct))
             {
-                allOccurrences += (await stores[0].GetOccurrencesAsync(job.Name, Ct)).Count;
+                allOccurrences += (await stores[0].AllOccurrencesAsync(job.Name, Ct)).Count;
             }
 
             (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(allOccurrences, "each occurrence enqueued one job");
@@ -238,7 +239,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         (await store.WriteRecurringJobAsync(trigger, _node, Ct)).Should().BeNull();
 
         (await store.GetRecurringJobsAsync(Ct)).Single().Should().Be(read, "nextRunAt stays while maintenance is on");
-        (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty();
+        (await store.AllOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty();
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);
         await store.SetMaintenanceAsync(false, Ct);
         (await store.WriteRecurringJobAsync(trigger, _node, Ct)).Should().NotBeNull();
@@ -274,7 +275,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         await change.CommitAsync(Ct);
 
         (await write).Should().BeNull("the trigger decided on maintenance as the committed change left it");
-        (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty();
+        (await store.AllOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty();
     }
 
     [Fact]
@@ -313,7 +314,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         (await store.WriteRecurringJobAsync(
             RecurringJobWrite.Trigger(read, ahead.AddHours(1), ahead.AddHours(1), [Occurrence(read, ahead)], missed: null), _node, Ct)).Should().BeNull();
 
-        (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty("the instant is not due by the database's clock");
+        (await store.AllOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty("the instant is not due by the database's clock");
         (await store.GetRecurringJobsAsync(Ct)).Single().Should().Be(read);
         (await store.GetDueRecurringJobsAsync(10, Ct)).Should().BeEmpty();
     }
@@ -341,7 +342,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
 
         (pause, trigger).Should().Be(((RecurringJobWriteResult?)null, (RecurringJobWriteResult?)null));
         (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().BeEmpty();
-        (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Select(o => o.State).Should().Equal(
+        (await store.AllOccurrencesAsync("nightly-cleanup", Ct)).Select(o => o.State).Should().Equal(
             RecurringOccurrenceState.Started, RecurringOccurrenceState.Waiting);
     }
 
@@ -365,7 +366,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         var result = await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, due.AddHours(1), missed), _node, Ct);
 
         (result!.Written, result.Miss!.DroppedBy).Should().Be(((RecurringJobRecord?)null, (RecurringMissDropReason?)RecurringMissDropReason.Removed));
-        (await store.GetOccurrencesAsync("tenant-7-export", Ct))[^1].SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
+        (await store.AllOccurrencesAsync("tenant-7-export", Ct))[^1].SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
         (await occurrences.RecurringAsync("tenant-7-export")).Should().BeNull();
         (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Which.RecurringJobName.Should().Be("tenant-7-export");
     }
@@ -544,7 +545,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
 
         (await writing).Should().BeNull("the decision held only until its time, which passed while the write waited");
         (await store.GetRecurringJobsAsync(Ct)).Single().Should().Be(read);
-        (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty();
+        (await store.AllOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty();
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);
     }
 

@@ -1,5 +1,6 @@
 using Bellhop.Notifications;
 using Bellhop.Storage;
+using Bellhop.Storage.Conformance.Checks;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Bellhop.Tests.TestSupport;
@@ -151,9 +152,8 @@ internal sealed class AlertsLifecycle : IAsyncDisposable
 
     /// <summary>Reads the delivery synchronously, for conditions that poll the store.</summary>
     public NotificationDelivery Delivery(long id) =>
-        Store.GetNotificationDeliveriesAsync(id - 1, 1, CancellationToken.None).GetAwaiter().GetResult() is [var delivery] && delivery.Id == id
-            ? delivery
-            : throw new InvalidOperationException($"The store has no delivery {id}.");
+        Store.AllDeliveriesAsync(CancellationToken.None).GetAwaiter().GetResult().SingleOrDefault(delivery => delivery.Id == id)
+        ?? throw new InvalidOperationException($"The store has no delivery {id}.");
 
     public async ValueTask DisposeAsync()
     {

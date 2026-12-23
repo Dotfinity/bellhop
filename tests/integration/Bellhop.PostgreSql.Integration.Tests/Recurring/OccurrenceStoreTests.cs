@@ -2,6 +2,7 @@ using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.PostgreSql.Storage;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using static Bellhop.PostgreSql.Tests.TestSupport.PostgresOccurrences;
@@ -57,7 +58,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         var stored = (await store.GetRecurringJobsAsync(Ct)).Single();
         (stored.MaxQueuedOccurrences, stored.MaxRunAllOccurrences).Should().Be((3, 5));
         (first.State, second.State).Should().Be((RecurringOccurrenceState.Started, RecurringOccurrenceState.Waiting), "the first job is still enqueued");
-        (await store.GetOccurrencesAsync(_name, Ct)).Select(o => o.Id).Should().Equal(first.Id, second.Id);
+        (await store.AllOccurrencesAsync(_name, Ct)).Select(o => o.Id).Should().Equal(first.Id, second.Id);
         node.Logged("RecurringManagementFailed").Should().BeEmpty();
     }
 

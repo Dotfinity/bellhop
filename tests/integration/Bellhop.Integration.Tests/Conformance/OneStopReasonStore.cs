@@ -9,11 +9,11 @@ namespace Bellhop.Tests.Conformance;
 /// </summary>
 internal sealed class OneStopReasonStore(IJobStore inner) : ForwardingJobStore(inner)
 {
-    public override async Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
+    public override async Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct) =>
     [
-        .. (await base.GetOccurrencesAsync(recurringJobName, ct)).Select(
-            o => o.SkipReason is RecurringOccurrenceSkipReason.Orphaned or RecurringOccurrenceSkipReason.Removed
-                ? o with { SkipReason = RecurringOccurrenceSkipReason.Paused }
-                : o),
+        .. (await base.GetOccurrencesAsync(recurringJobName, maxCount, ct)).Select(
+            run => run.Occurrence.SkipReason is RecurringOccurrenceSkipReason.Orphaned or RecurringOccurrenceSkipReason.Removed
+                ? run with { Occurrence = run.Occurrence with { SkipReason = RecurringOccurrenceSkipReason.Paused } }
+                : run),
     ];
 }

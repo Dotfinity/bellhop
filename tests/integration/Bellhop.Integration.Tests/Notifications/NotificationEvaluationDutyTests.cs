@@ -1,6 +1,7 @@
 using Bellhop.Hosting;
 using Bellhop.Notifications;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -101,7 +102,7 @@ public sealed class NotificationEvaluationDutyTests
         pages[1].Should().Equal([50], "the next check takes the rest");
         pages[2].Should().Equal([0]);
         node.Store.Evaluations.Should().OnlyContain(e => e.Evaluation.MaxFirings == NotificationDuty.MaxFiringsPerEvaluation);
-        (await store.GetNotificationDeliveriesAsync(0, 10_000, Ct)).Should().HaveCount(1050);
+        (await store.AllDeliveriesAsync(Ct)).Should().HaveCount(1050);
     }
 
     [Fact]
@@ -342,7 +343,7 @@ public sealed class NotificationEvaluationDutyTests
             await RunChecksAsync(alerts, 1);
         }
 
-        (await store.GetNotificationDeliveriesAsync(0, 10, Ct)).Select(d => (d.Rule, d.Subject)).Should().Equal(
+        (await store.AllDeliveriesAsync(Ct)).Select(d => (d.Rule, d.Subject)).Should().Equal(
             [("lost-nodes", crashedId)], "only the crashed worker sent no heartbeat for NodeLostAfter without a clean stop");
     }
 
@@ -369,7 +370,7 @@ public sealed class NotificationEvaluationDutyTests
         // No worker runs while three instants fall due: the alerts-only node finds each job not started.
         clock.Now = new DateTimeOffset(2026, 11, 10, 4, 10, 0, TimeSpan.Zero);
         await RunChecksAsync(alerts, 1);
-        var notStarted = await store.GetNotificationDeliveriesAsync(0, 100, Ct);
+        var notStarted = await store.AllDeliveriesAsync(Ct);
         notStarted.Select(d => d.Subject).Should().BeEquivalentTo(["by-trigger", "by-schedule", "by-pause", "late-start"]);
 
         await manager.PauseAsync("by-pause", Ct);
@@ -382,8 +383,8 @@ public sealed class NotificationEvaluationDutyTests
         misses.Keys.Should().BeEquivalentTo(["by-pause", "by-schedule", "by-trigger", "late-start"], "one record per write that passed over the instants");
         (misses["by-pause"].DroppedBy, misses["by-schedule"].DroppedBy, misses["by-trigger"].DroppedBy).Should().Be(
             (RecurringMissDropReason.Paused, RecurringMissDropReason.ScheduleChange, RecurringMissDropReason.MisfirePolicy));
-        (await store.GetOccurrencesAsync("late-start", Ct)).Should().ContainSingle().Which.ScheduledFor.Should().Be(clock.Now.AddMinutes(-10));
-        var all = await store.GetNotificationDeliveriesAsync(0, 100, Ct);
+        (await store.AllOccurrencesAsync("late-start", Ct)).Should().ContainSingle().Which.ScheduledFor.Should().Be(clock.Now.AddMinutes(-10));
+        var all = await store.AllDeliveriesAsync(Ct);
         all.GroupBy(d => d.Subject).ToDictionary(g => g.Key, g => g.Count()).Should().BeEquivalentTo(new Dictionary<string, int>
         {
             ["by-trigger"] = 2,

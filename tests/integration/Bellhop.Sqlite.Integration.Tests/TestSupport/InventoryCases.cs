@@ -133,7 +133,7 @@ internal static class InventoryCases
         new("nodes page's samples", async scope =>
         {
             var nodes = await scope.ColumnAsync<string>(new InventoryStatement(Sql.GetSeenNodePage, Values(SeenNodes(scope.Anchor, samples: true, after: null))));
-            return new InventoryStatement(Sql.GetSamplesOfNodes, Values(
+            return new InventoryStatement(Sql.GetNodeSamples, Values(
                 ("since", (scope.Anchor - _day).UtcTicks),
                 ("nodes", JsonSerializer.Serialize(nodes.Take(25)))));
         }) { Returns = 3_600, MaxSteps = 90_000 },
@@ -153,9 +153,9 @@ internal static class InventoryCases
             return new InventoryStatement(Sql.GetLastOutcomes, Values(("names", JsonSerializer.Serialize(names.Take(100)))));
         }) { Returns = 100, MaxSteps = 3_000 },
         new("recurring job by name", _ => Statement(Sql.GetRecurringJob, ("name", "recurring-01000"))) { Returns = 1, MaxSteps = 200 },
-        new("recurring history", _ => Statement(Sql.GetLatestOccurrences, ("name", "recurring-01000"), ("max_count", 50))) { Returns = 12, MaxSteps = 1_800 },
+        new("recurring history", _ => Statement(Sql.GetOccurrences, ("name", "recurring-01000"), ("max_count", 50))) { Returns = 12, MaxSteps = 1_800 },
         new("recurring history of a job with 20,000 occurrences", _ => Statement(
-            Sql.GetLatestOccurrences, ("name", InventorySeed.BusyRecurringJob), ("max_count", 50))) { Returns = 50, MaxSteps = 7_200 },
+            Sql.GetOccurrences, ("name", InventorySeed.BusyRecurringJob), ("max_count", 50))) { Returns = 50, MaxSteps = 7_200 },
 
         // The tags page.
         new("tags page", _ => Statement(Sql.GetTagSummaries, ("after", null), ("size", 100)))

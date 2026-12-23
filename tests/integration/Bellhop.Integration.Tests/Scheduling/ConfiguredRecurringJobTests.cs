@@ -1,4 +1,5 @@
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -103,7 +104,7 @@ public sealed class ConfiguredRecurringJobTests
         await node.RunTriggersAsync();
         clock.Now = At(2026, 11, 10, 14, 0, 5);
         await node.RunTriggersAsync();
-        (await store.GetOccurrencesAsync("r1", Ct)).Should().BeEmpty("no instant of the old schedule is caught up");
+        (await store.AllOccurrencesAsync("r1", Ct)).Should().BeEmpty("no instant of the old schedule is caught up");
         (await store.GetRecurringMissesAsync(0, 100, Ct)).Should().NotContain(m => m.RecurringJobName == "r1");
         node.Logged("RecurringJobUpdated").Should().HaveCount(2).And.AllSatisfy(e => e.Value("ScheduleChanged").Should().Be(true));
     }

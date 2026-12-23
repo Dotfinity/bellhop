@@ -128,8 +128,8 @@ internal sealed class DashboardNodes(DashboardStoreReads reads, DashboardEventSt
         IReadOnlyList<NodeSample> samples = page.Count == 0
             ? []
             : await reads.ReadAsync(
-                async c => await store.GetSamplesOfNodesAsync(now - NodesJson.History, [.. page.Select(node => node.Node)], c).ConfigureAwait(false)
-                    ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned no samples from GetSamplesOfNodesAsync."),
+                async c => await store.GetNodeSamplesAsync(now - NodesJson.History, [.. page.Select(node => node.Node)], c).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned no samples from GetNodeSamplesAsync."),
                 ct).ConfigureAwait(false);
         var records = page.Select(node => node.Record).OfType<NodeRecord>().ToList();
         var settings = options.Value;

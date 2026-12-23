@@ -1,4 +1,5 @@
 using Bellhop.Notifications;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.Time.Testing;
 
@@ -254,7 +255,7 @@ public sealed class NotificationCooldownPropertyTests
             }
         }
 
-        var stored = await store.GetNotificationDeliveriesAsync(0, 100_000, Ct);
+        var stored = await store.AllDeliveriesAsync(Ct);
         stored.Select(d => (d.Id, d.State, d.IsCapped, d.IsTest, d.IsDigest, d.Attempts)).Should().Equal(
             model.Deliveries.Values.OrderBy(d => d.Id).Select(d => (d.Id, d.State, d.IsCapped, d.IsTest, d.IsDigest, d.Attempts)),
             "the store holds exactly the deliveries the model made, in the states written");

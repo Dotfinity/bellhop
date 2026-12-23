@@ -819,17 +819,10 @@ internal sealed class SqliteStoreSql
 
         RecurringJobExists = $"SELECT EXISTS (SELECT 1 FROM {RecurringJobs} WHERE name = @name AND namespace = @namespace)";
 
-        GetOccurrences = $"""
-            SELECT id, state, scheduled_for, job_id, skip_reason
-            FROM {RecurringOccurrences}
-            WHERE name = @name AND namespace = @namespace
-            ORDER BY id
-            """;
-
         // The newest occurrences first, by the (name, id) index, then each one's job and its latest attempt by
         // job_transitions (job_id, id): the latest transition into Processing and the first out of it after that.
         // Materialized, so the start's correlated seek runs once per occurrence.
-        GetLatestOccurrences = $"""
+        GetOccurrences = $"""
             WITH latest AS MATERIALIZED (
                 SELECT o.id, o.state, o.scheduled_for, o.job_id, o.skip_reason, j.state AS job_state, (
                     SELECT started.id FROM {JobTransitions} AS started
@@ -1182,8 +1175,6 @@ internal sealed class SqliteStoreSql
         FindApiKey = $"SELECT {ApiKeyColumns} FROM {ApiKeys} WHERE namespace = @namespace AND key_hash = @key_hash";
 
         // BINARY order is byte order over UTF-8, which is ordinal order for the ASCII names keys have.
-        GetApiKeys = $"SELECT {ApiKeyColumns} FROM {ApiKeys} WHERE namespace = @namespace ORDER BY name";
-
         // Through api_keys_by_dashboard from the cursor, so no other dashboard's key is read. The index's partial term is
         // repeated, as SQLite uses a partial index only for a query that names its terms.
         GetApiKeyPage = $"""
@@ -1220,15 +1211,8 @@ internal sealed class SqliteStoreSql
 
         // BINARY order is byte order over UTF-8, code point order, which is ordinal order but between a character from
         // U+E000 to U+FFFF and one past U+FFFF.
-        GetNodeSamples = $"""
-            SELECT node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation
-            FROM {NodeSamples}
-            WHERE namespace = @namespace AND taken_at >= @since
-            ORDER BY node, taken_at
-            """;
-
         // One range of the primary key per node of the JSON list @nodes, which SQLite walks in key order.
-        GetSamplesOfNodes = $"""
+        GetNodeSamples = $"""
             SELECT node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation
             FROM {NodeSamples}
             WHERE namespace = @namespace AND node IN (SELECT n.value FROM json_each(@nodes) AS n) AND taken_at >= @since
@@ -1568,8 +1552,6 @@ internal sealed class SqliteStoreSql
 
     public string GetOccurrences { get; }
 
-    public string GetLatestOccurrences { get; }
-
     /// <summary>The outcomes of the names of the JSON list <c>@names</c> held by the namespace, each with its name last.</summary>
     public string GetLastOutcomes { get; }
 
@@ -1646,8 +1628,6 @@ internal sealed class SqliteStoreSql
     /// <summary>The key of the namespace with the hash <c>@key_hash</c>, in the order <see cref="SqliteJobStore"/> reads it; no row when none.</summary>
     public string FindApiKey { get; }
 
-    public string GetApiKeys { get; }
-
     /// <summary>The namespace's API keys after <c>@after</c> (null for the first), by name, at most <c>@max_count</c>.</summary>
     public string GetApiKeyPage { get; }
 
@@ -1664,10 +1644,8 @@ internal sealed class SqliteStoreSql
     public string InsertNodeSample { get; }
 
     /// <summary>The namespace's samples taken at or after <c>@since</c>, in the order <see cref="SqliteJobStore"/> reads them, by node and then time.</summary>
+    /// <summary>The samples since <c>@since</c> of the nodes of the JSON list <c>@nodes</c>.</summary>
     public string GetNodeSamples { get; }
-
-    /// <summary><see cref="GetNodeSamples"/> of the nodes of the JSON list <c>@nodes</c> only.</summary>
-    public string GetSamplesOfNodes { get; }
 
     /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>, the oldest first.</summary>
     public string RemoveNodeSamples { get; }

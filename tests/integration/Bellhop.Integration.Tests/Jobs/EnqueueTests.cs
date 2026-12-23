@@ -830,11 +830,8 @@ public sealed class EnqueueTests
         public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct) =>
             _inner.StartWaitingOccurrencesAsync(maxCount, node, ct);
 
-        public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
-            _inner.GetOccurrencesAsync(recurringJobName, ct);
-
-        public Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct) =>
-            _inner.GetLatestOccurrencesAsync(recurringJobName, maxCount, ct);
+        public Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct) =>
+            _inner.GetOccurrencesAsync(recurringJobName, maxCount, ct);
 
         public Task<JobRemoval> RemoveExpiredJobsAsync(
             TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
@@ -885,9 +882,6 @@ public sealed class EnqueueTests
         public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
             _inner.UpdateNotificationDeliveryAsync(leaseToken, update, ct);
 
-        public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
-            _inner.GetNotificationDeliveriesAsync(after, maxCount, ct);
-
         public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>
             _inner.GetDueNotificationDeliveriesAsync(maxCount, ct);
 
@@ -912,15 +906,11 @@ public sealed class EnqueueTests
 
         public Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct) => _inner.FindApiKeyAsync(keyHash, ct);
 
-        public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct) => _inner.GetApiKeysAsync(ct);
-
         public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) => _inner.RevokeApiKeyAsync(name, ct);
 
         public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => _inner.ExpireApiKeysAsync(now, ct);
 
         public Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct) => _inner.WriteNodeSampleAsync(sample, ct);
-
-        public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct) => _inner.GetNodeSamplesAsync(since, ct);
 
         public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct) => _inner.RemoveNodeSamplesAsync(before, maxCount, ct);
 
@@ -932,8 +922,8 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) => _inner.GetThrottleKeysAsync(after, maxCount, ct);
 
-        public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
-            _inner.GetSamplesOfNodesAsync(since, nodes, ct);
+        public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
+            _inner.GetNodeSamplesAsync(since, nodes, ct);
 
         public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>
             _inner.GetRecurringJobPageAsync(after, maxCount, ct);

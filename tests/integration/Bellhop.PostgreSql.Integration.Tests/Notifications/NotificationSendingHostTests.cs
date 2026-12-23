@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Bellhop.Notifications;
 using Bellhop.Storage;
+using Bellhop.Storage.Conformance.Checks;
 
 namespace Bellhop.PostgreSql.Tests.Notifications;
 
@@ -187,7 +188,7 @@ public sealed class NotificationSendingHostTests(PostgresServer server)
             $"UPDATE bellhop.notification_deliveries SET next_attempt_at = next_attempt_at - interval '1 hour' WHERE id = {id}"));
 
     private static async Task<NotificationDelivery> ReadAsync(IJobStore store, long id) =>
-        (await store.GetNotificationDeliveriesAsync(id - 1, 1, CancellationToken.None)).Single();
+        (await store.AllDeliveriesAsync(CancellationToken.None)).Single(delivery => delivery.Id == id);
 
     private static (long DeliveryId, int Attempt) Read(string body)
     {

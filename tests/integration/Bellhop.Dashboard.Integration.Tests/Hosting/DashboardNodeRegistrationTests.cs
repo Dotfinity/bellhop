@@ -9,6 +9,7 @@ using Bellhop.Jobs;
 using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Bellhop.Throttling;
@@ -94,7 +95,7 @@ public sealed class DashboardNodeRegistrationTests
         await SucceededAsync(app, worker, later);
         app.Clock.Advance(_noon - app.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
         await worker.RunTriggersAsync();
-        var occurrence = (await app.Memory.GetOccurrencesAsync(_recurringName, Ct)).Should().ContainSingle().Subject.JobId!;
+        var occurrence = (await app.Memory.AllOccurrencesAsync(_recurringName, Ct)).Should().ContainSingle().Subject.JobId!;
         await SucceededAsync(app, worker, occurrence);
 
         runs.Runs.Should().Equal(
@@ -151,7 +152,7 @@ public sealed class DashboardNodeRegistrationTests
         {
             app.Clock.Advance(due - app.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
             await worker.RunTriggersAsync();
-            var occurrence = (await app.Memory.GetOccurrencesAsync(_recurringName, Ct)).Should().ContainSingle(o => o.ScheduledFor == due).Subject;
+            var occurrence = (await app.Memory.AllOccurrencesAsync(_recurringName, Ct)).Should().ContainSingle(o => o.ScheduledFor == due).Subject;
             await SucceededAsync(app, worker, occurrence.JobId!);
             ran.Add(occurrence.JobId!);
         }
@@ -209,13 +210,13 @@ public sealed class DashboardNodeRegistrationTests
 
         var sample = (await app.Memory.GetRecurringJobsAsync(Ct)).Should().ContainSingle(j => j.Name == "sample-recurring").Subject;
         (sample.Schedule, sample.State).Should().Be(("0 4 * * *", RecurringJobState.Active), "it was paused, resumed and edited");
-        (await app.Memory.GetOccurrencesAsync("sample-recurring", Ct)).Should().ContainSingle("it was triggered");
+        (await app.Memory.AllOccurrencesAsync("sample-recurring", Ct)).Should().ContainSingle("it was triggered");
         var letter = (await app.Memory.QueryJobsAsync(new JobQuery(names: ["sample-letter"]), new JobIndexPage(10), Ct)).Should().ContainSingle().Subject;
         letter.State.Should().Be(JobState.Enqueued, "the dead letter was requeued");
         (await app.Memory.GetProcessingControlsAsync(Ct)).Queues.Should().NotContain(q => q.Name == "sample-queue" && q.IsPaused, "the queue was paused and resumed");
         (await app.Memory.GetLatestNotificationDeliveriesAsync(null, 10, Ct)).Should().ContainSingle(d => d.Rule == "sample-rule" && d.IsTest, "a test delivery was requested");
         (await ResetRecordingStore.Of(app.App).ReadResetAsync(Ct))!.Acknowledged.Should().BeTrue("the reset was acknowledged");
-        var keys = (await app.Memory.GetApiKeysAsync(Ct)).ToDictionary(k => k.Name, k => k.State);
+        var keys = (await app.Memory.AllApiKeysAsync(Ct)).ToDictionary(k => k.Name, k => k.State);
         keys.Should().BeEquivalentTo(new Dictionary<string, ApiKeyState> { ["sample-key"] = ApiKeyState.Revoked, ["ops-bot"] = ApiKeyState.Active });
         var launchers = new List<string>();
         foreach (var job in await app.Memory.QueryJobsAsync(new JobQuery(state: JobState.Enqueued), new JobIndexPage(10), Ct))

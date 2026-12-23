@@ -4,6 +4,7 @@ using System.Text.Json;
 using Bellhop.Dashboard.Endpoints;
 using Bellhop.Dashboard.Security;
 using Bellhop.Hosting;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -141,7 +142,7 @@ public sealed class DashboardApiKeyAuthenticationTests
             }
         }
 
-        (await store.GetApiKeysAsync(Ct)).Should().OnlyContain(k => k.State == ApiKeyState.Active, "no key revoked a key");
+        (await store.AllApiKeysAsync(Ct)).Should().OnlyContain(k => k.State == ApiKeyState.Active, "no key revoked a key");
     }
 
     [Fact]

@@ -5,7 +5,7 @@ namespace Bellhop.Storage.Conformance.Recurring;
 
 /// <summary>
 /// A recurring job's latest occurrences with what their jobs did: the newest of one name, newest first by id and at most
-/// the count asked for, each as <see cref="IJobStore.GetOccurrencesAsync"/> gives it, with its job's state and the start
+/// the count asked for, each as the store decided it, with its job's state and the start
 /// and end of the job's latest attempt; no other name's or namespace's occurrences, and nothing changed by the read.
 /// </summary>
 /// <remarks>The checks need a store that keeps occurrences; one that keeps none skips them.</remarks>
@@ -23,7 +23,7 @@ public abstract class RecurringHistoryConformance : StoreConformance
         StoreCheckAsync(s => TheRead_GivesTheNewestOccurrencesNewestFirst_AtMostMaxCountAsync(s.Store));
 
     /// <summary>
-    /// Occurrences started, skipped for each reason and waiting each read exactly as GetOccurrencesAsync gives them: a
+    /// Occurrences started, skipped for each reason and waiting each read exactly as they were decided: a
     /// started one with its job's state and the start and end of its latest attempt as the job's history records them, a
     /// retried job's last attempt rather than its first, and no state or times once its job is deleted.
     /// </summary>
@@ -31,8 +31,8 @@ public abstract class RecurringHistoryConformance : StoreConformance
     [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-329")]
     [Trait("Req", "TECH-31")]
-    public Task EachOccurrence_ReadsAsGetOccurrencesGivesIt_WithItsJobsStateAndLatestAttempt() =>
-        StoreCheckAsync(s => EachOccurrence_ReadsAsGetOccurrencesGivesIt_WithItsJobsStateAndLatestAttemptAsync(s, s.TimeResolution));
+    public Task EachOccurrence_ReadsAsItWasDecided_WithItsJobsStateAndLatestAttempt() =>
+        StoreCheckAsync(s => EachOccurrence_ReadsAsItWasDecided_WithItsJobsStateAndLatestAttemptAsync(s, s.TimeResolution));
 
     /// <summary>The read changes no occurrence, job, history, recurring job or last outcome.</summary>
     [Fact]

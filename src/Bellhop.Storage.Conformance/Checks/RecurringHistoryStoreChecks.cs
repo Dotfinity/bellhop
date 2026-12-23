@@ -7,8 +7,8 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// <summary>
 /// A recurring job's latest occurrences with what their jobs did, checked the same way on every store: each store's tests
 /// call these with a store of its own, empty and with its schema in place. The read gives the newest occurrences of one
-/// name, newest first by id, at most the count asked for, each exactly as <see cref="IJobStore.GetOccurrencesAsync"/>
-/// gives it, with its job's state while the job is stored and the start and end of the job's latest attempt as the job's
+/// name, newest first by id, at most the count asked for, each exactly as
+/// the store decided it, with its job's state while the job is stored and the start and end of the job's latest attempt as the job's
 /// own history records them; it reads no other name's or namespace's occurrences and changes nothing.
 /// </summary>
 /// <remarks>
@@ -39,44 +39,41 @@ internal static class RecurringHistoryStoreChecks
         // Every ninth occurrence is the other job's, so the ids of the two interleave. The first of each starts a job that
         // stays enqueued and the rest are skipped as overlaps, so they enqueue nothing. Their instants are out of id order,
         // so a read by instant rather than by id fails.
+        var all = new List<RecurringOccurrence>();
+        var others = new List<RecurringOccurrence>();
         for (var i = 0; i < 60; i++)
         {
-            await CreateAsync(store, Name, OverlapPolicy.Skip, at: ConformanceTime.Start.AddHours((i * 37) % 60));
+            all.Add((await CreateAsync(store, Name, OverlapPolicy.Skip, at: ConformanceTime.Start.AddHours((i * 37) % 60))).Occurrence);
             if (i % 9 == 0)
             {
-                await CreateAsync(store, Other, OverlapPolicy.Skip, at: ConformanceTime.Start.AddHours(-i));
+                others.Add((await CreateAsync(store, Other, OverlapPolicy.Skip, at: ConformanceTime.Start.AddHours(-i))).Occurrence);
             }
         }
 
-        var all = await store.GetOccurrencesAsync(Name, Ct);
-        all.Should().HaveCount(60);
-        var others = await store.GetOccurrencesAsync(Other, Ct);
         others.Should().HaveCount(7);
 
-        ShouldBeTheNewest(await store.GetLatestOccurrencesAsync(Name, 50, Ct), all, 50, "the newest 50 of 60, the 10 oldest left out");
-        ShouldBeTheNewest(await store.GetLatestOccurrencesAsync(Name, 1, Ct), all, 1, "the newest one");
-        ShouldBeTheNewest(await store.GetLatestOccurrencesAsync(Name, 59, Ct), all, 59, "all but the oldest");
+        ShouldBeTheNewest(await store.GetOccurrencesAsync(Name, 50, Ct), all, 50, "the newest 50 of 60, the 10 oldest left out");
+        ShouldBeTheNewest(await store.GetOccurrencesAsync(Name, 1, Ct), all, 1, "the newest one");
+        ShouldBeTheNewest(await store.GetOccurrencesAsync(Name, 59, Ct), all, 59, "all but the oldest");
         foreach (var maxCount in new[] { 60, 61, int.MaxValue })
         {
-            ShouldBeTheNewest(await store.GetLatestOccurrencesAsync(Name, maxCount, Ct), all, 60, $"all 60, read with a maxCount of {maxCount}");
+            ShouldBeTheNewest(await store.GetOccurrencesAsync(Name, maxCount, Ct), all, 60, $"all 60, read with a maxCount of {maxCount}");
         }
 
-        ShouldBeTheNewest(await store.GetLatestOccurrencesAsync(Other, 50, Ct), others, 7, "all 7 of the other job");
-        ShouldBeTheNewest(await store.GetLatestOccurrencesAsync(Other, 7, Ct), others, 7, "all 7 of the other job, read with a maxCount of 7");
-        ShouldBeTheNewest(await store.GetLatestOccurrencesAsync(Other, 6, Ct), others, 6, "the newest 6 of the other job's 7");
+        ShouldBeTheNewest(await store.GetOccurrencesAsync(Other, 50, Ct), others, 7, "all 7 of the other job");
+        ShouldBeTheNewest(await store.GetOccurrencesAsync(Other, 7, Ct), others, 7, "all 7 of the other job, read with a maxCount of 7");
+        ShouldBeTheNewest(await store.GetOccurrencesAsync(Other, 6, Ct), others, 6, "the newest 6 of the other job's 7");
     }
 
-    public static async Task EachOccurrence_ReadsAsGetOccurrencesGivesIt_WithItsJobsStateAndLatestAttemptAsync(
+    public static async Task EachOccurrence_ReadsAsItWasDecided_WithItsJobsStateAndLatestAttemptAsync(
         ConformanceStore conformance, TimeSpan resolution)
     {
         var store = conformance.Store;
         var expected = await OccurrencesInEveryStateAsync(conformance);
-        var occurrences = await store.GetOccurrencesAsync(Name, Ct);
-        occurrences.Should().HaveCount(expected.Count);
 
-        var read = await store.GetLatestOccurrencesAsync(Name, 50, Ct);
+        var read = await store.GetOccurrencesAsync(Name, 50, Ct);
 
-        read.Select(r => r.Occurrence).Should().Equal(occurrences.Reverse(), "each occurrence reads exactly as GetOccurrencesAsync gives it, newest first");
+        read.Select(r => r.Occurrence.Id).Should().Equal(expected.Keys.OrderDescending(), "every occurrence made is read, newest first");
         foreach (var run in read)
         {
             var (what, state, reason, jobState, attempts) = expected[run.Occurrence.Id];
@@ -121,7 +118,7 @@ internal static class RecurringHistoryStoreChecks
         {
             foreach (var maxCount in new[] { 1, 5, 50, int.MaxValue })
             {
-                await store.GetLatestOccurrencesAsync(name, maxCount, Ct);
+                await store.GetOccurrencesAsync(name, maxCount, Ct);
             }
         }
 
@@ -132,38 +129,30 @@ internal static class RecurringHistoryStoreChecks
     {
         await AddAsync(store, Name);
         await AddAsync(store, Other);
-        var jobsOfName = new List<JobId>();
-        var jobsOfOther = new List<JobId>();
+        var name = new List<RecurringOccurrence>();
+        var other = new List<RecurringOccurrence>();
         for (var i = 0; i < 4; i++)
         {
-            jobsOfName.Add((await CreateAsync(store, Name, OverlapPolicy.Allow)).Job!.Id);
-            jobsOfOther.Add((await CreateAsync(store, Other, OverlapPolicy.Allow)).Job!.Id);
+            name.Add((await CreateAsync(store, Name, OverlapPolicy.Allow)).Occurrence);
+            other.Add((await CreateAsync(store, Other, OverlapPolicy.Allow)).Occurrence);
         }
 
-        await CreateAsync(store, Name, OverlapPolicy.Skip);
+        name.Add((await CreateAsync(store, Name, OverlapPolicy.Skip)).Occurrence);
         await WriteAsync(store, Other, _ => null);
         (await store.GetRecurringJobsAsync(Ct)).Select(j => j.Name).Should().Equal([Name], "the other job is removed");
 
-        var ofName = await store.GetLatestOccurrencesAsync(Name, 50, Ct);
-        var ofOther = await store.GetLatestOccurrencesAsync(Other, 50, Ct);
+        var ofName = await store.GetOccurrencesAsync(Name, 50, Ct);
+        var ofOther = await store.GetOccurrencesAsync(Other, 50, Ct);
 
-        ofName.Select(r => r.Occurrence).Should().Equal((await store.GetOccurrencesAsync(Name, Ct)).Reverse());
-        ofName.Should().HaveCount(5).And.OnlyContain(r => r.Occurrence.RecurringJobName == Name, "{0}'s read holds none of {1}'s occurrences", Name, Other);
-        ofName.Select(r => r.Occurrence.JobId).OfType<JobId>().Should().BeEquivalentTo(jobsOfName);
-        ofOther.Select(r => r.Occurrence).Should().Equal(
-            (await store.GetOccurrencesAsync(Other, Ct)).Reverse(), "a removed job's occurrences read as GetOccurrencesAsync gives them");
-        ofOther.Should().HaveCount(4).And.OnlyContain(r => r.Occurrence.RecurringJobName == Other, "{0}'s read holds none of {1}'s occurrences", Other, Name);
-        ofOther.Select(r => r.Occurrence.JobId).OfType<JobId>().Should().BeEquivalentTo(jobsOfOther);
+        ofName.Select(r => r.Occurrence).Should().Equal(name.AsEnumerable().Reverse(), "{0}'s read holds its own occurrences alone, as they were decided", Name);
+        ofOther.Select(r => r.Occurrence).Should().Equal(other.AsEnumerable().Reverse(), "a removed job's occurrences are still read by its name");
         ofOther.Should().OnlyContain(r => r.JobState == JobState.Enqueued, "removing a recurring job leaves its occurrences' jobs");
 
         // Names close to the stored ones, which a read by prefix, pattern or case may take for them.
-        foreach (var name in new[] { "never-stored", "nightly", "nightly-report-2", "nightly_report", "Nightly-Report", "%" })
+        foreach (var close in new[] { "never-stored", "nightly", "nightly-report-2", "nightly_report", "Nightly-Report", "%" })
         {
-            (await store.GetLatestOccurrencesAsync(name, 50, Ct)).Select(r => r.Occurrence).Should().Equal(
-                (await store.GetOccurrencesAsync(name, Ct)).Reverse(), "\"{0}\" reads as GetOccurrencesAsync gives its occurrences", name);
+            (await store.GetOccurrencesAsync(close, 50, Ct)).Should().BeEmpty("\"{0}\" never had an occurrence", close);
         }
-
-        (await store.GetLatestOccurrencesAsync("never-stored", 50, Ct)).Should().BeEmpty("a name never stored has no occurrence");
     }
 
     public static async Task InvalidArguments_AndACancelledCall_AreRefusedWithTheDocumentedException_AndChangeNothingAsync(ConformanceStore conformance)
@@ -174,7 +163,7 @@ internal static class RecurringHistoryStoreChecks
         await CreateAsync(store, Name, OverlapPolicy.Skip);
         var before = await SnapshotAsync(conformance);
 
-        var refused = (await FluentActions.Awaiting(() => store.GetLatestOccurrencesAsync(null!, 50, Ct))
+        var refused = (await FluentActions.Awaiting(() => store.GetOccurrencesAsync(null!, 50, Ct))
             .Should().ThrowAsync<ArgumentNullException>("a null name is refused")).Which;
         refused.ParamName.Should().Be("recurringJobName");
 
@@ -182,19 +171,19 @@ internal static class RecurringHistoryStoreChecks
         {
             foreach (var maxCount in new[] { 0, -1, int.MinValue })
             {
-                var exception = (await FluentActions.Awaiting(() => store.GetLatestOccurrencesAsync(name, maxCount, Ct))
+                var exception = (await FluentActions.Awaiting(() => store.GetOccurrencesAsync(name, maxCount, Ct))
                     .Should().ThrowAsync<ArgumentOutOfRangeException>("reading {0} occurrences of \"{1}\" is refused", maxCount, name)).Which;
                 exception.ParamName.Should().Be("maxCount");
             }
 
             using var cancelled = new CancellationTokenSource();
             await cancelled.CancelAsync();
-            await FluentActions.Awaiting(() => store.GetLatestOccurrencesAsync(name, 50, cancelled.Token))
+            await FluentActions.Awaiting(() => store.GetOccurrencesAsync(name, 50, cancelled.Token))
                 .Should().ThrowAsync<OperationCanceledException>("a cancelled read of \"{0}\" is refused", name);
         }
 
         (await SnapshotAsync(conformance)).Should().BeEquivalentTo(before, o => o.WithStrictOrdering(), "no refused or cancelled read changed anything");
-        (await store.GetLatestOccurrencesAsync(Name, 50, Ct)).Should().HaveCount(2, "the read still works after the refused ones");
+        (await store.GetOccurrencesAsync(Name, 50, Ct)).Should().HaveCount(2, "the read still works after the refused ones");
     }
 
     public static async Task OccurrencesOfA_AreNotReadInB_AndBReadsItsOwnAsync(IJobStore a, IJobStore b)
@@ -207,8 +196,8 @@ internal static class RecurringHistoryStoreChecks
 
         await CreateAsync(a, Other, OverlapPolicy.Allow);
 
-        (await b.GetLatestOccurrencesAsync(Name, 50, Ct)).Should().BeEmpty("B reads none of A's occurrences of {0}", Name);
-        (await b.GetLatestOccurrencesAsync(Other, 50, Ct)).Should().BeEmpty("B reads none of A's occurrences of {0}", Other);
+        (await b.GetOccurrencesAsync(Name, 50, Ct)).Should().BeEmpty("B reads none of A's occurrences of {0}", Name);
+        (await b.GetOccurrencesAsync(Other, 50, Ct)).Should().BeEmpty("B reads none of A's occurrences of {0}", Other);
 
         var jobsOfB = new List<JobId>();
         for (var i = 0; i < 2; i++)
@@ -216,16 +205,14 @@ internal static class RecurringHistoryStoreChecks
             jobsOfB.Add((await CreateAsync(b, Name, OverlapPolicy.Allow)).Job!.Id);
         }
 
-        var ofA = await a.GetLatestOccurrencesAsync(Name, 50, Ct);
-        var ofB = await b.GetLatestOccurrencesAsync(Name, 50, Ct);
+        var ofA = await a.GetOccurrencesAsync(Name, 50, Ct);
+        var ofB = await b.GetOccurrencesAsync(Name, 50, Ct);
 
-        ofA.Select(r => r.Occurrence).Should().Equal((await a.GetOccurrencesAsync(Name, Ct)).Reverse(), "A reads its own occurrences, those B made after left out");
-        ofA.Select(r => r.Occurrence.JobId!).Should().Equal(jobsOfA.AsEnumerable().Reverse());
+        ofA.Select(r => r.Occurrence.JobId!).Should().Equal(jobsOfA.AsEnumerable().Reverse(), "A reads its own occurrences, those B made after left out");
         ofA.Should().OnlyContain(r => r.JobState == JobState.Enqueued, "A's occurrences' jobs are A's");
-        ofB.Select(r => r.Occurrence).Should().Equal((await b.GetOccurrencesAsync(Name, Ct)).Reverse(), "B reads its own occurrences only");
-        ofB.Select(r => r.Occurrence.JobId!).Should().Equal(jobsOfB.AsEnumerable().Reverse());
+        ofB.Select(r => r.Occurrence.JobId!).Should().Equal(jobsOfB.AsEnumerable().Reverse(), "B reads its own occurrences only");
         ofB.Should().OnlyContain(r => r.JobState == JobState.Enqueued, "B's occurrences' jobs are B's");
-        (await b.GetLatestOccurrencesAsync(Other, 50, Ct)).Should().BeEmpty("B still reads none of A's occurrences of {0}", Other);
+        (await b.GetOccurrencesAsync(Other, 50, Ct)).Should().BeEmpty("B still reads none of A's occurrences of {0}", Other);
     }
 
     /// <summary>
@@ -341,8 +328,8 @@ internal static class RecurringHistoryStoreChecks
 
         return new
         {
-            OfName = await store.GetOccurrencesAsync(Name, Ct),
-            OfOther = await store.GetOccurrencesAsync(Other, Ct),
+            OfName = await store.AllOccurrencesAsync(Name, Ct),
+            OfOther = await store.AllOccurrencesAsync(Other, Ct),
             Jobs = jobs,
             Histories = histories,
             Recurring = await store.GetRecurringJobsAsync(Ct),

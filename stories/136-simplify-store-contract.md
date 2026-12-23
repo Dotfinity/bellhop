@@ -38,3 +38,12 @@ Status: in progress
    - The plan suspected that a timed-out last attempt was mishandled in inline runs. It is not: inline runs never record
      the Timeout reason.
    - An unrepresentable retry time is now reported on the parameter `outcome`, not `retryDelay`.
+2. **Four reads that only tests called are gone.**
+   - `GetOccurrencesAsync` and `GetNodeSamplesAsync` now name the limited reads the dashboard uses: a recurring job's latest
+     occurrences with what their jobs did, and the samples of named nodes. `GetApiKeysAsync` and
+     `GetNotificationDeliveriesAsync` are gone; `GetApiKeyPageAsync` and `GetLatestNotificationDeliveriesAsync` remain.
+   - Checks that used a removed read as their reference compare with what the store answered when it wrote, or with the
+     read by name, so none compares a read with itself. Tests that need everything use the internal `StoreReads` helpers.
+   - Redis lost the handling of samples that share one time: the read is of one node now, which has one sample of a time.
+   - **`GetRecurringMissesAsync` stays**, although production never calls it. A miss's counts, times and reason are readable
+     through nothing else: an alert carries only the job's name. Without it no check could tell what an outside store keeps.

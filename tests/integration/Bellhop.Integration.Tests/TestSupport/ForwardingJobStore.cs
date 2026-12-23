@@ -240,16 +240,10 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.StartWaitingOccurrencesAsync(maxCount, node, ct);
     }
 
-    public virtual Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct)
+    public virtual Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
     {
         Called(nameof(GetOccurrencesAsync));
-        return Inner.GetOccurrencesAsync(recurringJobName, ct);
-    }
-
-    public virtual Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
-    {
-        Called(nameof(GetLatestOccurrencesAsync));
-        return Inner.GetLatestOccurrencesAsync(recurringJobName, maxCount, ct);
+        return Inner.GetOccurrencesAsync(recurringJobName, maxCount, ct);
     }
 
     public virtual Task<JobRemoval> RemoveExpiredJobsAsync(
@@ -373,12 +367,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
     {
         Called(nameof(UpdateNotificationDeliveryAsync));
         return Inner.UpdateNotificationDeliveryAsync(leaseToken, update, ct);
-    }
-
-    public virtual Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct)
-    {
-        Called(nameof(GetNotificationDeliveriesAsync));
-        return Inner.GetNotificationDeliveriesAsync(after, maxCount, ct);
     }
 
     public virtual Task<JobCreation?> CreateContinuationAsync(
@@ -544,12 +532,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.FindApiKeyAsync(keyHash, ct);
     }
 
-    public virtual Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
-    {
-        Called(nameof(GetApiKeysAsync));
-        return Inner.GetApiKeysAsync(ct);
-    }
-
     public virtual Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
     {
         Called(nameof(RevokeApiKeyAsync));
@@ -566,12 +548,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
     {
         Called(nameof(WriteNodeSampleAsync));
         return Inner.WriteNodeSampleAsync(sample, ct);
-    }
-
-    public virtual Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
-    {
-        Called(nameof(GetNodeSamplesAsync));
-        return Inner.GetNodeSamplesAsync(since, ct);
     }
 
     public virtual Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct)
@@ -604,10 +580,10 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.GetThrottleKeysAsync(after, maxCount, ct);
     }
 
-    public virtual Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    public virtual Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
     {
-        Called(nameof(GetSamplesOfNodesAsync));
-        return Inner.GetSamplesOfNodesAsync(since, nodes, ct);
+        Called(nameof(GetNodeSamplesAsync));
+        return Inner.GetNodeSamplesAsync(since, nodes, ct);
     }
 
     public virtual Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)

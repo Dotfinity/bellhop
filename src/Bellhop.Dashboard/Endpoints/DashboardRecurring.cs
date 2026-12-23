@@ -189,8 +189,8 @@ internal sealed class DashboardRecurring(
         await reads.ServeAsync(context, async (store, ct) =>
         {
             var runs = await reads.ReadAsync(
-                async ct => await store.GetLatestOccurrencesAsync(name, HistoryCount, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
-                    $"The store {store.GetType().FullName} returned no list from GetLatestOccurrencesAsync."),
+                async ct => await store.GetOccurrencesAsync(name, HistoryCount, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned no list from GetOccurrencesAsync."),
                 ct).ConfigureAwait(false);
             await reads.RespondAsync(context, writer => RecurringJson.WriteHistory(writer, name, runs)).ConfigureAwait(false);
         });

@@ -1,3 +1,4 @@
+using Bellhop.Storage.Conformance.Checks;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -71,7 +72,7 @@ public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
         ran.Where(l => l.Command == "HGET").Select(l => l.Arguments[2]).Should().Equal([Hash(5)], "only the due key's record is read");
         (await Server.AdminDatabase.SortedSetRangeByRankAsync(store.Keys.ExpiringApiKeys)).Select(m => (string?)m)
             .Should().Equal([Hash(6)], "the marked key leaves the set; a key a microsecond later waits");
-        (await store.GetApiKeysAsync(Ct)).Select(k => (k.Name, k.State)).Should().Equal(
+        (await store.AllApiKeysAsync(Ct)).Select(k => (k.Name, k.State)).Should().Equal(
             ("due", ApiKeyState.Expired), ("forever-1", ApiKeyState.Active), ("forever-2", ApiKeyState.Active),
             ("forever-3", ApiKeyState.Active), ("later", ApiKeyState.Active), ("revoked", ApiKeyState.Revoked));
     }
@@ -79,18 +80,15 @@ public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
     [Fact]
     [Trait("Req", "REQ-337")]
     [Trait("Req", "TECH-59")]
-    public async Task Lookup_IsOneHget_AndTheList_OneHgetall_WithNoTimeAndNoScript()
+    public async Task Lookup_IsOneHget_WithNoTimeAndNoScript()
     {
         var store = Scope.CreateStore();
         (await store.CreateApiKeyAsync(Key("ci", 1, expiresAt: null), Ct)).Should().BeTrue();
 
         var lookup = CallRecording.Sent(await CallRecording.RecordAsync(Scope, () => store.FindApiKeyAsync(Hash(1), Ct)));
-        var list = CallRecording.Sent(await CallRecording.RecordAsync(Scope, () => store.GetApiKeysAsync(Ct)));
 
         lookup.Select(l => l.Command).Should().Equal(["HGET"]);
         lookup[0].Arguments.Skip(1).Should().Equal(store.Keys.ApiKeys.ToString(), Hash(1));
-        list.Select(l => l.Command).Should().Equal(["HGETALL"]);
-        list[0].Arguments[1].Should().Be(store.Keys.ApiKeys.ToString());
     }
 
     private static NewApiKey Key(string name, int hash, DateTimeOffset? expiresAt, string createdBy = "operator", string dashboard = "/jobs") => new()

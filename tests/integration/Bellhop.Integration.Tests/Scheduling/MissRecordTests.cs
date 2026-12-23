@@ -1,5 +1,6 @@
 using Bellhop.Nodes;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -60,7 +61,7 @@ public sealed class MissRecordTests
         (log.Level, log.EventId.Id, log.Value("Write"), log.Value("DroppedBy")).Should().Be((LogLevel.Warning, 2131, write, reason));
         var raised = missed.All.Should().ContainSingle().Subject;
         (raised.RecurringJobName, raised.Miss, raised.Node).Should().Be((_job, miss, op.Node.Id));
-        (await op.Store.GetOccurrencesAsync(_job, Ct)).Should().BeEmpty();
+        (await op.Store.AllOccurrencesAsync(_job, Ct)).Should().BeEmpty();
     }
 
     [Theory]

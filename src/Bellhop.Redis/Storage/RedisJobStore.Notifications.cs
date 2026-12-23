@@ -158,18 +158,6 @@ internal sealed partial class RedisJobStore
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(after);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var ids = await database.SortedSetRangeByScoreAsync(_keys.DeliveryIds, after, double.PositiveInfinity, Exclude.Start, take: maxCount).ConfigureAwait(false);
-        return await ReadDeliveriesAsync(database, ids, static _ => true).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>
     /// The pending deliveries are a set scored by their next attempt, whose members, ids zero-padded to 19 digits, order
     /// ties by id; the store reads its range up to its time, then the deliveries, and leaves out one written since that is

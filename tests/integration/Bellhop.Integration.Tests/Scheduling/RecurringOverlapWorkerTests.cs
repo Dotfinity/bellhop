@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.Execution;
 using Microsoft.Extensions.DependencyInjection;
@@ -65,12 +66,12 @@ public sealed class RecurringOverlapWorkerTests
             gate.Release(1);
             await worker.RunUntilAsync(() => gate.Started.Contains(2), "the second occurrence started once job 1 succeeded");
             await worker.RunPromotionAsync();
-            (await worker.Store.GetOccurrencesAsync("drain-queue", Ct))[2].State.Should().Be(RecurringOccurrenceState.Waiting, "job 2 is unfinished");
+            (await worker.Store.AllOccurrencesAsync("drain-queue", Ct))[2].State.Should().Be(RecurringOccurrenceState.Waiting, "job 2 is unfinished");
 
             gate.Release(2);
             await worker.RunUntilAsync(() => gate.Started.Contains(3), "the third occurrence started once job 2 succeeded");
             gate.Release(3);
-            var occurrences = await worker.Store.GetOccurrencesAsync("drain-queue", Ct);
+            var occurrences = await worker.Store.AllOccurrencesAsync("drain-queue", Ct);
             await worker.RunUntilAsync(() => memory.Job(occurrences[2].JobId!).State == JobState.Succeeded, "job 3 succeeded");
 
             gate.Started.Should().Equal(1, 2, 3);
@@ -121,7 +122,7 @@ public sealed class RecurringOverlapWorkerTests
 
         runs.Slots.Should().Equal("10:06");
         memory.Job(at1000.JobId!).State.Should().Be(JobState.Cancelled, "a superseded job never comes back when its handler does");
-        (await crm.Store.GetOccurrencesAsync("sync-crm", Ct)).Select(o => (o.ScheduledFor, o.State)).Should().Equal(
+        (await crm.Store.AllOccurrencesAsync("sync-crm", Ct)).Select(o => (o.ScheduledFor, o.State)).Should().Equal(
             (At(2026, 11, 10, 10, 0), RecurringOccurrenceState.Started), (At(2026, 11, 10, 10, 6), RecurringOccurrenceState.Started));
     }
 
@@ -215,7 +216,7 @@ public sealed class RecurringOverlapWorkerTests
             await worker.RunUntilAsync(() => worker.Store.WaitingStartCalls >= calls + 3, "the worker tried three more times");
 
             worker.Store.PromoteCalls.Should().BeGreaterThan(promotions, "a failing waiting start does not hold promotion back");
-            (await worker.Store.GetOccurrencesAsync("drain-queue", Ct))[1].State.Should().Be(RecurringOccurrenceState.Waiting);
+            (await worker.Store.AllOccurrencesAsync("drain-queue", Ct))[1].State.Should().Be(RecurringOccurrenceState.Waiting);
             var warning = worker.Logged("WaitingOccurrencesStartFailed").Should().ContainSingle("then once a minute").Subject;
             (warning.Level, warning.EventId.Id, warning.Exception).Should().Be((LogLevel.Warning, 2123, (Exception?)failure));
             worker.Logged("WaitingOccurrencesStillFailing").Should().NotBeEmpty()

@@ -1366,36 +1366,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(recurringJobName);
-        ct.ThrowIfCancellationRequested();
-
-        await using var command = Command(_sql.GetOccurrences);
-        Add(command.Parameters, "name", NpgsqlDbType.Text, recurringJobName);
-        return await ReadAllAsync(
-            command,
-            reader => new RecurringOccurrence
-            {
-                Id = reader.GetInt64(0),
-                RecurringJobName = recurringJobName,
-                State = (RecurringOccurrenceState)reader.GetInt32(1),
-                ScheduledFor = reader.GetFieldValue<DateTimeOffset>(2),
-                JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
-                SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement, so one consistent read of the occurrences, their jobs and the jobs' histories.</remarks>
-    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = Command(_sql.GetLatestOccurrences);
+        await using var command = Command(_sql.GetOccurrences);
         Add(command.Parameters, "name", NpgsqlDbType.Text, recurringJobName);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         return await ReadAllAsync(
@@ -1797,10 +1775,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         _alerts.UpdateDeliveryAsync(leaseToken, update, ct);
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
-        _alerts.GetDeliveriesAsync(after, maxCount, ct);
-
-    /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>
         _alerts.GetDueDeliveriesAsync(maxCount, ct);
 
@@ -1876,14 +1850,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(command.Parameters, "key_hash", NpgsqlDbType.Text, keyHash);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? StoreRows.ReadApiKey<PgRows>(reader) : null;
-    }
-
-    /// <inheritdoc/>
-    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        await using var command = Command(_sql.GetApiKeys);
-        return await ReadAllAsync(command, StoreRows.ReadApiKey<PgRows>, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1963,21 +1929,11 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    /// <remarks><paramref name="since"/> is compared at microseconds, truncated, as the times are kept.</remarks>
-    public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        await using var command = Command(_sql.GetNodeSamples);
-        Add(command.Parameters, "since", NpgsqlDbType.TimestampTz, since.ToUniversalTime());
-        return await ReadAllAsync(command, StoreRows.ReadNodeSample<PgRows>, ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>
     /// One statement, a range of the samples' primary key per node. <paramref name="since"/> is compared at microseconds,
     /// truncated, as the times are kept.
     /// </remarks>
-    public async Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
     {
         var named = StorePages.ValidateNodes(nodes, nameof(nodes));
         ct.ThrowIfCancellationRequested();
@@ -1986,7 +1942,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return [];
         }
 
-        await using var command = Command(_sql.GetSamplesOfNodes);
+        await using var command = Command(_sql.GetNodeSamples);
         Add(command.Parameters, "since", NpgsqlDbType.TimestampTz, since.ToUniversalTime());
         Add(command.Parameters, "nodes", NpgsqlDbType.Array | NpgsqlDbType.Text, named.ToArray());
         return await ReadAllAsync(command, StoreRows.ReadNodeSample<PgRows>, ct).ConfigureAwait(false);

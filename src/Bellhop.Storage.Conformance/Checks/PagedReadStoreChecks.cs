@@ -137,7 +137,7 @@ internal static class PagedReadStoreChecks
         (await store.GetRecurringJobAsync("job-never", Ct)).Should().BeNull("no job has the name");
     }
 
-    public static async Task ApiKeys_ArePagedByName_EachOnce_Ordinally_AsTheUnpagedReadGivesThemAsync(IJobStore store)
+    public static async Task ApiKeys_ArePagedByName_EachOnce_Ordinally_AsTheReadByNameGivesThemAsync(IJobStore store)
     {
         (await store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, null, MaxCount, Ct)).Should().BeEmpty("no key is stored");
         string[] names = ["0", "9-x", "a", "a.b", "a_b", "a-b", "ab", "b", "zz"];
@@ -150,19 +150,15 @@ internal static class PagedReadStoreChecks
         await store.ExpireApiKeysAsync(ConformanceTime.Start.AddDays(2), Ct);
 
         // Key names are ASCII, so ordinal order is the only order.
-        var unpaged = (await store.GetApiKeysAsync(Ct)).ToDictionary(k => k.Name, StringComparer.Ordinal);
+        var byName = await ByNameAsync(store, names);
         var read = await ShouldPageAsync(
             (after, count) => store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, after, count, Ct),
             k => k.Name,
             names,
             "a-c",
-            (key, what) => key.Should().BeEquivalentTo(unpaged[key.Name], "{0} reads as GetApiKeysAsync reads it, in every state", what));
+            (key, what) => key.Should().BeEquivalentTo(byName[key.Name], "{0} reads as it does by its name, in every state", what));
         read.Should().Equal(names.Order(StringComparer.Ordinal), "key names are compared ordinally");
-        foreach (var name in names)
-        {
-            (await store.FindApiKeyByNameAsync(name, Ct)).Should().BeEquivalentTo(unpaged[name], "{0} is read by its name as GetApiKeysAsync reads it", name);
-        }
-
+        (byName["a.b"].State, byName["a"].State).Should().Be((ApiKeyState.Revoked, ApiKeyState.Expired));
         (await store.FindApiKeyByNameAsync("never-created", Ct)).Should().BeNull("no key has the name");
     }
 
@@ -184,13 +180,13 @@ internal static class PagedReadStoreChecks
             (await store.CreateApiKeyAsync(ApiKeyStoreChecks.Key(name, dashboard: others[i % others.Length]), Ct)).Should().BeTrue();
         }
 
-        var unpaged = (await store.GetApiKeysAsync(Ct)).ToDictionary(k => k.Name, StringComparer.Ordinal);
+        var byName = await ByNameAsync(store, mine);
         await ShouldPageAsync(
             (after, count) => store.GetApiKeyPageAsync(mineDashboard, after, count, Ct),
             k => k.Name,
             mine,
             "b",
-            (key, what) => key.Should().BeEquivalentTo(unpaged[key.Name], "{0} is this dashboard's key, read as GetApiKeysAsync reads it", what));
+            (key, what) => key.Should().BeEquivalentTo(byName[key.Name], "{0} is this dashboard's key, read as it is by its name", what));
         foreach (var other in others)
         {
             var read = new List<string>();
@@ -264,34 +260,37 @@ internal static class PagedReadStoreChecks
         (await store.GetQueuesAsync(null, MaxCount, Ct)).Single(q => q.Name == queues[0]).Depth.Should().Be(2);
     }
 
-    public static async Task SamplesOfNodes_AreTheUnpagedReadsSamplesOfTheNodesNamed_InItsOrderAsync(IJobStore store)
+    public static async Task SamplesOfNodes_AreThoseOfTheNodesNamed_OrderedByNodeThenTimeAsync(IJobStore store)
     {
         var at = ConformanceTime.Start;
         var nodes = Names("worker-");
+        var written = new List<NodeSample>();
         foreach (var (node, i) in nodes.Select((n, i) => (n, i)))
         {
             for (var minute = 0; minute < 3; minute++)
             {
-                await store.WriteNodeSampleAsync(NodeSampleStoreChecks.Sample(node, at.AddMinutes(minute).AddSeconds(i)), Ct);
+                var sample = NodeSampleStoreChecks.Sample(node, at.AddMinutes(minute).AddSeconds(i));
+                await store.WriteNodeSampleAsync(sample, Ct);
+                written.Add(sample);
             }
         }
 
         var since = at.AddMinutes(1);
-        var all = await store.GetNodeSamplesAsync(since, Ct);
-        all.Should().HaveCount(nodes.Count * 2);
         string[][] reads = [[.. nodes], [nodes[3]], [nodes[^1], nodes[0], nodes[^1], nodes[2]], [nodes[7], "worker-never"]];
         foreach (var named in reads)
         {
             var wanted = named.ToHashSet(StringComparer.Ordinal);
-            (await store.GetSamplesOfNodesAsync(since, named, Ct)).Should().BeEquivalentTo(
-                all.Where(s => wanted.Contains(s.Node)),
-                o => o.WithStrictOrdering(),
-                "the samples since the time of the nodes named are read, each once, in GetNodeSamplesAsync's order");
+            var read = await store.GetNodeSamplesAsync(since, named, Ct);
+            read.Should().BeEquivalentTo(
+                written.Where(s => wanted.Contains(s.Node) && s.TakenAt >= since), "the samples since the time of the nodes named are read, each once");
+            read.GroupBy(s => s.Node).Should().OnlyContain(g => g.Zip(g.Skip(1)).All(pair => pair.First.TakenAt < pair.Second.TakenAt), "a node's samples are in time order");
+            read.Select(s => s.Node).Zip(read.Skip(1).Select(s => s.Node)).Count(pair => pair.First != pair.Second)
+                .Should().Be(read.Select(s => s.Node).Distinct().Count() - 1, "each node's samples are read together");
         }
 
-        (await store.GetSamplesOfNodesAsync(since, [], Ct)).Should().BeEmpty("no node is named");
-        (await store.GetSamplesOfNodesAsync(at.AddMinutes(5), [.. nodes], Ct)).Should().BeEmpty("no sample is that recent");
-        (await store.GetSamplesOfNodesAsync(since, [.. Enumerable.Range(0, MaxCount - 1).Select(i => $"absent-{i}"), nodes[0]], Ct))
+        (await store.GetNodeSamplesAsync(since, [], Ct)).Should().BeEmpty("no node is named");
+        (await store.GetNodeSamplesAsync(at.AddMinutes(5), [.. nodes], Ct)).Should().BeEmpty("no sample is that recent");
+        (await store.GetNodeSamplesAsync(since, [.. Enumerable.Range(0, MaxCount - 1).Select(i => $"absent-{i}"), nodes[0]], Ct))
             .Should().HaveCount(2, "a read of the most nodes it takes reads the samples of every one");
     }
 
@@ -368,7 +367,7 @@ internal static class PagedReadStoreChecks
             (await store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, null, MaxCount, Ct)).Select(k => k.Name).Should().Equal(
                 side == "a" ? ["key-a", "key-b"] : ["key-b"], "{0} pages its own keys", side);
             (await store.FindApiKeyByNameAsync("key-a", Ct) is not null).Should().Be(side == "a", "{0} reads its own key by name alone", side);
-            (await store.GetSamplesOfNodesAsync(ConformanceTime.Start, ["node-shared"], Ct)).Select(s => s.TakenAt.ToUniversalTime()).Should().Equal(
+            (await store.GetNodeSamplesAsync(ConformanceTime.Start, ["node-shared"], Ct)).Select(s => s.TakenAt.ToUniversalTime()).Should().Equal(
                 [ConformanceTime.Start.AddSeconds(side == "a" ? 1 : 2)], "{0} reads its own samples of a node id both namespaces use", side);
             var listed = await store.GetQueuesAsync(null, MaxCount, Ct);
             listed.Select(q => q.Name).Should().Equal(["queue-" + side, "queue-both", "queue-set-by-a"], "{0} lists its own queues and every queue with a setting; not {1}'s", side, other);
@@ -433,13 +432,13 @@ internal static class PagedReadStoreChecks
         string[][] badNames = [[null!], ["ok", " x"], ["a\0b"], [.. Enumerable.Range(0, MaxCount + 1).Select(i => $"n-{i}")]];
         foreach (var names in badNames)
         {
-            (await FluentActions.Awaiting(() => store.GetSamplesOfNodesAsync(ConformanceTime.Start, names, Ct)).Should().ThrowExactlyAsync<ArgumentException>())
+            (await FluentActions.Awaiting(() => store.GetNodeSamplesAsync(ConformanceTime.Start, names, Ct)).Should().ThrowExactlyAsync<ArgumentException>())
                 .Which.ParamName.Should().Be("nodes");
             (await FluentActions.Awaiting(() => store.GetLastOutcomesAsync(names, Ct)).Should().ThrowExactlyAsync<ArgumentException>())
                 .Which.ParamName.Should().Be("recurringJobNames");
         }
 
-        (await FluentActions.Awaiting(() => store.GetSamplesOfNodesAsync(ConformanceTime.Start, null!, Ct)).Should().ThrowExactlyAsync<ArgumentNullException>())
+        (await FluentActions.Awaiting(() => store.GetNodeSamplesAsync(ConformanceTime.Start, null!, Ct)).Should().ThrowExactlyAsync<ArgumentNullException>())
             .Which.ParamName.Should().Be("nodes");
         (await FluentActions.Awaiting(() => store.GetLastOutcomesAsync(null!, Ct)).Should().ThrowExactlyAsync<ArgumentNullException>())
             .Which.ParamName.Should().Be("recurringJobNames");
@@ -451,7 +450,7 @@ internal static class PagedReadStoreChecks
             await FluentActions.Awaiting(read).Should().ThrowAsync<OperationCanceledException>("{0} is cancelled", what);
         }
 
-        await FluentActions.Awaiting(() => store.GetSamplesOfNodesAsync(ConformanceTime.Start, ["node"], cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.GetNodeSamplesAsync(ConformanceTime.Start, ["node"], cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetLastOutcomesAsync(["job"], cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.FindApiKeyByNameAsync("key", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetLatestHeartbeatAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
@@ -518,6 +517,20 @@ internal static class PagedReadStoreChecks
     private static int Compare(IReadOnlyList<string> order, string x, string y) =>
         IsAscending(order, string.CompareOrdinal) ? string.CompareOrdinal(x, y) : ByCodePoint(x, y);
 
+    /// <summary>Each key as the store reads it by its name.</summary>
+    private static async Task<Dictionary<string, ApiKeyInfo>> ByNameAsync(IJobStore store, IEnumerable<string> names)
+    {
+        var keys = new Dictionary<string, ApiKeyInfo>(StringComparer.Ordinal);
+        foreach (var name in names)
+        {
+            var key = await store.FindApiKeyByNameAsync(name, Ct);
+            key.Should().NotBeNull("the key {0} is stored", name);
+            keys.Add(name, key!);
+        }
+
+        return keys;
+    }
+
     private static bool IsAscending(IReadOnlyList<string> names, Comparison<string> compare) =>
         names.Zip(names.Skip(1)).All(pair => compare(pair.First, pair.Second) < 0);
 
@@ -537,7 +550,7 @@ internal static class PagedReadStoreChecks
         Nodes = await store.GetNodesAsync(Ct),
         Queues = await store.GetQueueDepthsAsync(Ct),
         Controls = await store.GetProcessingControlsAsync(Ct),
-        Keys = await store.GetApiKeysAsync(Ct),
+        Keys = await store.AllApiKeysAsync(Ct),
         RecurringJobs = await store.GetRecurringJobsAsync(Ct),
     };
 

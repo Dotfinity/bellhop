@@ -1569,41 +1569,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(recurringJobName);
-        ct.ThrowIfCancellationRequested();
-        if (recurringJobName.Length > NewJob.MaxNameLength)
-        {
-            // No such name is stored, and a longer parameter would be cut to the column's length.
-            return [];
-        }
-
-        return await OnConnectionAsync(
-            "occurrences read",
-            async connection =>
-            {
-                await using var command = Command(_sql.GetOccurrences, connection);
-                Add(command.Parameters, "name", SqlDbType.NVarChar, recurringJobName, NewJob.MaxNameLength);
-                return await ReadAllAsync(
-                    command,
-                    reader => new RecurringOccurrence
-                    {
-                        Id = reader.GetInt64(0),
-                        RecurringJobName = recurringJobName,
-                        State = (RecurringOccurrenceState)reader.GetInt32(1),
-                        ScheduledFor = ReadTime(reader, 2),
-                        JobId = reader.IsDBNull(3) ? null : SqlStoreIds.ToJobId(reader.GetInt64(3)),
-                        SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
-                    },
-                    ct).ConfigureAwait(false);
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement, so one read of the occurrences, their jobs and the jobs' histories.</remarks>
-    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
@@ -1618,7 +1585,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             "latest occurrences read",
             async connection =>
             {
-                await using var command = Command(_sql.GetLatestOccurrences, connection);
+                await using var command = Command(_sql.GetOccurrences, connection);
                 Add(command.Parameters, "name", SqlDbType.NVarChar, recurringJobName, NewJob.MaxNameLength);
                 Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
                 return await ReadAllAsync(
@@ -2085,10 +2052,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         _alerts.UpdateDeliveryAsync(leaseToken, update, ct);
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
-        _alerts.GetDeliveriesAsync(after, maxCount, ct);
-
-    /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>
         _alerts.GetDueDeliveriesAsync(maxCount, ct);
 
@@ -2203,21 +2166,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        return await OnConnectionAsync(
-            "API keys read",
-            async connection =>
-            {
-                await using var command = Command(_sql.GetApiKeys, connection);
-                return await ReadAllAsync(command, StoreRows.ReadApiKey<SqlServerRows>, ct).ConfigureAwait(false);
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement through the index of keys by namespace, dashboard and name, which holds every column read.</remarks>
     public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
@@ -2311,24 +2259,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        return await OnConnectionAsync(
-            "node samples read",
-            async connection =>
-            {
-                await using var command = Command(_sql.GetNodeSamples, connection);
-                AddTime(command.Parameters, "since", since);
-                return await ReadAllAsync(command, StoreRows.ReadNodeSample<SqlServerRows>, ct).ConfigureAwait(false);
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement, a range seek of the samples' primary key per node.</remarks>
-    public async Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
     {
         var named = StorePages.ValidateNodes(nodes, nameof(nodes));
         ct.ThrowIfCancellationRequested();
@@ -2341,7 +2273,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             "node samples of nodes read",
             async connection =>
             {
-                await using var command = Command(_sql.GetSamplesOfNodes, connection);
+                await using var command = Command(_sql.GetNodeSamples, connection);
                 AddTime(command.Parameters, "since", since);
                 Add(command.Parameters, "nodes", SqlDbType.NVarChar, Json.Strings(named), _maxText);
                 return await ReadAllAsync(command, StoreRows.ReadNodeSample<SqlServerRows>, ct).ConfigureAwait(false);

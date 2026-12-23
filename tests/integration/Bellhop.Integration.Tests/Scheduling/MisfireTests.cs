@@ -1,6 +1,7 @@
 using Bellhop.Events;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -516,13 +517,13 @@ public sealed class MisfireTests
         LogEntry[] MissWarnings() => [.. logs.Entries.Where(e => _missLogs.Contains(e.EventId.Name))];
 
         (await trigger.TriggerDueAsync(store, ct)).RunAgain.Should().BeTrue("the write left on-time instants due");
-        (await store.GetOccurrencesAsync(_job, ct)).Select(o => o.ScheduledFor).Should().Equal(Seconds(300, 1299), "one write creates at most 1000");
+        (await store.AllOccurrencesAsync(_job, ct)).Select(o => o.ScheduledFor).Should().Equal(Seconds(300, 1299), "one write creates at most 1000");
         (await store.RecurringAsync(_job))!.NextRunAt.Should().Be(_two.AddSeconds(1300), "the next run is the first instant the write left");
         var warned = MissWarnings().Should().ContainSingle("the first write covered the late instants").Subject;
 
         (await trigger.TriggerDueAsync(store, ct)).RunAgain.Should().BeFalse("the second write left nothing due");
         MissWarnings().Should().Equal([warned], "the second write covered on-time instants only");
-        (await store.GetOccurrencesAsync(_job, ct)).Select(o => o.ScheduledFor).Should().Equal(Seconds(300, 1500), "each on-time instant has one occurrence");
+        (await store.AllOccurrencesAsync(_job, ct)).Select(o => o.ScheduledFor).Should().Equal(Seconds(300, 1500), "each on-time instant has one occurrence");
         (await store.RecurringAsync(_job))!.NextRunAt.Should().Be(_two.AddSeconds(1501));
 
         var miss = (await store.GetRecurringMissesAsync(0, 10, ct)).Should().ContainSingle("the first write recorded the late instants").Subject;

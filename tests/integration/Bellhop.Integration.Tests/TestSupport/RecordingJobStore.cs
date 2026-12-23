@@ -227,11 +227,8 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<OccurrenceDecision>>([]);
 
-    public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
-        Record<IReadOnlyList<RecurringOccurrence>>(nameof(GetOccurrencesAsync));
-
-    public Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct) =>
-        Record<IReadOnlyList<RecurringOccurrenceRun>>(nameof(GetLatestOccurrencesAsync));
+    public Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct) =>
+        Record<IReadOnlyList<RecurringOccurrenceRun>>(nameof(GetOccurrencesAsync));
 
     // A background call, so it is not recorded, as StartWaitingOccurrencesAsync is not.
     public Task<JobRemoval> RemoveExpiredJobsAsync(
@@ -286,9 +283,6 @@ public sealed class RecordingJobStore : IJobStore
     public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
         Record<NotificationDelivery?>(nameof(UpdateNotificationDeliveryAsync));
 
-    public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
-        Record<IReadOnlyList<NotificationDelivery>>(nameof(GetNotificationDeliveriesAsync));
-
     public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>
         Record<IReadOnlyList<NotificationDelivery>>(nameof(GetDueNotificationDeliveriesAsync));
 
@@ -314,15 +308,11 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct) => Task.FromResult<ApiKeyInfo?>(null);
 
-    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ApiKeyInfo>>([]);
-
     public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) => Task.FromResult(ApiKeyRevocationOutcome.NotFound);
 
     public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => Task.FromResult(0);
 
     public Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct) => Task.CompletedTask;
-
-    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct) => Task.FromResult<IReadOnlyList<NodeSample>>([]);
 
     public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct) => Task.FromResult(0);
 
@@ -334,7 +324,7 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<ThrottleKeyState>>([]);
 
-    public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
+    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<NodeSample>>([]);
 
     public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>

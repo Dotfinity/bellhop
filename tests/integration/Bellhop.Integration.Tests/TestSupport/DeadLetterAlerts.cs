@@ -1,6 +1,7 @@
 using Bellhop.Events;
 using Bellhop.Jobs;
 using Bellhop.Notifications;
+using Bellhop.Storage.Conformance.Checks;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Bellhop.Tests.TestSupport;
@@ -151,7 +152,7 @@ internal static class DeadLetterAlerts
 
     /// <summary>Every delivery in the store, oldest first, read synchronously for conditions that poll the store.</summary>
     public static IReadOnlyList<NotificationDelivery> Deliveries(this AlertsLifecycle lifecycle) =>
-        lifecycle.Store.GetNotificationDeliveriesAsync(0, 10_000, CancellationToken.None).GetAwaiter().GetResult();
+        lifecycle.Store.AllDeliveriesAsync(CancellationToken.None).GetAwaiter().GetResult();
 
     /// <summary>The deliveries whose subject is the job's id, oldest first.</summary>
     public static IReadOnlyList<NotificationDelivery> DeliveriesFor(this AlertsLifecycle lifecycle, JobId id) =>

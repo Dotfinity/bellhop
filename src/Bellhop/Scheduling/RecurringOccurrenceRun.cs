@@ -6,12 +6,12 @@ namespace Bellhop.Scheduling;
 
 /// <summary>
 /// One of a recurring job's latest occurrences with what its job did, as
-/// <see cref="IJobStore.GetLatestOccurrencesAsync"/> reads them: the outcome of a started occurrence and the run time of
+/// <see cref="IJobStore.GetOccurrencesAsync"/> reads them: the outcome of a started occurrence and the run time of
 /// its job's latest attempt that ran.
 /// </summary>
 public sealed record RecurringOccurrenceRun
 {
-    /// <summary>Gets the occurrence, exactly as <see cref="IJobStore.GetOccurrencesAsync"/> gives it.</summary>
+    /// <summary>Gets the occurrence.</summary>
     public required RecurringOccurrence Occurrence { get; init; }
 
     /// <summary>

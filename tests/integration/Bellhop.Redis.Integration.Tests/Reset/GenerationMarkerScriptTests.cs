@@ -2,6 +2,7 @@ using Bellhop.Jobs;
 using Bellhop.Redis.Reset;
 using Bellhop.Redis.Storage;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -331,7 +332,7 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
                 (await helper.CreateOccurrenceAsync(Occurrence(), _node, Ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting);
                 var claimed = (await helper.ClaimJobByIdAsync(first.Id, _node, _lease, Ct)).Claimed!;
                 (await helper.EndRunAsync(first.Id, claimed.LeaseToken, _node, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
-                (await helper.GetOccurrencesAsync(_recurring, Ct)).Select(o => o.State).Should().Equal(
+                (await helper.AllOccurrencesAsync(_recurring, Ct)).Select(o => o.State).Should().Equal(
                     [RecurringOccurrenceState.Started, RecurringOccurrenceState.Waiting], "the waiting occurrence could start now");
                 return new Prepared();
             default:
@@ -392,13 +393,13 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
                 break;
             case "trigger":
                 (await helper.GetRecurringJobsAsync(ct)).Should().ContainSingle().Which.NextRunAt.Should().Be(prepared.Due!.NextRunAt, "the trigger did not land");
-                (await helper.GetOccurrencesAsync(_recurring, ct)).Should().BeEmpty();
+                (await helper.AllOccurrencesAsync(_recurring, ct)).Should().BeEmpty();
                 break;
             case "create occurrence":
-                (await helper.GetOccurrencesAsync(_recurring, ct)).Should().BeEmpty();
+                (await helper.AllOccurrencesAsync(_recurring, ct)).Should().BeEmpty();
                 break;
             case "start occurrences":
-                (await helper.GetOccurrencesAsync(_recurring, ct)).Select(o => o.State).Should().Equal(
+                (await helper.AllOccurrencesAsync(_recurring, ct)).Select(o => o.State).Should().Equal(
                     [RecurringOccurrenceState.Started, RecurringOccurrenceState.Waiting], "the waiting occurrence did not start");
                 break;
         }

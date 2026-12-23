@@ -522,7 +522,7 @@ internal static class NamespaceStoreChecks
         var delivery = await a.CreateNotificationDeliveryAsync(aLease.Token, NotificationStoreChecks.Delivery("a-subject"), ct);
         delivery.Should().NotBeNull();
         await StepBackPass.RunAsync(clockStepBack, passTime);
-        (await b.GetNotificationDeliveriesAsync(0, 10, ct)).Select(d => (d.Id, d.Subject)).Should().Equal([(delivery!.Id, "a-subject")], "the deliveries are the store's");
+        (await b.AllDeliveriesAsync(ct)).Select(d => (d.Id, d.Subject)).Should().Equal([(delivery!.Id, "a-subject")], "the deliveries are the store's");
         (await b.GetDueNotificationDeliveriesAsync(10, ct)).Select(d => d.Id).Should().Equal([delivery.Id], "a's pending delivery is due for the store's one sender");
         (await b.GetLatestNotificationDeliveriesAsync(NotificationDeliveryState.Pending, 10, ct)).Select(d => d.Id).Should().Equal(delivery.Id);
         var test = await b.RequestNotificationTestAsync("dead-letters", "dashboard-b", ct);
@@ -535,7 +535,7 @@ internal static class NamespaceStoreChecks
             .Should().NotBeNull();
         (await b.UpdateNotificationDeliveryAsync(aLease.Token, new NotificationDeliveryUpdate { Id = delivery.Id, State = NotificationDeliveryState.Sent, Attempts = 1 }, ct))
             .Should().NotBeNull("b writes the shared delivery under the shared lease");
-        (await a.GetNotificationDeliveriesAsync(0, 10, ct)).Select(d => (d.Id, d.State))
+        (await a.AllDeliveriesAsync(ct)).Select(d => (d.Id, d.State))
             .Should().Equal([(delivery.Id, NotificationDeliveryState.Sent), (test.Id, NotificationDeliveryState.Sent)], "b's writes are a's to read");
         (await a.GetDueNotificationDeliveriesAsync(10, ct)).Should().BeEmpty();
 
@@ -563,7 +563,7 @@ internal static class NamespaceStoreChecks
         (await a.ReplaceRecurringAsync(bRead, bRead with { State = RecurringJobState.Paused }, ct)).Should().BeFalse("a pause of b's job from a loses");
         (await a.ReplaceRecurringAsync(bRead, null, ct)).Should().BeFalse("a removal of b's job from a loses");
         (await b.GetRecurringJobsAsync(ct)).Should().Equal([bRead], "a's writes left b's job as it was");
-        (await b.GetOccurrencesAsync(RecurringName, ct)).Should().BeEmpty("a's trigger created nothing");
+        (await b.AllOccurrencesAsync(RecurringName, ct)).Should().BeEmpty("a's trigger created nothing");
 
         var written = await b.WriteRecurringJobAsync(trigger, "trigger-b", ct);
         var started = written!.Occurrences.Single();
@@ -572,8 +572,8 @@ internal static class NamespaceStoreChecks
         (await b.GetJobAsync(occurrenceJob, ct))!.Payload.Should().Be(Payload("b", 1), "the occurrence's job is in the recurring job's namespace");
         (await a.GetJobAsync(occurrenceJob, ct)).Should().BeNull("the occurrence's job is b's");
         (await a.QueryJobsAsync(new JobQuery(), new JobIndexPage(JobIndexPage.MaxSize), ct)).Should().BeEmpty();
-        (await b.GetOccurrencesAsync(RecurringName, ct)).Select(o => o.JobId).Should().Equal(occurrenceJob);
-        (await a.GetOccurrencesAsync(RecurringName, ct)).Should().BeEmpty("the occurrences are b's");
+        (await b.AllOccurrencesAsync(RecurringName, ct)).Select(o => o.JobId).Should().Equal(occurrenceJob);
+        (await a.AllOccurrencesAsync(RecurringName, ct)).Should().BeEmpty("the occurrences are b's");
 
         var claim = (await b.ClaimJobByIdAsync(occurrenceJob, "runner", Lease, ct)).Claimed!;
         (await b.EndRunAsync(occurrenceJob, claim.LeaseToken, "runner", RunOutcome.Succeeded(), ct)).Should().NotBeNull();

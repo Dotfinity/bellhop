@@ -1113,22 +1113,7 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(recurringJobName);
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            return Task.FromResult<IReadOnlyList<RecurringOccurrence>>(
-                _occurrences.TryGetValue(recurringJobName, out var occurrences)
-                    ? occurrences.Select(o => o.ToRecord()).ToList()
-                    : []);
-        }
-    }
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    public Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
@@ -1648,20 +1633,6 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(after);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            return Task.FromResult<IReadOnlyList<NotificationDelivery>>(
-                [.. _shared.Deliveries.Values.Where(d => d.Id > after).Take(maxCount)]);
-        }
-    }
-
-    /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
@@ -1935,17 +1906,6 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            return Task.FromResult<IReadOnlyList<ApiKeyInfo>>([.. _apiKeys.Values.OrderBy(k => k.Name, StringComparer.Ordinal)]);
-        }
-    }
-
-    /// <inheritdoc/>
     public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
         StorePages.ValidateApiKeyPage(dashboard, after, maxCount);
@@ -2042,18 +2002,7 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            return Task.FromResult<IReadOnlyList<NodeSample>>([.. _samples.Values.Where(sample => sample.TakenAt >= since)]);
-        }
-    }
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
     {
         var named = StorePages.ValidateNodes(nodes, nameof(nodes)).ToHashSet(StringComparer.Ordinal);
         ct.ThrowIfCancellationRequested();

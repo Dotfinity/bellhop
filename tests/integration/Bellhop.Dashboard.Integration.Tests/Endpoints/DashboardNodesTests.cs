@@ -4,6 +4,7 @@ using Bellhop.Dashboard.Endpoints;
 using Bellhop.Dashboard.Streaming;
 using Bellhop.Dashboard.Views;
 using Bellhop.Nodes;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -165,7 +166,7 @@ public sealed class DashboardNodesTests
 
         await Eventually.Async(() => app.Store.SampleWrites >= 2, "the node wrote two samples", meanwhile: () => app.Clock.Advance(TimeSpan.FromSeconds(1)));
 
-        var stored = await app.Memory.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct);
+        var stored = await app.Memory.AllNodeSamplesAsync(DateTimeOffset.MinValue, Ct);
         stored.Should().HaveCountGreaterThanOrEqualTo(2).And.OnlyContain(s => s.Node == id && s.Concurrency == null && s.WorkerUtilisation == null && s.InFlight == 0);
         var node = Node(await GetAsync(app), id);
         node.GetProperty("worker").GetBoolean().Should().BeFalse();

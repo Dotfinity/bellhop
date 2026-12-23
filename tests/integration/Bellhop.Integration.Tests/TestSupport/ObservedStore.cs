@@ -1086,11 +1086,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
-        inner.GetOccurrencesAsync(recurringJobName, ct);
-
-    public Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct) =>
-        inner.GetLatestOccurrencesAsync(recurringJobName, maxCount, ct);
+    public Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct) =>
+        inner.GetOccurrencesAsync(recurringJobName, maxCount, ct);
 
     /// <summary>The RemoveExpiredJobsAsync calls that have answered or thrown.</summary>
     public int CleanupCalls => Volatile.Read(ref _cleanupCalls);
@@ -1412,9 +1409,6 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return written;
     }
 
-    public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
-        inner.GetNotificationDeliveriesAsync(after, maxCount, ct);
-
     public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct)
     {
         Interlocked.Increment(ref _dueDeliveryReads);
@@ -1531,9 +1525,6 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return found is not null && ChangeApiKey is { } change ? change(found) : found;
     }
 
-    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct) =>
-        ApiKeyFailure is { } failure ? Task.FromException<IReadOnlyList<ApiKeyInfo>>(failure) : CallAsync(() => inner.GetApiKeysAsync(ct), null);
-
     public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) =>
         ApiKeyFailure is { } failure ? Task.FromException<ApiKeyRevocationOutcome>(failure) : CallAsync(() => inner.RevokeApiKeyAsync(name, ct), null);
 
@@ -1569,12 +1560,6 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
 
         await inner.WriteNodeSampleAsync(sample, ct);
-    }
-
-    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
-    {
-        Interlocked.Increment(ref _sampleReads);
-        return CallAsync(() => inner.GetNodeSamplesAsync(since, ct), null);
     }
 
     public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct)
@@ -1616,10 +1601,10 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
         CallAsync(() => inner.GetThrottleKeysAsync(after, maxCount, ct), null);
 
-    public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
     {
         Interlocked.Increment(ref _sampleReads);
-        return CallAsync(() => inner.GetSamplesOfNodesAsync(since, nodes, ct), null);
+        return CallAsync(() => inner.GetNodeSamplesAsync(since, nodes, ct), null);
     }
 
     public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>

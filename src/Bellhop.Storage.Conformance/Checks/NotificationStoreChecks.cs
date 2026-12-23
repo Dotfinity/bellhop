@@ -167,7 +167,7 @@ internal static class NotificationStoreChecks
         (await store.UpdateNotificationDeliveryAsync(lease.Token, new() { Id = pending.Id, State = NotificationDeliveryState.Failed, Attempts = 3 }, Ct)).Should().BeNull("a sent delivery is final");
         (await store.UpdateNotificationDeliveryAsync(lease.Token, new() { Id = suppressed.Id, State = NotificationDeliveryState.Sent, Attempts = 1 }, Ct)).Should().BeNull("a suppressed delivery is final");
         (await store.UpdateNotificationDeliveryAsync(lease.Token, new() { Id = 999_999, State = NotificationDeliveryState.Sent, Attempts = 1 }, Ct)).Should().BeNull("no such delivery");
-        var stored = await store.GetNotificationDeliveriesAsync(0, 10, Ct);
+        var stored = await store.AllDeliveriesAsync(Ct);
         stored.Select(d => (d.Id, d.State, d.Attempts)).Should().Equal((pending.Id, NotificationDeliveryState.Sent, 2), (suppressed.Id, NotificationDeliveryState.Suppressed, 0));
     }
 
@@ -187,13 +187,12 @@ internal static class NotificationStoreChecks
             .Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.TakeNotificationLeaseAsync("a1", TimeSpan.Zero, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.TakeNotificationLeaseAsync("bad\nnode", _longLease, Ct)).Should().ThrowAsync<ArgumentException>();
-        await FluentActions.Awaiting(() => store.GetNotificationDeliveriesAsync(-1, 10, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.PublishNotificationRulesAsync(lease.Token, [Published(Rule("same")), Published(Rule("SAME"))], Ct))
             .Should().ThrowAsync<ArgumentException>("rule names are unique, ignoring case");
         await FluentActions.Awaiting(() => store.PublishNotificationRulesAsync(lease.Token, [Published(Rule("x") with { Cooldown = TimeSpan.Zero })], Ct))
             .Should().ThrowAsync<ArgumentException>();
 
-        (await store.GetNotificationDeliveriesAsync(0, 10, Ct)).Should().BeEmpty();
+        (await store.AllDeliveriesAsync(Ct)).Should().BeEmpty();
         (await store.GetNotificationRulesAsync(Ct)).Should().BeNull();
     }
 
@@ -223,22 +222,6 @@ internal static class NotificationStoreChecks
 
         (await store.ReleaseNotificationLeaseAsync(lease.Token, Ct)).Should().BeTrue();
         (await store.GetNotificationRulesAsync(Ct)).Should().NotBeNull("published rules stay once their node's lease ends");
-    }
-
-    public static async Task Deliveries_AreReadInIdOrder_PageByPageAsync(IJobStore store)
-    {
-        var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
-        var ids = new List<long>();
-        for (var i = 0; i < 5; i++)
-        {
-            ids.Add((await store.CreateNotificationDeliveryAsync(lease.Token, Delivery($"job-{i}"), Ct))!.Id);
-        }
-
-        ids.Should().BeInAscendingOrder().And.OnlyHaveUniqueItems();
-        var first = await store.GetNotificationDeliveriesAsync(0, 2, Ct);
-        var rest = await store.GetNotificationDeliveriesAsync(first[^1].Id, 10, Ct);
-        first.Concat(rest).Select(d => d.Id).Should().Equal(ids);
-        (await store.GetNotificationDeliveriesAsync(ids[^1], 10, Ct)).Should().BeEmpty();
     }
 
     /// <summary>Many nodes race for a free lease, round after round; each time exactly one takes it.</summary>
@@ -303,7 +286,7 @@ internal static class NotificationStoreChecks
                 }
 
                 await passTime(lease * random.Next(0, 50) / 100);
-                moved = ruler.CreatedAt - (await store.GetNotificationDeliveriesAsync(ruler.Id - 1, 1, Ct))[0].CreatedAt;
+                moved = ruler.CreatedAt - (await store.AllDeliveriesAsync(Ct)).Single(d => d.Id == ruler.Id).CreatedAt;
             }
             finally
             {
@@ -727,21 +710,23 @@ internal static class NotificationStoreChecks
         var lease = (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
         (await store.PublishNotificationRulesAsync(lease.Token, [Published(Rule("dead-letters"))], Ct)).Should().BeTrue();
         var pending = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("pending"), Ct))!.Id;
-        var suppressed = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("suppressed", NotificationDeliveryState.Suppressed), Ct))!.Id;
+        var suppressedCreated = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("suppressed", NotificationDeliveryState.Suppressed), Ct))!;
+        var suppressed = suppressedCreated.Id;
         var failedFirst = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("failed-first"), Ct))!.Id;
         var sent = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("sent"), Ct))!.Id;
         var failedLast = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("failed-last"), Ct))!.Id;
-        var test = (await store.RequestNotificationTestAsync("dead-letters", "dash-1", Ct))!.Id;
+        var testCreated = (await store.RequestNotificationTestAsync("dead-letters", "dash-1", Ct))!;
+        var test = testCreated.Id;
 
         // Written out of id order, so a read in the order of the writes would differ from one newest first by id.
-        await UpdateAsync(store, lease, failedLast, NotificationDeliveryState.Failed, 5, "The channel answered 503.");
-        await UpdateAsync(store, lease, sent, NotificationDeliveryState.Sent, 1, null);
-        await UpdateAsync(store, lease, failedFirst, NotificationDeliveryState.Failed, 5, "The channel answered 500.");
-        await UpdateAsync(store, lease, pending, NotificationDeliveryState.Pending, 1, "The channel answered 429.", TimeSpan.FromSeconds(10));
-        var stored = await AllDeliveriesAsync(store);
+        var failedLastWritten = await UpdateAsync(store, lease, failedLast, NotificationDeliveryState.Failed, 5, "The channel answered 503.");
+        var sentWritten = await UpdateAsync(store, lease, sent, NotificationDeliveryState.Sent, 1, null);
+        var failedFirstWritten = await UpdateAsync(store, lease, failedFirst, NotificationDeliveryState.Failed, 5, "The channel answered 500.");
+        var pendingWritten = await UpdateAsync(store, lease, pending, NotificationDeliveryState.Pending, 1, "The channel answered 429.", TimeSpan.FromSeconds(10));
         var before = await SnapshotAsync(store);
 
-        (await store.GetLatestNotificationDeliveriesAsync(null, 100, Ct)).Should().Equal(stored.Reverse(), "every state, newest first, each as stored");
+        (await store.GetLatestNotificationDeliveriesAsync(null, 100, Ct)).Should().Equal(
+            [testCreated, failedLastWritten, sentWritten, failedFirstWritten, suppressedCreated, pendingWritten], "every state, newest first, each as its last write answered it");
         (await IdsAsync(store, null, 2)).Should().Equal([test, failedLast]);
         (await IdsAsync(store, NotificationDeliveryState.Failed, 10)).Should().Equal([failedLast, failedFirst]);
         (await IdsAsync(store, NotificationDeliveryState.Failed, 1)).Should().Equal([failedLast]);
@@ -825,7 +810,7 @@ internal static class NotificationStoreChecks
     private static PublishedNotificationRule Published(NotificationRule rule) => new(rule, NotificationRuleOrigin.Code, false);
 
     private static async Task<IReadOnlyList<NotificationDelivery>> AllDeliveriesAsync(IJobStore store) =>
-        await store.GetNotificationDeliveriesAsync(0, 100_000, Ct);
+        await store.AllDeliveriesAsync(Ct);
 
     private static async Task<object> SnapshotAsync(IJobStore store) => new
     {

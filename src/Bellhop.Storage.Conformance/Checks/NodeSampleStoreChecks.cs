@@ -70,13 +70,13 @@ internal static class NodeSampleStoreChecks
             Sample("Ünïcode ノード", _at.AddMinutes(3), cpu: 1e-300, workerUtilisation: Math.BitDecrement(1.0)),
         ];
 
-        (await store.GetNodeSamplesAsync(_everything, Ct)).Should().BeEmpty("a new store holds no sample");
+        (await store.AllNodeSamplesAsync(_everything, Ct)).Should().BeEmpty("a new store holds no sample");
         foreach (var sample in samples)
         {
             await store.WriteNodeSampleAsync(sample, Ct);
         }
 
-        ShouldMatchAll(await store.GetNodeSamplesAsync(_everything, Ct), samples, resolution, "the samples written");
+        ShouldMatchAll(await store.AllNodeSamplesAsync(_everything, Ct), samples, resolution, "the samples written");
     }
 
     public static async Task Samples_AreRead_OrderedByNodeOrdinally_ThenByWhenTakenAsync(IJobStore store, TimeSpan resolution)
@@ -96,7 +96,7 @@ internal static class NodeSampleStoreChecks
             }
         }
 
-        var read = await store.GetNodeSamplesAsync(_everything, Ct);
+        var read = await store.AllNodeSamplesAsync(_everything, Ct);
         read.Select(s => s.Node).Distinct().Should().Equal(
             ["Node-a", "Z", "node-a", "node-a1", "node-b", "node.a", "node_a", "nöde", "节点"], "the nodes are ordered ordinally, case included");
         ShouldMatchAll(read, written, resolution, "the samples of every node");
@@ -120,13 +120,13 @@ internal static class NodeSampleStoreChecks
         }
 
         var fromSince = samples.Where(s => s.TakenAt >= since).ToList();
-        ShouldMatchAll(await store.GetNodeSamplesAsync(since, Ct), fromSince, resolution, "the samples taken at or after the time given");
+        ShouldMatchAll(await store.AllNodeSamplesAsync(since, Ct), fromSince, resolution, "the samples taken at or after the time given");
         ShouldMatchAll(
-            await store.GetNodeSamplesAsync(since.ToOffset(TimeSpan.FromHours(9)), Ct), fromSince, resolution, "the samples from the same instant in another offset");
-        ShouldMatchAll(await store.GetNodeSamplesAsync(since + resolution, Ct), [.. fromSince.Where(s => s.TakenAt > since)], resolution,
+            await store.AllNodeSamplesAsync(since.ToOffset(TimeSpan.FromHours(9)), Ct), fromSince, resolution, "the samples from the same instant in another offset");
+        ShouldMatchAll(await store.AllNodeSamplesAsync(since + resolution, Ct), [.. fromSince.Where(s => s.TakenAt > since)], resolution,
             "the samples from one resolution step later");
-        ShouldMatchAll(await store.GetNodeSamplesAsync(_everything, Ct), samples, resolution, "every sample");
-        (await store.GetNodeSamplesAsync(since.AddHours(1) + resolution, Ct)).Should().BeEmpty("no sample was taken after the last one");
+        ShouldMatchAll(await store.AllNodeSamplesAsync(_everything, Ct), samples, resolution, "every sample");
+        (await store.AllNodeSamplesAsync(since.AddHours(1) + resolution, Ct)).Should().BeEmpty("no sample was taken after the last one");
     }
 
     public static async Task ASecondWriteOfANodeAndTime_ChangesNothing_WhateverItsFiguresAsync(IJobStore store, TimeSpan resolution)
@@ -152,7 +152,7 @@ internal static class NodeSampleStoreChecks
             await store.WriteNodeSampleAsync(Sample("node-1", first.TakenAt.AddTicks(1), cpu: 1), Ct);
         }
 
-        ShouldMatchAll(await store.GetNodeSamplesAsync(_everything, Ct), expected, resolution, "the first sample, after every second write of its node and time");
+        ShouldMatchAll(await store.AllNodeSamplesAsync(_everything, Ct), expected, resolution, "the first sample, after every second write of its node and time");
 
         NodeSample[] others = [Sample("node-1", first.TakenAt + resolution, cpu: 1), Sample("node-2", first.TakenAt, cpu: 1), Sample("Node-1", first.TakenAt, cpu: 1)];
         foreach (var sample in others)
@@ -161,7 +161,7 @@ internal static class NodeSampleStoreChecks
             expected.Add(sample);
         }
 
-        ShouldMatchAll(await store.GetNodeSamplesAsync(_everything, Ct), expected, resolution, "the samples of another time or another node, stored beside it");
+        ShouldMatchAll(await store.AllNodeSamplesAsync(_everything, Ct), expected, resolution, "the samples of another time or another node, stored beside it");
     }
 
     public static async Task InvalidArguments_AreRefusedWithTheDocumentedException_AndNothingIsStoredOrRemovedAsync(IJobStore store, TimeSpan resolution)
@@ -187,10 +187,10 @@ internal static class NodeSampleStoreChecks
         await cancelled.CancelAsync();
         var fresh = Sample("node-2", _at);
         await FluentActions.Awaiting(() => store.WriteNodeSampleAsync(fresh, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.GetNodeSamplesAsync(_everything, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.AllNodeSamplesAsync(_everything, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.RemoveNodeSamplesAsync(_at.AddDays(1), 10, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
-        ShouldMatchAll(await store.GetNodeSamplesAsync(_everything, Ct), [valid], resolution, "the one valid sample, after every refused or cancelled call");
+        ShouldMatchAll(await store.AllNodeSamplesAsync(_everything, Ct), [valid], resolution, "the one valid sample, after every refused or cancelled call");
     }
 
     public static async Task ARemoval_RemovesOnlySamplesTakenBeforeItsTime_AtMostItsCountPerCall_AndCountsThemAsync(IJobStore store, TimeSpan resolution)
@@ -217,7 +217,7 @@ internal static class NodeSampleStoreChecks
         var kept = samples.Where(s => s.TakenAt >= before).ToList();
 
         (await store.RemoveNodeSamplesAsync(_at, 100, Ct)).Should().Be(0, "no sample was taken before the first");
-        ShouldMatchAll(await store.GetNodeSamplesAsync(_everything, Ct), samples, resolution, "every sample, after a removal that found none old enough");
+        ShouldMatchAll(await store.AllNodeSamplesAsync(_everything, Ct), samples, resolution, "every sample, after a removal that found none old enough");
 
         // The same instant in another offset: the times are compared as instants.
         var removed = new List<int>();
@@ -227,17 +227,17 @@ internal static class NodeSampleStoreChecks
             count = await store.RemoveNodeSamplesAsync(before.ToOffset(TimeSpan.FromHours(-7)), 4, Ct);
             count.Should().BeInRange(0, 4, "a call removes at most the count it is given");
             removed.Add(count);
-            var left = await store.GetNodeSamplesAsync(_everything, Ct);
+            var left = await store.AllNodeSamplesAsync(_everything, Ct);
             left.Count(s => s.TakenAt < before).Should().Be(old - removed.Sum(), "the calls so far, {0}, removed as many old samples as they counted", string.Join(", ", removed));
             ShouldMatchAll([.. left.Where(s => s.TakenAt >= before)], kept, resolution, "the samples taken at or after the time, after each call");
         }
         while (count > 0);
 
         removed.Should().Equal([4, 4, 3, 0], "calls of 4 remove 4 while as many old samples are left, then the rest, then none");
-        ShouldMatchAll(await store.GetNodeSamplesAsync(_everything, Ct), kept, resolution, "the samples taken at or after the time, one at that very instant included");
+        ShouldMatchAll(await store.AllNodeSamplesAsync(_everything, Ct), kept, resolution, "the samples taken at or after the time, one at that very instant included");
 
         (await store.RemoveNodeSamplesAsync(_at.AddYears(1), int.MaxValue, Ct)).Should().Be(kept.Count, "a call may remove every old sample at once");
-        (await store.GetNodeSamplesAsync(_everything, Ct)).Should().BeEmpty("every sample was taken before a year after the first");
+        (await store.AllNodeSamplesAsync(_everything, Ct)).Should().BeEmpty("every sample was taken before a year after the first");
     }
 
     public static async Task ASampleOfA_IsNotReadOrRemovedFromB_AndBMayHoldOneOfItsNodeAndTimeAsync(IJobStore a, IJobStore b, TimeSpan resolution)
@@ -248,18 +248,18 @@ internal static class NodeSampleStoreChecks
             await a.WriteNodeSampleAsync(sample, Ct);
         }
 
-        (await b.GetNodeSamplesAsync(_everything, Ct)).Should().BeEmpty("B holds no sample of A");
+        (await b.AllNodeSamplesAsync(_everything, Ct)).Should().BeEmpty("B holds no sample of A");
         (await b.RemoveNodeSamplesAsync(_at.AddDays(1), 100, Ct)).Should().Be(0, "B's removal finds no sample of A");
-        ShouldMatchAll(await a.GetNodeSamplesAsync(_everything, Ct), ofA, resolution, "A's samples, untouched by B");
+        ShouldMatchAll(await a.AllNodeSamplesAsync(_everything, Ct), ofA, resolution, "A's samples, untouched by B");
 
         var ofB = Sample("node-1", _at, cpu: 0.875, inFlight: 7);
         await b.WriteNodeSampleAsync(ofB, Ct);
-        ShouldMatchAll(await b.GetNodeSamplesAsync(_everything, Ct), [ofB], resolution, "B's sample of A's node and time, stored in B");
-        ShouldMatchAll(await a.GetNodeSamplesAsync(_everything, Ct), ofA, resolution, "A's samples, unchanged by B's of the same node and time");
+        ShouldMatchAll(await b.AllNodeSamplesAsync(_everything, Ct), [ofB], resolution, "B's sample of A's node and time, stored in B");
+        ShouldMatchAll(await a.AllNodeSamplesAsync(_everything, Ct), ofA, resolution, "A's samples, unchanged by B's of the same node and time");
 
         (await a.RemoveNodeSamplesAsync(_at.AddDays(1), 100, Ct)).Should().Be(2, "A's removal removes A's samples alone");
-        (await a.GetNodeSamplesAsync(_everything, Ct)).Should().BeEmpty();
-        ShouldMatchAll(await b.GetNodeSamplesAsync(_everything, Ct), [ofB], resolution, "B's sample, after A's removal");
+        (await a.AllNodeSamplesAsync(_everything, Ct)).Should().BeEmpty();
+        ShouldMatchAll(await b.AllNodeSamplesAsync(_everything, Ct), [ofB], resolution, "B's sample, after A's removal");
     }
 
     public static async Task RemovalsAtOnce_RemoveEachOldSampleOnce_AndNoOtherAsync(IReadOnlyList<IJobStore> nodes, int callers, int rounds)
@@ -281,8 +281,8 @@ internal static class NodeSampleStoreChecks
 
             await store.WriteNodeSampleAsync(Sample("node-0", before), Ct);
             await store.WriteNodeSampleAsync(Sample($"node-{round}", _at.AddYears(1)), Ct);
-            var young = (await store.GetNodeSamplesAsync(before, Ct)).Select(s => (s.Node, s.TakenAt)).ToList();
-            var old = (await store.GetNodeSamplesAsync(_everything, Ct)).Count(s => s.TakenAt < before);
+            var young = (await store.AllNodeSamplesAsync(before, Ct)).Select(s => (s.Node, s.TakenAt)).ToList();
+            var old = (await store.AllNodeSamplesAsync(_everything, Ct)).Count(s => s.TakenAt < before);
 
             var counts = await RaceGate.RunAsync(
                 callers,
@@ -301,7 +301,7 @@ internal static class NodeSampleStoreChecks
                 });
 
             counts.Sum().Should().Be(old, "round {0}: the callers removed each old sample once between them ({1})", round, string.Join(", ", counts));
-            var left = await store.GetNodeSamplesAsync(_everything, Ct);
+            var left = await store.AllNodeSamplesAsync(_everything, Ct);
             left.Should().NotContain(s => s.TakenAt < before, "round {0}: every old sample was removed", round);
             left.Select(s => (s.Node, s.TakenAt)).Should().Equal(young, "round {0}: no sample taken at or after the time was removed", round);
         }
@@ -328,7 +328,7 @@ internal static class NodeSampleStoreChecks
 
             expected.AddRange(Enumerable.Range(0, (callers + 1) / 2).Select(s => ($"shared-{s}", takenAt)));
             expected.AddRange(Enumerable.Range(0, callers).Select(c => ($"own-{c}", takenAt)));
-            var read = await store.GetNodeSamplesAsync(_everything, Ct);
+            var read = await store.AllNodeSamplesAsync(_everything, Ct);
             read.Select(s => (s.Node, s.TakenAt)).Should().BeEquivalentTo(expected, "round {0}: every sample is stored, each node and time once", round);
             foreach (var shared in read.Where(s => s.TakenAt == takenAt && s.Node.StartsWith("shared-", StringComparison.Ordinal)))
             {

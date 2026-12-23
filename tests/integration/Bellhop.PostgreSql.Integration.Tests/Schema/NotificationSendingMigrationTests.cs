@@ -1,5 +1,6 @@
 using Bellhop.Notifications;
 using Bellhop.PostgreSql.Schema;
+using Bellhop.Storage.Conformance.Checks;
 
 namespace Bellhop.PostgreSql.Tests.Schema;
 
@@ -73,7 +74,7 @@ public sealed class NotificationSendingMigrationTests(PostgresServer server)
             Ct))!;
         await db.ExecuteAsync(FormattableString.Invariant($"UPDATE bellhop.notification_deliveries SET state = {_sent}, attempts = 3, updated_at = now(), node = 'old-node' WHERE id = {inserted}"));
 
-        var read = (await store.GetNotificationDeliveriesAsync(0, 10, Ct)).Single();
+        var read = (await store.AllDeliveriesAsync(Ct)).Single();
         read.Should().BeEquivalentTo(new { State = NotificationDeliveryState.Sent, Attempts = 3, Node = "old-node" });
         (read.NextAttemptAt, read.LastError).Should().Be((retried.NextAttemptAt, "The channel answered 503."), "an update of the release before leaves the new columns as they were");
     }

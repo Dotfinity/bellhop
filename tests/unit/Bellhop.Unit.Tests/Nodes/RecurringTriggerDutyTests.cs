@@ -1,6 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.Scheduling;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -315,7 +316,7 @@ public sealed class RecurringTriggerDutyTests
             }
         }
 
-        public Task<IReadOnlyList<RecurringOccurrence>> OccurrencesAsync(string name) => Memory.GetOccurrencesAsync(name, Ct);
+        public Task<IReadOnlyList<RecurringOccurrence>> OccurrencesAsync(string name) => Memory.AllOccurrencesAsync(name, Ct);
 
         /// <summary>How many occurrences each landed trigger write of the job created, in order.</summary>
         public IReadOnlyList<int> LandedWriteSizes(string name) =>
@@ -356,7 +357,7 @@ public sealed class RecurringTriggerDutyTests
         {
             foreach (var recurring in await Memory.GetRecurringJobsAsync(Ct))
             {
-                foreach (var id in (await Memory.GetOccurrencesAsync(recurring.Name, Ct)).Select(o => o.JobId).OfType<JobId>())
+                foreach (var id in (await Memory.AllOccurrencesAsync(recurring.Name, Ct)).Select(o => o.JobId).OfType<JobId>())
                 {
                     if (Memory.Job(id) is { State: JobState.Enqueued } job)
                     {

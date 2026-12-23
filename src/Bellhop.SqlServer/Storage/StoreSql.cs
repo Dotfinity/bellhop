@@ -2011,8 +2011,6 @@ internal sealed class StoreSql
 
         // HOLDLOCK keeps every row read, and the range they are in, locked to the end, so the list is one state of the
         // keys even with READ_COMMITTED_SNAPSHOT off, when a plain read lets go of each row once past it.
-        GetApiKeys = $"SELECT {apiKeyColumns} FROM {s}.api_keys WITH (HOLDLOCK) WHERE namespace = @namespace ORDER BY name";
-
         // Through api_keys_by_dashboard from the cursor, so no other dashboard's key is read; the statement repeats the
         // index's filter, and the index holds every column read, so the optimizer picks it unhinted. The dashboard column
         // has the database's collation, which may ignore case, and every collation
@@ -2079,14 +2077,8 @@ internal sealed class StoreSql
             END CATCH;
             """;
 
-        GetNodeSamples = $"""
-            SELECT {nodeSampleColumns} FROM {s}.node_samples
-            WHERE namespace = @namespace AND taken_at >= @since
-            ORDER BY node, taken_at
-            """;
-
         // A range seek of the primary key per node of the JSON list @nodes.
-        GetSamplesOfNodes = $"""
+        GetNodeSamples = $"""
             SELECT {nodeSampleColumns} FROM {s}.node_samples
             WHERE namespace = @namespace AND node IN {JsonTexts("@nodes", JobTransition.MaxNodeLength)} AND taken_at >= @since
             ORDER BY node, taken_at
@@ -2795,18 +2787,11 @@ internal sealed class StoreSql
                 THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END
             """;
 
-        GetOccurrences = $"""
-            SELECT id, state, scheduled_for, job_id, skip_reason
-            FROM {s}.recurring_occurrences
-            WHERE name = @name AND namespace = @namespace
-            ORDER BY id
-            """;
-
         // The newest occurrences first, by the (name, id) index, then each one's job and its latest attempt by
         // job_transitions (job_id, id): the latest transition into Processing and the first out of it after that. The
         // index is a FORCESEEK: for a job holding most occurrences the optimizer walks the primary key from the newest
         // instead, a plan that, cached, reads every other job's occurrences for a job with few.
-        GetLatestOccurrences = $"""
+        GetOccurrences = $"""
             SELECT o.id, o.state, o.scheduled_for, o.job_id, o.skip_reason, j.state, attempt.started_at, attempt.ended_at
             FROM (
                 SELECT TOP (@max_count) id, state, scheduled_for, job_id, skip_reason
@@ -3015,8 +3000,6 @@ internal sealed class StoreSql
     public string FindApiKey { get; }
 
     /// <summary>The namespace's API keys by name, read under locks held to the end, so from one state.</summary>
-    public string GetApiKeys { get; }
-
     /// <summary>The namespace's API keys after <c>@after</c> (null for the first), by name, at most <c>@max_count</c>.</summary>
     public string GetApiKeyPage { get; }
 
@@ -3033,10 +3016,8 @@ internal sealed class StoreSql
     public string WriteNodeSample { get; }
 
     /// <summary>The namespace's samples taken at or after <c>@since</c>, by node in the binary collation and then time.</summary>
+    /// <summary>The samples since <c>@since</c> of the nodes of the JSON list <c>@nodes</c>.</summary>
     public string GetNodeSamples { get; }
-
-    /// <summary><see cref="GetNodeSamples"/> of the nodes of the JSON list <c>@nodes</c> only.</summary>
-    public string GetSamplesOfNodes { get; }
 
     /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>; the rows affected count them.</summary>
     public string RemoveNodeSamples { get; }
@@ -3131,8 +3112,6 @@ internal sealed class StoreSql
     public string RecurringJobExists { get; }
 
     public string GetOccurrences { get; }
-
-    public string GetLatestOccurrences { get; }
 
     /// <summary>The outcomes of the names of the JSON list <c>@names</c> held by the namespace, each with its name last.</summary>
     public string GetLastOutcomes { get; }

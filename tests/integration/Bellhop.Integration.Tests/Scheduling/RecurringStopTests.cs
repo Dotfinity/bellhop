@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -43,7 +44,7 @@ public sealed class RecurringStopTests
 
             (await manager.PauseAsync(_name, Ct)).Should().BeTrue();
 
-            var occurrences = await worker.Store.GetOccurrencesAsync(_name, Ct);
+            var occurrences = await worker.Store.AllOccurrencesAsync(_name, Ct);
             occurrences.Select(o => (o.Id, o.State, o.SkipReason)).Should().Equal(
                 (first.Id, RecurringOccurrenceState.Started, null),
                 (second.Id, RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Paused),
@@ -92,7 +93,7 @@ public sealed class RecurringStopTests
 
         (await manager.RemoveAsync(_name, Ct)).Should().BeTrue();
 
-        (await node.Store.GetOccurrencesAsync(_name, Ct)).Skip(1).Select(o => o.SkipReason).Should().Equal(
+        (await node.Store.AllOccurrencesAsync(_name, Ct)).Skip(1).Select(o => o.SkipReason).Should().Equal(
             RecurringOccurrenceSkipReason.Removed, RecurringOccurrenceSkipReason.Removed);
         memory.Job(first.JobId!).State.Should().Be(JobState.Enqueued);
         node.Logged("RecurringJobRemovedByOperator").Should().ContainSingle().Which.Message.Should().Contain("waiting was skipped");
@@ -125,7 +126,7 @@ public sealed class RecurringStopTests
 
         await PassAsync(storeClock, NodeLost, next);
 
-        (await next.Store.GetOccurrencesAsync(_name, Ct)).Select(o => (o.State, o.SkipReason)).Should().Equal(
+        (await next.Store.AllOccurrencesAsync(_name, Ct)).Select(o => (o.State, o.SkipReason)).Should().Equal(
             (RecurringOccurrenceState.Started, null), (RecurringOccurrenceState.Skipped, reason), (RecurringOccurrenceState.Skipped, reason));
         memory.Job(first.JobId!).State.Should().Be(JobState.Enqueued, "the orphaning leaves the started occurrence's job alone");
         next.Logged(logged).Should().ContainSingle().Which.Message.Should().Contain("waiting was skipped");
@@ -152,7 +153,7 @@ public sealed class RecurringStopTests
 
         await node.RunPromotionAsync();
 
-        (await node.Store.GetOccurrencesAsync(_name, Ct))[1].SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
+        (await node.Store.AllOccurrencesAsync(_name, Ct))[1].SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
         (await KeyHolders.AllJobsAsync(memory)).Should().ContainSingle("nothing starts for a removed job");
         var dropped = node.Logged("WaitingOccurrenceDropped").Should().ContainSingle().Subject;
         (dropped.Level, dropped.EventId.Id, dropped.Value("OccurrenceId")).Should().Be((LogLevel.Information, 2126, (object?)late.Occurrence.Id));

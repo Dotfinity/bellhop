@@ -135,7 +135,7 @@ public sealed class DashboardRecurringHistoryTests
         expected[await DecidedAsync(api, OverlapPolicy.Queue, RecurringOccurrenceState.Waiting)] =
             new Expected("waiting", null, null, null, Started: false, Ended: false);
 
-        var all = await api.Store.GetOccurrencesAsync(_name, Ct);
+        var all = await api.Store.AllOccurrencesAsync(_name, Ct);
         all.Should().HaveCount(60);
         expected.Keys.Should().BeEquivalentTo(all.Select(o => o.Id), "the test knows what each occurrence came to");
 
@@ -333,11 +333,11 @@ public sealed class DashboardRecurringHistoryTests
     {
         var due = (await OperateApiChecks.StoredAsync(api, _name)).NextRunAt!.Value;
         api.Clock.Advance(due - await api.Store.GetUtcNowAsync(Ct) + TimeSpan.FromSeconds(1));
-        var before = (await api.Store.GetOccurrencesAsync(_name, Ct)).Count;
+        var before = (await api.Store.AllOccurrencesAsync(_name, Ct)).Count;
 
         await worker.RunTriggersAsync();
 
-        var all = await api.Store.GetOccurrencesAsync(_name, Ct);
+        var all = await api.Store.AllOccurrencesAsync(_name, Ct);
         all.Should().HaveCount(before + 1, "the scheduler created the occurrence due, on time");
         all[^1].ScheduledFor.Should().Be(due);
         return all[^1];

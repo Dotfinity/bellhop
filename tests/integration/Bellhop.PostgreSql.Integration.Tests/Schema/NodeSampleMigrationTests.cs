@@ -3,6 +3,7 @@ using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.PostgreSql.Schema;
 using Bellhop.PostgreSql.Tests.TestSupport;
+using Bellhop.Storage.Conformance.Checks;
 
 namespace Bellhop.PostgreSql.Tests.Schema;
 
@@ -33,7 +34,7 @@ public sealed class NodeSampleMigrationTests(PostgresServer server)
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(old, Ct))!.State.Should().Be(JobState.Enqueued, "the old job reads as it was");
-        (await store.GetNodeSamplesAsync(_takenAt.AddDays(-1), Ct)).Should().BeEmpty("the samples' table is added empty");
+        (await store.AllNodeSamplesAsync(_takenAt.AddDays(-1), Ct)).Should().BeEmpty("the samples' table is added empty");
 
         var before = await db.SnapshotAsync();
         (await store.MigrateAsync(Ct)).Should().BeEmpty();
@@ -44,7 +45,7 @@ public sealed class NodeSampleMigrationTests(PostgresServer server)
 
         await store.WriteNodeSampleAsync(Sample("node-1"), Ct);
         await store.ForNamespace("billing").WriteNodeSampleAsync(Sample("node-1"), Ct);
-        (await store.GetNodeSamplesAsync(_takenAt, Ct)).Should().ContainSingle().Which.Node.Should().Be("node-1");
+        (await store.AllNodeSamplesAsync(_takenAt, Ct)).Should().ContainSingle().Which.Node.Should().Be("node-1");
         (await store.ForNamespace("billing").RemoveNodeSamplesAsync(_takenAt.AddSeconds(1), 10, Ct))
             .Should().Be(1, "a namespace removes its own sample alone");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.node_samples")).Should().Be(1);

@@ -8,6 +8,7 @@ using Bellhop.Dashboard.Tests.Security;
 using Bellhop.Jobs;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
@@ -283,7 +284,7 @@ public sealed class DashboardActionsTests
         (await app.Memory.GetJobAsync(letter, Ct))!.State.Should().Be(JobState.Enqueued, "the dead letter was requeued");
         var recurring = (await app.Memory.GetRecurringJobsAsync(Ct)).Should().ContainSingle(j => j.Name == "sample-recurring").Subject;
         (recurring.Schedule, recurring.State).Should().Be(("0 4 * * *", RecurringJobState.Active), "it was paused, resumed and its schedule edited");
-        (await app.Memory.GetOccurrencesAsync("sample-recurring", Ct)).Should().ContainSingle("the trigger created an occurrence");
+        (await app.Memory.AllOccurrencesAsync("sample-recurring", Ct)).Should().ContainSingle("the trigger created an occurrence");
         (await app.Memory.GetProcessingControlsAsync(Ct)).Queues.Should().NotContain(q => q.Name == "sample-queue" && q.IsPaused, "it was paused and resumed");
         foreach (var read in new[] { "recurring", "queues", "jobs?state=deadLettered" })
         {

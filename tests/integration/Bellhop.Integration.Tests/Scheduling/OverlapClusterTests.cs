@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.Queues;
 using Microsoft.Extensions.DependencyInjection;
@@ -108,7 +109,7 @@ public sealed class OverlapClusterTests
                         var removal = Task.Run(() => manager.RemoveAsync(_name, Ct), Ct);
                         await Task.WhenAll(Burst().Append<Task>(removal));
                         await cluster.Memory.StartWaitingOccurrencesAsync(RecurringOccurrences.BatchSize, "checker", Ct);
-                        (await cluster.Memory.GetOccurrencesAsync(_name, Ct)).Should().NotContain(
+                        (await cluster.Memory.AllOccurrencesAsync(_name, Ct)).Should().NotContain(
                             o => o.State == RecurringOccurrenceState.Waiting, "nothing of a removed job waits once a waiting start has run");
                         break;
                     case 2 or 3:
@@ -119,7 +120,7 @@ public sealed class OverlapClusterTests
 
                         break;
                     case 4:
-                        var jobs = (await cluster.Memory.GetOccurrencesAsync(_name, Ct)).Where(o => o.JobId is not null).ToList();
+                        var jobs = (await cluster.Memory.AllOccurrencesAsync(_name, Ct)).Where(o => o.JobId is not null).ToList();
                         if (jobs.Count > 0)
                         {
                             await cluster.Operator.Client.CancelAsync(random.Pick(jobs).JobId!, Ct);
@@ -137,14 +138,14 @@ public sealed class OverlapClusterTests
                 }
 
                 await CheckLastOutcomeAsync(cluster.Memory, $"{policy}({max}), {misfire}, step {step}");
-                var onSchedule = (await cluster.Memory.GetOccurrencesAsync(_name, Ct)).Where(o => !triggeredNow.ContainsKey(o.Id)).ToList();
+                var onSchedule = (await cluster.Memory.AllOccurrencesAsync(_name, Ct)).Where(o => !triggeredNow.ContainsKey(o.Id)).ToList();
                 onSchedule.Select(o => o.ScheduledFor).Should().OnlyHaveUniqueItems($"{policy}({max}), {misfire}, step {step}: no instant gets two occurrences");
             }
 
             violations.Should().BeEmpty();
             cluster.Violations.Should().BeEmpty();
             claimed += cluster.Claims.Count;
-            scheduled += (await cluster.Memory.GetOccurrencesAsync(_name, Ct)).Count(o => !triggeredNow.ContainsKey(o.Id));
+            scheduled += (await cluster.Memory.AllOccurrencesAsync(_name, Ct)).Count(o => !triggeredNow.ContainsKey(o.Id));
         });
 
         claimed.Should().BeGreaterThan(50, "the runs must claim occurrence jobs often for the property to say anything");
@@ -174,7 +175,7 @@ public sealed class OverlapClusterTests
             return;
         }
 
-        var occurrence = (await memory.GetOccurrencesAsync(_name, Ct)).Single(o => o.Id == last.OccurrenceId);
+        var occurrence = (await memory.AllOccurrencesAsync(_name, Ct)).Single(o => o.Id == last.OccurrenceId);
         if (last.Kind == RecurringJobOutcomeKind.Skipped)
         {
             (occurrence.State, occurrence.SkipReason, last.JobId).Should().Be((RecurringOccurrenceState.Skipped, last.SkipReason, (JobId?)null), what);
@@ -194,6 +195,6 @@ public sealed class OverlapClusterTests
 
     // Runs under the cluster's lock, inside a claim, so no other claim can put a job into Processing meanwhile.
     private static int Processing(InMemoryJobStore memory) =>
-        memory.GetOccurrencesAsync(_name, CancellationToken.None).GetAwaiter().GetResult()
+        memory.AllOccurrencesAsync(_name, CancellationToken.None).GetAwaiter().GetResult()
             .Count(o => o.JobId is { } id && memory.GetJobAsync(id, CancellationToken.None).GetAwaiter().GetResult() is { State: JobState.Processing });
 }

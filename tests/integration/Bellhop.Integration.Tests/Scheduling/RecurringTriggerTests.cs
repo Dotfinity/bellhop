@@ -2,6 +2,7 @@ using Bellhop.Jobs;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Serialization;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.Events;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,7 +45,7 @@ public sealed class RecurringTriggerTests
         (job.Name, job.Payload, job.Queue, job.State).Should().Be((PlainJobName, PayloadOf(new PlainJob("tenant-7", 7))!, "default", JobState.Enqueued));
         op.Memory.History(job.Id).Should().ContainSingle().Which.Node.Should().Be(op.Node.Id);
         (await op.Memory.RecurringAsync(_name)).Should().Be(before, "a trigger now writes neither the state nor nextRunAt");
-        (await op.Store.GetOccurrencesAsync(_name, Ct)).Should().Equal(occurrence);
+        (await op.Store.AllOccurrencesAsync(_name, Ct)).Should().Equal(occurrence);
         var started = op.Node.Logged("RecurringOccurrenceStarted").Should().ContainSingle().Subject;
         (started.Level, started.EventId.Id, started.Value("RecurringJobName"), started.Value("JobId"), started.Value("OccurrenceId"))
             .Should().Be((LogLevel.Information, 2117, (object?)_name, (object?)job.Id, (object?)occurrence.Id));
@@ -167,7 +168,7 @@ public sealed class RecurringTriggerTests
             .Should().ThrowAsync<RecurringJobRejectedException>()).Which;
 
         (rejection.Reason, rejection.RecurringJobName).Should().Be((RecurringJobRejection.NotFound, "never-stored"));
-        (await op.Store.GetOccurrencesAsync("never-stored", Ct)).Should().BeEmpty();
+        (await op.Store.AllOccurrencesAsync("never-stored", Ct)).Should().BeEmpty();
         (await KeyHolders.AllJobsAsync(op.Memory)).Should().BeEmpty();
     }
 
@@ -183,7 +184,7 @@ public sealed class RecurringTriggerTests
 
         rejection.ParamName.Should().Be("job");
         rejection.Message.Should().Contain($"\"{_name}\"").And.Contain(nameof(BareJob));
-        (await op.Store.GetOccurrencesAsync(_name, Ct)).Should().BeEmpty();
+        (await op.Store.AllOccurrencesAsync(_name, Ct)).Should().BeEmpty();
     }
 
     [Fact]
@@ -196,7 +197,7 @@ public sealed class RecurringTriggerTests
 
         await FluentActions.Awaiting(() => op.Manager.TriggerAsync(_name, tooLarge, Ct)).Should().ThrowAsync<JobPayloadTooLargeException>();
 
-        (await op.Store.GetOccurrencesAsync(_name, Ct)).Should().BeEmpty();
+        (await op.Store.AllOccurrencesAsync(_name, Ct)).Should().BeEmpty();
     }
 
     [Fact]
@@ -209,7 +210,7 @@ public sealed class RecurringTriggerTests
         (await FluentActions.Awaiting(() => op.Manager.TriggerAsync(_name, ct: Ct)).Should().ThrowAsync<InvalidOperationException>())
             .Which.Message.Should().Contain($"\"{_name}\"").And.Contain("\"registered-elsewhere\"");
 
-        (await op.Store.GetOccurrencesAsync(_name, Ct)).Should().BeEmpty();
+        (await op.Store.AllOccurrencesAsync(_name, Ct)).Should().BeEmpty();
     }
 
     [Fact]
@@ -387,7 +388,7 @@ public sealed class RecurringTriggerTests
             _ => new() { [(RecurringOccurrenceState.Started, null)] = calls },
         };
         states.Should().BeEquivalentTo(expected, "the store decides concurrent triggers one after another");
-        (await op.Store.GetOccurrencesAsync(_name, Ct)).Select(o => o.Id).Should().BeEquivalentTo(occurrences.Select(o => o.Id));
+        (await op.Store.AllOccurrencesAsync(_name, Ct)).Select(o => o.Id).Should().BeEquivalentTo(occurrences.Select(o => o.Id));
         var jobs = await KeyHolders.AllJobsAsync(op.Memory);
         jobs.Should().HaveCount(occurrences.Count(o => o.State == RecurringOccurrenceState.Started)).And.NotContain(j => j.State == JobState.Failed);
         if (policy == OverlapPolicy.CancelPrevious)

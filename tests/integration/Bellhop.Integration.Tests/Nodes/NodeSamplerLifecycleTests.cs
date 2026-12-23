@@ -1,4 +1,5 @@
 using Bellhop.Hosting;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.Execution;
 
@@ -29,7 +30,7 @@ public sealed class NodeSamplerLifecycleTests
             await NodeSampling.RunIntervalsAsync(node, 2);
         }
 
-        var stored = await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct);
+        var stored = await store.AllNodeSamplesAsync(DateTimeOffset.MinValue, Ct);
         foreach (var node in nodes)
         {
             stored.Where(s => s.Node == node.Id).Select(s => s.TakenAt)
@@ -70,7 +71,7 @@ public sealed class NodeSamplerLifecycleTests
 
         await NodeSampling.RunIntervalsAsync(node, 2);
 
-        (await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Select(s => s.TakenAt)
+        (await store.AllNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Select(s => s.TakenAt)
             .Should().Equal(runningAt + _interval, runningAt + (2 * _interval));
     }
 
@@ -102,7 +103,7 @@ public sealed class NodeSamplerLifecycleTests
         await AdvanceIntervalsAsync(node, 8);
 
         node.Store.SampleWrites.Should().Be(2, "nothing was written once the node stopped, nor by the stop itself");
-        (await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Should().HaveCount(2);
+        (await store.AllNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Should().HaveCount(2);
     }
 
     [Fact]

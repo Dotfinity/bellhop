@@ -2,6 +2,7 @@ using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Throttling;
 
@@ -33,9 +34,9 @@ public sealed class DashboardReadCostTests(RedisServer server) : RedisTest(serve
         }
 
         IReadOnlyList<RecurringOccurrenceRun> latest = [];
-        var lines = await CallRecording.RecordAsync(Scope, async () => latest = await store.GetLatestOccurrencesAsync("nightly", page, Ct));
+        var lines = await CallRecording.RecordAsync(Scope, async () => latest = await store.GetOccurrencesAsync("nightly", page, Ct));
 
-        var all = await store.GetOccurrencesAsync("nightly", Ct);
+        var all = await store.AllOccurrencesAsync("nightly", Ct);
         latest.Select(r => r.Occurrence).Should().Equal(all.Reverse().Take(page), "the read gives the newest 50, newest first");
         var sent = CallRecording.Sent(lines);
         var occurrencesHash = store.Keys.Occurrences("nightly").ToString();
@@ -66,10 +67,10 @@ public sealed class DashboardReadCostTests(RedisServer server) : RedisTest(serve
         string[] page = ["node:03", "node:17"];
         var since = now.AddMinutes(-15);
         IReadOnlyList<NodeSample> read = [];
-        var lines = await CallRecording.RecordAsync(Scope, async () => read = await store.GetSamplesOfNodesAsync(since, page, Ct));
+        var lines = await CallRecording.RecordAsync(Scope, async () => read = await store.GetNodeSamplesAsync(since, page, Ct));
 
         read.Should().BeEquivalentTo(
-            (await store.GetNodeSamplesAsync(since, Ct)).Where(s => page.Contains(s.Node)),
+            (await store.AllNodeSamplesAsync(since, Ct)).Where(s => page.Contains(s.Node)),
             o => o.WithStrictOrdering(),
             "the page's nodes' samples since the time, by node, then by time");
         read.Should().HaveCount(10);

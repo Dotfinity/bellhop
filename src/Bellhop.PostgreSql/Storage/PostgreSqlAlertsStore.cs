@@ -54,7 +54,6 @@ internal sealed class PostgreSqlAlertsStore
     private readonly string _getRules;
     private readonly string _createDelivery;
     private readonly string _updateDelivery;
-    private readonly string _getDeliveries;
     private readonly string _getDueDeliveries;
     private readonly string _getLatestDeliveries;
     private readonly string _getLatestDeliveriesInState;
@@ -193,14 +192,6 @@ internal sealed class PostgreSqlAlertsStore
             FROM lease
             WHERE d.id = @id AND d.state = {pending}
             RETURNING {DeliveryColumns}
-            """;
-
-        _getDeliveries = $"""
-            SELECT {DeliveryColumns}
-            FROM {s}.notification_deliveries AS d
-            WHERE d.id > @after
-            ORDER BY d.id
-            LIMIT @max_count
             """;
 
         // The state is written out, not a parameter, so the planner matches the partial index of the pending deliveries,
@@ -591,18 +582,6 @@ internal sealed class PostgreSqlAlertsStore
         Add(p, "retry_after_us", NpgsqlDbType.Bigint, update.RetryAfter.Ticks / TimeSpan.TicksPerMicrosecond);
         Add(p, "last_error", NpgsqlDbType.Text, update.LastError);
         return await ReadOptionalAsync(command, StoreRows.ReadDelivery<PgRows>, ct).ConfigureAwait(false);
-    }
-
-    public async Task<IReadOnlyList<NotificationDelivery>> GetDeliveriesAsync(long after, int maxCount, CancellationToken ct)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(after);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
-        ct.ThrowIfCancellationRequested();
-
-        await using var command = _dataSource.CreateCommand(_getDeliveries);
-        Add(command.Parameters, "after", NpgsqlDbType.Bigint, after);
-        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
-        return await ReadDeliveriesAsync(command, ct).ConfigureAwait(false);
     }
 
     /// <remarks>One statement, on the partial index of the pending deliveries by due time and id.</remarks>

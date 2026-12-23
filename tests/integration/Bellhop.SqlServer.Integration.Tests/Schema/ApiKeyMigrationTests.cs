@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.SqlServer.Schema;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 
 namespace Bellhop.SqlServer.Tests.Schema;
@@ -32,7 +33,7 @@ public sealed class ApiKeyMigrationTests(SqlServerServer server)
         (atVersionOne.StoredVersion, atVersionOne.MinimumVersion).Should().Be((1, 4), "this release's API key statements need version 2, its node samples 3 and its launch statements 4");
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(old, Ct))!.State.Should().Be(JobState.Enqueued, "the old job reads as it was");
-        (await store.GetApiKeysAsync(Ct)).Should().BeEmpty("the keys' table is added empty");
+        (await store.AllApiKeysAsync(Ct)).Should().BeEmpty("the keys' table is added empty");
         var before = await db.SnapshotAsync();
         before.Should().Contain(l => l.StartsWith("column api_keys.name #2 nvarchar", StringComparison.Ordinal) && l.Contains("collation=Latin1_General_100_BIN2", StringComparison.Ordinal))
             .And.Contain(l => l.StartsWith("column api_keys.key_hash #4 nvarchar", StringComparison.Ordinal) && l.Contains("collation=Latin1_General_100_BIN2", StringComparison.Ordinal))
@@ -49,7 +50,7 @@ public sealed class ApiKeyMigrationTests(SqlServerServer server)
         var found = (await store.FindApiKeyAsync(Hash('a'), Ct))!;
         found.Name.Should().Be("deploy");
         found.Dashboard.Should().Be("/jobs", "the migration adds the column the key's dashboard is kept in");
-        (await store.ForNamespace("billing").GetApiKeysAsync(Ct)).Should().BeEmpty("another namespace holds none of the default's keys");
+        (await store.ForNamespace("billing").AllApiKeysAsync(Ct)).Should().BeEmpty("another namespace holds none of the default's keys");
         (await store.ForNamespace("billing").CreateApiKeyAsync(Key("deploy", 'a'), Ct))
             .Should().BeTrue("a name and a hash are held per namespace");
         (await db.ScalarAsync<int>("SELECT COUNT(*) FROM bellhop.api_keys")).Should().Be(2);

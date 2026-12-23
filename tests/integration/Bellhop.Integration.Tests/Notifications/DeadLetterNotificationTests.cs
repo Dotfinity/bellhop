@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Notifications;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -164,7 +165,7 @@ public sealed class DeadLetterNotificationTests
         node.Host.Services.GetService<NotificationDuty>().Should().BeNull();
         node.Store.NotificationLeaseCalls.Should().Be(0);
         node.Store.Firings.Should().BeEmpty();
-        (await store.GetNotificationDeliveriesAsync(0, 10, Ct)).Should().BeEmpty();
+        (await store.AllDeliveriesAsync(Ct)).Should().BeEmpty();
     }
 
     [Fact]

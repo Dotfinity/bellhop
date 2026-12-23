@@ -87,14 +87,6 @@ public abstract class NotificationConformance : StoreConformance
     public Task PublishedRules_ReplaceTheOnesBefore_AndAreReadBackWithEverySetting() =>
         StoreCheckAsync(s => NotificationStoreChecks.PublishedRules_ReplaceTheOnesBefore_AndAreReadBackWithEverySettingAsync(s.Store));
 
-    /// <summary>Deliveries are read in id order, page by page.</summary>
-    [Fact]
-    [Trait("Req", "TECH-105")]
-    [Trait("Req", "INV-411")]
-    [Trait("Req", "TECH-31")]
-    public Task Deliveries_AreReadInIdOrder_PageByPage() =>
-        StoreCheckAsync(s => NotificationStoreChecks.Deliveries_AreReadInIdOrder_PageByPageAsync(s.Store));
-
     /// <summary>Many nodes racing for a free lease are each time won by exactly one.</summary>
     [Fact]
     [Trait("Req", "TECH-105")]

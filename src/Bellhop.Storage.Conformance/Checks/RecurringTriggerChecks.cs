@@ -82,7 +82,7 @@ internal static class RecurringTriggerChecks
             (decision.Occurrence.ScheduledFor, decision.Occurrence.State).Should().Be((due, RecurringOccurrenceState.Started), "round {0}", round);
             jobs.Add(decision.Job!.Id).Should().BeTrue("round {0}: each occurrence enqueues a job of its own", round);
 
-            var occurrences = await store.GetOccurrencesAsync(Triggered, Ct);
+            var occurrences = await store.AllOccurrencesAsync(Triggered, Ct);
             occurrences.Should().HaveCount(round + 1, "round {0}: each due instant gets one occurrence, however many nodes trigger it", round);
             occurrences[^1].ScheduledFor.Should().Be(due, "round {0}", round);
             (await conformance.ReadAllJobsAsync(Ct)).Select(j => j.Id).Should().BeEquivalentTo(jobs, "round {0}: one job per due instant", round);
@@ -111,7 +111,7 @@ internal static class RecurringTriggerChecks
 
         var fresh = (await store.GetDueRecurringJobsAsync(10, Ct)).Should().ContainSingle("the next instant is due").Subject;
         (await store.WriteRecurringJobAsync(TriggerOf(fresh), "node-b", Ct)).Should().NotBeNull("node-b read the job again");
-        (await store.GetOccurrencesAsync(Triggered, Ct)).Should().HaveCount(2);
+        (await store.AllOccurrencesAsync(Triggered, Ct)).Should().HaveCount(2);
     }
 
     /// <summary>
@@ -126,14 +126,14 @@ internal static class RecurringTriggerChecks
 
         (await store.WriteRecurringJobAsync(TriggerOf(read), "node-a", Ct)).Should().BeNull("no trigger lands while the maintenance pause is on");
         (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Should().Be(read, "the job keeps its version and next run");
-        (await store.GetOccurrencesAsync(Triggered, Ct)).Should().BeEmpty();
+        (await store.AllOccurrencesAsync(Triggered, Ct)).Should().BeEmpty();
         (await conformance.ReadAllJobsAsync(Ct)).Should().BeEmpty();
         (await store.GetDueRecurringJobsAsync(10, Ct)).Should().ContainSingle("the read of due jobs does not read the maintenance pause");
 
         (await store.SetMaintenanceAsync(false, Ct)).Should().BeTrue();
         var landed = await store.WriteRecurringJobAsync(TriggerOf(read), "node-a", Ct);
         landed.Should().NotBeNull("the pause is off and the job is as node-a read it");
-        (await store.GetOccurrencesAsync(Triggered, Ct)).Should().ContainSingle();
+        (await store.AllOccurrencesAsync(Triggered, Ct)).Should().ContainSingle();
 
         (await store.SetMaintenanceAsync(true, Ct)).Should().BeTrue();
         var written = landed!.Written!;
@@ -162,7 +162,7 @@ internal static class RecurringTriggerChecks
         {
             (await store.CreateOccurrenceAsync(Occurrence(job), Client, Ct)).Occurrence.State
                 .Should().Be(RecurringOccurrenceState.Waiting, "round {0}: the started job is unfinished, and one of two places is free", round);
-            var waiting = (await store.GetOccurrencesAsync(Queued, Ct)).Where(o => o.State == RecurringOccurrenceState.Waiting).Select(o => o.Id).ToList();
+            var waiting = (await store.AllOccurrencesAsync(Queued, Ct)).Where(o => o.State == RecurringOccurrenceState.Waiting).Select(o => o.Id).ToList();
             waiting.Should().HaveCount(2, "round {0}", round);
             (await store.StartWaitingOccurrencesAsync(10, "node-x", Ct)).Should().BeEmpty("round {0}: the started job is unfinished", round);
             await SucceedAsync(store, running);
@@ -175,7 +175,7 @@ internal static class RecurringTriggerChecks
             (decision.Occurrence.Id, decision.Occurrence.State).Should().Be((waiting[0], RecurringOccurrenceState.Started), "round {0}", round);
             running = decision.Job!.Id;
             starts.Add(running);
-            var now = await store.GetOccurrencesAsync(Queued, Ct);
+            var now = await store.AllOccurrencesAsync(Queued, Ct);
             now.Single(o => o.Id == waiting[0]).JobId.Should().Be(running, "round {0}", round);
             now.Single(o => o.Id == waiting[1]).State.Should().Be(RecurringOccurrenceState.Waiting, "round {0}", round);
         }
@@ -233,7 +233,7 @@ internal static class RecurringTriggerChecks
             .Should().BeNull("a pause from the stale read loses: {0}", because);
         (await store.WriteRecurringJobAsync(new RecurringJobWrite(stale, null), "node-b", Ct)).Should().BeNull("a removal from the stale read loses: {0}", because);
         (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Should().Be(current, "no losing write changed the job");
-        (await store.GetOccurrencesAsync(Triggered, Ct)).Should().HaveCount(occurrences, "no losing write created an occurrence");
+        (await store.AllOccurrencesAsync(Triggered, Ct)).Should().HaveCount(occurrences, "no losing write created an occurrence");
     }
 
     /// <summary>Adds <paramref name="name"/> due a minute ahead, lets the minute pass, and returns it as the store reads it due.</summary>

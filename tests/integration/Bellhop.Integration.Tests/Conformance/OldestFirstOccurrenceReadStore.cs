@@ -9,9 +9,9 @@ namespace Bellhop.Tests.Conformance;
 /// </summary>
 internal sealed class OldestFirstOccurrenceReadStore(IJobStore inner) : ForwardingJobStore(inner)
 {
-    public override async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    public override async Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
     {
-        var newestFirst = await base.GetLatestOccurrencesAsync(recurringJobName, int.MaxValue, ct);
+        var newestFirst = await base.GetOccurrencesAsync(recurringJobName, int.MaxValue, ct);
         return [.. newestFirst.Reverse().Take(maxCount)];
     }
 }

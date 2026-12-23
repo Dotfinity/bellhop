@@ -1,5 +1,6 @@
 using System.Globalization;
 using Bellhop.Nodes;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -155,5 +156,5 @@ public sealed class NodeSampleRetentionTests
 
     /// <summary>When each sample of <see cref="_seeded"/> still stored was taken, oldest first.</summary>
     internal static async Task<IReadOnlyList<DateTimeOffset>> SeededAsync(IJobStore store) =>
-        [.. (await store.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Where(s => s.Node == _seeded).Select(s => s.TakenAt)];
+        [.. (await store.AllNodeSamplesAsync(DateTimeOffset.MinValue, Ct)).Where(s => s.Node == _seeded).Select(s => s.TakenAt)];
 }

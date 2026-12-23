@@ -1,6 +1,7 @@
 using Bellhop.Hosting;
 using Bellhop.Notifications;
 using Bellhop.PostgreSql.Schema;
+using Bellhop.Storage.Conformance.Checks;
 
 namespace Bellhop.PostgreSql.Tests.Schema;
 
@@ -40,7 +41,7 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         columns["notification_deliveries.id"].Should().Be("bigint");
         (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull();
         (await store.GetNotificationRulesAsync(Ct)).Should().BeNull();
-        (await store.GetNotificationDeliveriesAsync(0, 10, Ct)).Should().BeEmpty();
+        (await store.AllDeliveriesAsync(Ct)).Should().BeEmpty();
 
         var before = await db.SnapshotAsync();
         (await store.MigrateAsync(Ct)).Should().BeEmpty();

@@ -4,6 +4,7 @@ using System.Text.Json;
 using Bellhop.Dashboard.Endpoints;
 using Bellhop.Dashboard.Security;
 using Bellhop.Hosting;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -64,7 +65,7 @@ public sealed class DashboardApiKeyBindingTests
                 (HttpStatusCode.NotFound, DashboardApiKeys.UnknownKey), "another dashboard's key is answered as one that is not stored");
         }
 
-        (await store.GetApiKeysAsync(Ct)).Should().ContainSingle().Which.Should().Match<ApiKeyInfo>(
+        (await store.AllApiKeysAsync(Ct, _ops, _support)).Should().ContainSingle().Which.Should().Match<ApiKeyInfo>(
             k => k.Name == "ci" && k.State == ApiKeyState.Active && k.Dashboard == _ops, "the other dashboard changed nothing");
         (await AccessAsync(app, _ops, ci)).GetProperty("permission").GetString().Should().Be("operate", "the key still works where it was created");
         (await SendAsync(app, HttpMethod.Post, _ops + Probes.OperateRoute, key: ci)).Status.Should().Be(HttpStatusCode.NoContent);
@@ -118,7 +119,7 @@ public sealed class DashboardApiKeyBindingTests
             app, HttpMethod.Post, _support + "/api/keys/create", ApiKeyApp.Operator, body: ApiKeyApp.CreateBody("ci", "operate"));
 
         (status, ApiKeyApp.Detail(body)).Should().Be((HttpStatusCode.Conflict, DashboardApiKeys.NameTaken));
-        (await app.App.Services.GetRequiredService<IJobStore>().GetApiKeysAsync(Ct)).Should().ContainSingle()
+        (await app.App.Services.GetRequiredService<IJobStore>().AllApiKeysAsync(Ct, _ops, _support)).Should().ContainSingle()
             .Which.Dashboard.Should().Be(_ops);
     }
 
@@ -178,7 +179,7 @@ public sealed class DashboardApiKeyBindingTests
                 return supportReadOnly ? support.ReadOnly() : support;
             },
             bellhop: ignoreTheDashboard
-                ? b => b.UseStore(services => new DashboardFilterIgnoringStore(BellhopRegistration.CreateInMemoryStore(services)))
+                ? b => b.UseStore(services => new DashboardFilterIgnoringStore(BellhopRegistration.CreateInMemoryStore(services), _ops, _support))
                 : null,
             recordingStore: false);
         await app.StartAsync();

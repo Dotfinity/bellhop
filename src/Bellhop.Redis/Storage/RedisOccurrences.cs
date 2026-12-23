@@ -45,15 +45,6 @@ internal static class RedisOccurrences
         };
     }
 
-    /// <summary>Every occurrence of an occurrences hash, oldest first.</summary>
-    public static IReadOnlyList<RecurringOccurrence> All(string name, HashEntry[] entries) =>
-    [
-        .. entries
-            .Where(e => !((string)e.Name!).StartsWith(JobPrefix, StringComparison.Ordinal))
-            .Select(e => Occurrence(name, (string)e.Name!, (string)e.Value!))
-            .OrderBy(o => o.Id),
-    ];
-
     /// <summary>The last outcome an outcome hash holds; null when it holds none.</summary>
     public static RecurringJobOutcome? Outcome(HashEntry[] entries)
     {

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Bellhop.Dashboard.Endpoints;
 using Bellhop.Dashboard.Security;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
@@ -144,7 +145,7 @@ internal sealed class ApiKeyApp : IAsyncDisposable
     }
 
     /// <summary>The key records as the store holds them, read past the observer.</summary>
-    public Task<IReadOnlyList<ApiKeyInfo>> StoredAsync() => Memory.GetApiKeysAsync(Ct);
+    public Task<IReadOnlyList<ApiKeyInfo>> StoredAsync() => Memory.AllApiKeysAsync(Ct);
 
     /// <summary>
     /// Stores a key directly, as one created earlier, where the dashboard may not create one, and returns it; created on

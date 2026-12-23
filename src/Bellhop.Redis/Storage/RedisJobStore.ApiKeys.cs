@@ -55,17 +55,6 @@ internal sealed partial class RedisJobStore
     }
 
     /// <inheritdoc/>
-    /// <remarks>One HGETALL of the records hash, which is one consistent state; the names are ordered here.</remarks>
-    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var records = await database.HashGetAllAsync(_keys.ApiKeys).ConfigureAwait(false);
-        return [.. records.Select(r => ApiKeyOf((string)r.Name!, (string)r.Value!)).OrderBy(k => k.Name, StringComparer.Ordinal)];
-    }
-
-    /// <inheritdoc/>
     /// <remarks>
     /// The names come from the dashboard's key names in byte order, a page at a time by the page-names script, then the
     /// keys' hashes from the names hash and their records from the records hash, an HMGET each. Key names are ASCII, so

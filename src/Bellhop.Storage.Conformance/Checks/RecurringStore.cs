@@ -152,7 +152,7 @@ internal sealed class RecurringStore(ConformanceStore conformance)
         Store.StartWaitingOccurrencesAsync(maxCount, node, Ct);
 
     /// <summary>The recurring job's occurrences, in the order they were created.</summary>
-    public Task<IReadOnlyList<RecurringOccurrence>> OccurrencesAsync(string name) => Store.GetOccurrencesAsync(name, Ct);
+    public Task<IReadOnlyList<RecurringOccurrence>> OccurrencesAsync(string name) => Store.AllOccurrencesAsync(name, Ct);
 
     public async Task<RecurringJobRecord> RecurringAsync(string name) => (await Store.GetRecurringJobAsync(name, Ct))!;
 

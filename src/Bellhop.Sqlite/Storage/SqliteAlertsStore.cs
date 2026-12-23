@@ -48,7 +48,6 @@ internal sealed class SqliteAlertsStore
     private readonly string _getRules;
     private readonly string _createDelivery;
     private readonly string _updateDelivery;
-    private readonly string _getDeliveries;
     private readonly string _getDueDeliveries;
     private readonly string _getLatestDeliveries;
     private readonly string _getLatestDeliveriesInState;
@@ -183,14 +182,6 @@ internal sealed class SqliteAlertsStore
                 next_attempt_at = coalesce(@next_attempt_at, next_attempt_at), last_error = coalesce(@last_error, last_error)
             WHERE id = @id AND state = {pending}
             RETURNING {DeliveryColumns(string.Empty)}
-            """;
-
-        _getDeliveries = $"""
-            SELECT {DeliveryColumns("d.")}
-            FROM {deliveries} AS d
-            WHERE d.id > @after
-            ORDER BY d.id
-            LIMIT @max_count
             """;
 
         // The state is written out, not a parameter, so SQLite uses the partial index of the pending deliveries.
@@ -562,21 +553,6 @@ internal sealed class SqliteAlertsStore
             AddTime(p, "next_attempt_at", nextAttemptAt);
             Add(p, "last_error", SqliteType.Text, update.LastError);
             return await ReadFirstAsync(command, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false);
-        }, ct);
-    }
-
-    public Task<IReadOnlyList<NotificationDelivery>> GetDeliveriesAsync(long after, int maxCount, CancellationToken ct)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(after);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
-        ct.ThrowIfCancellationRequested();
-
-        return _store.ReadAsync(async connection =>
-        {
-            await using var command = _store.Command(_getDeliveries, connection);
-            Add(command.Parameters, "after", SqliteType.Integer, after);
-            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
-            return await ReadAllAsync(command, StoreRows.ReadDelivery<SqliteRows>, ct).ConfigureAwait(false);
         }, ct);
     }
 

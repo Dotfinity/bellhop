@@ -53,25 +53,11 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The samples by time are read from <paramref name="since"/>, kept as whole microseconds, in bounded steps, each
-    /// followed by one HMGET of their records; a sample a removal took between the two is left out. The samples are
-    /// ordered here.
+    /// Each named node's samples are read from that node's own set by time, the nodes side by side, so the read never reads
+    /// another node's samples. A sample an earlier build of the layout wrote, before the sets of each node's samples came,
+    /// is not in its node's set and is not read: docs/redis-key-layout.md says why.
     /// </remarks>
-    public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        return Ordered(await ReadNodeSamplesAsync(database, _keys.NodeSampleTimes, since, ct).ConfigureAwait(false));
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
-    /// Each named node's samples are read from that node's own set by time, as
-    /// <see cref="GetNodeSamplesAsync(DateTimeOffset, CancellationToken)"/> reads every node's, the nodes side by side, so
-    /// the read never reads another node's samples. A sample an earlier build of the layout wrote, before the sets of each
-    /// node's samples came, is not in its node's set and is not read: docs/redis-key-layout.md says why.
-    /// </remarks>
-    public async Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
     {
         var named = StorePages.ValidateNodes(nodes, nameof(nodes));
         ct.ThrowIfCancellationRequested();
@@ -87,61 +73,38 @@ internal sealed partial class RedisJobStore
 
     private static List<NodeSample> Ordered(IEnumerable<NodeSample> samples) => [.. samples.OrderBy(s => s.Node, StringComparer.Ordinal).ThenBy(s => s.TakenAt)];
 
-    /// <summary>The samples a set of sample names scored by time names, taken at or after <paramref name="since"/>.</summary>
+    /// <summary>
+    /// The samples one node's set of sample names, scored by time, names, taken at or after <paramref name="since"/>. A node
+    /// has one sample of a time, so each step starts after the time of the last name read.
+    /// </summary>
     private async Task<List<NodeSample>> ReadNodeSamplesAsync(IDatabase database, RedisKey times, DateTimeOffset since, CancellationToken ct)
     {
         var samples = new List<NodeSample>();
-
-        // A step starts at the score of the last name read, past the places of that score read already, so samples of
-        // one time spanning two steps are each read once; a name a write put among them in between moves the rest one
-        // place on, and the names already read are left out when read again.
         double from = RedisText.Microseconds(since);
-        var skip = 0;
-        var readAtFrom = new HashSet<string>(StringComparer.Ordinal);
-        while (true)
+        var exclude = Exclude.None;
+        SortedSetEntry[] page;
+        do
         {
             ct.ThrowIfCancellationRequested();
-            var page = await database.SortedSetRangeByScoreWithScoresAsync(
-                times, from, double.PositiveInfinity, skip: skip, take: _nodeSamplePage).ConfigureAwait(false);
+            page = await database.SortedSetRangeByScoreWithScoresAsync(times, from, double.PositiveInfinity, exclude, take: _nodeSamplePage)
+                .ConfigureAwait(false);
             if (page.Length == 0)
             {
                 break;
             }
 
-            var names = page
-                .Select(e => (Name: (string)e.Element!, e.Score))
-                .Where(e => !(e.Score == from && readAtFrom.Contains(e.Name)))
-                .Select(e => e.Name)
-                .ToList();
-            if (names.Count > 0)
+            var records = await database.HashGetAsync(_keys.NodeSamples, [.. page.Select(e => e.Element)]).ConfigureAwait(false);
+            for (var i = 0; i < page.Length; i++)
             {
-                var records = await database.HashGetAsync(_keys.NodeSamples, [.. names.Select(n => (RedisValue)n)]).ConfigureAwait(false);
-                for (var i = 0; i < names.Count; i++)
+                if (!records[i].IsNull)
                 {
-                    if (!records[i].IsNull)
-                    {
-                        samples.Add(NodeSampleOf(names[i], (string)records[i]!));
-                    }
+                    samples.Add(NodeSampleOf((string)page[i].Element!, (string)records[i]!));
                 }
             }
 
-            if (page.Length < _nodeSamplePage)
-            {
-                break;
-            }
-
-            var last = page[^1].Score;
-            if (last != from)
-            {
-                from = last;
-                skip = 0;
-                readAtFrom.Clear();
-            }
-
-            var atFrom = page.Where(e => e.Score == from).Select(e => (string)e.Element!).ToList();
-            skip += atFrom.Count;
-            readAtFrom.UnionWith(atFrom);
+            (from, exclude) = (page[^1].Score, Exclude.Start);
         }
+        while (page.Length == _nodeSamplePage);
 
         return samples;
     }

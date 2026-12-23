@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Bellhop.Events;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -109,7 +110,7 @@ internal sealed class Schedulers : IAsyncDisposable
         return RunTriggersAsync();
     }
 
-    public Task<IReadOnlyList<RecurringOccurrence>> OccurrencesAsync(string name) => Store.GetOccurrencesAsync(name, Ct);
+    public Task<IReadOnlyList<RecurringOccurrence>> OccurrencesAsync(string name) => Store.AllOccurrencesAsync(name, Ct);
 
     /// <summary>The recorded misses of the job, oldest first; the nodes' code declares recurring jobs of its own.</summary>
     public async Task<IReadOnlyList<RecurringMiss>> MissesAsync(string name) =>

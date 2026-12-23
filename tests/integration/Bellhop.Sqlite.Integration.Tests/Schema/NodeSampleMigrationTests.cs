@@ -1,6 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Sqlite.Schema;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Microsoft.Data.Sqlite;
 
@@ -36,9 +37,9 @@ public sealed class NodeSampleMigrationTests
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(before, Ct))!.State.Should().Be(JobState.Enqueued, "the migration only adds a table");
         (await SchemaAsync(db)).Should().Equal(await SchemaAsync(reference), "a file migrated from version 2 has the schema of one migrated from 0");
-        (await store.GetNodeSamplesAsync(_takenAt.AddDays(-1), Ct)).Should().BeEmpty();
+        (await store.AllNodeSamplesAsync(_takenAt.AddDays(-1), Ct)).Should().BeEmpty();
         await store.WriteNodeSampleAsync(Sample("node-1"), Ct);
-        (await store.GetNodeSamplesAsync(_takenAt, Ct)).Should().ContainSingle().Which.Node.Should().Be("node-1");
+        (await store.AllNodeSamplesAsync(_takenAt, Ct)).Should().ContainSingle().Which.Node.Should().Be("node-1");
     }
 
     [Fact]

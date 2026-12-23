@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 
 namespace Bellhop.Redis.Tests.Storage;
@@ -126,7 +127,7 @@ public sealed class RecurringOccurrenceTests(RedisServer server) : RedisTest(ser
 
         var paused = await store.WriteRecurringJobAsync(new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }), _node, Ct);
 
-        (await store.GetOccurrencesAsync(_name, Ct)).Select(o => (o.State, o.SkipReason)).Should().Equal(
+        (await store.AllOccurrencesAsync(_name, Ct)).Select(o => (o.State, o.SkipReason)).Should().Equal(
             (RecurringOccurrenceState.Started, null), (RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Paused));
         (await store.LastOutcomeAsync(_name, Ct))!.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Paused);
 

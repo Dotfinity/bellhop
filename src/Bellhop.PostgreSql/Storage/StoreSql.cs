@@ -1250,16 +1250,9 @@ internal sealed class StoreSql
 
         RecurringJobExists = $"SELECT EXISTS (SELECT 1 FROM {s}.recurring_jobs WHERE name = @name AND namespace = @namespace)";
 
-        GetOccurrences = $"""
-            SELECT id, state, scheduled_for, job_id, skip_reason
-            FROM {s}.recurring_occurrences
-            WHERE name = @name AND namespace = @namespace
-            ORDER BY id
-            """;
-
         // The newest occurrences first, by the (name, id) index, then each one's job and its latest attempt by
         // job_transitions (job_id, id): the latest transition into Processing and the first out of it after that.
-        GetLatestOccurrences = $"""
+        GetOccurrences = $"""
             SELECT o.id, o.state, o.scheduled_for, o.job_id, o.skip_reason, j.state, attempt.started_at, attempt.ended_at
             FROM (
                 SELECT id, state, scheduled_for, job_id, skip_reason
@@ -1934,12 +1927,6 @@ internal sealed class StoreSql
             WHERE namespace = @namespace AND key_hash = @key_hash
             """;
 
-        GetApiKeys = $"""
-            SELECT {_apiKeyColumns} FROM {s}.api_keys
-            WHERE namespace = @namespace
-            ORDER BY name
-            """;
-
         // Read through api_keys_by_dashboard from the cursor, so no other dashboard's key is read.
         GetApiKeyPage = $"""
             SELECT {_apiKeyColumns} FROM {s}.api_keys
@@ -1983,14 +1970,8 @@ internal sealed class StoreSql
             ON CONFLICT DO NOTHING
             """;
 
-        GetNodeSamples = $"""
-            SELECT {_nodeSampleColumns} FROM {s}.node_samples
-            WHERE namespace = @namespace AND taken_at >= @since
-            ORDER BY node, taken_at
-            """;
-
         // One range of the primary key per node, from @since.
-        GetSamplesOfNodes = $"""
+        GetNodeSamples = $"""
             SELECT s.* FROM unnest(@nodes) AS n(node)
             CROSS JOIN LATERAL (
                 SELECT {_nodeSampleColumns} FROM {s}.node_samples AS t
@@ -2265,8 +2246,6 @@ internal sealed class StoreSql
 
     public string GetOccurrences { get; }
 
-    public string GetLatestOccurrences { get; }
-
     /// <summary>The outcomes of the names <c>@names</c> held by the namespace, each with its name last.</summary>
     public string GetLastOutcomes { get; }
 
@@ -2368,8 +2347,6 @@ internal sealed class StoreSql
     public string FindApiKey { get; }
 
     /// <summary>The namespace's API keys in <see cref="_apiKeyColumns"/>, by name in byte order.</summary>
-    public string GetApiKeys { get; }
-
     /// <summary>
     /// The namespace's API keys of the dashboard <c>@dashboard</c> after <c>@after</c> (null for the first) in
     /// <see cref="_apiKeyColumns"/>, by name, at most <c>@max_count</c>.
@@ -2389,10 +2366,8 @@ internal sealed class StoreSql
     public string WriteNodeSample { get; }
 
     /// <summary>The namespace's samples taken at or after <c>@since</c>, in <see cref="_nodeSampleColumns"/>, by node in byte order and then time.</summary>
+    /// <summary>The samples since <c>@since</c> of the nodes <c>@nodes</c>.</summary>
     public string GetNodeSamples { get; }
-
-    /// <summary><see cref="GetNodeSamples"/> of the nodes <c>@nodes</c> only.</summary>
-    public string GetSamplesOfNodes { get; }
 
     /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>; the rows affected count them.</summary>
     public string RemoveNodeSamples { get; }

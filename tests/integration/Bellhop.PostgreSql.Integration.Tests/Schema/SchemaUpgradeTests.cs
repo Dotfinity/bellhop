@@ -1,6 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.PostgreSql.Schema;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 
 namespace Bellhop.PostgreSql.Tests.Schema;
@@ -39,7 +40,7 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
         (recurring.Name, recurring.OverlapPolicy, recurring.MaxQueuedOccurrences, recurring.MaxRunAllOccurrences, recurring.Version)
             .Should().Be(("nightly-sync", OverlapPolicy.Queue, 1, 1, 7L));
         (recurring.ActiveFrom, recurring.ActiveUntil).Should().Be(((DateTimeOffset?)null, (DateTimeOffset?)null));
-        (await store.GetOccurrencesAsync("nightly-sync", Ct)).Should().BeEmpty();
+        (await store.AllOccurrencesAsync("nightly-sync", Ct)).Should().BeEmpty();
         (await store.LastOutcomeAsync("nightly-sync", Ct)).Should().BeNull();
 
         var before = await db.SnapshotAsync();

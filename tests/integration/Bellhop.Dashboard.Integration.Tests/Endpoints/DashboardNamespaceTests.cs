@@ -6,6 +6,7 @@ using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
@@ -198,7 +199,7 @@ public sealed class DashboardNamespaceTests
         }
 
         (await apps.B.GetRecurringJobsAsync(Ct)).Should().Equal(before, "no action of A changed B's job");
-        (await apps.B.GetOccurrencesAsync("nightly", Ct)).Should().BeEmpty("A's trigger created nothing in B");
+        (await apps.B.AllOccurrencesAsync("nightly", Ct)).Should().BeEmpty("A's trigger created nothing in B");
         (await apps.A.GetRecurringJobsAsync(Ct)).Should().BeEmpty();
         (await apps.A.QueryJobsAsync(new JobQuery(), new JobIndexPage(10), Ct)).Should().BeEmpty();
 

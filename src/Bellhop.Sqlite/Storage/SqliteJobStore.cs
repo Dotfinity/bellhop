@@ -1324,37 +1324,15 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(recurringJobName);
-        ct.ThrowIfCancellationRequested();
-        return await ReadAsync(async connection =>
-        {
-            await using var command = Command(_sql.GetOccurrences, connection);
-            Add(command.Parameters, "name", SqliteType.Text, recurringJobName);
-            return await ReadAllAsync(
-                command,
-                r => RecurringRules.Occurrence(
-                    r.GetInt64(0),
-                    recurringJobName,
-                    (RecurringOccurrenceState)r.GetInt32(1),
-                    ReadTime(r, 2),
-                    r.IsDBNull(3) ? null : SqlStoreIds.ToJobId(r.GetInt64(3)),
-                    r.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)r.GetInt32(4)),
-                ct).ConfigureAwait(false);
-        }, ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement, so one consistent read of the occurrences, their jobs and the jobs' histories.</remarks>
-    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
         return await ReadAsync(async connection =>
         {
-            await using var command = Command(_sql.GetLatestOccurrences, connection);
+            await using var command = Command(_sql.GetOccurrences, connection);
             Add(command.Parameters, "name", SqliteType.Text, recurringJobName);
             Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
             return await ReadAllAsync(
@@ -1769,10 +1747,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         _alerts.UpdateDeliveryAsync(leaseToken, update, ct);
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
-        _alerts.GetDeliveriesAsync(after, maxCount, ct);
-
-    /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>
         _alerts.GetDueDeliveriesAsync(maxCount, ct);
 
@@ -1866,17 +1840,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        return await ReadAsync(async connection =>
-        {
-            await using var command = Command(_sql.GetApiKeys, connection);
-            return await ReadAllAsync(command, StoreRows.ReadApiKey<SqliteRows>, ct).ConfigureAwait(false);
-        }, ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement through the index of keys by namespace, dashboard and name.</remarks>
     public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct)
     {
@@ -1958,20 +1921,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        return await ReadAsync(async connection =>
-        {
-            await using var command = Command(_sql.GetNodeSamples, connection);
-            AddTime(command.Parameters, "since", since);
-            return await ReadAllAsync(command, StoreRows.ReadNodeSample<SqliteRows>, ct).ConfigureAwait(false);
-        }, ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     /// <remarks>One statement, a range of the samples' primary key per node.</remarks>
-    public async Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
+    public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
     {
         var named = StorePages.ValidateNodes(nodes, nameof(nodes));
         ct.ThrowIfCancellationRequested();
@@ -1982,7 +1933,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
         return await ReadAsync(async connection =>
         {
-            await using var command = Command(_sql.GetSamplesOfNodes, connection);
+            await using var command = Command(_sql.GetNodeSamples, connection);
             AddTime(command.Parameters, "since", since);
             Add(command.Parameters, "nodes", SqliteType.Text, Json.Strings(named));
             return await ReadAllAsync(command, StoreRows.ReadNodeSample<SqliteRows>, ct).ConfigureAwait(false);

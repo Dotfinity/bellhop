@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 
@@ -173,7 +174,7 @@ internal static class OperateApiChecks
         var first = (await api.ActAsync("recurring/trigger", Body(("name", "runtime-trigger")))).GetProperty("occurrence");
         var second = (await api.ActAsync("recurring/trigger", Body(("name", "runtime-trigger")))).GetProperty("occurrence");
 
-        var occurrences = await api.Store.GetOccurrencesAsync("runtime-trigger", Ct);
+        var occurrences = await api.Store.AllOccurrencesAsync("runtime-trigger", Ct);
         occurrences.Should().HaveCount(2, "each trigger created one occurrence at once");
         foreach (var json in new[] { first, second })
         {
@@ -206,7 +207,7 @@ internal static class OperateApiChecks
 
         (await StoredAsync(api, "runtime-pause")).State.Should().Be(RecurringJobState.Paused);
         (await api.RecurringAsync("runtime-pause")).GetProperty("state").GetString().Should().Be("paused");
-        var occurrences = await api.Store.GetOccurrencesAsync("runtime-pause", Ct);
+        var occurrences = await api.Store.AllOccurrencesAsync("runtime-pause", Ct);
         var skipped = occurrences.Single(o => o.Id == waiting.GetProperty("id").GetInt64());
         (skipped.State, skipped.SkipReason).Should().Be((RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Paused));
         occurrences.Single(o => o.Id == started.GetProperty("id").GetInt64()).State.Should().Be(RecurringOccurrenceState.Started);
@@ -225,14 +226,14 @@ internal static class OperateApiChecks
         var nextRun = (await StoredAsync(api, "runtime-control")).NextRunAt!.Value;
         var hours = Enumerable.Range(1, 2).Select(h => new DateTimeOffset(madeDue.UtcTicks - (madeDue.UtcTicks % TimeSpan.TicksPerHour), TimeSpan.Zero).AddHours(h))
             .Where(h => h < nextRun);
-        var control = (await api.Store.GetOccurrencesAsync("runtime-control", Ct)).OrderBy(o => o.ScheduledFor).ToList();
+        var control = (await api.Store.AllOccurrencesAsync("runtime-control", Ct)).OrderBy(o => o.ScheduledFor).ToList();
         control.Select(o => o.ScheduledFor).Should().Equal([madeDue, .. hours], "every instant from the next run made due to the new next run was on time");
         control.Select(o => (o.State, o.SkipReason)).Should().Equal(
             [(RecurringOccurrenceState.Started, (RecurringOccurrenceSkipReason?)null),
              .. control.Skip(1).Select(_ => (RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Overlap))],
             "the first started and the overlap policy Skip skipped the rest, its job being unfinished");
 
-        (await api.Store.GetOccurrencesAsync("runtime-pause", Ct)).Should().HaveCount(2, "no occurrence comes on schedule while it is paused");
+        (await api.Store.AllOccurrencesAsync("runtime-pause", Ct)).Should().HaveCount(2, "no occurrence comes on schedule while it is paused");
 
         (await api.ChangedAsync("recurring/resume", Body(("name", "runtime-pause")))).Should().BeTrue();
         (await api.ChangedAsync("recurring/resume", Body(("name", "runtime-pause")))).Should().BeFalse("it is already active");
@@ -333,7 +334,7 @@ internal static class OperateApiChecks
         (await StoredAsync(api, "config-fixed")).State.Should().Be(RecurringJobState.Active);
         (await api.ActAsync("recurring/trigger", Body(("name", "config-fixed")))).GetProperty("occurrence").ValueKind.Should().Be(JsonValueKind.Object);
 
-        (await api.Store.GetOccurrencesAsync("config-fixed", Ct)).Should().ContainSingle("trigger now is allowed (REQ-211's notes)");
+        (await api.Store.AllOccurrencesAsync("config-fixed", Ct)).Should().ContainSingle("trigger now is allowed (REQ-211's notes)");
         (await StoredAsync(api, "config-fixed")).Origin.Should().Be(RecurringJobOrigin.Configuration);
     }
 

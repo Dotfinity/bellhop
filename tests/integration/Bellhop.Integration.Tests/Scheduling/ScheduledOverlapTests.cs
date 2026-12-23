@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using static Bellhop.Tests.Scheduling.ScheduleTesting;
 
@@ -102,7 +103,7 @@ public sealed class ScheduledOverlapTests
 
     /// <summary>The ids of the job's occurrences' jobs that are processing.</summary>
     private static IReadOnlyList<JobId> Processing(Schedulers scheduler) =>
-        [.. scheduler.Store.GetOccurrencesAsync(_job, Ct).GetAwaiter().GetResult()
+        [.. scheduler.Store.AllOccurrencesAsync(_job, Ct).GetAwaiter().GetResult()
             .Where(o => o.JobId is not null && scheduler.Memory.Job(o.JobId).State == JobState.Processing)
             .Select(o => o.JobId!)];
 }

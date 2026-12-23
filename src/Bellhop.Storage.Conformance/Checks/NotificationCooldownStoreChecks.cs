@@ -786,7 +786,7 @@ internal static class NotificationCooldownStoreChecks
     private static List<(long Id, string Subject, NotificationDeliveryState State, bool IsCapped, int Attempts, string Node)> Rows(IEnumerable<NotificationDelivery> deliveries) =>
         [.. deliveries.Select(d => (d.Id, d.Subject, d.State, d.IsCapped, d.Attempts, d.Node))];
 
-    public static async Task<IReadOnlyList<NotificationDelivery>> AllAsync(IJobStore store) => await store.GetNotificationDeliveriesAsync(0, 100_000, Ct);
+    public static async Task<IReadOnlyList<NotificationDelivery>> AllAsync(IJobStore store) => await store.AllDeliveriesAsync(Ct);
 
     private static async Task<NotificationDelivery> WriteAsync(IJobStore store, NotificationLease lease, NotificationDeliveryUpdate update)
     {

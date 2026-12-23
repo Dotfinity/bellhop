@@ -917,21 +917,12 @@ public interface IJobStore : IJobIndex
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct);
 
-    /// <summary>Reads every occurrence of the recurring job with the given name, oldest first. Changes nothing.</summary>
-    /// <param name="recurringJobName">The recurring job's name; it need not be stored any more.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The occurrences as they are now; empty when there are none, also from a store that keeps none.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="recurringJobName"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct);
-
     /// <summary>
     /// Reads the latest occurrences of the recurring job with the given name, newest first by id, each with its job's
     /// state and the start and end of the job's latest attempt (<see cref="RecurringOccurrenceRun"/>). Changes nothing.
     /// </summary>
     /// <remarks>
-    /// Only occurrences of the name in the store's namespace are read, as <see cref="GetOccurrencesAsync"/> reads them;
-    /// another name's never appear. A started occurrence whose job retention or a delete removed has no job state and no
+    /// Only occurrences of the name in the store's namespace are read; another name's never appear. A started occurrence whose job retention or a delete removed has no job state and no
     /// attempt times.
     /// </remarks>
     /// <param name="recurringJobName">The recurring job's name; it need not be stored any more.</param>
@@ -944,7 +935,7 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentNullException"><paramref name="recurringJobName"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct);
+    Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct);
 
     /// <summary>
     /// Removes up to <paramref name="maxCount"/> finished jobs whose state's retention has passed: a
@@ -1420,18 +1411,6 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentException">The new state is suppressed or not defined, or the attempts are negative.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct);
-
-    /// <summary>
-    /// Reads the notification deliveries with an id greater than <paramref name="after"/>, in ascending id order, which is
-    /// the order they were created in. Changes nothing.
-    /// </summary>
-    /// <param name="after">The id after which to read; 0 for the first.</param>
-    /// <param name="maxCount">The most deliveries to read, at least 1.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The deliveries; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="after"/> is negative, or <paramref name="maxCount"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct);
 
     /// <summary>
     /// Stores a new job as a continuation of the job <see cref="NewJob.ParentId"/> names, with the condition given, and
@@ -2123,15 +2102,6 @@ public interface IJobStore : IJobIndex
     Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct);
 
     /// <summary>
-    /// Reads every dashboard API key of the store's namespace, in every state, ordered by name, compared ordinally, from
-    /// one consistent state. Changes nothing.
-    /// </summary>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The keys' records; empty when there are none.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct);
-
-    /// <summary>
     /// Reads one page of the dashboard API keys of the store's namespace created on one dashboard, in every state: those
     /// whose <see cref="ApiKeyInfo.Dashboard"/> is <paramref name="dashboard"/> exactly and whose name follows
     /// <paramref name="after"/>, ascending by name, compared ordinally, at most <paramref name="maxCount"/> of them.
@@ -2213,18 +2183,8 @@ public interface IJobStore : IJobIndex
     Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct);
 
     /// <summary>
-    /// Reads the metrics samples of the store's namespace taken at or after <paramref name="since"/>, of every node,
-    /// ordered by node id, compared ordinally, and then by <see cref="NodeSample.TakenAt"/>. Changes nothing.
-    /// </summary>
-    /// <param name="since">The earliest time a sample returned was taken, judged against the time each node gave it.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The samples, each as written, its time at the store's resolution; empty when there are none.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct);
-
-    /// <summary>
-    /// Reads the metrics samples <see cref="GetNodeSamplesAsync(DateTimeOffset, CancellationToken)"/> reads of the nodes
-    /// named only, in its order. Changes nothing.
+    /// Reads the metrics samples of the nodes named taken at or after <paramref name="since"/>, ordered by node id, compared
+    /// ordinally, and then by <see cref="NodeSample.TakenAt"/>. Changes nothing.
     /// </summary>
     /// <remarks>
     /// A node given more than once is read once; one with no sample adds none. A store reads each node's samples through
@@ -2240,7 +2200,7 @@ public interface IJobStore : IJobIndex
     /// <paramref name="nodes"/> holds more than 1000 ids, a null, or an id no store can keep. The message never quotes it.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct);
+    Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct);
 
     /// <summary>
     /// Removes up to <paramref name="maxCount"/> metrics samples of the store's namespace taken before

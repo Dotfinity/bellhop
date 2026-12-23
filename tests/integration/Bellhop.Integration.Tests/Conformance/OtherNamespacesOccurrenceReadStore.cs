@@ -16,9 +16,9 @@ internal sealed class OtherNamespacesOccurrenceReadStore(IJobStore inner) : Forw
 {
     private static readonly string[] _suiteNamespaces = ["orders", "billing", StoreNamespace.Default];
 
-    public override async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    public override async Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
     {
-        var own = await base.GetLatestOccurrencesAsync(recurringJobName, maxCount, ct);
+        var own = await base.GetOccurrencesAsync(recurringJobName, maxCount, ct);
         if (Inner is not InMemoryJobStore memory)
         {
             return own;
@@ -27,7 +27,7 @@ internal sealed class OtherNamespacesOccurrenceReadStore(IJobStore inner) : Forw
         var all = new List<RecurringOccurrenceRun>(own);
         foreach (var other in _suiteNamespaces.Select(memory.ForNamespace).Where(other => !ReferenceEquals(other, memory)))
         {
-            all.AddRange(await other.GetLatestOccurrencesAsync(recurringJobName, maxCount, ct));
+            all.AddRange(await other.GetOccurrencesAsync(recurringJobName, maxCount, ct));
         }
 
         return [.. all.OrderByDescending(run => run.Occurrence.Id).Take(maxCount)];

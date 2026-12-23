@@ -476,8 +476,8 @@ internal static class OccurrenceStoreChecks
         await FluentActions.Awaiting(() => store.StartWaitingOccurrencesAsync(1, null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.StartWaitingOccurrencesAsync(1, " ", Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.StartWaitingOccurrencesAsync(1, Trigger, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.GetOccurrencesAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.GetOccurrencesAsync(_name, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.AllOccurrencesAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.AllOccurrencesAsync(_name, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         (await view.OccurrencesAsync(_name)).Should().BeEmpty();
         (await view.JobsAsync()).Should().ContainSingle().Which.Id.Should().Be(other.Job!.Id);

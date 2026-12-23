@@ -103,7 +103,7 @@ internal sealed class EvaluationStore(ConformanceStore conformance) : IAsyncDisp
     public static IReadOnlyList<string> Subjects(NotificationEvaluationResult result) => [.. result.Deliveries.Select(d => d.Subject)];
 
     /// <summary>Every delivery the store holds, oldest first.</summary>
-    public async Task<IReadOnlyList<NotificationDelivery>> DeliveriesAsync() => await Store.GetNotificationDeliveriesAsync(0, 100_000, Ct);
+    public async Task<IReadOnlyList<NotificationDelivery>> DeliveriesAsync() => await Store.AllDeliveriesAsync(Ct);
 
     public static NewJob Job(string name = Name, string queue = Queue, int maxAttempts = 1, string? concurrencyKey = null, string? rateLimitKey = null) =>
         new(name, "{\"To\":\"p1\",\"Count\":1}", queue, maxAttempts: maxAttempts, concurrencyKey: concurrencyKey, rateLimitKey: rateLimitKey);

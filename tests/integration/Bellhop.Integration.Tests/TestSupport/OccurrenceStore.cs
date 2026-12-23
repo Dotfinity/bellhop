@@ -1,6 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 
 namespace Bellhop.Tests.TestSupport;
@@ -150,7 +151,7 @@ internal sealed class OccurrenceStore
     public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingAsync(string node = "node-b", int maxCount = 100) =>
         Store.StartWaitingOccurrencesAsync(maxCount, node, Ct);
 
-    public Task<IReadOnlyList<RecurringOccurrence>> OccurrencesAsync(string name) => Store.GetOccurrencesAsync(name, Ct);
+    public Task<IReadOnlyList<RecurringOccurrence>> OccurrencesAsync(string name) => Store.AllOccurrencesAsync(name, Ct);
 
     /// <summary>Every job the store holds, in the order it stored them.</summary>
     public Task<IReadOnlyList<JobInfo>> JobsAsync() => KeyHolders.AllJobsAsync(Memory);

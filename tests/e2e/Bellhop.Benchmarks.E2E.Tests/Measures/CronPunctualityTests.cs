@@ -54,7 +54,7 @@ public sealed class CronPunctualityTests
         await Task.Delay(sizes.CronWindow + _pastTheWindow, time, ct);
 
         var store = node.Services.GetRequiredService<IJobStore>();
-        var occurrences = await store.GetOccurrencesAsync(_recurringName, ct);
+        var occurrences = (await store.GetOccurrencesAsync(_recurringName, int.MaxValue, ct)).Select(run => run.Occurrence).ToList();
         var windowJobs = occurrences
             .Where(o => o.JobId is not null && o.ScheduledFor >= windowStart && o.ScheduledFor < windowEnd)
             .Select(o => o.JobId!)

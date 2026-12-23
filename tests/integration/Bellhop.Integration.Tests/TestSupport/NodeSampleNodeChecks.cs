@@ -1,4 +1,5 @@
 using Bellhop.Nodes;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Storage.Conformance;
 using Microsoft.Extensions.Logging;
@@ -29,7 +30,7 @@ internal static class NodeSampleNodeChecks
         await NodeSampling.RunIntervalsAsync(node, 4);
 
         node.Store.SampleWrites.Should().Be(4, "the store saw exactly one write per interval");
-        (await store.Store.GetNodeSamplesAsync(start, Ct)).Where(s => s.Node == node.Id).Select(s => s.TakenAt)
+        (await store.Store.AllNodeSamplesAsync(start, Ct)).Where(s => s.Node == node.Id).Select(s => s.TakenAt)
             .Should().Equal(Enumerable.Range(1, 4).Select(i => start + (i * interval)), "each write stored one sample, of its interval");
     }
 
@@ -132,5 +133,5 @@ internal static class NodeSampleNodeChecks
 
     /// <summary>When each seeded sample still stored was taken, oldest first; none was taken more than a year before <paramref name="start"/>.</summary>
     private static async Task<IReadOnlyList<DateTimeOffset>> SeededAsync(IJobStore store, DateTimeOffset start) =>
-        [.. (await store.GetNodeSamplesAsync(start.AddYears(-1), Ct)).Where(s => s.Node == _seeded).Select(s => s.TakenAt)];
+        [.. (await store.AllNodeSamplesAsync(start.AddYears(-1), Ct)).Where(s => s.Node == _seeded).Select(s => s.TakenAt)];
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Bellhop.Jobs;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 
 namespace Bellhop.Dashboard.Tests.TestSupport;
@@ -50,7 +51,7 @@ internal sealed class StoreSnapshot
         foreach (var job in (await store.GetRecurringJobsAsync(Ct)).OrderBy(j => j.Name, StringComparer.Ordinal))
         {
             lines.Add("recurring " + Serialize(job));
-            lines.Add("occurrences " + Serialize(await store.GetOccurrencesAsync(job.Name, Ct)));
+            lines.Add("occurrences " + Serialize(await store.AllOccurrencesAsync(job.Name, Ct)));
             lines.Add("outcome " + Serialize(await store.LastOutcomeAsync(job.Name, Ct)));
         }
 
@@ -73,7 +74,7 @@ internal sealed class StoreSnapshot
             lines.Add($"index {index} {value}: {string.Join(",", ids.Select(i => i.Value))}");
         }
 
-        foreach (var key in await store.GetApiKeysAsync(Ct))
+        foreach (var key in await store.AllApiKeysAsync(Ct))
         {
             lines.Add("api key " + Serialize(key));
         }

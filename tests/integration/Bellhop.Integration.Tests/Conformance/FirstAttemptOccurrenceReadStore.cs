@@ -11,9 +11,9 @@ namespace Bellhop.Tests.Conformance;
 /// </summary>
 internal sealed class FirstAttemptOccurrenceReadStore(IJobStore inner) : ForwardingJobStore(inner)
 {
-    public override async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    public override async Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
     {
-        var runs = await base.GetLatestOccurrencesAsync(recurringJobName, maxCount, ct);
+        var runs = await base.GetOccurrencesAsync(recurringJobName, maxCount, ct);
         var read = new List<RecurringOccurrenceRun>(runs.Count);
         foreach (var run in runs)
         {

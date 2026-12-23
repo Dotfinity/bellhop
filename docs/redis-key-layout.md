@@ -317,7 +317,6 @@ How the occurrences are kept and read:
 - The occurrences hash is never trimmed, so it grows by an entry with every occurrence, about 525,000 a year for a job that runs every minute.
 - The recurring scripts enter each occurrence they create in `recurring:<name>:occurrence-ids` in the same step, scored by its id, and `recreate-run` enters the occurrence whose record it writes again. Nothing removes the ids, as nothing removes the records.
 - A read of the job's latest occurrences is one `ZRANGE` by rank of the newest ids and one HMGET of their records, never the whole hash. The dashboard's history makes it on each refresh of the job's page.
-- A full read of the occurrences, GetOccurrencesAsync, still loads the hash whole with HGETALL, as its contract asks for every occurrence. No dashboard page or duty makes it.
 
 <details markdown="1">
 <summary>Occurrences on a store written by an earlier build of layout version 1</summary>
@@ -629,7 +628,7 @@ Each write is one step:
 - `revoke-api-key` reads the name's hash and its record, and replaces the record's state, Active to Revoked.
 - `expire-api-keys` reads the members of `api-keys:expiring` scored up to the time the calling node gives, marks each Active one Expired and takes them out. The set holds only Active keys that expire, so the call reads neither a key that never expires nor a revoked or expired one.
 
-A lookup by hash is one HGET of the records hash. The list is one HGETALL of it, one consistent state, which the store orders by name, ordinally.
+A lookup by hash is one HGET of the records hash. No read takes every key: the API keys page reads its own dashboard's.
 
 A reset takes the keys with the rest of the store. They stop authenticating, and operators create new ones; nodes keep no copy to write back.
 

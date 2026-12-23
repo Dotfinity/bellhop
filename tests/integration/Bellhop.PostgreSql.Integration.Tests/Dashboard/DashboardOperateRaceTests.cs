@@ -3,6 +3,7 @@ using System.Text.Json;
 using Bellhop.Dashboard.Tests.TestSupport;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Npgsql;
 
@@ -94,7 +95,7 @@ public sealed class DashboardOperateRaceTests(PostgresServer server)
 
         worker.Logged("RecurringWriteLost").Any(e => Equals(e.Value("Write"), "trigger"))
             .Should().Be(actionFirst, "the trigger's compare-and-set loses exactly when the action's write landed first");
-        var occurrences = await api.Store.GetOccurrencesAsync(_raced, Ct);
+        var occurrences = await api.Store.AllOccurrencesAsync(_raced, Ct);
         occurrences.GroupBy(o => o.ScheduledFor).Should().OnlyContain(g => g.Count() == 1, "no due instant gets two occurrences (INV-203)");
         occurrences.Select(o => o.ScheduledFor).Should().Equal(
             actionFirst ? [] : [due],

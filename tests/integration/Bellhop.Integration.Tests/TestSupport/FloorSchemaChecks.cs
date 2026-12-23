@@ -129,7 +129,7 @@ internal static class FloorSchemaChecks
         (await store.GetSeenNodePageAsync(since, since, null, 1, Ct)).Select(n => n.Node).Should().Equal("client-1");
         (await store.GetSeenNodePageAsync(since, since, "client-1", 10, Ct)).Select(n => n.Node).Should().Equal("worker-1");
         (await store.GetSeenNodePageAsync(since, null, null, 10, Ct)).Select(n => n.Node).Should().Equal("worker-1");
-        (await store.GetSamplesOfNodesAsync(since, ["client-1", "worker-1", "client-old", "worker-old"], Ct)).Select(n => n.Node)
+        (await store.GetNodeSamplesAsync(since, ["client-1", "worker-1", "client-old", "worker-old"], Ct)).Select(n => n.Node)
             .Should().BeEquivalentTo(["client-1", "worker-1"], "the old samples are removed and the new ones read");
 
         (await store.GetQueuesAsync(null, 1, Ct)).Select(q => (q.Name, q.Depth)).Should().Equal((_queue, 2L));

@@ -4,6 +4,7 @@ using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Tests.Health;
 using Bellhop.Tests.Scheduling;
@@ -168,8 +169,8 @@ public sealed class NamespaceHostTests
             await b.RunTriggersAsync();
 
             (await orders.RecurringAsync("weekly-report")).Should().Be(weekly, "B's nodes neither orphan nor trigger A's job while A's nodes are down");
-            (await orders.GetOccurrencesAsync("weekly-report", Ct)).Should().BeEmpty();
-            (await billing.GetOccurrencesAsync("daily-digest", Ct)).Should().NotBeEmpty("B's own job ran at 10:00");
+            (await orders.AllOccurrencesAsync("weekly-report", Ct)).Should().BeEmpty();
+            (await billing.AllOccurrencesAsync("daily-digest", Ct)).Should().NotBeEmpty("B's own job ran at 10:00");
             b.Logged("RecurringJobRemoved").Concat(b.Logged("RecurringJobOrphaned")).Should().BeEmpty();
 
             a = await StartRecurringAsync(orders, "orders", DeclareWeekly, running);

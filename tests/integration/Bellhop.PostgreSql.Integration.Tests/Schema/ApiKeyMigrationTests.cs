@@ -2,6 +2,7 @@ using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.PostgreSql.Schema;
 using Bellhop.PostgreSql.Tests.TestSupport;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 
 namespace Bellhop.PostgreSql.Tests.Schema;
@@ -33,7 +34,7 @@ public sealed class ApiKeyMigrationTests(PostgresServer server)
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(old, Ct))!.State.Should().Be(JobState.Enqueued, "the old job reads as it was");
-        (await store.GetApiKeysAsync(Ct)).Should().BeEmpty("the keys' table is added empty");
+        (await store.AllApiKeysAsync(Ct)).Should().BeEmpty("the keys' table is added empty");
 
         var before = await db.SnapshotAsync();
         (await store.MigrateAsync(Ct)).Should().BeEmpty();
@@ -46,7 +47,7 @@ public sealed class ApiKeyMigrationTests(PostgresServer server)
         var found = (await store.FindApiKeyAsync(Hash('a'), Ct))!;
         found.Name.Should().Be("deploy");
         found.Dashboard.Should().Be("/jobs", "the migration adds the column the key's dashboard is kept in");
-        (await store.ForNamespace("billing").GetApiKeysAsync(Ct)).Should().BeEmpty("another namespace holds none of the default's keys");
+        (await store.ForNamespace("billing").AllApiKeysAsync(Ct)).Should().BeEmpty("another namespace holds none of the default's keys");
         (await store.ForNamespace("billing").CreateApiKeyAsync(Key("deploy", 'a'), Ct))
             .Should().BeTrue("a name and a hash are held per namespace");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.api_keys")).Should().Be(2);

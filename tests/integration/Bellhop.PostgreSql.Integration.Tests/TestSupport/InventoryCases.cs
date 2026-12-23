@@ -150,7 +150,7 @@ internal static class InventoryCases
         new("nodes page's samples", async scope =>
         {
             var nodes = await scope.ColumnAsync<string>(new InventoryStatement(Sql.GetSeenNodePage, p => SeenNodes(p, scope.Anchor, samples: true, after: null)));
-            return new InventoryStatement(Sql.GetSamplesOfNodes, p =>
+            return new InventoryStatement(Sql.GetNodeSamples, p =>
             {
                 Add(p, "since", NpgsqlDbType.TimestampTz, scope.Anchor - _day);
                 Add(p, "nodes", NpgsqlDbType.Array | NpgsqlDbType.Text, nodes.Take(25).ToArray());
@@ -172,8 +172,8 @@ internal static class InventoryCases
             return new InventoryStatement(Sql.GetLastOutcomes, p => Add(p, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, names.Take(100).ToArray()));
         }) { Returns = 100, MaxRows = 200 },
         new("recurring job by name", _ => Statement(Sql.GetRecurringJob, p => Add(p, "name", NpgsqlDbType.Text, "recurring-01000"))) { Returns = 1, MaxRows = 50 },
-        new("recurring history", _ => Statement(Sql.GetLatestOccurrences, p => History(p, "recurring-01000"))) { Returns = 1, MaxRows = 150 },
-        new("recurring history of a job with 20,000 occurrences", _ => Statement(Sql.GetLatestOccurrences, p => History(p, InventorySeed.BusyRecurringJob))) { Returns = 50, MaxRows = 400 },
+        new("recurring history", _ => Statement(Sql.GetOccurrences, p => History(p, "recurring-01000"))) { Returns = 1, MaxRows = 150 },
+        new("recurring history of a job with 20,000 occurrences", _ => Statement(Sql.GetOccurrences, p => History(p, InventorySeed.BusyRecurringJob))) { Returns = 50, MaxRows = 400 },
 
         // The tags page.
         new("tags page", _ => Statement(Sql.GetTagSummaries, p => Page(p, null, 100, "size")))

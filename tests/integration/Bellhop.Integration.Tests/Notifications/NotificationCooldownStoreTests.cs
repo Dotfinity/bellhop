@@ -1,4 +1,5 @@
 using Bellhop.Notifications;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using Bellhop.Storage.Conformance;
 using Microsoft.Extensions.Time.Testing;
@@ -60,7 +61,7 @@ public sealed class NotificationCooldownStoreTests : NotificationCooldownConform
 
         var digest = (await NotificationCooldownStoreChecks.DigestsAsync(store, lease)).Should().ContainSingle("only the ended rule cooldown is digested").Subject;
         NotificationCooldownStoreChecks.ExpectDigest(digest, "dead-letters", 1, 1, "b");
-        (await store.GetNotificationDeliveriesAsync(0, 100, Ct)).Select(Kind).Should().Equal(
+        (await store.AllDeliveriesAsync(Ct)).Select(Kind).Should().Equal(
             nameof(NotificationDeliveryState.Sent),
             NotificationCooldownStoreChecks.Capped,
             NotificationCooldownStoreChecks.Pending,

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance.Checks;
 using Bellhop.Storage;
 using static Bellhop.Tests.Scheduling.ScheduleTesting;
 
@@ -153,7 +154,7 @@ public sealed class RecurringInterleavingTests
 
         var job = (await world.Memory.RecurringAsync(_job))!;
         (job.State, job.NextRunAt).Should().Be((RecurringJobState.Paused, _two.AddDays(1)));
-        (await world.Memory.GetOccurrencesAsync(_job, Ct)).Should().ContainSingle()
+        (await world.Memory.AllOccurrencesAsync(_job, Ct)).Should().ContainSingle()
             .Which.Should().Match<RecurringOccurrence>(o => o.ScheduledFor == _two && o.State == RecurringOccurrenceState.Started);
         (await world.Memory.GetRecurringMissesAsync(0, 10, Ct)).Should().BeEmpty("the 02:00 instant was run on time, 2 s late");
     }
@@ -175,7 +176,7 @@ public sealed class RecurringInterleavingTests
         await world.Of(_declaring, hooked: true).TriggerAsync(Ct);
 
         (await world.Memory.RecurringAsync(_job))!.State.Should().Be(RecurringJobState.Paused);
-        (await world.Memory.GetOccurrencesAsync(_job, Ct)).Should().BeEmpty();
+        (await world.Memory.AllOccurrencesAsync(_job, Ct)).Should().BeEmpty();
         var miss = (await world.Memory.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Subject;
         (miss.FirstMissed, miss.DroppedBy).Should().Be((_two, (RecurringMissDropReason?)RecurringMissDropReason.Paused));
         world.Hooked.RecurringWrites.Should().ContainSingle().Which.Landed.Should().BeFalse("the trigger's only write lost, and its reread found nothing to trigger");
@@ -345,7 +346,7 @@ public sealed class RecurringInterleavingTests
         {
             IJobStore store = Memory;
             var job = await store.RecurringAsync(_job);
-            var occurrences = (await store.GetOccurrencesAsync(_job, Ct)).Select(o => $"{o.ScheduledFor:O} {o.State} {o.SkipReason}");
+            var occurrences = (await store.AllOccurrencesAsync(_job, Ct)).Select(o => $"{o.ScheduledFor:O} {o.State} {o.SkipReason}");
             var misses = (await store.GetRecurringMissesAsync(0, 100, Ct)).Select(m =>
                 string.Create(CultureInfo.InvariantCulture, $"{m.FirstMissed:O}..{m.LastMissed:O} x{m.MissedCount}, {m.DroppedCount} dropped by {m.DroppedBy}, {string.Join(",", m.Occurrences.Select(o => o.State))}"));
             var maintenance = (await store.GetProcessingControlsAsync(Ct)).MaintenanceOn;
@@ -356,7 +357,7 @@ public sealed class RecurringInterleavingTests
         public async Task CheckAsync(string what)
         {
             IJobStore store = Memory;
-            (await store.GetOccurrencesAsync(_job, Ct)).Select(o => o.ScheduledFor).Should().OnlyHaveUniqueItems(what);
+            (await store.AllOccurrencesAsync(_job, Ct)).Select(o => o.ScheduledFor).Should().OnlyHaveUniqueItems(what);
             var recorded = (await store.GetRecurringMissesAsync(0, 100, Ct))
                 .SelectMany(m => Enumerable.Range(0, (int)m.MissedCount).Select(i => m.FirstMissed.AddDays(i)));
             recorded.Should().OnlyHaveUniqueItems($"{what}: no instant of the daily job is recorded twice");
