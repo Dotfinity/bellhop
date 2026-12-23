@@ -143,7 +143,7 @@ The table follows these conventions:
 | `<prefix>{_shared}{<namespace>}:api-keys` | hash | the namespace's dashboard API keys, in every state, never removed: field a key's hash (64 lowercase hexadecimal digits, as given), value its record, as "Dashboard API keys" below lays it out | the create-api-key and revoke-api-key scripts |
 | `<prefix>{_shared}{<namespace>}:api-key-names` | hash | the names of the namespace's dashboard API keys, in every state, never removed: field a key's name, as it is; value its key hash | the create-api-key script |
 | `<prefix>{_shared}{<namespace>}:api-keys:by-dashboard:<dashboard>` | sorted set | members: the names of the keys created on the dashboard with the path, each scored 0, in byte order, never removed; the API keys page reads it by rank, so it reads no other dashboard's key | the create-api-key script |
-| `<prefix>{_shared}{<namespace>}:api-keys:expiring` | sorted set | the namespace's Active dashboard API keys that have an expiry; members: their key hashes; score: the expiry. A key leaves it when it is revoked | the create-api-key and revoke-api-key scripts |
+| `<prefix>{_shared}{<namespace>}:api-keys:expiring` | sorted set | the namespace's Active dashboard API keys that have an expiry; members: their key hashes; score: the expiry. A key leaves it when a revoke ends it | the create-api-key and revoke-api-key scripts |
 | `<prefix>{_shared}{<namespace>}:node-samples` | hash | the namespace's node metrics samples, kept until a worker node removes them: field a sample's name, its time and its node (`<time>:<node>`, the node as it is), value its record, as "Node samples" below lays it out | the write-node-sample and remove-node-samples scripts |
 | `<prefix>{_shared}{<namespace>}:node-samples:by-time` | sorted set | the names of the namespace's node samples; score: when each was taken | the write-node-sample and remove-node-samples scripts |
 | `<prefix>{_shared}{<namespace>}:node-samples:by-node` | sorted set | members: the ids of the nodes with samples; score: when the node's latest sample was taken; the nodes page reads the nodes seen in its window from it | the write-node-sample and remove-node-samples scripts |
@@ -625,7 +625,7 @@ The times are the calling node's, as the store contract gives them, not the serv
 Each write is one step:
 
 - `create-api-key` checks the names hash and the records hash and writes both, with the key's place in `api-keys:expiring` when it has an expiry. So of two creates with one name or one hash, only one stores its key.
-- `revoke-api-key` reads the name's hash, its record and its expiry in `api-keys:expiring`, and replaces the record's state, Active to Revoked, unless the expiry is at or before the time the calling node gives.
+- `revoke-api-key` reads the name's hash, its record and its expiry in `api-keys:expiring`, and replaces the record's state: Active to Revoked, or to Expired when the expiry is at or before the time the calling node gives.
 
 A lookup by hash is one HGET of the records hash. No read takes every key: the API keys page reads its own dashboard's.
 

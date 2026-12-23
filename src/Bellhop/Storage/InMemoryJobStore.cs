@@ -1870,13 +1870,9 @@ public sealed class InMemoryJobStore : IJobStore
                 return Task.FromResult(ApiKeyRevocationOutcome.NotFound);
             }
 
-            if (key.StateAt(now) != ApiKeyState.Active)
-            {
-                return Task.FromResult(ApiKeyRevocationOutcome.NotActive);
-            }
-
-            _apiKeys[name] = WithState(key, ApiKeyState.Revoked);
-            return Task.FromResult(ApiKeyRevocationOutcome.Revoked);
+            var state = key.StateAt(now);
+            _apiKeys[name] = WithState(key, state == ApiKeyState.Active ? ApiKeyState.Revoked : state);
+            return Task.FromResult(state == ApiKeyState.Active ? ApiKeyRevocationOutcome.Revoked : ApiKeyRevocationOutcome.NotActive);
         }
     }
 

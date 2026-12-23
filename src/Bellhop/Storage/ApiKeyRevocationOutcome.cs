@@ -7,7 +7,7 @@ public enum ApiKeyRevocationOutcome
     /// <summary>The key was active and is now revoked.</summary>
     Revoked = 0,
 
-    /// <summary>The key is revoked or expired already, and stays as it was.</summary>
+    /// <summary>The key was revoked or had expired already.</summary>
     NotActive = 1,
 
     /// <summary>The namespace holds no key with the name; nothing changed.</summary>

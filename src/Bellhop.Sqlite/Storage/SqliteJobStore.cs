@@ -1817,7 +1817,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
                 // The statement's own @now is the store's clock; the expiry is judged by the caller's.
                 AddTime(revoke.Parameters, "revoked_at", now);
-                if (await revoke.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1)
+                if (await ReadFirstValueAsync(revoke, static r => (ApiKeyState)r.GetInt32(0), ct).ConfigureAwait(false) == ApiKeyState.Revoked)
                 {
                     return ApiKeyRevocationOutcome.Revoked;
                 }

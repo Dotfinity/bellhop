@@ -1947,13 +1947,14 @@ internal sealed class StoreSql
         // again, so only one of them changes an active key. Both parts read one snapshot, so a key the update could not
         // see is not found either.
         RevokeApiKey = $"""
-            WITH revoked AS (
-                UPDATE {s}.api_keys SET state = {Number(ApiKeyState.Revoked)}
-                WHERE namespace = @namespace AND name = @name AND state = {activeKey} AND (expires_at IS NULL OR expires_at > @now)
-                RETURNING 1
+            WITH ended AS (
+                UPDATE {s}.api_keys
+                SET state = CASE WHEN expires_at <= @now THEN {Number(ApiKeyState.Expired)} ELSE {Number(ApiKeyState.Revoked)} END
+                WHERE namespace = @namespace AND name = @name AND state = {activeKey}
+                RETURNING state
             )
             SELECT CASE
-                WHEN EXISTS (SELECT 1 FROM revoked) THEN {Number(ApiKeyRevocationOutcome.Revoked)}
+                WHEN EXISTS (SELECT 1 FROM ended WHERE state = {Number(ApiKeyState.Revoked)}) THEN {Number(ApiKeyRevocationOutcome.Revoked)}
                 WHEN EXISTS (SELECT 1 FROM {s}.api_keys WHERE namespace = @namespace AND name = @name)
                     THEN {Number(ApiKeyRevocationOutcome.NotActive)}
                 ELSE {Number(ApiKeyRevocationOutcome.NotFound)} END

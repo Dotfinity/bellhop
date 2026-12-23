@@ -121,6 +121,7 @@ public sealed class DashboardApiKeyRevokeTests
         }
 
         (await app.ListedStateAsync("expired")).Should().Be("expired", "it is not recorded as revoked");
+        (await app.StoredAsync()).Single(k => k.Name == "expired").State.Should().Be(ApiKeyState.Expired, "a node whose clock is behind refuses it too");
         (await app.ListedStateAsync("revoked")).Should().Be("revoked");
         app.App.Logged("DashboardActionPerformed").Where(e => Equals(e.Value("Action"), "revoke API key")).Skip(1)
             .Should().HaveCount(3).And.OnlyContain(e => Equals(e.Value("Result"), "already revoked or expired"));

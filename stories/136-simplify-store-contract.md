@@ -72,10 +72,19 @@ Status: in progress
    invalid job names the parameter `write`.
 6. **`ExpireApiKeysAsync` is gone: a key is expired once its date has passed (`ApiKeyInfo.StateAt`).** Requests already decided so;
    the mark only fed the key list, and reading the list wrote to the store.
-   - `RevokeApiKeyAsync` takes the calling node's time, so a key past its expiry is still never recorded as revoked. One atomic
-     step decides, where the dashboard made two calls.
+   - `RevokeApiKeyAsync` takes the calling node's time and ends an active key for good: as Revoked, or as Expired when its
+     expiry has passed. One atomic step decides, where the dashboard made two calls. The first version wrote nothing for an
+     expired key, so a node whose clock was behind still accepted a key an operator had just revoked; a security review of
+     the commit found it.
    - A key an earlier release marked Expired still reads as expired. An earlier release running beside this one still marks.
    - Expiry is no longer final when a node's clock is set back: the list then shows the key active again, as requests with a
      key nobody had listed since its expiry always did.
    - The SQL index `api_keys_expiring` has no reader left. Removing it needs a migration, so it waits for the next one. Redis
      lost its one script that read a set without a limit; the revoke reads the expiry from `api-keys:expiring`.
+
+### Stopped
+
+- **`RemoveExpiredJobsAsync` and `RemoveExpiredBatchesAsync` stay two members.** In one call, a failure of the batches after the
+  jobs committed would lose the answer, and a node logs each job retention removed exactly once. A call that takes batches only
+  when no job has expired would never reach them on a store where jobs expire all the time. So nothing joins them either: the
+  removals of misses and of node samples stay as they are.

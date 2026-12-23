@@ -10,6 +10,6 @@ public enum ApiKeyState
     /// <summary>An operator revoked it (<see cref="IJobStore.RevokeApiKeyAsync"/>).</summary>
     Revoked = 1,
 
-    /// <summary>Its expiry passed while it was active (<see cref="ApiKeyInfo.StateAt"/>). Only earlier releases store it.</summary>
+    /// <summary>Its expiry passed while it was active. Stored once an operator revokes it after that; until then <see cref="ApiKeyInfo.StateAt"/> tells.</summary>
     Expired = 2,
 }

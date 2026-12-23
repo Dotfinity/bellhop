@@ -46,7 +46,7 @@ public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "REQ-339")]
     [Trait("Req", "REQ-338")]
     [Trait("Req", "TECH-56")]
-    public async Task AKeyAnEarlierReleaseMarkedExpired_ReadsExpired_AndIsNotRevoked()
+    public async Task AKeyStoredExpired_ReadsExpired_AndIsNotRevoked()
     {
         var store = Scope.CreateStore();
         (await store.CreateApiKeyAsync(Key("marked", 1, _createdAt.AddDays(1)), Ct)).Should().BeTrue();

@@ -2066,10 +2066,11 @@ public interface IJobStore : IJobIndex
     Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct);
 
     /// <summary>
-    /// Marks the dashboard API key named <paramref name="name"/> in the store's namespace <see cref="ApiKeyState.Revoked"/>
-    /// when it is <see cref="ApiKeyState.Active"/> at <paramref name="now"/> (<see cref="ApiKeyInfo.StateAt"/>), and changes
-    /// nothing else. A revoked or expired key stays as it was. The read and the write are one atomic step, so of several
-    /// revocations of one key exactly one answers <see cref="ApiKeyRevocationOutcome.Revoked"/>.
+    /// Ends the dashboard API key named <paramref name="name"/> in the store's namespace when it is
+    /// <see cref="ApiKeyState.Active"/>, and changes nothing else: it becomes <see cref="ApiKeyState.Revoked"/>, or
+    /// <see cref="ApiKeyState.Expired"/> when its expiry is at or before <paramref name="now"/>. Either way the key stays
+    /// ended on every node, also one whose clock is behind. The read and the write are one atomic step, so of several
+    /// revocations of one key at most one answers <see cref="ApiKeyRevocationOutcome.Revoked"/>.
     /// </summary>
     /// <param name="name">The key's name.</param>
     /// <param name="now">Time to judge the expiry by: the calling node's clock, which also decides whether a key authenticates.</param>

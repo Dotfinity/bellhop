@@ -2033,13 +2033,15 @@ internal sealed class StoreSql
         // again and none is removed, so a key the read finds not active answers NotActive, and an active one can only
         // have been created after the update, when it was not there yet.
         RevokeApiKey = $"""
-            UPDATE {s}.api_keys SET state = {Number(ApiKeyState.Revoked)}
-            WHERE namespace = @namespace AND name = @name AND state = {activeKey} AND (expires_at IS NULL OR expires_at > @now);
-            IF @@ROWCOUNT = 1
+            DECLARE @ended int;
+            UPDATE {s}.api_keys
+            SET @ended = state = CASE WHEN expires_at <= @now THEN {Number(ApiKeyState.Expired)} ELSE {Number(ApiKeyState.Revoked)} END
+            WHERE namespace = @namespace AND name = @name AND state = {activeKey};
+            IF @ended = {Number(ApiKeyState.Revoked)}
                 SELECT {Number(ApiKeyRevocationOutcome.Revoked)};
             ELSE
                 SELECT CASE
-                    WHEN EXISTS (SELECT 1 FROM {s}.api_keys WHERE namespace = @namespace AND name = @name AND (state <> {activeKey} OR expires_at <= @now))
+                    WHEN EXISTS (SELECT 1 FROM {s}.api_keys WHERE namespace = @namespace AND name = @name AND state <> {activeKey})
                         THEN {Number(ApiKeyRevocationOutcome.NotActive)}
                     ELSE {Number(ApiKeyRevocationOutcome.NotFound)}
                 END;

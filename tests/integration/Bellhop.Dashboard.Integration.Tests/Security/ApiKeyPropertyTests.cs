@@ -114,10 +114,9 @@ public sealed class ApiKeyPropertyTests
                     status.Should().Be(HttpStatusCode.OK, "{0}: {1}", because, body);
                     using var answer = JsonDocument.Parse(body);
                     answer.RootElement.GetProperty("changed").GetBoolean().Should().Be(target.StateAt(now) == ApiKeyState.Active, because);
-                    if (target.StateAt(now) == ApiKeyState.Active)
-                    {
-                        target.State = ApiKeyState.Revoked;
-                    }
+
+                    // A revoke ends an active key for good, as expired when its expiry has passed.
+                    target.State = target.StateAt(now) == ApiKeyState.Active ? ApiKeyState.Revoked : target.StateAt(now);
 
                     break;
                 }

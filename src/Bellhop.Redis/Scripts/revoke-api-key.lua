@@ -1,5 +1,5 @@
--- Marks the dashboard API key with a name Revoked while it is Active and its expiry has not come; a revoked or expired key
--- stays as it is. A record starts with its state and a colon, '0:' for Active.
+-- Ends the dashboard API key with a name while it is Active: Revoked, or Expired when its expiry has come; a revoked or
+-- expired key stays as it is. A record starts with its state and a colon, '0:' for Active.
 -- KEYS[1] the namespace's API key records, KEYS[2] its API key names, KEYS[3] its Active keys that expire.
 -- ARGV[1] the call's time; ARGV[2] the name; ARGV[3] the time to judge the expiry by, given by the calling node.
 -- Returns 'revoked', 'not-active', or 'not-found' when the namespace holds no key with the name.
@@ -19,10 +19,7 @@ if string.sub(record, 1, 2) ~= '0:' then
 end
 
 local expiry = redis.call('ZSCORE', KEYS[3], hash)
-if expiry and tonumber(expiry) <= tonumber(ARGV[3]) then
-  return 'not-active'
-end
-
-redis.call('HSET', KEYS[1], hash, '1' .. string.sub(record, 2))
+local expired = expiry and tonumber(expiry) <= tonumber(ARGV[3])
+redis.call('HSET', KEYS[1], hash, (expired and '2' or '1') .. string.sub(record, 2))
 redis.call('ZREM', KEYS[3], hash)
-return 'revoked'
+return expired and 'not-active' or 'revoked'

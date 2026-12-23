@@ -229,9 +229,9 @@ internal static class ApiKeyStoreChecks
         async Task RevokeAsync(string name, DateTimeOffset at, ApiKeyRevocationOutcome outcome, string because)
         {
             (await store.RevokeApiKeyAsync(name, at, Ct)).Should().Be(outcome, because);
-            if (outcome == ApiKeyRevocationOutcome.Revoked)
+            if (expected.TryGetValue(name, out var held) && held.State == ApiKeyState.Active)
             {
-                expected[name] = Stored(keys.Single(k => k.Name == name), ApiKeyState.Revoked);
+                expected[name] = WithState(held, outcome == ApiKeyRevocationOutcome.Revoked ? ApiKeyState.Revoked : ApiKeyState.Expired);
             }
 
             ShouldMatchAll(await store.AllApiKeysAsync(Ct), [.. expected.Values], resolution, $"the keys after: {because}");
@@ -241,13 +241,14 @@ internal static class ApiKeyStoreChecks
         await RevokeAsync("later", now, ApiKeyRevocationOutcome.NotActive, "a revoked key is not active, and stays revoked");
         await RevokeAsync("later", now.AddYears(100), ApiKeyRevocationOutcome.NotActive, "a revoked key stays revoked once its expiry has passed");
         await RevokeAsync("missing", now, ApiKeyRevocationOutcome.NotFound, "no key has the name");
-        await RevokeAsync("past", now, ApiKeyRevocationOutcome.NotActive, "a key past its expiry has expired, and is not recorded as revoked");
+        await RevokeAsync("past", now, ApiKeyRevocationOutcome.NotActive, "a key past its expiry has expired, and is stored as that, not as revoked");
 
         // The same instant in another offset: expiries are compared as instants.
         await RevokeAsync("exact", now.ToOffset(TimeSpan.FromHours(3)), ApiKeyRevocationOutcome.NotActive, "a key expires at the very instant of its expiry");
         await RevokeAsync("after", now, ApiKeyRevocationOutcome.Revoked, "a key is active until one resolution step before its expiry");
         await RevokeAsync("never", now.AddYears(100), ApiKeyRevocationOutcome.Revoked, "a key that never expires is active however late");
-        (await store.AllApiKeysAsync(Ct)).Select(k => (k.Name, k.StateAt(now))).Should().Equal(
+        await RevokeAsync("past", _at, ApiKeyRevocationOutcome.NotActive, "a key ended as expired stays so for a node whose clock is behind");
+        (await store.AllApiKeysAsync(Ct)).Select(k => (k.Name, k.StateAt(_at))).Should().Equal(
             ("after", ApiKeyState.Revoked), ("exact", ApiKeyState.Expired), ("later", ApiKeyState.Revoked), ("never", ApiKeyState.Revoked), ("past", ApiKeyState.Expired));
     }
 
@@ -369,9 +370,9 @@ internal static class ApiKeyStoreChecks
                         : held.StateAt(now) == ApiKeyState.Active ? ApiKeyRevocationOutcome.Revoked
                         : ApiKeyRevocationOutcome.NotActive;
                     (await store.RevokeApiKeyAsync(name, now, Ct)).Should().Be(outcome, "step {0}: a revoke of {1}", step, name);
-                    if (outcome == ApiKeyRevocationOutcome.Revoked)
+                    if (held?.State == ApiKeyState.Active)
                     {
-                        model[name] = WithState(held!, ApiKeyState.Revoked);
+                        model[name] = WithState(held, outcome == ApiKeyRevocationOutcome.Revoked ? ApiKeyState.Revoked : ApiKeyState.Expired);
                     }
 
                     Saw(outcome switch

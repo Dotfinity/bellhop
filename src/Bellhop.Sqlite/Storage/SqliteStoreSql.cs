@@ -1188,8 +1188,10 @@ internal sealed class SqliteStoreSql
         FindApiKeyByName = $"SELECT {ApiKeyColumns} FROM {ApiKeys} WHERE namespace = @namespace AND name = @name";
 
         RevokeApiKey = $"""
-            UPDATE {ApiKeys} SET state = {Number(ApiKeyState.Revoked)}
-            WHERE namespace = @namespace AND name = @name AND state = {keyActive} AND (expires_at IS NULL OR expires_at > @revoked_at)
+            UPDATE {ApiKeys}
+            SET state = CASE WHEN expires_at <= @revoked_at THEN {Number(ApiKeyState.Expired)} ELSE {Number(ApiKeyState.Revoked)} END
+            WHERE namespace = @namespace AND name = @name AND state = {keyActive}
+            RETURNING state
             """;
 
         ApiKeyExists = $"SELECT EXISTS (SELECT 1 FROM {ApiKeys} WHERE namespace = @namespace AND name = @name)";
