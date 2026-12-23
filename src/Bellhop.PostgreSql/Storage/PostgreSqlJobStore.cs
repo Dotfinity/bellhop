@@ -1217,20 +1217,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        if (!await TableExistsAsync(connection, _sql.RecurringJobsTable, ct).ConfigureAwait(false))
-        {
-            return [];
-        }
-
-        await using var command = Command(_sql.GetRecurringJobs, connection);
-        return await ReadAllAsync(command, StoreRows.ReadRecurringJob<PgRows>, ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     public async Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct)
     {
         StorePages.ValidateRecurringJobName(name);
@@ -1243,16 +1229,26 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One statement through the index of recurring jobs by namespace and name. Names are compared by Unicode code point,
-    /// as the "C" collation orders their UTF-8 bytes.
+    /// One statement; a page's reads the index of recurring jobs by namespace and name. Names are compared by Unicode code
+    /// point, as the "C" collation orders their UTF-8 bytes.
     /// </remarks>
-    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct)
     {
         StorePages.ValidateRecurringJobPage(after, maxCount);
         ct.ThrowIfCancellationRequested();
-        await using var command = Command(_sql.GetRecurringJobPage);
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        if (maxCount is null && !await TableExistsAsync(connection, _sql.RecurringJobsTable, ct).ConfigureAwait(false))
+        {
+            return [];
+        }
+
+        await using var command = Command(maxCount is null ? _sql.GetRecurringJobs : _sql.GetRecurringJobPage, connection);
         Add(command.Parameters, "after", NpgsqlDbType.Text, after);
-        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        if (maxCount is { } max)
+        {
+            Add(command.Parameters, "max_count", NpgsqlDbType.Integer, max);
+        }
+
         return await ReadAllAsync(command, StoreRows.ReadRecurringJob<PgRows>, ct).ConfigureAwait(false);
     }
 

@@ -755,53 +755,43 @@ public interface IJobStore : IJobIndex
     Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct);
 
     /// <summary>
-    /// Reads every recurring job of the store's namespace, of every origin and state, ordered by name. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// A starting node calls it before migrating, to check recurring job names, so it must work at every schema version
-    /// the node accepts or migrates from: each job's name and origin are kept by every version. A store with no Bellhop
-    /// schema yet returns an empty list rather than fail.
-    /// </remarks>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The recurring jobs as they are now, each with its current version; empty when there are none.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct);
-
-    /// <summary>
-    /// Reads one page of the store namespace's recurring jobs, of every origin and state: those whose name follows
-    /// <paramref name="after"/>, ascending by name, at most <paramref name="maxCount"/> of them. Changes nothing.
+    /// Reads the store namespace's recurring jobs, of every origin and state, ascending by name: all of them, or one page.
+    /// Changes nothing.
     /// </summary>
     /// <remarks>
     /// <para>
     /// Names are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
     /// point; the two orders differ only where, at the first position two names differ, one holds a character from U+E000
-    /// to U+FFFF and the other one beyond U+FFFF. Every page is read in the same order, and <paramref name="after"/> is
+    /// to U+FFFF and the other one beyond U+FFFF. Every read uses the same order, and <paramref name="after"/> is
     /// compared in it.
     /// </para>
     /// <para>
-    /// The read costs one page however many recurring jobs the store holds, unlike
-    /// <see cref="GetRecurringJobsAsync(CancellationToken)"/>, and needs the store's current schema. While a caller pages
-    /// through, passing the last name of each page as <paramref name="after"/>, a recurring job stored the whole time is
-    /// returned exactly once, in the version current when its page was read; one added or removed meanwhile may or may
-    /// not be.
+    /// A page costs the same however many recurring jobs the store holds. While a caller pages through, passing the last
+    /// name of each page as <paramref name="after"/>, a recurring job stored the whole time is returned exactly once, in
+    /// the version current when its page was read; one added or removed meanwhile may or may not be.
+    /// </para>
+    /// <para>
+    /// A starting node reads every job before it migrates, to check their names, so a read with no
+    /// <paramref name="maxCount"/> must work at every schema version the node accepts or migrates from: each job's name
+    /// and origin are kept by every version. A store with no Bellhop schema yet returns an empty list. A page needs the
+    /// store's current schema.
     /// </para>
     /// </remarks>
-    /// <param name="after">The name the page starts after, or null for the first page. It need not be a stored job's.</param>
-    /// <param name="maxCount">The most jobs to read, 1 to 1000.</param>
+    /// <param name="after">Name the read starts after; null = from the first. It need not be a stored job's.</param>
+    /// <param name="maxCount">Max jobs to read, 1 to 1000; null = every job that follows.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>The recurring jobs, each with its current version; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
     /// <exception cref="ArgumentException"><paramref name="after"/> is not a recurring job name every store can keep. The message never quotes it.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct);
+    Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct);
 
     /// <summary>
     /// Reads the recurring job of the store's namespace named <paramref name="name"/>, of any origin and state, in its
     /// current version, by its name alone: a read whose cost does not grow with the recurring jobs stored. Changes nothing.
     /// </summary>
     /// <remarks>
-    /// It reads the job as <see cref="GetRecurringJobsAsync(CancellationToken)"/> reads it, and needs the store's current
-    /// schema, as <see cref="GetRecurringJobPageAsync"/> does.
+    /// It reads the job as <see cref="GetRecurringJobsAsync"/> reads it.
     /// </remarks>
     /// <param name="name">The recurring job's name.</param>
     /// <param name="ct">Cancels the call.</param>

@@ -1171,28 +1171,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    /// <remarks>A starting node reads the recurring jobs before it migrates, so a file without the table reads none.</remarks>
-    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        return await ReadAsync<IReadOnlyList<RecurringJobRecord>>(async connection =>
-        {
-            await using (var exists = connection.CreateCommand())
-            {
-                exists.CommandText = SqliteStoreSql.TableExists;
-                Add(exists.Parameters, "name", SqliteType.Text, _sql.RecurringJobsTableName);
-                if (!await ReadSingleAsync(exists, static r => r.GetBoolean(0), ct).ConfigureAwait(false))
-                {
-                    return [];
-                }
-            }
-
-            await using var command = Command(_sql.GetRecurringJobs, connection);
-            return await ReadAllAsync(command, StoreRows.ReadRecurringJob<SqliteRows>, ct).ConfigureAwait(false);
-        }, ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     public async Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct)
     {
         StorePages.ValidateRecurringJobName(name);
@@ -1210,15 +1188,20 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// One statement through the index of recurring jobs by namespace and name. Names are compared by Unicode code point,
     /// as SQLite's BINARY collation orders their UTF-8 bytes.
     /// </remarks>
-    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct)
     {
         StorePages.ValidateRecurringJobPage(after, maxCount);
         ct.ThrowIfCancellationRequested();
-        return await ReadAsync(async connection =>
+        return await ReadAsync<IReadOnlyList<RecurringJobRecord>>(async connection =>
         {
-            await using var command = Command(_sql.GetRecurringJobPage, connection);
+            if (maxCount is null && !await TableExistsAsync(connection, _sql.RecurringJobsTableName, ct).ConfigureAwait(false))
+            {
+                return [];
+            }
+
+            await using var command = Command(_sql.GetRecurringJobs, connection);
             Add(command.Parameters, "after", SqliteType.Text, after);
-            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
+            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount ?? int.MaxValue);
             return await ReadAllAsync(command, StoreRows.ReadRecurringJob<SqliteRows>, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
@@ -2834,17 +2817,20 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         return command.ExecuteScalar() as string;
     }
 
+    private static async Task<bool> TableExistsAsync(SqliteConnection connection, string table, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = SqliteStoreSql.TableExists;
+        Add(command.Parameters, "name", SqliteType.Text, table);
+        return await ReadSingleAsync(command, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false);
+    }
+
     /// <summary>The stored schema version; 0 when the version table does not exist yet.</summary>
     private async Task<int> ReadStoredVersionAsync(SqliteConnection connection, CancellationToken ct)
     {
-        await using (var exists = connection.CreateCommand())
+        if (!await TableExistsAsync(connection, _sql.StoreStateTableName, ct).ConfigureAwait(false))
         {
-            exists.CommandText = SqliteStoreSql.TableExists;
-            Add(exists.Parameters, "name", SqliteType.Text, _sql.StoreStateTableName);
-            if (!await ReadSingleAsync(exists, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false))
-            {
-                return 0;
-            }
+            return 0;
         }
 
         await using var command = connection.CreateCommand();

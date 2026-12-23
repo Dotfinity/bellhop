@@ -208,7 +208,7 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => Task.FromResult(TimeSpan.Zero);
 
-    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) => Task.FromResult(RecurringJobs);
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct) => Task.FromResult(RecurringJobs);
 
     public Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct) =>
         Task.FromResult(RecurringJobs.FirstOrDefault(job => string.Equals(job.Name, name, StringComparison.Ordinal)));
@@ -320,9 +320,6 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<NodeSample>>([]);
-
-    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
 
     public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<string, RecurringJobOutcome>>(new Dictionary<string, RecurringJobOutcome>());

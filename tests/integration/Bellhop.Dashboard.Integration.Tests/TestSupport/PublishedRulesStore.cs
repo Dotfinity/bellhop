@@ -114,7 +114,7 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => inner.GetSchedulingLagAsync(ct);
 
-    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) => inner.GetRecurringJobsAsync(ct);
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct) => inner.GetRecurringJobsAsync(after, maxCount, ct);
 
     public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => inner.AddRecurringJobAsync(job, ct);
 
@@ -226,9 +226,6 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
 
     public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
         inner.GetNodeSamplesAsync(since, nodes, ct);
-
-    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>
-        inner.GetRecurringJobPageAsync(after, maxCount, ct);
 
     public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
         inner.GetLastOutcomesAsync(recurringJobNames, ct);

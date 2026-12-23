@@ -216,10 +216,10 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.GetSchedulingLagAsync(ct);
     }
 
-    public virtual Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
+    public virtual Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct)
     {
         Called(nameof(GetRecurringJobsAsync));
-        return Inner.GetRecurringJobsAsync(ct);
+        return Inner.GetRecurringJobsAsync(after, maxCount, ct);
     }
 
     public virtual Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
@@ -566,12 +566,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
     {
         Called(nameof(GetNodeSamplesAsync));
         return Inner.GetNodeSamplesAsync(since, nodes, ct);
-    }
-
-    public virtual Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
-    {
-        Called(nameof(GetRecurringJobPageAsync));
-        return Inner.GetRecurringJobPageAsync(after, maxCount, ct);
     }
 
     public virtual Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct)

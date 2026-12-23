@@ -538,7 +538,7 @@ internal sealed class RecurringJobManager(
 
     private Task<IReadOnlyList<RecurringJobRecord>> ReadAsync(IJobStore store, string action, CancellationToken ct) =>
         CallStoreAsync(
-            async () => await store.GetRecurringJobsAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+            async () => await store.GetRecurringJobsAsync(null, null, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no list from GetRecurringJobsAsync; it must return the recurring jobs."),
             action,
             ct);

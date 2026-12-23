@@ -381,7 +381,7 @@ internal sealed class DisposableJobStore(StoreCapabilities capabilities = StoreC
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => Task.FromResult(TimeSpan.Zero);
 
-    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
 
     public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => Task.FromResult(false);
 
@@ -479,9 +479,6 @@ internal sealed class DisposableJobStore(StoreCapabilities capabilities = StoreC
 
     public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<NodeSample>>([]);
-
-    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
 
     public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<string, RecurringJobOutcome>>(new Dictionary<string, RecurringJobOutcome>());

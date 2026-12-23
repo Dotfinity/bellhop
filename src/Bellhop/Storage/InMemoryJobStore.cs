@@ -981,14 +981,20 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
+    /// <remarks>This store compares names ordinally, by UTF-16 code unit.</remarks>
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct)
     {
+        StorePages.ValidateRecurringJobPage(after, maxCount);
         ct.ThrowIfCancellationRequested();
 
         lock (_shared.Gate)
         {
             return Task.FromResult<IReadOnlyList<RecurringJobRecord>>(
-                _recurring.Values.OrderBy(job => job.Name, StringComparer.Ordinal).ToList());
+                _recurring.Values
+                    .Where(job => after is null || string.CompareOrdinal(job.Name, after) > 0)
+                    .OrderBy(job => job.Name, StringComparer.Ordinal)
+                    .Take(maxCount ?? int.MaxValue)
+                    .ToList());
         }
     }
 
@@ -1001,24 +1007,6 @@ public sealed class InMemoryJobStore : IJobStore
         lock (_shared.Gate)
         {
             return Task.FromResult(_recurring.GetValueOrDefault(name));
-        }
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>This store compares names ordinally, by UTF-16 code unit.</remarks>
-    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
-    {
-        StorePages.ValidateRecurringJobPage(after, maxCount);
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            return Task.FromResult<IReadOnlyList<RecurringJobRecord>>(
-                _recurring.Values
-                    .Where(job => after is null || string.CompareOrdinal(job.Name, after) > 0)
-                    .OrderBy(job => job.Name, StringComparer.Ordinal)
-                    .Take(maxCount)
-                    .ToList());
         }
     }
 

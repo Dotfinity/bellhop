@@ -12,6 +12,10 @@ internal static class StoreReads
     public static async Task<IReadOnlyList<RecurringOccurrence>> AllOccurrencesAsync(this IJobStore store, string recurringJobName, CancellationToken ct) =>
         [.. (await store.GetOccurrencesAsync(recurringJobName, int.MaxValue, ct)).Select(run => run.Occurrence).Reverse()];
 
+    /// <summary>Every recurring job of the store's namespace, by name.</summary>
+    public static Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(this IJobStore store, CancellationToken ct) =>
+        store.GetRecurringJobsAsync(null, null, ct);
+
     /// <summary>Every notification delivery, oldest first.</summary>
     public static async Task<IReadOnlyList<NotificationDelivery>> AllDeliveriesAsync(this IJobStore store, CancellationToken ct) =>
         [.. (await store.GetLatestNotificationDeliveriesAsync(null, int.MaxValue, ct)).Reverse()];

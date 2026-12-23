@@ -820,7 +820,7 @@ public sealed class EnqueueTests
 
         public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => _inner.GetSchedulingLagAsync(ct);
 
-        public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) => _inner.GetRecurringJobsAsync(ct);
+        public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct) => _inner.GetRecurringJobsAsync(after, maxCount, ct);
 
         public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => _inner.AddRecurringJobAsync(job, ct);
 
@@ -918,9 +918,6 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct) =>
             _inner.GetNodeSamplesAsync(since, nodes, ct);
-
-        public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>
-            _inner.GetRecurringJobPageAsync(after, maxCount, ct);
 
         public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
             _inner.GetLastOutcomesAsync(recurringJobNames, ct);

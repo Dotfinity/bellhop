@@ -15,8 +15,10 @@ internal sealed class CursorSkippingStore(IJobStore inner) : ForwardingJobStore(
         DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct) =>
         Skip(after, await base.GetSeenNodePageAsync(heartbeatSince, sampleSince, after, Math.Min(maxCount + 1, 1000), ct), maxCount);
 
-    public override async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>
-        Skip(after, await base.GetRecurringJobPageAsync(after, Math.Min(maxCount + 1, 1000), ct), maxCount);
+    public override async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct) =>
+        maxCount is { } max
+            ? Skip(after, await base.GetRecurringJobsAsync(after, Math.Min(max + 1, 1000), ct), max)
+            : await base.GetRecurringJobsAsync(after, maxCount, ct);
 
     public override async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct) =>
         Skip(after, await base.GetApiKeyPageAsync(dashboard, after, Math.Min(maxCount + 1, 1000), ct), maxCount);

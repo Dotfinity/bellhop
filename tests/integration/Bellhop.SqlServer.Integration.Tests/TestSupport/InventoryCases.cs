@@ -143,11 +143,11 @@ internal static class InventoryCases
         },
 
         // The recurring jobs pages.
-        new("recurring page", _ => Statement(Sql.GetRecurringJobPage, p => Page(p, null, NewJob.MaxNameLength, 101))) { Returns = 101, MaxRows = 200 },
-        new("recurring page, later", _ => Statement(Sql.GetRecurringJobPage, p => Page(p, "recurring-01000", NewJob.MaxNameLength, 101))) { Returns = 101, MaxRows = 200 },
+        new("recurring page", _ => Statement(Sql.GetRecurringJobs, p => Page(p, null, NewJob.MaxNameLength, 101))) { Returns = 101, MaxRows = 200 },
+        new("recurring page, later", _ => Statement(Sql.GetRecurringJobs, p => Page(p, "recurring-01000", NewJob.MaxNameLength, 101))) { Returns = 101, MaxRows = 200 },
         new("recurring page's last outcomes", async scope =>
         {
-            var names = await scope.ColumnAsync<string>(new InventoryStatement(Sql.GetRecurringJobPage, p => Page(p, "recurring-01000", NewJob.MaxNameLength, 101)));
+            var names = await scope.ColumnAsync<string>(new InventoryStatement(Sql.GetRecurringJobs, p => Page(p, "recurring-01000", NewJob.MaxNameLength, 101)));
             return new InventoryStatement(Sql.GetLastOutcomes, p => Add(p, "names", SqlDbType.NVarChar, SqlServerJobStore.Json.Strings(names.Take(100)), MaxText));
         }) { Returns = 100, MaxRows = 300 },
         new("recurring job by name", _ => Statement(Sql.GetRecurringJob, p => Add(p, "name", SqlDbType.NVarChar, "recurring-01000", NewJob.MaxNameLength))) { Returns = 1, MaxRows = 50 },

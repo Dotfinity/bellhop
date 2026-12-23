@@ -19,8 +19,8 @@ internal static class StorePages
 
     /// <exception cref="ArgumentException"><paramref name="after"/> is not a recurring job name every store can keep.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is outside 1 to <see cref="MaxCount"/>.</exception>
-    public static void ValidateRecurringJobPage(string? after, int maxCount) =>
-        ValidatePage(after, maxCount, FindRecurringNameProblem, "recurring job name");
+    public static void ValidateRecurringJobPage(string? after, int? maxCount) =>
+        ValidatePage(after, maxCount ?? MaxCount, FindRecurringNameProblem, "recurring job name");
 
     /// <exception cref="ArgumentNullException"><paramref name="dashboard"/> is null.</exception>
     /// <exception cref="ArgumentException">

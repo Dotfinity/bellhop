@@ -145,11 +145,11 @@ internal static class InventoryCases
         new("queues page's queue settings", _ => Statement(Sql.GetQueues)) { Returns = 30, MaxSteps = 300, WholeTables = ["bellhop_queues"] },
 
         // The recurring jobs pages.
-        new("recurring page", _ => Statement(Sql.GetRecurringJobPage, ("after", null), ("max_count", 101))) { Returns = 101, MaxSteps = 4_000 },
-        new("recurring page, later", _ => Statement(Sql.GetRecurringJobPage, ("after", "recurring-01000"), ("max_count", 101))) { Returns = 101, MaxSteps = 4_000 },
+        new("recurring page", _ => Statement(Sql.GetRecurringJobs, ("after", null), ("max_count", 101))) { Returns = 101, MaxSteps = 4_000 },
+        new("recurring page, later", _ => Statement(Sql.GetRecurringJobs, ("after", "recurring-01000"), ("max_count", 101))) { Returns = 101, MaxSteps = 4_000 },
         new("recurring page's last outcomes", async scope =>
         {
-            var names = await scope.ColumnAsync<string>(new InventoryStatement(Sql.GetRecurringJobPage, Values(("after", "recurring-01000"), ("max_count", 101))));
+            var names = await scope.ColumnAsync<string>(new InventoryStatement(Sql.GetRecurringJobs, Values(("after", "recurring-01000"), ("max_count", 101))));
             return new InventoryStatement(Sql.GetLastOutcomes, Values(("names", JsonSerializer.Serialize(names.Take(100)))));
         }) { Returns = 100, MaxSteps = 3_000 },
         new("recurring job by name", _ => Statement(Sql.GetRecurringJob, ("name", "recurring-01000"))) { Returns = 1, MaxSteps = 200 },

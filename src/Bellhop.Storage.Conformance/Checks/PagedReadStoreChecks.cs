@@ -106,7 +106,7 @@ internal static class PagedReadStoreChecks
 
     public static async Task RecurringJobs_ArePagedByName_EachOnce_InOneOrder_AsTheUnpagedReadGivesThemAsync(IJobStore store)
     {
-        (await store.GetRecurringJobPageAsync(null, MaxCount, Ct)).Should().BeEmpty("no recurring job is stored");
+        (await store.GetRecurringJobsAsync(null, MaxCount, Ct)).Should().BeEmpty("no recurring job is stored");
         var names = Names("job-");
         var due = await WholeSecondNowAsync(store);
         foreach (var name in names)
@@ -121,12 +121,14 @@ internal static class PagedReadStoreChecks
 
         var unpaged = (await store.GetRecurringJobsAsync(Ct)).ToDictionary(j => j.Name, StringComparer.Ordinal);
         unpaged.Should().NotContainKey("job-gone");
-        await ShouldPageAsync(
-            (after, count) => store.GetRecurringJobPageAsync(after, count, Ct),
+        var order = await ShouldPageAsync(
+            (after, count) => store.GetRecurringJobsAsync(after, count, Ct),
             j => j.Name,
             names,
             "job-b",
             (read, what) => read.Should().BeEquivalentTo(unpaged[read.Name], "{0} reads as GetRecurringJobsAsync reads it, version included", what));
+        (await store.GetRecurringJobsAsync(null, null, Ct)).Select(j => j.Name).Should().Equal(order, "a read with no limit uses the pages' order");
+        (await store.GetRecurringJobsAsync(order[2], null, Ct)).Select(j => j.Name).Should().Equal(order.Skip(3), "and starts after the name given");
         foreach (var name in names)
         {
             (await store.GetRecurringJobAsync(name, Ct)).Should().BeEquivalentTo(
@@ -359,7 +361,7 @@ internal static class PagedReadStoreChecks
             (await store.GetSeenNodePageAsync(ConformanceTime.Start.AddYears(-1), ConformanceTime.Start, null, MaxCount, Ct))
                 .Select(n => (n.Node, n.Record?.Node)).Should().Equal(
                     [("node-" + side, "node-" + side), ("node-shared", null)], "{0} sees its own nodes by their heartbeats and its own samples", side);
-            (await store.GetRecurringJobPageAsync(null, MaxCount, Ct)).Select(j => j.Name).Should().Equal(["job-" + side], "{0} pages its own recurring jobs", side);
+            (await store.GetRecurringJobsAsync(null, MaxCount, Ct)).Select(j => j.Name).Should().Equal(["job-" + side], "{0} pages its own recurring jobs", side);
             (await store.GetRecurringJobAsync("job-" + other, Ct)).Should().BeNull("{0} does not read {1}'s recurring job by its name", side, other);
             (await store.GetRecurringJobAsync("job-" + side, Ct))!.Name.Should().Be("job-" + side);
             (await store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, "key-a", MaxCount, Ct)).Select(k => k.Name).Should().Equal(
@@ -540,7 +542,7 @@ internal static class PagedReadStoreChecks
     private static IEnumerable<(string What, Func<Task> Read)> Pages(IJobStore store, string? after, int maxCount, CancellationToken ct) =>
     [
         (nameof(IJobStore.GetSeenNodePageAsync), () => store.GetSeenNodePageAsync(ConformanceTime.Start, ConformanceTime.Start, after, maxCount, ct)),
-        (nameof(IJobStore.GetRecurringJobPageAsync), () => store.GetRecurringJobPageAsync(after, maxCount, ct)),
+        (nameof(IJobStore.GetRecurringJobsAsync), () => store.GetRecurringJobsAsync(after, maxCount, ct)),
         (nameof(IJobStore.GetApiKeyPageAsync), () => store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, after, maxCount, ct)),
         (nameof(IJobStore.GetQueuesAsync), () => store.GetQueuesAsync(after, maxCount, ct)),
     ];

@@ -1025,7 +1025,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct)
     {
         try
         {
@@ -1039,7 +1039,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 throw armed;
             }
 
-            return await inner.GetRecurringJobsAsync(ct);
+            return await inner.GetRecurringJobsAsync(after, maxCount, ct);
         }
         finally
         {
@@ -1574,9 +1574,6 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         Interlocked.Increment(ref _sampleReads);
         return CallAsync(() => inner.GetNodeSamplesAsync(since, nodes, ct), null);
     }
-
-    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct) =>
-        CallAsync(() => inner.GetRecurringJobPageAsync(after, maxCount, ct), null);
 
     public Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct) =>
         LastOutcomeFailure is { } failure

@@ -709,8 +709,6 @@ internal sealed class SqliteStoreSql
             "@overlap_policy, @orphan_policy, @allow_runtime_override, @payload, @definition_hash, @next_run_at, " +
             "@max_queued_occurrences, @max_run_all_occurrences, @active_from, @active_until, @version";
 
-        GetRecurringJobs = $"SELECT {RecurringColumns} FROM {RecurringJobs} WHERE namespace = @namespace ORDER BY name";
-
         // Names are unique across the store, so a name another namespace holds is not added either.
         AddRecurringJob = $"""
             INSERT INTO {RecurringJobs} ({RecurringColumns}, namespace) VALUES ({RecurringValues}, @namespace)
@@ -746,9 +744,9 @@ internal sealed class SqliteStoreSql
         // One probe of the primary key.
         GetRecurringJob = $"SELECT {RecurringColumns} FROM {RecurringJobs} WHERE name = @name AND namespace = @namespace";
 
-        // The dashboard's page of recurring jobs, through recurring_jobs_by_namespace from the cursor; the statement repeats
+        // A page of recurring jobs, or all of them, through recurring_jobs_by_namespace from the cursor; the statement repeats
         // the index's term. BINARY order is code point order.
-        GetRecurringJobPage = $"""
+        GetRecurringJobs = $"""
             SELECT {RecurringColumns} FROM {RecurringJobs}
             WHERE namespace = @namespace AND namespace <> '' AND name > coalesce(@after, '')
             ORDER BY name
@@ -1530,8 +1528,6 @@ internal sealed class SqliteStoreSql
     public string GetDueRecurringJobs { get; }
 
     /// <summary>The namespace's recurring jobs after <c>@after</c> (null for the first), by name in byte order, at most <c>@max_count</c>.</summary>
-    public string GetRecurringJobPage { get; }
-
     public string GetRecurringJob { get; }
 
     public string GetOpenOccurrences { get; }

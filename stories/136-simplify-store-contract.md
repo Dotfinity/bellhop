@@ -59,3 +59,10 @@ Status: in progress
      `EvaluateNotificationRuleAsync`.
    - Tests can no longer store a subject with a line break, which no name a store takes can hold. The message tests cover
      how one is written.
+4. **`GetRecurringJobsAsync(after, maxCount)` replaces `GetRecurringJobPageAsync`.** A null `maxCount` reads every job. The two
+   contracts described one read, but for the limit.
+   - The plan moved the startup check of recurring job names after the migration, to drop PostgreSQL's reading of columns a
+     schema does not have yet. That is not done: REQ-12 says a node that will fail a startup check never migrates the shared
+     store, and a property test proves it. So a read with no limit still works before the migration, and PostgreSQL keeps a
+     statement for it.
+   - Redis reads all from the set of names rather than the pages' index, which misses a job an earlier layout wrote.

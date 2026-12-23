@@ -16,17 +16,27 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The names come from the namespace's set of recurring jobs, and each job from its hash, read in one more round trip;
-    /// a store with no recurring job, at any layout version, has no such set and reads none.
+    /// A page's names come from the namespace's recurring jobs in byte order, by the page-names script; a read of all
+    /// comes from their set, which also names a recurring job an earlier layout wrote and no write has touched since. Each
+    /// job is then read from its hash, in one more round trip; a job removed between the two is passed over. Names are
+    /// compared by Unicode code point, the byte order of their UTF-8 text.
     /// </remarks>
-    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct)
     {
+        StorePages.ValidateRecurringJobPage(after, maxCount);
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var names = await database.SetMembersAsync(_keys.RecurringJobs).ConfigureAwait(false);
-        var jobs = await ReadRecurringAsync(database, names.Select(n => (string)n!)).ConfigureAwait(false);
-        return [.. jobs.OrderBy(j => j.Name, StringComparer.Ordinal)];
+        if (maxCount is { } max)
+        {
+            var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
+            return await PageByNameAsync(
+                database, now, _keys.RecurringJobsByName, after, max, names => ReadRecurringAsync(database, names), ct).ConfigureAwait(false);
+        }
+
+        var stored = await database.SetMembersAsync(_keys.RecurringJobs).ConfigureAwait(false);
+        var following = stored.Select(n => (string)n!).Where(n => after is null || CompareByCodePoint(n, after) > 0);
+        return await ReadRecurringAsync(database, following.Order(Comparer<string>.Create(CompareByCodePoint))).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -38,24 +48,6 @@ internal sealed partial class RedisJobStore
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         return (await ReadRecurringAsync(database, [name]).ConfigureAwait(false)).SingleOrDefault();
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
-    /// The names come from the namespace's recurring jobs in byte order, a page at a time by the page-names script, and
-    /// each job from its hash, read in one more round trip; a job removed between the two is passed over. Names are
-    /// compared by Unicode code point, the byte order of their UTF-8 text. A recurring job written by a build of the
-    /// layout before the names' set is not in it until its next write.
-    /// </remarks>
-    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
-    {
-        StorePages.ValidateRecurringJobPage(after, maxCount);
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        return await PageByNameAsync(
-            database, now, _keys.RecurringJobsByName, after, maxCount, names => ReadRecurringAsync(database, names), ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>

@@ -1384,25 +1384,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        return await OnConnectionAsync<IReadOnlyList<RecurringJobRecord>>(
-            "recurring jobs read",
-            async connection =>
-            {
-                if (!await TableExistsAsync(connection, _sql.RecurringJobsTable, ct).ConfigureAwait(false))
-                {
-                    return [];
-                }
-
-                await using var command = Command(_sql.GetRecurringJobs, connection);
-                return await ReadAllAsync(command, StoreRows.ReadRecurringJob<SqlServerRows>, ct).ConfigureAwait(false);
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     public async Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct)
     {
         StorePages.ValidateRecurringJobName(name);
@@ -1424,17 +1405,22 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// One statement, a walk of the primary key from the cursor, which also passes over other namespaces' recurring jobs.
     /// The binary collation compares names ordinally, by UTF-16 code unit.
     /// </remarks>
-    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobPageAsync(string? after, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct)
     {
         StorePages.ValidateRecurringJobPage(after, maxCount);
         ct.ThrowIfCancellationRequested();
-        return await OnConnectionAsync(
-            "recurring jobs page read",
+        return await OnConnectionAsync<IReadOnlyList<RecurringJobRecord>>(
+            "recurring jobs read",
             async connection =>
             {
-                await using var command = Command(_sql.GetRecurringJobPage, connection);
+                if (maxCount is null && !await TableExistsAsync(connection, _sql.RecurringJobsTable, ct).ConfigureAwait(false))
+                {
+                    return [];
+                }
+
+                await using var command = Command(_sql.GetRecurringJobs, connection);
                 Add(command.Parameters, "after", SqlDbType.NVarChar, after, NewJob.MaxNameLength);
-                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount ?? int.MaxValue);
                 return await ReadAllAsync(command, StoreRows.ReadRecurringJob<SqlServerRows>, ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);

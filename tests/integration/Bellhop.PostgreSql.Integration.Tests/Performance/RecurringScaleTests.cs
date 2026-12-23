@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace Bellhop.PostgreSql.Tests.Performance;
 
@@ -71,7 +72,8 @@ public sealed class RecurringScaleTests(PostgresServer server)
         generic.ActualRows.Should().Be(_due);
 
         // Not a poll: what each heartbeat's reconciliation pass costs the server, as it reads every definition.
-        var full = await QueryPlan.ExplainAsync(connection, _sql.GetRecurringJobs, "ANALYZE, BUFFERS");
+        var full = await QueryPlan.ExplainAsync(connection, _sql.GetRecurringJobs, "ANALYZE, BUFFERS", p =>
+            p.Add(new NpgsqlParameter("after", NpgsqlDbType.Text) { Value = DBNull.Value }));
         Report(FormattableString.Invariant($"Full read of every definition: {full.ExecutionMilliseconds:F1} ms, {full.Buffers} buffers:\n{full.Describe()}"));
     }
 

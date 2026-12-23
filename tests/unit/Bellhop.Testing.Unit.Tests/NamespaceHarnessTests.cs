@@ -59,7 +59,7 @@ public sealed class NamespaceHarnessTests
         sender.Sent.Should().Equal(later);
         await harness.AdvanceTimeAsync(TimeSpan.FromMinutes(30), Ct);
         sender.Sent.Should().Equal(later, daily);
-        (await harness.Store.GetRecurringJobsAsync(Ct)).Select(j => j.Name).Should().Equal("welcome-digest");
+        (await harness.Store.GetRecurringJobsAsync(null, null, Ct)).Select(j => j.Name).Should().Equal("welcome-digest");
     }
 
     [Fact]

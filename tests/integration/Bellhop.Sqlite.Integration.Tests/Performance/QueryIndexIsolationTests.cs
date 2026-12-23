@@ -33,7 +33,7 @@ public sealed partial class QueryIndexIsolationTests
         nameof(SqliteStoreSql.GetStateCounts),
         nameof(SqliteStoreSql.GetSeenNodePage),
         nameof(SqliteStoreSql.GetLatestHeartbeat),
-        nameof(SqliteStoreSql.GetRecurringJobPage),
+        nameof(SqliteStoreSql.GetRecurringJobs),
         nameof(SqliteStoreSql.GetApiKeyPage),
         nameof(SqliteStoreSql.ExpireApiKeys),
     ];

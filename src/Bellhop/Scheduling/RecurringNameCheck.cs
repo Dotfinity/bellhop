@@ -21,7 +21,7 @@ internal sealed class RecurringNameCheck(DeclaredRecurringJobs code) : INodeStar
             return;
         }
 
-        var stored = await store.GetRecurringJobsAsync(ct).ConfigureAwait(false)
+        var stored = await store.GetRecurringJobsAsync(null, null, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no list from GetRecurringJobsAsync; it must return the recurring jobs.");
         var taken = stored

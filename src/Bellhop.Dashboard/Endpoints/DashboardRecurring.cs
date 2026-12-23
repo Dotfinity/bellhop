@@ -86,8 +86,8 @@ internal sealed class DashboardRecurring(
         {
             // One more than the page holds, which says whether another page follows.
             var stored = await reads.ReadAsync(
-                async c => await store.GetRecurringJobPageAsync(after, PageSize + 1, c).ConfigureAwait(false) ?? throw new InvalidOperationException(
-                    $"The store {store.GetType().FullName} returned no list from GetRecurringJobPageAsync."),
+                async c => await store.GetRecurringJobsAsync(after, PageSize + 1, c).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned no list from GetRecurringJobsAsync."),
                 ct).ConfigureAwait(false);
             var shown = stored.Take(PageSize).ToList();
             IReadOnlyDictionary<string, RecurringJobOutcome> outcomes = shown.Count == 0

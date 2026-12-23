@@ -1084,7 +1084,7 @@ internal sealed class StoreSql
 
         // A starting node reads the recurring jobs before it migrates, so the read works on a schema from before the
         // occurrence maximums, validity windows and namespaces too, reading 1, no bound, or the default namespace for a
-        // column not added yet.
+        // column not added yet. A page reads the columns themselves, through the index.
         GetRecurringJobs = $"""
             SELECT name, origin, state, state_before_orphan, job_name, schedule, time_mode, time_zone, misfire_policy,
                 overlap_policy, orphan_policy, allow_runtime_override, payload, definition_hash, next_run_at,
@@ -1092,7 +1092,7 @@ internal sealed class StoreSql
                 coalesce((to_jsonb(r) ->> 'max_run_all_occurrences')::integer, 1),
                 (to_jsonb(r) ->> 'active_from')::timestamptz, (to_jsonb(r) ->> 'active_until')::timestamptz, version
             FROM {s}.recurring_jobs AS r
-            WHERE coalesce(to_jsonb(r) ->> 'namespace', '{StoreNamespace.Default}') = @namespace
+            WHERE coalesce(to_jsonb(r) ->> 'namespace', '{StoreNamespace.Default}') = @namespace AND name > coalesce(@after, '')
             ORDER BY name
             """;
 

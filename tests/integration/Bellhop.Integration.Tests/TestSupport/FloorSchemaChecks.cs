@@ -135,9 +135,9 @@ internal static class FloorSchemaChecks
         (await store.GetQueuesAsync(null, 1, Ct)).Select(q => (q.Name, q.Depth)).Should().Equal((_queue, 2L));
         (await store.GetQueuesAsync(_queue, 10, Ct)).Select(q => (q.Name, q.Depth)).Should().Equal((_otherQueue, 1L));
 
-        var recurring = await store.GetRecurringJobPageAsync(null, 1, Ct);
+        var recurring = await store.GetRecurringJobsAsync(null, 1, Ct);
         recurring.Select(j => j.Name).Should().Equal(_recurring);
-        (await store.GetRecurringJobPageAsync(_recurring, 10, Ct)).Select(j => j.Name).Should().Equal(_otherRecurring);
+        (await store.GetRecurringJobsAsync(_recurring, 10, Ct)).Select(j => j.Name).Should().Equal(_otherRecurring);
         (await store.GetRecurringJobAsync(_recurring, Ct)).Should().BeEquivalentTo(recurring[0]);
         (await store.GetRecurringJobAsync("floor-never", Ct)).Should().BeNull();
         var outcomes = await store.GetLastOutcomesAsync([_recurring, _otherRecurring], Ct);

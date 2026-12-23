@@ -2536,8 +2536,6 @@ internal sealed class StoreSql
         var waiting = Number(RecurringOccurrenceState.Waiting);
         var skipped = Number(RecurringOccurrenceState.Skipped);
 
-        GetRecurringJobs = $"SELECT {RecurringColumns} FROM {s}.recurring_jobs WHERE namespace = @namespace ORDER BY name";
-
         // Names are unique across the store, so a name another namespace holds is not added either; the caller tells
         // the two apart with RecurringJobNamespace. The name's row, or the gap where it would be, is locked as it is
         // read, so two adds of one name take turns. One row: how many were added, 0 or 1.
@@ -2604,12 +2602,12 @@ internal sealed class StoreSql
         // One probe of the primary key.
         GetRecurringJob = $"SELECT {RecurringColumns} FROM {s}.recurring_jobs WHERE name = @name AND namespace = @namespace";
 
-        // The dashboard's page of recurring jobs: a walk of the primary key from the cursor, which leads with the name and
+        // A page of recurring jobs, or all of them: a walk of the primary key from the cursor, which leads with the name and
         // so passes over other namespaces' jobs; recurring jobs are defined in code, so they are few. An index led by the
         // namespace would have to hold every column the page reads for the optimizer to read it rather than the key.
         // Recurring job names hold neither white space at their end nor a control character, so the binary collation's
         // padding changes no comparison.
-        GetRecurringJobPage = $"""
+        GetRecurringJobs = $"""
             SELECT TOP (@max_count) {RecurringColumns}
             FROM {s}.recurring_jobs
             WHERE namespace = @namespace AND name > COALESCE(@after, N'')
@@ -3087,8 +3085,6 @@ internal sealed class StoreSql
     public string GetDueRecurringJobs { get; }
 
     /// <summary>The namespace's recurring jobs after <c>@after</c> (null for the first), by name, at most <c>@max_count</c>.</summary>
-    public string GetRecurringJobPage { get; }
-
     /// <summary>The namespace's recurring job named <c>@name</c>; no row for none.</summary>
     public string GetRecurringJob { get; }
 
