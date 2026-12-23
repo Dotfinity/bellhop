@@ -2344,7 +2344,6 @@ internal sealed class StoreSql
     /// <summary>The namespace's API key with the hash <c>@key_hash</c>, in <see cref="_apiKeyColumns"/>; no row for none.</summary>
     public string FindApiKey { get; }
 
-    /// <summary>The namespace's API keys in <see cref="_apiKeyColumns"/>, by name in byte order.</summary>
     /// <summary>
     /// The namespace's API keys of the dashboard <c>@dashboard</c> after <c>@after</c> (null for the first) in
     /// <see cref="_apiKeyColumns"/>, by name, at most <c>@max_count</c>.
@@ -2360,8 +2359,7 @@ internal sealed class StoreSql
     /// <summary>Stores a node sample unless the namespace holds one of its node and time; nothing else changes.</summary>
     public string WriteNodeSample { get; }
 
-    /// <summary>The namespace's samples taken at or after <c>@since</c>, in <see cref="_nodeSampleColumns"/>, by node in byte order and then time.</summary>
-    /// <summary>The samples since <c>@since</c> of the nodes <c>@nodes</c>.</summary>
+    /// <summary>The samples since <c>@since</c> of the nodes <c>@nodes</c>, in <see cref="_nodeSampleColumns"/>.</summary>
     public string GetNodeSamples { get; }
 
     /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>; the rows affected count them.</summary>

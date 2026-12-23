@@ -175,7 +175,7 @@ xUnit runs the classes in parallel, and each test opens its own store, with `Ope
 
 | Suite | What it proves |
 |---|---|
-| `ApiKeyConformance` | Dashboard API keys are stored with their hash only, each name and hash is held once per namespace in every state, revoked and expired are final, an expiry marks exactly the active keys past it, and racing creates and revokes each land once. |
+| `ApiKeyConformance` | Dashboard API keys are stored with their hash only, each name and hash is held once per namespace in every state, a key past its expiry is kept as expired when it is revoked, revoked and expired are final, and racing creates and revokes each land once. |
 | `BatchConformance` | A batch is kept whole, moves in the same write as its last member's outcome or removal, releases its continuations once, and is removed with its members once each is past its retention. |
 | `BatchPropertyConformance` | Seeded random runs of batches mixed with every state change, checked after each step: each batch moves only by its members, each continuation is released once, and nothing awaits what is gone. |
 | `BulkCreateConformance` | `CreateJobsAsync` stores all its jobs or none, in the order of its list, each under its unique key policy. |
@@ -190,7 +190,7 @@ xUnit runs the classes in parallel, and each test opens its own store, with `Ope
 | `LaunchConformance` | Dashboard launches are recorded under ids above every earlier one of their namespace, read back exactly, listed newest first, and pruned to the newest a record keeps in the same step, also when several nodes record at once. A launch touches no job and outlives the one it names. |
 | `NamespaceConformance` | Jobs and what belongs to them are kept per namespace, and the rest is shared by name. |
 | `NodeSampleConformance` | Node metrics samples read back exactly, ordered by node and time, one per node and time however often written, and a removal takes only samples older than its time, each once when removals race. |
-| `NotificationConformance` | The notification lease has one holder at a time, only the holder renews or releases it, deliveries are written and read as the contract says, and a race for it is won once. |
+| `NotificationConformance` | The notification lease has one holder at a time, only the holder extends or releases it, deliveries are written and read as the contract says, and a race for it is won once. |
 | `NotificationCooldownConformance` | A rule's firing is pending, duplicate, capped or suppressed as its open cooldowns decide, by the store's time, and decided once when firings race. |
 | `NotificationEvaluationConformance` | Alert rules evaluated by the store alert each event once per rule version, and judge failure rate, queue depth and throttle starvation by the store's time. |
 | `NotificationEvaluationRaceConformance` | Evaluations stay once per event as the notification lease moves between nodes, through pauses, crashes and rule edits. |

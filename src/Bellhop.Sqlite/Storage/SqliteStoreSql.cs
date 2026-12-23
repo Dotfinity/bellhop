@@ -1174,7 +1174,6 @@ internal sealed class SqliteStoreSql
         const string ApiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state, dashboard";
         FindApiKey = $"SELECT {ApiKeyColumns} FROM {ApiKeys} WHERE namespace = @namespace AND key_hash = @key_hash";
 
-        // BINARY order is byte order over UTF-8, which is ordinal order for the ASCII names keys have.
         // Through api_keys_by_dashboard from the cursor, so no other dashboard's key is read. The index's partial term is
         // repeated, as SQLite uses a partial index only for a query that names its terms.
         GetApiKeyPage = $"""
@@ -1634,7 +1633,6 @@ internal sealed class SqliteStoreSql
 
     public string InsertNodeSample { get; }
 
-    /// <summary>The namespace's samples taken at or after <c>@since</c>, in the order <see cref="SqliteJobStore"/> reads them, by node and then time.</summary>
     /// <summary>The samples since <c>@since</c> of the nodes of the JSON list <c>@nodes</c>.</summary>
     public string GetNodeSamples { get; }
 

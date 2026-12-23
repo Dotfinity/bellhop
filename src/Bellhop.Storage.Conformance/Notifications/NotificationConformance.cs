@@ -3,8 +3,8 @@ using Bellhop.Storage.Conformance.Checks;
 namespace Bellhop.Storage.Conformance.Notifications;
 
 /// <summary>
-/// The notification lease and its lease-checked writes, judged by the store's time: one holder at a time, renewals and
-/// releases only by it, deliveries written and read as the contract says, and races for the lease won once.
+/// The notification lease and its lease-checked writes, judged by the store's time: one holder at a time, extended and
+/// released only by it, deliveries written and read as the contract says, and races for the lease won once.
 /// </summary>
 public abstract class NotificationConformance : StoreConformance
 {

@@ -48,8 +48,7 @@ public abstract class PagedReadConformance : StoreConformance
         StoreCheckAsync(s => RecurringJobs_ArePagedByName_EachOnce_InOneOrder_AsTheUnpagedReadGivesThemAsync(s.Store));
 
     /// <summary>
-    /// Dashboard API keys are paged by name ordinally, in every state, every page size giving each key once as
-    /// GetApiKeysAsync reads it; a cursor need not be a key's name.
+    /// Dashboard API keys are paged by name ordinally, in every state, every page size giving each key once; a cursor need not be a key's name.
     /// </summary>
     [Fact]
     [Trait("Req", "TECH-105")]

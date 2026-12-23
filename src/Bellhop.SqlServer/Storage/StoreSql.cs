@@ -2009,8 +2009,6 @@ internal sealed class StoreSql
 
         FindApiKey = $"SELECT {apiKeyColumns} FROM {s}.api_keys WHERE namespace = @namespace AND key_hash = @key_hash";
 
-        // HOLDLOCK keeps every row read, and the range they are in, locked to the end, so the list is one state of the
-        // keys even with READ_COMMITTED_SNAPSHOT off, when a plain read lets go of each row once past it.
         // Through api_keys_by_dashboard from the cursor, so no other dashboard's key is read; the statement repeats the
         // index's filter, and the index holds every column read, so the optimizer picks it unhinted. The dashboard column
         // has the database's collation, which may ignore case, and every collation
@@ -2996,7 +2994,6 @@ internal sealed class StoreSql
 
     public string FindApiKey { get; }
 
-    /// <summary>The namespace's API keys by name, read under locks held to the end, so from one state.</summary>
     /// <summary>The namespace's API keys after <c>@after</c> (null for the first), by name, at most <c>@max_count</c>.</summary>
     public string GetApiKeyPage { get; }
 
@@ -3009,7 +3006,6 @@ internal sealed class StoreSql
     /// <summary>Stores a node sample unless the namespace holds one of its node and time; nothing else changes.</summary>
     public string WriteNodeSample { get; }
 
-    /// <summary>The namespace's samples taken at or after <c>@since</c>, by node in the binary collation and then time.</summary>
     /// <summary>The samples since <c>@since</c> of the nodes of the JSON list <c>@nodes</c>.</summary>
     public string GetNodeSamples { get; }
 
