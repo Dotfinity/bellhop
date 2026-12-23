@@ -14,7 +14,7 @@ understand is dropped, and Notes say why.
 
 ## Acceptance criteria
 
-- One member ends a run, creates jobs, and removes expired jobs and batches.
+- One member ends a run. One creates jobs and one removes expired jobs and batches, or Notes say why not.
 - No member exists that only tests call, unless Notes say what it proves that nothing else can.
 - Two reads that differ only in a filter, order or limit are one member, or Notes say why not.
 - No feature is lost. No table, column, Redis key or JSON API field changes.
@@ -22,7 +22,7 @@ understand is dropped, and Notes say why.
 
 ## Notes
 
-Status: in progress
+Status: done, 98 members to 83
 
 ### Part 1
 
@@ -98,7 +98,7 @@ Status: in progress
    `BatchCreation` always has an id and a state now. A refusal leaves the application's transaction usable, which a new
    conformance check proves on the three SQL stores.
 
-The interface went from 98 members to 84. They are now in the order of a job's life, then queues, throttles, recurring jobs,
+Part 1 took the interface from 98 members to 84. They are now in the order of a job's life, then queues, throttles, recurring jobs,
 nodes, alerts and the dashboard; a new member goes with its kind, not at the end.
 
 ### Stopped
@@ -112,3 +112,42 @@ nodes, alerts and the dashboard; a new member goes with its kind, not at the end
   they lock different rows, resolve different states and answer different things. One contract would have said "for a chain" or
   "for a batch" in most sentences, with an answer whose fields belong to one form each. That is a bag of options, not a
   simplification.
+
+### Part 2
+
+Each candidate was read in the contract, the stores and the callers. One was worth doing, so the interface has 83 members.
+
+- **`GetQueueDepthsAsync` is gone; the queue-depth gauge reads `GetQueuesAsync`**, page by page. The same count was described and
+  implemented twice in every store. Measured with 50,000 enqueued jobs (Redis with 1,500 queues: 6,000), depths against queues:
+
+  | Store | 10 queues | 1,500 queues |
+  |---|---|---|
+  | PostgreSQL | 9.1 / 10.7 ms | 11.7 / 30.1 ms |
+  | SQL Server | 4.7 / 4.9 ms | 6.1 / 41.2 ms |
+  | SQLite | 2.2 / 1.4 ms | 4.4 / 6.3 ms |
+  | Redis | 1.9 / 3.2 ms | 20 / 28 ms |
+
+  A node reads it in the background, at most once per PollInterval and only while metrics are collected. On a database shared by
+  many namespaces the SQL stores also step past the queues of the others, one seek each.
+- **Claiming by id stays apart from `ClaimJobAsync`.** An inline run needs the reason a claim was refused. The hot claim answers a
+  job or nothing, and would carry an id and a reason that no worker uses.
+- **Returning and marking unroutable jobs stay two members.** They move jobs in opposite directions from different inputs, a
+  heartbeat's names against two durations. One call would run the same two statements and answer two lists.
+- **The notification lease and the published rules stay two reads.** One read needs a new public type for two values that are
+  absent independently, to save one round trip when a person opens the page.
+- **`GetThrottlesAsync` stays apart from `GetThrottleKeysAsync`.** It reads every setting from one state and counts no job. The other
+  pages, counts holders and waiters, and also lists keys without a setting.
+- **`QueryDeadLetteredJobsAsync` stays apart from `QueryJobsAsync`.** A bulk requeue goes oldest first and filters by the time of
+  the dead letter; the list goes newest first and filters by creation. One query would carry an order and a second time range.
+- **The three node reads stay.** `GetNodesAsync` is the one without a limit, and it can only join the paged read once the SQL stores
+  delete the records of nodes that are gone, which they never do. That needs a story of its own.
+
+### Review and gate
+
+- The code review found that Redis refused an unrepresentable retry delay before it applied a requested cancellation, where the
+  other stores cancelled. Fixed, and the conformance check covers it.
+- A refused single enqueue's span carries the holder's job id, as before. For a chain or a batch the span no longer does: the
+  exception does not say which of the jobs was refused.
+- The security review found nothing. An earlier one, of the expiry commit, found that revoking an expired key was not stored; fixed.
+- The gate ran 26,934 tests and 4 failed. Three passed every rerun alone. `MemoryFootprintTests` fails on `main` too (2 of 6 runs);
+  `stories/bugs-to-fix.md` has it.

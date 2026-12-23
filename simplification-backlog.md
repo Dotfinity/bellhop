@@ -15,6 +15,7 @@ approximate. "Code" means the claim was checked in the source, "audit" that it s
 | 7 | The three copies of the SQL stores' alert-rule evaluation flow. ST-134 shared it in one base class: 203 of 2,279 lines fewer (9%), but each store had 14 overrides and one evaluation was spread over two files | code |
 | 35a | The in-house OpenAPI comparison (1,300 lines with its tests). ST-132 tried oasdiff v1.46.0: at best 93 of 100 cases judged the same, and it misses a field removed from an event-stream payload | code |
 | 35b | The regex check of PostgreSQL migrations (275 lines and its cases). ST-132 found the catalog comparison misses a restarted sequence and a type change whose USING rewrites values, and it skips until the release baseline is a 1.x release | code |
+| 38 | Eight more merges of `IJobStore` members (claims, unroutable jobs, alert reads, throttle reads, dead letters, node reads, creates, retention), which ST-136 examined and turned down one by one; its notes say why [API] | code |
 
 ## Open: core
 
@@ -46,6 +47,12 @@ approximate. "Code" means the claim was checked in the source, "audit" that it s
 | 24 | Queue and recurring-job names stored both as a set and as a sorted set | rc.1 nodes read the plain sets, so removal breaks a rolling upgrade | Keep | code |
 | 25 | Hash tag and namespace check of every key of every script call (48 lines) | Catches mixed namespaces, which the server would not | Debug builds only | code |
 | 26 | One wake channel per queue, same-connection recognition, in-flight call tracking (220 lines) | Failover and concurrency code; benchmark first | Keep | audit |
+
+## Open: SQL stores
+
+| # | What and why | Trade-off | Suggested | Checked |
+|---|---|---|---|---|
+| 39 | The index `api_keys_expiring`, which nothing reads since ST-136 decides an API key's expiry from its date | Dropping it alone is not worth a migration | Drop with the next one | code |
 
 ## Open: tests, CI and specs
 

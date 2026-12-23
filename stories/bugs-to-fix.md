@@ -81,6 +81,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Seen:** on 2026-12-03, on ST-062's branch, in Debug runs of the class alone: 2 of 4 failed with ST-062's change to the seed script, and 1 of 3 without it.
 - **Failure:** the node's heap above its baseline by more than the 768 KB tolerance: once 4.7 MB with the history stored, once about 2.8 MB for both history and backlog after a low baseline.
 - **Known:** it passed in every Release whole-project run and in the gate. The sampling seems sensitive to what the node and the runtime keep during the measured window in Debug.
+- **Seen again:** in ST-136's gate on 2026-12-23, a Release run on net10.0, by 6 KB. Alone in Debug on net10.0, `main` failed 2 of 6 and ST-136's branch 1 of 3.
 - **If it comes back:** record the baseline and each sample with the GC's own counts, and check whether a forced full collection before each sample steadies them.
 
 ### Redis: `NotificationConformanceTests.DueDeliveries_ArePendingOnesDueByTheStoresClock_EarliestDueFirstThenById_UpToTheCount`
