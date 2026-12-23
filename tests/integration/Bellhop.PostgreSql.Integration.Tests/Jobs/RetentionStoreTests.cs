@@ -113,7 +113,7 @@ public sealed class RetentionStoreTests(PostgresServer server)
         var id = await FinishedAsync(db, store, JobState.DeadLettered, _month + TimeSpan.FromDays(5));
         (await store.RequeueJobAsync(id, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
-        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Failed(Failure(), null, JobTransitionReason.AttemptsExhausted), Ct)).Should().NotBeNull();
 
         (await RemoveAsync(store)).Should().BeEmpty("it was dead-lettered again just now");
 
@@ -307,9 +307,9 @@ public sealed class RetentionStoreTests(PostgresServer server)
 
         var ended = state switch
         {
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct),
-            JobState.Cancelled => await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct),
-            JobState.DeadLettered => await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct),
+            JobState.Succeeded => await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct),
+            JobState.Cancelled => await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Cancelled(), Ct),
+            JobState.DeadLettered => await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Failed(Failure(), null, JobTransitionReason.AttemptsExhausted), Ct),
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Not a finished state."),
         };
         ended.Should().NotBeNull();
@@ -343,7 +343,7 @@ public sealed class RetentionStoreTests(PostgresServer server)
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
         if (state == JobState.Failed)
         {
-            (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+            (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Failed(Failure(), TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct)).Should().NotBeNull();
         }
 
         (await store.GetJobAsync(id, Ct))!.State.Should().Be(state);

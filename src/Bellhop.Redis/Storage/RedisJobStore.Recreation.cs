@@ -171,16 +171,10 @@ internal sealed partial class RedisJobStore
     /// the store was not reset since the claim, which refuses the end as a stale token is refused; null when the job's
     /// hash is there again, so the run ends as usual.
     /// </summary>
-    private async Task<bool?> RecordOutcomeAsync(
-        IDatabase database, long now, string mode, string node, RedisRun run, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters)
+    private async Task<bool?> RecordOutcomeAsync(IDatabase database, long now, RunOutcome outcome, string node, RedisRun run)
     {
-        var state = mode switch
-        {
-            "succeed" => JobState.Succeeded,
-            "retry" or "dead" => JobState.DeadLettered,
-            "cancel" => JobState.Cancelled,
-            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Only a success, a failure or a cancellation has an outcome to keep."),
-        };
+        var state = KeptState(outcome);
+        var parameters = outcome.Parameters;
         var claim = run.Claim;
         var call = new ScriptCall();
         var fields = AddRecreateHeader(call, "outcome", run);
@@ -189,7 +183,7 @@ internal sealed partial class RedisJobStore
 
         call.Set(block, RedisText.Integer(call.NextArgument));
         call.Add(RedisText.Integer((int)state));
-        call.Add(RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.RecreatedAfterReset, failure));
+        call.Add(RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.RecreatedAfterReset, outcome.Failure));
         call.Add(call.Key(_keys.State(state)));
         call.Add(call.Key(_keys.Finished(state)));
         call.Add(ExpirySeconds(state switch
@@ -223,6 +217,9 @@ internal sealed partial class RedisJobStore
         RedisLog.RunOutcomeRecreated(_logger, run.JobId, claim.Name, _namespace, state);
         return true;
     }
+
+    /// <summary>The state <see cref="RecordOutcomeAsync"/> keeps: the outcome's, but DeadLettered for a retry.</summary>
+    private static JobState KeptState(RunOutcome outcome) => outcome.State == JobState.Failed ? JobState.DeadLettered : outcome.State;
 
     /// <summary>
     /// Adds the arguments every mode of recreate-run begins with, from ARGV[2]: the mode, the job's id, what the claim

@@ -731,55 +731,102 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    /// <remarks>
-    /// One batch in one transaction, one round trip with its commit: the mark, which also writes a given result, the
-    /// resolution of the job's continuations, and the lock and move of its batch. For a job with no continuation the
-    /// resolution is one probe of the index of awaiting continuations, and for a job that is no member the batch's steps
-    /// are a probe of its row; a member of a batch with unfinished members costs a probe of the members' index more. A
-    /// write SQL Server chose as a deadlock's victim was rolled back whole and runs again.
-    /// </remarks>
-    public Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
+    /// <remarks>One round trip, and one more when a requested cancellation takes precedence over the outcome.</remarks>
+    public Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobTransition.RequireNode(node, nameof(node));
-        var parametersJson = ParametersJson(parameters, nameof(parameters));
+        ArgumentNullException.ThrowIfNull(outcome);
         ct.ThrowIfCancellationRequested();
         if (!SqlStoreIds.TryParse(jobId, out var id))
         {
-            return Task.FromResult<ResolvedContinuations?>(null);
+            return Task.FromResult<RunEnded?>(null);
         }
 
-        return InTransactionAsync<ResolvedContinuations?>(
-            "job success",
+        return InTransactionAsync<RunEnded?>(
+            "run end",
             async (connection, transaction) =>
             {
-                ResolvedContinuations? resolved;
-                await using (var command = Command(result is null ? _sql.MarkJobSucceeded : _sql.MarkJobSucceededWithResult, connection, transaction))
+                var (ended, fits) = await EndHeldRunAsync(connection, transaction, id, leaseToken, node, outcome, ct).ConfigureAwait(false);
+                if (ended is null && outcome.YieldsToCancellation)
                 {
-                    var p = command.Parameters;
-                    Add(p, "id", SqlDbType.BigInt, id);
-                    Add(p, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
-                    Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-                    Add(p, "parameters", SqlDbType.NVarChar, parametersJson, _maxText);
-                    if (result is not null)
-                    {
-                        Add(p, "result", SqlDbType.NVarChar, result.Json, _maxText);
-                        Add(p, "result_size", SqlDbType.BigInt, result.Size);
-                    }
+                    // Refused by a requested cancellation, unless the run is not held at all, which refuses this too.
+                    (ended, _) = await EndHeldRunAsync(connection, transaction, id, leaseToken, node, outcome.AsCancelled(), ct).ConfigureAwait(false);
+                }
 
-                    await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                    var marked = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false);
-                    await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
-                    var continuations = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
-                    resolved = marked ? continuations : null;
+                if (ended is null && !fits)
+                {
+                    throw new ArgumentOutOfRangeException(
+                        nameof(outcome), outcome.RetryDelay, "The store's time plus the retry delay is not a representable time.");
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
-                return resolved;
+                return ended;
             },
             ct);
+    }
+
+    /// <summary>
+    /// Ends the run held under the token as the outcome says; null when refused. Fits is false when it was refused because
+    /// the retry would be due past the latest time the store can hold.
+    /// </summary>
+    private async Task<(RunEnded? Ended, bool Fits)> EndHeldRunAsync(
+        SqlConnection connection, SqlTransaction transaction, long id, string leaseToken, string node, RunOutcome outcome, CancellationToken ct)
+    {
+        await using var command = Command(
+            outcome.State switch
+            {
+                JobState.Succeeded when outcome.Result is null => _sql.MarkJobSucceeded,
+                JobState.Succeeded => _sql.MarkJobSucceededWithResult,
+                JobState.Cancelled => _sql.MarkJobCancelled,
+                JobState.Enqueued => _sql.ReleaseJob,
+                _ => _sql.MarkJobFailed,
+            },
+            connection,
+            transaction);
+        var p = command.Parameters;
+        Add(p, "id", SqlDbType.BigInt, id);
+        Add(p, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
+        Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
+        if (outcome.State == JobState.Enqueued)
+        {
+            var released = await ReadSingleAsync(command, static reader => reader.GetInt32(0), ct).ConfigureAwait(false) == 1;
+            return (released ? new RunEnded(JobState.Enqueued, ResolvedContinuations.None) : null, true);
+        }
+
+        Add(p, "parameters", SqlDbType.NVarChar, ParametersJson(outcome.Parameters), _maxText);
+        if (outcome.Result is { } result)
+        {
+            Add(p, "result", SqlDbType.NVarChar, result.Json, _maxText);
+            Add(p, "result_size", SqlDbType.BigInt, result.Size);
+        }
+
+        var failed = outcome.State is JobState.Failed or JobState.DeadLettered;
+        if (failed)
+        {
+            Add(p, "retry_delay", SqlDbType.BigInt, outcome.RetryDelay?.Ticks);
+            Add(p, "reason", SqlDbType.Int, (int)outcome.Reason);
+        }
+
+        if (outcome.State != JobState.Succeeded)
+        {
+            Add(p, "exception_type", SqlDbType.NVarChar, outcome.Failure?.ExceptionType, _maxText);
+            Add(p, "message", SqlDbType.NVarChar, outcome.Failure?.Message, _maxText);
+            Add(p, "stack_trace", SqlDbType.NVarChar, outcome.Failure?.StackTrace, _maxText);
+        }
+
+        await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+        var ended = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false);
+        var fits = true;
+        if (failed)
+        {
+            (fits, ended) = (reader.GetBoolean(0), !reader.IsDBNull(1));
+        }
+
+        await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
+        var resolved = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
+        return (ended ? new RunEnded(outcome.State, resolved) : null, fits);
     }
 
     /// <inheritdoc/>
@@ -807,78 +854,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 return reader.IsDBNull(0) ? StoredResult.Dropped(reader.GetInt64(1)) : StoredResult.Of(reader.GetString(0));
             },
             ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>As <see cref="MarkJobSucceededAsync"/>, one round trip; a retry resolves nothing.</remarks>
-    public Task<ResolvedContinuations?> MarkJobFailedAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        JobFailure failure,
-        TimeSpan? retryDelay,
-        JobTransitionReason reason,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        ArgumentNullException.ThrowIfNull(failure);
-        if (retryDelay < TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(nameof(retryDelay), retryDelay, "A retry delay must not be negative.");
-        }
-
-        if (reason is not (JobTransitionReason.Failed or JobTransitionReason.AttemptsExhausted or JobTransitionReason.RetryDeclined
-            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout or JobTransitionReason.InlineFailure))
-        {
-            throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
-        }
-
-        var parametersJson = ParametersJson(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-        if (!SqlStoreIds.TryParse(jobId, out var id))
-        {
-            return Task.FromResult<ResolvedContinuations?>(null);
-        }
-
-        return InTransactionAsync<ResolvedContinuations?>(
-            "job failure",
-            async (connection, transaction) =>
-            {
-                ResolvedContinuations? resolved;
-                await using (var command = Command(_sql.MarkJobFailed, connection, transaction))
-                {
-                    var p = command.Parameters;
-                    Add(p, "id", SqlDbType.BigInt, id);
-                    Add(p, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
-                    Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-                    Add(p, "retry_delay", SqlDbType.BigInt, retryDelay?.Ticks);
-                    Add(p, "reason", SqlDbType.Int, (int)reason);
-                    Add(p, "exception_type", SqlDbType.NVarChar, failure.ExceptionType, _maxText);
-                    Add(p, "message", SqlDbType.NVarChar, failure.Message, _maxText);
-                    Add(p, "stack_trace", SqlDbType.NVarChar, failure.StackTrace, _maxText);
-                    Add(p, "parameters", SqlDbType.NVarChar, parametersJson, _maxText);
-
-                    await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                    await reader.ReadOrCancelAsync(ct).ConfigureAwait(false);
-                    var (fits, marked) = (reader.GetBoolean(0), !reader.IsDBNull(1));
-                    if (!fits)
-                    {
-                        throw new ArgumentOutOfRangeException(
-                            nameof(retryDelay), retryDelay, "The store's time plus the retry delay is not a representable time.");
-                    }
-
-                    await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
-                    var continuations = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
-                    resolved = marked ? continuations : null;
-                }
-
-                await transaction.CommitAsync(ct).ConfigureAwait(false);
-                return resolved;
-            },
-            ct);
     }
 
     /// <inheritdoc/>
@@ -942,37 +917,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public async Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        ct.ThrowIfCancellationRequested();
-        if (!SqlStoreIds.TryParse(jobId, out var id))
-        {
-            return false;
-        }
-
-        return await InTransactionAsync(
-            "job release",
-            async (connection, transaction) =>
-            {
-                int released;
-                await using (var command = Command(_sql.ReleaseJob, connection, transaction))
-                {
-                    Add(command.Parameters, "id", SqlDbType.BigInt, id);
-                    Add(command.Parameters, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
-                    Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-                    released = await ReadSingleAsync(command, static reader => reader.GetInt32(0), ct).ConfigureAwait(false);
-                }
-
-                await transaction.CommitAsync(ct).ConfigureAwait(false);
-                return released == 1;
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
     public async Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -1009,50 +953,6 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 return await ReadAllAsync(command, static reader => SqlStoreIds.ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>As <see cref="MarkJobSucceededAsync"/>, one round trip.</remarks>
-    public Task<ResolvedContinuations?> MarkJobCancelledAsync(
-        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        var parametersJson = ParametersJson(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-        if (!SqlStoreIds.TryParse(jobId, out var id))
-        {
-            return Task.FromResult<ResolvedContinuations?>(null);
-        }
-
-        return InTransactionAsync<ResolvedContinuations?>(
-            "job cancellation",
-            async (connection, transaction) =>
-            {
-                ResolvedContinuations? resolved;
-                await using (var command = Command(_sql.MarkJobCancelled, connection, transaction))
-                {
-                    var p = command.Parameters;
-                    Add(p, "id", SqlDbType.BigInt, id);
-                    Add(p, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
-                    Add(p, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-                    Add(p, "exception_type", SqlDbType.NVarChar, failure?.ExceptionType, _maxText);
-                    Add(p, "message", SqlDbType.NVarChar, failure?.Message, _maxText);
-                    Add(p, "stack_trace", SqlDbType.NVarChar, failure?.StackTrace, _maxText);
-                    Add(p, "parameters", SqlDbType.NVarChar, parametersJson, _maxText);
-
-                    await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-                    var marked = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false);
-                    await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
-                    var continuations = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
-                    resolved = marked ? continuations : null;
-                }
-
-                await transaction.CommitAsync(ct).ConfigureAwait(false);
-                return resolved;
-            },
-            ct);
     }
 
     /// <inheritdoc/>
@@ -4057,17 +3957,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     private static JobId[] ReadHolders(string ids) =>
         Array.ConvertAll(ids.Split(','), static id => SqlStoreIds.ToJobId(long.Parse(id, NumberStyles.None, CultureInfo.InvariantCulture)));
 
-    /// <summary>The parameters as a JSON object, after the checks every store makes; null for none, which keeps the stored ones.</summary>
-    private static string? ParametersJson(IReadOnlyDictionary<string, string>? parameters, string paramName)
-    {
-        if (parameters is null)
-        {
-            return null;
-        }
-
-        StoreArguments.RequireParameters(parameters, paramName);
-        return Json.Map(parameters);
-    }
+    /// <summary>The parameters as a JSON object; null for none, which keeps the stored ones.</summary>
+    private static string? ParametersJson(IReadOnlyDictionary<string, string>? parameters) => parameters is null ? null : Json.Map(parameters);
 
     /// <summary>
     /// Takes the occurrences lock of the recurring job name for the rest of the caller's transaction, and returns the

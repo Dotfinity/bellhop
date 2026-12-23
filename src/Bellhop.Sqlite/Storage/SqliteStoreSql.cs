@@ -364,7 +364,7 @@ internal sealed class SqliteStoreSql
             SET state = {succeeded}, parameters = coalesce(@parameters, parameters),
                 lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL{result}
             WHERE {Held}
-            RETURNING id
+            RETURNING attempt
             """;
         MarkJobSucceeded = MarkSucceeded(string.Empty);
         MarkJobSucceededWithResult = MarkSucceeded(", result = @result, result_size = @result_size");
@@ -376,7 +376,7 @@ internal sealed class SqliteStoreSql
             SET state = CASE WHEN @retry_at IS NULL THEN {deadLettered} ELSE {failed} END, retry_at = @retry_at,
                 parameters = coalesce(@parameters, parameters), lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
             WHERE {Held} AND NOT (cancel_requested = 1 AND (@retry_at IS NOT NULL OR @reason = {Number(JobTransitionReason.Timeout)}))
-            RETURNING id, state, attempt
+            RETURNING attempt
             """;
 
         MarkJobCancelled = $"""
@@ -384,7 +384,7 @@ internal sealed class SqliteStoreSql
             SET state = {cancelled}, parameters = coalesce(@parameters, parameters),
                 lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
             WHERE {Held} AND cancel_requested = 1
-            RETURNING id
+            RETURNING attempt
             """;
 
         // Records the outcome of an occurrence's job that is finished, replacing the name's last one; not while another
@@ -446,7 +446,7 @@ internal sealed class SqliteStoreSql
             SET state = {enqueued}, attempt = attempt - 1, lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
                 enqueued_at = @now, enqueue_order = @enqueue_order
             WHERE {Held} AND cancel_requested = 0
-            RETURNING id
+            RETURNING attempt
             """;
 
         GetJobForChange = $"SELECT {JobColumns("j.")} FROM {jobs} AS j WHERE j.id = @id AND j.namespace = @namespace";

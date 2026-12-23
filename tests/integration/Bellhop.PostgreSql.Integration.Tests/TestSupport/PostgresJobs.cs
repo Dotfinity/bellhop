@@ -65,11 +65,9 @@ internal static class PostgresJobs
                 var ended = state switch
                 {
                     JobState.Processing => true,
-                    JobState.Succeeded => await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct) is not null,
-                    JobState.Failed => await store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, "node-a", _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
-                    JobState.DeadLettered => await store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, "node-a", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
+                    JobState.Succeeded => await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct) is not null,
+                    JobState.Failed => await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Failed(_failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct) is not null,
+                    JobState.DeadLettered => await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct) is not null,
                     _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
                 };
                 ended.Should().BeTrue();

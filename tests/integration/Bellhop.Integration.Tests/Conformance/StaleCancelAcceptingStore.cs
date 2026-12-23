@@ -10,12 +10,7 @@ namespace Bellhop.Tests.Conformance;
 /// </summary>
 internal sealed class StaleCancelAcceptingStore(IJobStore inner) : ForwardingJobStore(inner)
 {
-    public override async Task<ResolvedContinuations?> MarkJobCancelledAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        JobFailure? failure,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct) =>
-        await base.MarkJobCancelledAsync(jobId, leaseToken, node, failure, parameters, ct) ?? ResolvedContinuations.None;
+    public override async Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct) =>
+        await base.EndRunAsync(jobId, leaseToken, node, outcome, ct)
+        ?? (outcome.State == JobState.Cancelled ? new RunEnded(JobState.Cancelled, ResolvedContinuations.None) : null);
 }

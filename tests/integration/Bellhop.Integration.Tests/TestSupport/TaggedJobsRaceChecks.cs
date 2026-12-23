@@ -243,7 +243,7 @@ internal static class TaggedJobsRaceChecks
 
         await ClaimedAsync(store, client, parked);
         var failed = await ClaimedAsync(store, client, parked);
-        (await store.MarkJobFailedAsync(failed.Id, failed.Token, "seeder", _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(failed.Id, failed.Token, "seeder", RunOutcome.Failed(_failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct)).Should().NotBeNull();
         foreach (var state in _finished)
         {
             for (var i = 0; i < 2; i++)
@@ -252,9 +252,9 @@ internal static class TaggedJobsRaceChecks
                 (await store.CancelJobAsync(id, "operator", Ct))!.Changed.Should().BeTrue();
                 var ended = state switch
                 {
-                    JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "seeder", null, null, Ct),
-                    JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "seeder", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
-                    _ => await store.MarkJobCancelledAsync(id, token, "seeder", null, null, Ct),
+                    JobState.Succeeded => await store.EndRunAsync(id, token, "seeder", RunOutcome.Succeeded(), Ct),
+                    JobState.DeadLettered => await store.EndRunAsync(id, token, "seeder", RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct),
+                    _ => await store.EndRunAsync(id, token, "seeder", RunOutcome.Cancelled(), Ct),
                 };
                 ended.Should().NotBeNull();
             }

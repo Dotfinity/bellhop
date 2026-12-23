@@ -9,15 +9,15 @@ namespace Bellhop.Execution;
 internal static class ResultWrites
 {
     /// <summary>
-    /// Marks the job succeeded, storing the run's result with it when there is one and the store reports
+    /// Ends the run as succeeded, storing its result with it when there is one and the store reports
     /// <see cref="StoreCapabilities.ResultStorage"/>. The capabilities are read in this call, so a failed read is handled
     /// as the success write's failure.
     /// </summary>
     /// <returns>
-    /// What <see cref="IJobStore.MarkJobSucceededAsync"/> returns, and the result when the write was the one that stores
-    /// it; null when there was none or the store keeps none.
+    /// What <see cref="IJobStore.EndRunAsync"/> returns, and the result when the write was the one that stores it; null
+    /// when there was none or the store keeps none.
     /// </returns>
-    public static async Task<(ResolvedContinuations? Resolved, StoredResult? Written)> MarkSucceededAsync(
+    public static async Task<(RunEnded? Ended, StoredResult? Written)> EndSucceededAsync(
         IJobStore store, JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result)
     {
         // Not cancelled by the caller: the run has ended, and the store must hear how.
@@ -25,7 +25,7 @@ internal static class ResultWrites
             && (await store.GetCapabilitiesAsync(CancellationToken.None).ConfigureAwait(false)).HasFlag(StoreCapabilities.ResultStorage)
             ? result
             : null;
-        return (await store.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, written, CancellationToken.None).ConfigureAwait(false), written);
+        return (await store.EndRunAsync(jobId, leaseToken, node, RunOutcome.Succeeded(parameters, written), CancellationToken.None).ConfigureAwait(false), written);
     }
 
     /// <summary>

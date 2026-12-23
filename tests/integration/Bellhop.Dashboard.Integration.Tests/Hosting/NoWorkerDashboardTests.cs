@@ -125,12 +125,8 @@ public sealed class NoWorkerDashboardTests
         public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
             inner.RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct);
 
-        public Task<ResolvedContinuations?> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct) =>
-            inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, result, ct);
-
-        public Task<ResolvedContinuations?> MarkJobFailedAsync(
-            JobId jobId, string leaseToken, string node, JobFailure failure, TimeSpan? retryDelay, JobTransitionReason reason, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-            inner.MarkJobFailedAsync(jobId, leaseToken, node, failure, retryDelay, reason, parameters, ct);
+        public Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct) =>
+            inner.EndRunAsync(jobId, leaseToken, node, outcome, ct);
 
         public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => inner.GetJobHistoryAsync(jobId, ct);
 
@@ -155,18 +151,11 @@ public sealed class NoWorkerDashboardTests
         public Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
             inner.RecoverExpiredLeasesAsync(maxCount, node, ct);
 
-        public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
-            inner.ReleaseJobAsync(jobId, leaseToken, node, ct);
-
         public Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct) =>
             inner.CancelJobAsync(jobId, node, ct);
 
         public Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct) =>
             inner.GetCancellationRequestsAsync(node, ct);
-
-        public Task<ResolvedContinuations?> MarkJobCancelledAsync(
-            JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-            inner.MarkJobCancelledAsync(jobId, leaseToken, node, failure, parameters, ct);
 
         public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
             inner.RecordDetachmentAsync(jobId, leaseToken, detachment, ct);

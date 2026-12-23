@@ -23,7 +23,7 @@ public sealed class RunOutcomeWarningTests(RedisServer server) : RedisTest(serve
         var token = (await store.ClaimJobByIdAsync(job, "node-1", TimeSpan.FromMinutes(5), Ct)).Claimed!.LeaseToken;
         await Scope.FlushAsync();
 
-        (await store.MarkJobSucceededAsync(job, token, "node-1", null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(job, token, "node-1", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
 
         var logged = _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "RunOutcomeRecreated").Which;
         logged.Value("Namespace").Should().Be(StoreNamespace.Default);

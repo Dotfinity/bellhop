@@ -63,29 +63,29 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
         ["complete"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.MarkJobSucceededAsync(id, token, _node, null, null, Ct)).Should().NotBeNull();
+            return async () => (await store.EndRunAsync(id, token, _node, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         },
         ["complete with a result"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.MarkJobSucceededAsync(id, token, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
+            return async () => (await store.EndRunAsync(id, token, _node, RunOutcome.Succeeded(result: StoredResult.Of("{\"n\":1}")), Ct)).Should().NotBeNull();
         },
         ["fail for a retry"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.MarkJobFailedAsync(id, token, _node, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+            return async () => (await store.EndRunAsync(id, token, _node, RunOutcome.Failed(_failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed), Ct)).Should().NotBeNull();
         },
         ["retry"] = async (scope, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            await store.MarkJobFailedAsync(id, token, _node, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
+            await store.EndRunAsync(id, token, _node, RunOutcome.Failed(_failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed), Ct);
             scope.PassTime(TimeSpan.FromMinutes(2));
             return async () => (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), _node, Ct)).Promoted.Should().Equal(id);
         },
         ["dead-letter"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.MarkJobFailedAsync(id, token, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+            return async () => (await store.EndRunAsync(id, token, _node, RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct)).Should().NotBeNull();
         },
         ["cancel an enqueued job"] = async (_, store) =>
         {
@@ -101,12 +101,12 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
         {
             var (id, token) = await ClaimedAsync(store);
             await store.CancelJobAsync(id, "operator", Ct);
-            return async () => (await store.MarkJobCancelledAsync(id, token, _node, null, null, Ct)).Should().NotBeNull();
+            return async () => (await store.EndRunAsync(id, token, _node, RunOutcome.Cancelled(), Ct)).Should().NotBeNull();
         },
         ["release"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            return async () => (await store.ReleaseJobAsync(id, token, _node, Ct)).Should().BeTrue();
+            return async () => (await store.EndRunAsync(id, token, _node, RunOutcome.HandedBack, Ct)).Should().NotBeNull();
         },
         ["recover"] = async (scope, store) =>
         {
@@ -117,7 +117,7 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
         ["requeue"] = async (_, store) =>
         {
             var (id, token) = await ClaimedAsync(store);
-            await store.MarkJobFailedAsync(id, token, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+            await store.EndRunAsync(id, token, _node, RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct);
             return async () => (await store.RequeueJobAsync(id, "operator", JobState.DeadLettered, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         },
         ["delete"] = async (_, store) =>

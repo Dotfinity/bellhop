@@ -288,7 +288,7 @@ public sealed class NamespaceDashboardTests(PostgresServer server)
             var id = await CreateAsync(store, ns, "dead");
             var claimed = (await store.ClaimJobAsync(new JobClaim($"node-{ns}", ["dead"], [_name], TimeSpan.FromMinutes(1)), Ct))!;
             claimed.Job.Id.Should().Be(id);
-            (await store.MarkJobFailedAsync(id, claimed.LeaseToken, $"node-{ns}", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+            (await store.EndRunAsync(id, claimed.LeaseToken, $"node-{ns}", RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct)).Should().NotBeNull();
             return id;
         }
     }

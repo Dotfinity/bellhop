@@ -147,10 +147,10 @@ internal static class ThrottleKeyStoreChecks
 
         // Jobs of the key in other states, made while the key is free: none of them waits for it.
         var failed = await HolderAsync(store, "k");
-        (await store.MarkJobFailedAsync(failed.Id, failed.LeaseToken, "runner", ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct))
+        (await store.EndRunAsync(failed.Id, failed.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct))
             .Should().NotBeNull();
         var deadLetter = await HolderAsync(store, "k", maxAttempts: 1);
-        (await store.MarkJobFailedAsync(deadLetter.Id, deadLetter.LeaseToken, "runner", ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+        (await store.EndRunAsync(deadLetter.Id, deadLetter.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted), Ct))
             .Should().NotBeNull();
         await store.CreateJobAsync(Keyed("k", delay: TimeSpan.FromDays(1)), "client", Ct);
         var cancelled = await WaitingAsync(store, "k");
@@ -190,7 +190,7 @@ internal static class ThrottleKeyStoreChecks
         await WaitingAsync(store, "mutex");
         (await AllAsync(store)).Should().ContainSingle().Which.Should().BeEquivalentTo(State("mutex", running: 1, holders: [holder.Id], waiting: 2), o => o.Excluding(k => k.WaitingSince));
 
-        (await store.MarkJobSucceededAsync(holder.Id, holder.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(holder.Id, holder.LeaseToken, "runner", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
 
         (await AllAsync(store)).Should().BeEmpty("the mutex has no setting and no holder now, though two jobs wait for it");
     }

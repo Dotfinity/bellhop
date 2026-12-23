@@ -106,7 +106,7 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
                 break;
             default:
                 var claimed = (await other.ClaimJobAsync(new JobClaim(_otherNode, ["default"], ["PlainJob"], _lease), Ct))!;
-                (await other.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, _otherNode, parameters: null, null, Ct)).Should().NotBeNull();
+                (await other.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, _otherNode, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
                 break;
         }
     }
@@ -141,16 +141,16 @@ public sealed class StalledSuccessWriteTests(SqlServerServer server)
         var plainClaim = new JobClaim(_stalledNode, ["default"], ["PlainJob"], _lease);
         (await stalled.CreateOccurrenceAsync(Occurrence(_tick, OverlapPolicy.Skip, now.AddHours(-2)), "trigger", Ct)).Job.Should().NotBeNull();
         var earlier = (await stalled.ClaimJobAsync(occurrenceClaim, Ct))!;
-        (await stalled.MarkJobSucceededAsync(earlier.Job.Id, earlier.LeaseToken, _stalledNode, parameters: null, null, Ct)).Should().NotBeNull();
+        (await stalled.EndRunAsync(earlier.Job.Id, earlier.LeaseToken, _stalledNode, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         (await stalled.CreateOccurrenceAsync(Occurrence(_tick, OverlapPolicy.Skip, now.AddHours(-1)), "trigger", Ct)).Job.Should().NotBeNull();
         var running = (await stalled.ClaimJobAsync(occurrenceClaim, Ct))!;
 
         await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
         var done = (await stalled.ClaimJobAsync(plainClaim, Ct))!;
-        (await stalled.MarkJobSucceededAsync(done.Job.Id, done.LeaseToken, _stalledNode, parameters: null, null, Ct)).Should().NotBeNull();
+        (await stalled.EndRunAsync(done.Job.Id, done.LeaseToken, _stalledNode, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         var batch = (await stalled.CreateBatchAsync(new NewBatch("nightly", [new NewJob("PlainJob", "{}", "batch")], []), "client", Ct)).BatchId!;
         var member = (await stalled.ClaimJobAsync(new JobClaim(_stalledNode, ["batch"], ["PlainJob"], _lease), Ct))!;
-        (await stalled.MarkJobSucceededAsync(member.Job.Id, member.LeaseToken, _stalledNode, parameters: null, null, Ct)).Should().NotBeNull();
+        (await stalled.EndRunAsync(member.Job.Id, member.LeaseToken, _stalledNode, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         var due = (await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", "later", scheduledAt: now.AddHours(1)), "client", Ct)).JobId;
         await stalled.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
         var expired = (await stalled.ClaimJobAsync(plainClaim, Ct))!;

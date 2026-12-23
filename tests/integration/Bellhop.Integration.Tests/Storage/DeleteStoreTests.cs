@@ -123,7 +123,7 @@ public sealed class DeleteStoreTests
         (await CapturedLog.MessagesAsync(store, id)).Should().Equal("attempt 1 started");
         (await store.CountAsync(IJobIndex.TagIndex, _tag, Ct)).Should().Be(1);
         (await store.RenewLeaseAsync(id, token!, DeadLetters.Lease, Ct)).Should().NotBeNull("the run still holds the job");
-        (await store.MarkJobSucceededAsync(id, token!, DeadLetters.Node, null, null, Ct)).Should().NotBeNull("its handler's outcome is written as usual");
+        (await store.EndRunAsync(id, token!, DeadLetters.Node, RunOutcome.Succeeded(), Ct)).Should().NotBeNull("its handler's outcome is written as usual");
     }
 
     [Fact]
@@ -137,7 +137,7 @@ public sealed class DeleteStoreTests
         await store.CancelJobAsync(id, "operator", Ct);
         (await store.DeleteJobAsync(id, "operator", Ct))!.Job.State.Should().Be(JobState.Processing);
 
-        await store.MarkJobCancelledAsync(id, token, DeadLetters.Node, null, null, Ct);
+        await store.EndRunAsync(id, token, DeadLetters.Node, RunOutcome.Cancelled(), Ct);
         var found = (await store.DeleteJobAsync(id, "operator", Ct))?.Job;
 
         found!.State.Should().Be(JobState.Cancelled);
@@ -201,7 +201,7 @@ public sealed class DeleteStoreTests
             {
                 (claimed.Job.Id, found!.Job.State).Should().Be((id, JobState.Processing), $"round {round}: a claimed job is never removed");
                 store.Job(id).State.Should().Be(JobState.Processing, $"round {round}");
-                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull($"round {round}");
+                (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().NotBeNull($"round {round}");
             }
         }
     }
@@ -249,14 +249,12 @@ public sealed class DeleteStoreTests
                     case 4 when Pick(JobState.Processing) is { } running:
                         if (random.Chance())
                         {
-                            await store.MarkJobSucceededAsync(running.Id, tokens[running.Id], "node-a", null, null, Ct);
+                            await store.EndRunAsync(running.Id, tokens[running.Id], "node-a", RunOutcome.Succeeded(), Ct);
                         }
                         else
                         {
                             var last = running.Attempt >= running.MaxAttempts;
-                            await store.MarkJobFailedAsync(
-                                running.Id, tokens[running.Id], "node-a", DeadLetters.Failure, last ? null : TimeSpan.FromMinutes(1),
-                                last ? JobTransitionReason.AttemptsExhausted : JobTransitionReason.Failed, null, Ct);
+                            await store.EndRunAsync(running.Id, tokens[running.Id], "node-a", RunOutcome.Failed(DeadLetters.Failure, last ? null : TimeSpan.FromMinutes(1), last ? JobTransitionReason.AttemptsExhausted : JobTransitionReason.Failed), Ct);
                         }
 
                         break;
@@ -264,7 +262,7 @@ public sealed class DeleteStoreTests
                         await store.CancelJobAsync(cancelled.Id, "operator", Ct);
                         break;
                     case 6 when Pick(JobState.Processing) is { CancellationRequested: true } running:
-                        await store.MarkJobCancelledAsync(running.Id, tokens[running.Id], "node-a", null, null, Ct);
+                        await store.EndRunAsync(running.Id, tokens[running.Id], "node-a", RunOutcome.Cancelled(), Ct);
                         break;
                     case 7:
                         clock.Now += DeadLetters.Lease + TimeSpan.FromSeconds(1);
@@ -353,12 +351,12 @@ public sealed class DeleteStoreTests
         var ended = state switch
         {
             JobState.Processing => true,
-            JobState.Enqueued => await store.ReleaseJobAsync(id, token, "node-a", Ct),
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", _cursor, null, Ct) is not null,
-            JobState.Failed => await store.MarkJobFailedAsync(id, token, "node-a", DeadLetters.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, _cursor, Ct) is not null,
-            JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "node-a", DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, _cursor, Ct) is not null,
+            JobState.Enqueued => await store.EndRunAsync(id, token, "node-a", RunOutcome.HandedBack, Ct) is not null,
+            JobState.Succeeded => await store.EndRunAsync(id, token, "node-a", RunOutcome.Succeeded(_cursor), Ct) is not null,
+            JobState.Failed => await store.EndRunAsync(id, token, "node-a", RunOutcome.Failed(DeadLetters.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, _cursor), Ct) is not null,
+            JobState.DeadLettered => await store.EndRunAsync(id, token, "node-a", RunOutcome.Failed(DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, _cursor), Ct) is not null,
             JobState.Cancelled => (await store.CancelJobAsync(id, "operator", Ct)) is not null
-                && await store.MarkJobCancelledAsync(id, token, "node-a", null, _cursor, Ct) is not null,
+                && await store.EndRunAsync(id, token, "node-a", RunOutcome.Cancelled(parameters: _cursor), Ct) is not null,
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
         };
         ended.Should().BeTrue();

@@ -33,7 +33,7 @@ public sealed class FailureStoreTests
         clock.Now = ConformanceTime.Start.AddMinutes(2);
         var failure = Failure();
 
-        (await store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, "runner", failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct))
+        (await store.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, "runner", RunOutcome.Failed(failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed), Ct))
             .Should().NotBeNull();
 
         var job = store.Job(claimed.Job.Id);
@@ -53,7 +53,7 @@ public sealed class FailureStoreTests
     {
         var (store, clock, claimed) = await ClaimedAsync();
 
-        (await store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, "runner", Failure(), null, JobTransitionReason.PermanentFailure, null, Ct))
+        (await store.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, "runner", RunOutcome.Failed(Failure(), null, JobTransitionReason.PermanentFailure), Ct))
             .Should().NotBeNull();
         clock.Now = ConformanceTime.Start.AddYears(1);
 
@@ -70,7 +70,7 @@ public sealed class FailureStoreTests
     public async Task FailedJob_IsPromotedOnceItsRetryAtPasses_AndItsNextClaimIsTheNextAttempt()
     {
         var (store, clock, claimed) = await ClaimedAsync();
-        await store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, "runner", Failure(), TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct);
+        await store.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, "runner", RunOutcome.Failed(Failure(), TimeSpan.FromSeconds(10), JobTransitionReason.Failed), Ct);
 
         clock.Now = ConformanceTime.Start.AddSeconds(9);
         (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().BeEmpty();
@@ -92,13 +92,12 @@ public sealed class FailureStoreTests
     public async Task FailureWrite_StoresTheRunsParameters_OrLeavesThemWhenNoneAreGiven()
     {
         var (store, _, claimed) = await ClaimedAsync();
-        await store.MarkJobFailedAsync(
-            claimed.Job.Id, claimed.LeaseToken, "runner", Failure(), TimeSpan.Zero, JobTransitionReason.Failed, new Dictionary<string, string> { ["cursor"] = "41" }, Ct);
+        await store.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, "runner", RunOutcome.Failed(Failure(), TimeSpan.Zero, JobTransitionReason.Failed, new Dictionary<string, string> { ["cursor"] = "41" }), Ct);
         await store.PromoteDueJobsAsync(1, TimeSpan.FromSeconds(1), "promoter", Ct);
         var again = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], _lease), Ct))!;
         again.Job.Parameters.Should().Equal(new Dictionary<string, string> { ["cursor"] = "41" });
 
-        await store.MarkJobFailedAsync(again.Job.Id, again.LeaseToken, "runner", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct);
+        await store.EndRunAsync(again.Job.Id, again.LeaseToken, "runner", RunOutcome.Failed(Failure(), null, JobTransitionReason.AttemptsExhausted), Ct);
 
         store.Job(again.Job.Id).Parameters.Should().Equal(new Dictionary<string, string> { ["cursor"] = "41" });
     }
@@ -111,11 +110,11 @@ public sealed class FailureStoreTests
         var (store, _, claimed) = await ClaimedAsync();
         var id = claimed.Job.Id;
 
-        (await store.MarkJobFailedAsync(id, "another-token", "runner", Failure(), TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().BeNull();
+        (await store.EndRunAsync(id, "another-token", "runner", RunOutcome.Failed(Failure(), TimeSpan.Zero, JobTransitionReason.Failed), Ct)).Should().BeNull();
         store.Job(id).State.Should().Be(JobState.Processing);
-        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "runner", Failure("first"), TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
-        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "runner", Failure("second"), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeNull();
-        (await store.MarkJobFailedAsync(new JobId("nobody"), claimed.LeaseToken, "runner", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeNull();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "runner", RunOutcome.Failed(Failure("first"), TimeSpan.FromMinutes(1), JobTransitionReason.Failed), Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "runner", RunOutcome.Failed(Failure("second"), null, JobTransitionReason.AttemptsExhausted), Ct)).Should().BeNull();
+        (await store.EndRunAsync(new JobId("nobody"), claimed.LeaseToken, "runner", RunOutcome.Failed(Failure(), null, JobTransitionReason.AttemptsExhausted), Ct)).Should().BeNull();
 
         store.Job(id).State.Should().Be(JobState.Failed);
         store.Failures(id).Should().ContainSingle().Which.Failure!.Message.Should().Be("first");
@@ -132,24 +131,23 @@ public sealed class FailureStoreTests
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", Failure(), TimeSpan.FromTicks(-1), JobTransitionReason.Failed, null, Ct))
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, token, "runner", RunOutcome.Failed(Failure(), TimeSpan.FromTicks(-1), JobTransitionReason.Failed), Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", Failure(), TimeSpan.MaxValue, JobTransitionReason.Failed, null, Ct))
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, token, "runner", RunOutcome.Failed(Failure(), TimeSpan.MaxValue, JobTransitionReason.Failed), Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithMessage("*plus the retry delay*");
         foreach (var reason in new[] { JobTransitionReason.Created, JobTransitionReason.Promoted, JobTransitionReason.Claimed, JobTransitionReason.Succeeded, JobTransitionReason.Unroutable, JobTransitionReason.HandlerRegistered, (JobTransitionReason)99 })
         {
-            await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", Failure(), null, reason, null, Ct))
+            await FluentActions.Awaiting(() => store.EndRunAsync(id, token, "runner", RunOutcome.Failed(Failure(), null, reason), Ct))
                 .Should().ThrowAsync<ArgumentOutOfRangeException>();
         }
 
-        await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", null!, null, JobTransitionReason.RetryDeclined, null, Ct))
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, token, "runner", RunOutcome.Failed(null!, null, JobTransitionReason.RetryDeclined), Ct))
             .Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "bad\nnode", Failure(), null, JobTransitionReason.RetryDeclined, null, Ct))
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, token, "bad\nnode", RunOutcome.Failed(Failure(), null, JobTransitionReason.RetryDeclined), Ct))
             .Should().ThrowAsync<ArgumentException>();
-        await FluentActions.Awaiting(() => store.MarkJobFailedAsync(
-                id, token, "runner", Failure(), null, JobTransitionReason.RetryDeclined, new Dictionary<string, string> { [" padded"] = "1" }, Ct))
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, token, "runner", RunOutcome.Failed(Failure(), null, JobTransitionReason.RetryDeclined, new Dictionary<string, string> { [" padded"] = "1" }), Ct))
             .Should().ThrowAsync<ArgumentException>();
-        await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", Failure(), null, JobTransitionReason.RetryDeclined, null, cancelled.Token))
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, token, "runner", RunOutcome.Failed(Failure(), null, JobTransitionReason.RetryDeclined), cancelled.Token))
             .Should().ThrowAsync<OperationCanceledException>();
 
         var job = store.Job(id);

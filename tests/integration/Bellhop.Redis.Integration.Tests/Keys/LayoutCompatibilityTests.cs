@@ -32,12 +32,12 @@ public sealed class LayoutCompatibilityTests(RedisServer server) : RedisTest(ser
         var first = (await store.ClaimJobAsync(new JobClaim(_node, ["default"], ["PlainJob"], _lease), Ct))!;
         first.Job.Id.Should().Be(id);
         kept.Add(await FieldAsync(store, id));
-        (await store.MarkJobSucceededAsync(id, first.LeaseToken, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, first.LeaseToken, _node, RunOutcome.Succeeded(result: StoredResult.Of("{\"n\":1}")), Ct)).Should().NotBeNull();
         kept.Add(await FieldAsync(store, id));
         (await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         kept.Add(await FieldAsync(store, id));
         var second = (await store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
-        (await store.MarkJobFailedAsync(id, second.LeaseToken, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, second.LeaseToken, _node, RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct)).Should().NotBeNull();
         kept.Add(await FieldAsync(store, id));
 
         kept.Should().Equal(["kept", "kept", "kept", "kept"], "claim, success, requeue and dead-lettering keep a field they do not know");

@@ -147,7 +147,7 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
         var twice = await RunAsync(store, succeed: true);
         (await store.RequeueJobAsync(twice, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var claim = (await store.ClaimJobByIdAsync(twice, "node-a", _lease, Ct)).Claimed!;
-        (await store.MarkJobSucceededAsync(twice, claim.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(twice, claim.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         await RunAsync(store, succeed: false);
         await store.CreateJobAsync(new NewJob("PlainJob", "{}", "mail"), "client", Ct);
 
@@ -210,8 +210,8 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var claim = (await store.ClaimJobByIdAsync(id, "node-a", _lease, Ct)).Claimed!;
         var ended = succeed
-            ? await store.MarkJobSucceededAsync(id, claim.LeaseToken, "node-a", null, null, Ct)
-            : await store.MarkJobFailedAsync(id, claim.LeaseToken, "node-a", _failure, TimeSpan.FromHours(10), JobTransitionReason.Failed, null, Ct);
+            ? await store.EndRunAsync(id, claim.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)
+            : await store.EndRunAsync(id, claim.LeaseToken, "node-a", RunOutcome.Failed(_failure, TimeSpan.FromHours(10), JobTransitionReason.Failed), Ct);
         ended.Should().NotBeNull();
         return id;
     }

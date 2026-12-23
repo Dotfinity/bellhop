@@ -189,9 +189,8 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
             var claim = (await host.Store.ClaimJobByIdAsync(id, _node, _lease, Ct)).Claimed!;
             host.Clock.Jump(runFor);
             var ended = failed
-                ? await host.Store.MarkJobFailedAsync(
-                    id, claim.LeaseToken, _node, new JobFailure("System.InvalidOperationException", "the report failed", "at Report.Run()"), null, JobTransitionReason.AttemptsExhausted, null, Ct)
-                : await host.Store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, null, Ct);
+                ? await host.Store.EndRunAsync(id, claim.LeaseToken, _node, RunOutcome.Failed(new JobFailure("System.InvalidOperationException", "the report failed", "at Report.Run()"), null, JobTransitionReason.AttemptsExhausted), Ct)
+                : await host.Store.EndRunAsync(id, claim.LeaseToken, _node, RunOutcome.Succeeded(), Ct);
             ended.Should().NotBeNull();
         }
         finally

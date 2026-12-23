@@ -97,11 +97,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>The shutdown release calls that have answered or thrown.</summary>
     public int ReleaseCalls => Volatile.Read(ref _releaseCalls);
 
-    /// <summary>Thrown by ReleaseJobAsync instead of releasing the job.</summary>
+    /// <summary>Thrown by EndRunAsync instead of handing the job back.</summary>
     public Exception? ReleaseFailure { get; set; }
 
     /// <summary>
-    /// Awaited by ReleaseJobAsync, without the call's token, before the inner store releases the job, as by a store
+    /// Awaited by EndRunAsync for a hand-back, without the call's token, before the inner store releases the job, as by a store
     /// whose connection hangs.
     /// </summary>
     public Task? HoldRelease { get; set; }
@@ -173,10 +173,10 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by MarkUnroutableJobsAsync after the inner store has marked the jobs, as when the answer is lost.</summary>
     public Exception? SweepAnswerLost { get; set; }
 
-    /// <summary>How many times MarkJobFailedAsync was called.</summary>
+    /// <summary>How many times EndRunAsync was called with a failure.</summary>
     public int FailureCalls => Volatile.Read(ref _failureCalls);
 
-    /// <summary>Thrown by MarkJobFailedAsync instead of marking the job.</summary>
+    /// <summary>Thrown by EndRunAsync instead of writing a failure.</summary>
     public Exception? FailureWriteFailure { get; set; }
 
     /// <summary>Called with each failure write's job, delay and reason, before the inner store marks the job.</summary>
@@ -203,7 +203,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by RenewLeaseAsync instead of renewing.</summary>
     public Exception? RenewFailure { get; set; }
 
-    /// <summary>Thrown by MarkJobSucceededAsync instead of marking the job.</summary>
+    /// <summary>Thrown by EndRunAsync instead of writing a success or a cancellation.</summary>
     public Exception? CompletionFailure { get; set; }
 
     /// <summary>The traceparent claimed jobs are handed out with instead of their own, as from a store another writer corrupted.</summary>
@@ -234,7 +234,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task? HoldRenewal { get; set; }
 
     /// <summary>
-    /// Awaited by MarkJobSucceededAsync and MarkJobFailedAsync, without the call's token, before the inner store marks
+    /// Awaited by EndRunAsync for any end but a hand-back, without the call's token, before the inner store marks
     /// the job, as by a store slow to answer.
     /// </summary>
     public Task? HoldOutcome { get; set; }
@@ -640,13 +640,20 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return ResultReadFailure is { } failure ? throw failure : inner.GetJobResultAsync(jobId, ct);
     }
 
-    public async Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
+    public Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct) => outcome.State switch
+    {
+        JobState.Succeeded => EndSucceededAsync(jobId, leaseToken, node, outcome, ct),
+        JobState.Cancelled => EndCancelledAsync(jobId, leaseToken, node, outcome, ct),
+        JobState.Enqueued => HandBackAsync(jobId, leaseToken, node, outcome, ct),
+        _ => EndFailedAsync(jobId, leaseToken, node, outcome, ct),
+    };
+
+    private async Task<RunEnded?> EndSucceededAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct)
     {
         try
         {
             OnCompletion?.Invoke(jobId);
-            OnCompletionParameters?.Invoke(parameters);
+            OnCompletionParameters?.Invoke(outcome.Parameters);
             await HeldOutcomeAsync();
             if (CompletionFailure is { } failure)
             {
@@ -654,7 +661,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             }
 
             return await CallAsync(
-                () => inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, result, ct), marked => OnCompleted?.Invoke(jobId, marked is not null));
+                () => inner.EndRunAsync(jobId, leaseToken, node, outcome, ct), ended => OnCompleted?.Invoke(jobId, ended is not null));
         }
         finally
         {
@@ -662,20 +669,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public async Task<ResolvedContinuations?> MarkJobFailedAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        JobFailure failure,
-        TimeSpan? retryDelay,
-        JobTransitionReason reason,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct)
+    private async Task<RunEnded?> EndFailedAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct)
     {
         try
         {
-            OnFailure?.Invoke(jobId, retryDelay, reason);
-            OnFailureParameters?.Invoke(parameters);
+            OnFailure?.Invoke(jobId, outcome.RetryDelay, outcome.Reason);
+            OnFailureParameters?.Invoke(outcome.Parameters);
             await HeldOutcomeAsync();
             if (FailureWriteFailure is { } thrown)
             {
@@ -683,13 +682,46 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             }
 
             return await CallAsync(
-                () => inner.MarkJobFailedAsync(jobId, leaseToken, node, failure, retryDelay, reason, parameters, ct),
-                marked => OnFailed?.Invoke(jobId, marked is not null));
+                () => inner.EndRunAsync(jobId, leaseToken, node, outcome, ct), ended => OnFailed?.Invoke(jobId, ended is not null));
         }
         finally
         {
             Interlocked.Increment(ref _failureCalls);
         }
+    }
+
+    private async Task<RunEnded?> HandBackAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct)
+    {
+        try
+        {
+            if (HoldRelease is { } hold)
+            {
+                Interlocked.Increment(ref _heldReleases);
+                await hold;
+            }
+
+            if (ReleaseFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            return await inner.EndRunAsync(jobId, leaseToken, node, outcome, ct);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _releaseCalls);
+        }
+    }
+
+    private async Task<RunEnded?> EndCancelledAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct)
+    {
+        await HeldOutcomeAsync();
+        if (CompletionFailure is { } thrown)
+        {
+            throw thrown;
+        }
+
+        return await inner.EndRunAsync(jobId, leaseToken, node, outcome, ct);
     }
 
     public async Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct)
@@ -811,29 +843,6 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public async Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
-    {
-        try
-        {
-            if (HoldRelease is { } hold)
-            {
-                Interlocked.Increment(ref _heldReleases);
-                await hold;
-            }
-
-            if (ReleaseFailure is { } failure)
-            {
-                throw failure;
-            }
-
-            return await inner.ReleaseJobAsync(jobId, leaseToken, node, ct);
-        }
-        finally
-        {
-            Interlocked.Increment(ref _releaseCalls);
-        }
-    }
-
     /// <summary>Thrown by CancelJobAsync instead of cancelling the job.</summary>
     public Exception? CancelFailure { get; set; }
 
@@ -852,18 +861,6 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return CancellationReadFailure is { } failure
             ? Task.FromException<IReadOnlyList<JobId>>(failure)
             : inner.GetCancellationRequestsAsync(node, ct);
-    }
-
-    public async Task<ResolvedContinuations?> MarkJobCancelledAsync(
-        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
-    {
-        await HeldOutcomeAsync();
-        if (CompletionFailure is { } thrown)
-        {
-            throw thrown;
-        }
-
-        return await inner.MarkJobCancelledAsync(jobId, leaseToken, node, failure, parameters, ct);
     }
 
     /// <summary>Thrown by RecordDetachmentAsync instead of recording the handler.</summary>

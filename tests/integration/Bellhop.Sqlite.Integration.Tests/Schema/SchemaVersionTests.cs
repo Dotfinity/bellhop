@@ -35,7 +35,7 @@ public sealed class SchemaVersionTests
         var applied = await store.MigrateAsync(Ct);
         var after = (await store.CreateJobAsync(new NewJob("PlainJob", "{\"To\":\"after\"}", "default", uniqueKey: "k"), "client", Ct)).JobId;
         var first = (await store.ClaimJobAsync(_claim, Ct))!;
-        await store.MarkJobSucceededAsync(first.Job.Id, first.LeaseToken, "worker", null, null, Ct);
+        await store.EndRunAsync(first.Job.Id, first.LeaseToken, "worker", RunOutcome.Succeeded(), Ct);
 
         (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((6, 5, 4), "the stored version is reported as it is");
         applied.Should().BeEmpty("a newer schema is never migrated back");

@@ -132,13 +132,13 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
                 await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], _lease), Ct);
                 break;
             case 4 when Pick(JobState.Processing) is { } job:
-                await store.MarkJobSucceededAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, null, null, Ct);
+                await store.EndRunAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, RunOutcome.Succeeded(), Ct);
                 break;
             case 5 when Pick(JobState.Processing) is { } job:
-                await store.MarkJobFailedAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
+                await store.EndRunAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, RunOutcome.Failed(_failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed), Ct);
                 break;
             case 6 when Pick(JobState.Processing) is { } job:
-                await store.MarkJobFailedAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                await store.EndRunAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct);
                 break;
             case 7 when Pick(JobState.Enqueued, JobState.Failed, JobState.Processing) is { } job:
                 await store.CancelJobAsync(job.Id, "operator", Ct);
@@ -157,11 +157,11 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
             case 11 when Pick(JobState.Processing) is { } job:
                 if (job.CancellationRequested)
                 {
-                    await store.MarkJobCancelledAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, null, null, Ct);
+                    await store.EndRunAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, RunOutcome.Cancelled(), Ct);
                 }
                 else
                 {
-                    await store.ReleaseJobAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, Ct);
+                    await store.EndRunAsync(job.Id, await TokenAsync(job), job.LeaseOwner!, RunOutcome.HandedBack, Ct);
                 }
 
                 break;

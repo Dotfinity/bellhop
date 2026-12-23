@@ -73,4 +73,23 @@ public abstract class ClaimConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     public Task OnceAnotherNodeReclaimedAJob_EveryWriteUnderTheOldTokenIsRefused_AndLeavesTheReclaimsRecordAsItWas() =>
         StoreCheckAsync(OnceAnotherNodeReclaimedAJob_EveryWriteUnderTheOldTokenIsRefused_AndLeavesTheReclaimsRecordAsItWasAsync);
+
+    /// <summary>
+    /// A requested cancellation takes precedence over a retry, a timeout and a hand-back, in the write that ends the run,
+    /// but not over a success or a permanent failure.
+    /// </summary>
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-135")]
+    [Trait("Req", "TECH-31")]
+    public Task ARequestedCancellation_TakesPrecedenceOverARetryATimeoutAndAHandBack_ButNotOverASuccessOrAPermanentFailure() =>
+        StoreCheckAsync(ARequestedCancellation_TakesPrecedenceOverARetryATimeoutAndAHandBack_ButNotOverASuccessOrAPermanentFailureAsync);
+
+    /// <summary>A cancellation requested while another node writes the run's retry is never lost to it.</summary>
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-135")]
+    [Trait("Req", "INV-103")]
+    public Task ACancellationRacingARetry_EndsTheRunOnce_AndTheJobCancelled() =>
+        StoreCheckAsync(async s => await ACancellationRacingARetry_EndsTheRunOnce_AndTheJobCancelledAsync(await NodesAsync(s, 2), RaceRoundCount));
 }

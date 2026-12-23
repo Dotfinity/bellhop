@@ -123,7 +123,7 @@ public sealed class RateLimitStoreTests(PostgresServer server)
 
         var first = (await store.ClaimJobAsync(Claim(), Ct))!;
         (await StartsAsync(db)).Should().Be(1);
-        (await store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(job, first.LeaseToken, "node-a", RunOutcome.Failed(_failure, TimeSpan.Zero, JobTransitionReason.Failed), Ct)).Should().NotBeNull();
         await db.MoveBackAsync(job, "retry_at", 10);
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().Equal(job);
         (await store.ClaimJobAsync(Claim(), Ct))!.Job.Attempt.Should().Be(2);
@@ -234,7 +234,7 @@ public sealed class RateLimitStoreTests(PostgresServer server)
         foreach (var job in running)
         {
             (await store.GetJobAsync(job.Job.Id, Ct))!.State.Should().Be(JobState.Processing, "a changed limit stops no running job");
-            (await store.MarkJobSucceededAsync(job.Job.Id, job.LeaseToken, job.Job.LeaseOwner!, null, null, Ct)).Should().NotBeNull("its claim is untouched");
+            (await store.EndRunAsync(job.Job.Id, job.LeaseToken, job.Job.LeaseOwner!, RunOutcome.Succeeded(), Ct)).Should().NotBeNull("its claim is untouched");
         }
     }
 

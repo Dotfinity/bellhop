@@ -184,7 +184,7 @@ internal static class LastOutcomeStoreChecks
                 break;
             case "times out with no attempt left":
                 var token = (await store.ClaimAsync(id)).LeaseToken;
-                (await store.Store.MarkJobFailedAsync(id, token, Worker, ConformanceJobs.Failure, null, JobTransitionReason.Timeout, null, Ct)).Should().NotBeNull();
+                (await store.Store.EndRunAsync(id, token, Worker, RunOutcome.Failed(ConformanceJobs.Failure, null, JobTransitionReason.Timeout), Ct)).Should().NotBeNull();
                 break;
             case "loses its lease with no attempt left":
                 await store.ClaimAsync(id);

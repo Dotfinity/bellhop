@@ -109,7 +109,7 @@ public sealed class BatchEventsTests
             Ct);
         var (m1, m2, c) = (batch.Jobs[0].JobId, batch.Jobs[1].JobId, batch.Continuations[0].JobId);
         var claim = (await store.ClaimJobByIdAsync(m1, "runner", TimeSpan.FromMinutes(1), Ct)).Claimed!;
-        await store.MarkJobSucceededAsync(m1, claim.LeaseToken, "runner", null, null, Ct);
+        await store.EndRunAsync(m1, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct);
         events.All.Clear();
 
         if (delete)

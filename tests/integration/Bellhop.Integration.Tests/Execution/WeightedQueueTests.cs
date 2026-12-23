@@ -96,7 +96,7 @@ public sealed class WeightedQueueTests
             var claimed = (await jobs.ClaimJobAsync(claim.InQueueOrder(order.Next()), Ct))!;
             order.Claimed(claimed.Job.Queue);
             counts[claimed.Job.Queue] = counts.GetValueOrDefault(claimed.Job.Queue) + 1;
-            (await jobs.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, "node", null, null, Ct)).Should().NotBeNull();
+            (await jobs.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, "node", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
 
             // Each queue gets a new job for every one claimed, so it always has one.
             await jobs.CreateJobAsync(new NewJob("PlainJob", "{}", claimed.Job.Queue), "client", Ct);

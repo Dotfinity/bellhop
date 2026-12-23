@@ -40,7 +40,7 @@ public sealed class ContinuationStoreTests : ContinuationConformance
         var (parent, claim) = await s.ProcessingAsync();
         var inserted = memory.Store.InsertForTest(ContinuationStore.Child(parent), JobState.Awaiting, condition: ContinuationCondition.OnCompletion);
 
-        var resolved = await s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, null, Ct);
+        var resolved = (await s.Store.EndRunAsync(parent, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))?.Continuations;
 
         resolved!.Jobs.Select(j => (j.Id, j.State)).Should().Equal((inserted, JobState.Enqueued));
         memory.Store.Job(inserted).ContinuationCondition.Should().Be(ContinuationCondition.OnCompletion);

@@ -62,7 +62,7 @@ public sealed class DashboardRecurringHistoryTests
         (overlapped.State, overlapped.SkipReason).Should().Be((RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Overlap));
         expected[overlapped.Id] = Expected.Skipped("overlap");
         api.Clock.Advance(TimeSpan.FromSeconds(1));
-        (await api.Store.MarkJobSucceededAsync(running.JobId!, runningClaim.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
+        (await api.Store.EndRunAsync(running.JobId!, runningClaim.LeaseToken, _node, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         expected[running.Id] = Expected.Finished("succeeded", (await api.Store.GetUtcNowAsync(Ct) - runningFrom).TotalSeconds);
 
         // Two made by the trigger action: one starts, the second finds its job unfinished.
@@ -80,19 +80,19 @@ public sealed class DashboardRecurringHistoryTests
         var (retried, retriedJob) = await StartedAsync(api, OverlapPolicy.Allow, maxAttempts: 2);
         var first = await ClaimAsync(api, retriedJob);
         api.Clock.Advance(TimeSpan.FromSeconds(2));
-        (await api.Store.MarkJobFailedAsync(retriedJob, first.LeaseToken, _node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await api.Store.EndRunAsync(retriedJob, first.LeaseToken, _node, RunOutcome.Failed(_failure, TimeSpan.Zero, JobTransitionReason.Failed), Ct)).Should().NotBeNull();
         api.Clock.Advance(TimeSpan.FromSeconds(30));
         (await api.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), _node, Ct)).Promoted.Should().Contain(retriedJob, "its retry is due");
         var second = await ClaimAsync(api, retriedJob);
         api.Clock.Advance(TimeSpan.FromSeconds(5));
-        (await api.Store.MarkJobFailedAsync(retriedJob, second.LeaseToken, _node, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await api.Store.EndRunAsync(retriedJob, second.LeaseToken, _node, RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct)).Should().NotBeNull();
         expected[retried] = Expected.Finished("deadLettered", 5);
 
         var (cancelledRunning, cancelledRunningJob) = await StartedAsync(api, OverlapPolicy.Allow);
         var cancelClaim = await ClaimAsync(api, cancelledRunningJob);
         (await api.Store.CancelJobAsync(cancelledRunningJob, _node, Ct))!.Job.CancellationRequested.Should().BeTrue();
         api.Clock.Advance(TimeSpan.FromSeconds(3));
-        (await api.Store.MarkJobCancelledAsync(cancelledRunningJob, cancelClaim.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
+        (await api.Store.EndRunAsync(cancelledRunningJob, cancelClaim.LeaseToken, _node, RunOutcome.Cancelled(), Ct)).Should().NotBeNull();
         expected[cancelledRunning] = Expected.Finished("cancelled", 3);
 
         var (cancelledWaiting, cancelledWaitingJob) = await StartedAsync(api, OverlapPolicy.Allow);
@@ -371,7 +371,7 @@ public sealed class DashboardRecurringHistoryTests
     {
         var claim = await ClaimAsync(api, id);
         api.Clock.Advance(runFor);
-        (await api.Store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, null, Ct)).Should().NotBeNull();
+        (await api.Store.EndRunAsync(id, claim.LeaseToken, _node, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         return runFor.TotalSeconds;
     }
 

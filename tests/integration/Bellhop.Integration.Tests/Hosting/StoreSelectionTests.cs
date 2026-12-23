@@ -322,12 +322,8 @@ internal sealed class DisposableJobStore(StoreCapabilities capabilities = StoreC
     public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
         Task.FromResult<DateTimeOffset?>(null);
 
-    public Task<ResolvedContinuations?> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct) =>
-        Task.FromResult<ResolvedContinuations?>(null);
-
-    public Task<ResolvedContinuations?> MarkJobFailedAsync(
-        JobId jobId, string leaseToken, string node, JobFailure failure, TimeSpan? retryDelay, JobTransitionReason reason, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        Task.FromResult<ResolvedContinuations?>(null);
+    public Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct) =>
+        Task.FromResult<RunEnded?>(null);
 
     public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<JobTransition>?>(null);
@@ -353,18 +349,11 @@ internal sealed class DisposableJobStore(StoreCapabilities capabilities = StoreC
     public Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
         Task.FromResult(LeaseRecovery.None);
 
-    public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
-        Task.FromResult(false);
-
     public Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct) =>
         Task.FromResult<JobCancellation?>(null);
 
     public Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<JobId>>([]);
-
-    public Task<ResolvedContinuations?> MarkJobCancelledAsync(
-        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        Task.FromResult<ResolvedContinuations?>(null);
 
     public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
         Task.FromResult(false);

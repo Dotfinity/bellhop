@@ -22,7 +22,7 @@ public sealed class ReleaseStoreTests
         var (store, clock, id, a) = await ClaimedAsync();
         clock.Now = ConformanceTime.Start.AddSeconds(31);
 
-        var released = await store.ReleaseJobAsync(id, a.LeaseToken, "node-a", Ct);
+        var released = await store.EndRunAsync(id, a.LeaseToken, "node-a", RunOutcome.HandedBack, Ct) is not null;
 
         released.Should().BeTrue();
         var job = store.Job(id);
@@ -55,7 +55,7 @@ public sealed class ReleaseStoreTests
 
         claimed.Job.Attempt.Should().Be(maxAttempts);
 
-        (await store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", Ct)).Should().BeTrue();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.HandedBack, Ct)).Should().NotBeNull();
 
         var job = store.Job(id);
         (job.State, job.Attempt).Should().Be((JobState.Enqueued, maxAttempts - 1));
@@ -71,13 +71,13 @@ public sealed class ReleaseStoreTests
         var (store, _, id, claimed) = await ClaimedAsync();
         var before = Shape(store, id);
 
-        (await store.ReleaseJobAsync(id, "not-the-token", "node-a", Ct)).Should().BeFalse();
-        (await store.ReleaseJobAsync(new JobId("unknown"), claimed.LeaseToken, "node-a", Ct)).Should().BeFalse();
+        (await store.EndRunAsync(id, "not-the-token", "node-a", RunOutcome.HandedBack, Ct)).Should().BeNull();
+        (await store.EndRunAsync(new JobId("unknown"), claimed.LeaseToken, "node-a", RunOutcome.HandedBack, Ct)).Should().BeNull();
         Shape(store, id).Should().Be(before);
 
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         var succeeded = Shape(store, id);
-        (await store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", Ct)).Should().BeFalse("a succeeded job is not processing");
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.HandedBack, Ct)).Should().BeNull("a succeeded job is not processing");
         Shape(store, id).Should().Be(succeeded);
     }
 
@@ -86,10 +86,10 @@ public sealed class ReleaseStoreTests
     public async Task ReleaseRepeated_AfterItWasApplied_IsRefused_AndChangesNothing()
     {
         var (store, _, id, claimed) = await ClaimedAsync();
-        (await store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", Ct)).Should().BeTrue();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.HandedBack, Ct)).Should().NotBeNull();
         var released = Shape(store, id);
 
-        var again = await store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", Ct);
+        var again = await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.HandedBack, Ct) is not null;
 
         again.Should().BeFalse("a call whose answer was lost may be repeated");
         Shape(store, id).Should().Be(released);
@@ -98,17 +98,15 @@ public sealed class ReleaseStoreTests
 
     [Fact]
     [Trait("Req", "REQ-140")]
-    public async Task Release_OfAJobWhoseCancellationWasRequested_IsRefused_AndChangesNothing()
+    public async Task AHandBack_OfAJobWhoseCancellationWasRequested_EndsItCancelled_AndCountsTheAttempt()
     {
         var (store, _, id, claimed) = await ClaimedAsync();
         (await store.CancelJobAsync(id, "operator", Ct))!.Job.CancellationRequested.Should().BeTrue();
-        var before = Shape(store, id);
 
-        var released = await store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", Ct);
+        var ended = await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.HandedBack, Ct);
 
-        released.Should().BeFalse("the cancellation, not a new attempt, decides how the job ends");
-        Shape(store, id).Should().Be(before);
-        before.State.Should().Be(JobState.Processing);
+        ended!.State.Should().Be(JobState.Cancelled, "the cancellation, not a new attempt, decides how the job ends");
+        (store.Job(id).State, store.Job(id).Attempt).Should().Be((JobState.Cancelled, claimed.Job.Attempt));
     }
 
     [Fact]
@@ -118,19 +116,19 @@ public sealed class ReleaseStoreTests
     public async Task StaleRun_AfterItsJobWasReleasedAndClaimedElsewhere_CannotRenewSucceedFailOrRelease_AndTheJobIsUnchanged()
     {
         var (store, _, id, a) = await ClaimedAsync();
-        await store.ReleaseJobAsync(id, a.LeaseToken, "node-a", Ct);
+        await store.EndRunAsync(id, a.LeaseToken, "node-a", RunOutcome.HandedBack, Ct);
         var b = (await store.ClaimJobAsync(new JobClaim("node-b", ["default"], ["PlainJob"], _lease), Ct))!;
         var before = Shape(store, id);
 
         (await store.RenewLeaseAsync(id, a.LeaseToken, _lease, Ct)).Should().BeNull();
-        (await store.MarkJobSucceededAsync(id, a.LeaseToken, "node-a", null, null, Ct)).Should().BeNull();
-        (await store.MarkJobFailedAsync(id, a.LeaseToken, "node-a", Failure(), TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct))
+        (await store.EndRunAsync(id, a.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().BeNull();
+        (await store.EndRunAsync(id, a.LeaseToken, "node-a", RunOutcome.Failed(Failure(), TimeSpan.FromSeconds(10), JobTransitionReason.Failed), Ct))
             .Should().BeNull();
-        (await store.ReleaseJobAsync(id, a.LeaseToken, "node-a", Ct)).Should().BeFalse();
+        (await store.EndRunAsync(id, a.LeaseToken, "node-a", RunOutcome.HandedBack, Ct)).Should().BeNull();
 
         Shape(store, id).Should().Be(before, "a stale run's writes change nothing");
         (before.State, before.LeaseOwner, before.Attempt).Should().Be((JobState.Processing, "node-b", 1));
-        (await store.MarkJobSucceededAsync(id, b.LeaseToken, "node-b", null, null, Ct)).Should().NotBeNull("the current run still ends the job");
+        (await store.EndRunAsync(id, b.LeaseToken, "node-b", RunOutcome.Succeeded(), Ct)).Should().NotBeNull("the current run still ends the job");
     }
 
     [Fact]
@@ -144,7 +142,7 @@ public sealed class ReleaseStoreTests
         await store.ClaimJobAsync(new JobClaim("node-b", ["default"], ["PlainJob"], _lease), Ct);
         var before = Shape(store, id);
 
-        var released = await store.ReleaseJobAsync(id, a.LeaseToken, "node-a", Ct);
+        var released = await store.EndRunAsync(id, a.LeaseToken, "node-a", RunOutcome.HandedBack, Ct) is not null;
 
         released.Should().BeFalse("node A's run no longer holds the job's lease");
         Shape(store, id).Should().Be(before);
@@ -159,7 +157,7 @@ public sealed class ReleaseStoreTests
         var (store, _, releasedId, claimed) = await ClaimedAsync();
         var waiting = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var urgent = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct)).JobId;
-        await store.ReleaseJobAsync(releasedId, claimed.LeaseToken, "node-a", Ct);
+        await store.EndRunAsync(releasedId, claimed.LeaseToken, "node-a", RunOutcome.HandedBack, Ct);
         var claim = new JobClaim("node-b", ["default"], ["PlainJob"], _lease);
 
         var order = new List<JobId>();
@@ -180,11 +178,11 @@ public sealed class ReleaseStoreTests
         await cancelled.CancelAsync();
         var before = Shape(store, id);
 
-        await FluentActions.Awaiting(() => store.ReleaseJobAsync(null!, claimed.LeaseToken, "node-a", Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.ReleaseJobAsync(id, null!, "node-a", Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.ReleaseJobAsync(id, claimed.LeaseToken, null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.ReleaseJobAsync(id, claimed.LeaseToken, " ", Ct)).Should().ThrowAsync<ArgumentException>();
-        await FluentActions.Awaiting(() => store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", cancelled.Token))
+        await FluentActions.Awaiting(() => store.EndRunAsync(null!, claimed.LeaseToken, "node-a", RunOutcome.HandedBack, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, null!, "node-a", RunOutcome.HandedBack, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, claimed.LeaseToken, null!, RunOutcome.HandedBack, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, claimed.LeaseToken, " ", RunOutcome.HandedBack, Ct)).Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.HandedBack, cancelled.Token))
             .Should().ThrowAsync<OperationCanceledException>();
 
         Shape(store, id).Should().Be(before);

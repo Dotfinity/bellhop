@@ -297,7 +297,7 @@ public sealed partial class JobEventsTests
         var continuation = creation.Continuations[0].JobId;
         var child = (await app.Memory.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: continuation), "node-a", Ct)).JobId;
         var run = (await app.Memory.ClaimJobByIdAsync(member, "node-a", TimeSpan.FromMinutes(1), Ct)).Claimed!;
-        (await app.Memory.MarkJobSucceededAsync(member, run.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
+        (await app.Memory.EndRunAsync(member, run.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         await using var stream = await app.App.OpenJobStreamAsync(continuation);
         await using var childStream = await app.App.OpenJobStreamAsync(child);
         var opened = await stream.NextEventAsync("job");

@@ -259,8 +259,8 @@ public sealed class BatchRetentionCleanupTests
 
         var claimed = (await store.ClaimJobByIdAsync(id, DeadLetters.Node, DeadLetters.Lease, Ct)).Claimed!;
         var ended = state == JobState.Succeeded
-            ? await store.MarkJobSucceededAsync(id, claimed.LeaseToken, DeadLetters.Node, null, null, Ct)
-            : await store.MarkJobFailedAsync(id, claimed.LeaseToken, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+            ? await store.EndRunAsync(id, claimed.LeaseToken, DeadLetters.Node, RunOutcome.Succeeded(), Ct)
+            : await store.EndRunAsync(id, claimed.LeaseToken, DeadLetters.Node, RunOutcome.Failed(DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted), Ct);
         ended.Should().NotBeNull();
         store.Job(id).State.Should().Be(state);
     }

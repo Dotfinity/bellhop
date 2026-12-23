@@ -160,7 +160,7 @@ internal static class TagSummaryStoreChecks
         (await CountsAsync(store)).Should().BeEquivalentTo(
             [("created", 1L, 0L, 0L), ("added:by-handler", 1L, 0L, 0L)], "the handler's tag is listed with its job as soon as it is added");
 
-        (await store.MarkJobFailedAsync(id, claim.LeaseToken, "runner", ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+        (await store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted), Ct))
             .Should().NotBeNull();
         (await CountsAsync(store)).Should().BeEquivalentTo(
             [("created", 1L, 0L, 1L), ("added:by-handler", 1L, 0L, 1L)], "the job is dead-lettered now");
@@ -170,7 +170,7 @@ internal static class TagSummaryStoreChecks
             [("created", 1L, 0L, 0L), ("added:by-handler", 1L, 0L, 0L)], "the counts are read when the call is made, so a requeued job is dead-lettered no more");
 
         var again = await s.ClaimAsync(id);
-        (await store.MarkJobSucceededAsync(id, again.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, again.LeaseToken, "runner", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         (await CountsAsync(store)).Should().BeEquivalentTo(
             [("created", 1L, 1L, 0L), ("added:by-handler", 1L, 1L, 0L)], "the handler's tag stays with the job, which has succeeded");
     }
@@ -279,7 +279,7 @@ internal static class TagSummaryStoreChecks
     {
         var inA = await CreateAsync(a, ["shared", "a-only"]);
         var token = (await a.ClaimJobByIdAsync(inA, "runner", ContinuationStore.Lease, Ct)).Claimed!.LeaseToken;
-        (await a.MarkJobSucceededAsync(inA, token, "runner", null, null, Ct)).Should().NotBeNull();
+        (await a.EndRunAsync(inA, token, "runner", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         var inB = new[] { await CreateAsync(b, ["shared", "b-only"]), await CreateAsync(b, ["shared"]) };
 
         (await CountsAsync(a)).Should().BeEquivalentTo([("shared", 1L, 1L, 0L), ("a-only", 1L, 1L, 0L)], "A lists only its own jobs' tags");

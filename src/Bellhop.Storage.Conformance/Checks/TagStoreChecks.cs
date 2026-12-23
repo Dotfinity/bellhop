@@ -178,7 +178,7 @@ internal static class TagStoreChecks
         var claim = await s.ClaimAsync(held);
         var finished = (await store.CreateJobAsync(Tagged(["given"]), ContinuationStore.Client, Ct)).JobId;
         var finishedClaim = await s.ClaimAsync(finished);
-        (await store.MarkJobSucceededAsync(finished, finishedClaim.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(finished, finishedClaim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
 
         (await store.AddJobTagAsync(gone, claim.LeaseToken, "late", Ct)).Should().BeFalse("the job is unknown");
         (await store.AddJobTagAsync(enqueued, claim.LeaseToken, "late", Ct)).Should().BeFalse("the job is not processing");
@@ -242,13 +242,11 @@ internal static class TagStoreChecks
         var retried = (await store.CreateJobAsync(Tagged(["given"], "flow-1"), ContinuationStore.Client, Ct)).JobId;
         var retriedClaim = await s.ClaimAsync(retried);
         (await store.AddJobTagAsync(retried, retriedClaim.LeaseToken, "attempt:1", Ct)).Should().BeTrue();
-        (await store.MarkJobFailedAsync(
-            retried, retriedClaim.LeaseToken, "runner", ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(retried, retriedClaim.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct)).Should().NotBeNull();
         var dead = (await store.CreateJobAsync(Tagged(["given"], "flow-2", maxAttempts: 1), ContinuationStore.Client, Ct)).JobId;
         var deadClaim = await s.ClaimAsync(dead);
         (await store.AddJobTagAsync(dead, deadClaim.LeaseToken, "attempt:1", Ct)).Should().BeTrue();
-        (await store.MarkJobFailedAsync(
-            dead, deadClaim.LeaseToken, "runner", ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(dead, deadClaim.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted), Ct)).Should().NotBeNull();
 
         (await s.JobAsync(retried)).State.Should().Be(JobState.Failed);
         (await s.JobAsync(dead)).State.Should().Be(JobState.DeadLettered);
@@ -281,7 +279,7 @@ internal static class TagStoreChecks
         var expired = (await store.CreateJobAsync(Tagged(["shared", "only-expired"], "flow-gone"), ContinuationStore.Client, Ct)).JobId;
         var claim = await s.ClaimAsync(expired);
         (await store.AddJobTagAsync(expired, claim.LeaseToken, "handler:1", Ct)).Should().BeTrue();
-        (await store.MarkJobSucceededAsync(expired, claim.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(expired, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         await s.AgeAsync(expired, TimeSpan.FromDays(30));
         var kept = (await store.CreateJobAsync(Tagged(["shared"], "flow-kept"), ContinuationStore.Client, Ct)).JobId;
         var week = TimeSpan.FromDays(7);

@@ -89,9 +89,9 @@ internal static class KeyHolders
         var ended = state switch
         {
             JobState.Processing => true,
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", null, null, Ct) is not null,
-            JobState.Failed => await store.MarkJobFailedAsync(id, token, "node-a", failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
-            JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "node-a", failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
+            JobState.Succeeded => await store.EndRunAsync(id, token, "node-a", RunOutcome.Succeeded(), Ct) is not null,
+            JobState.Failed => await store.EndRunAsync(id, token, "node-a", RunOutcome.Failed(failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct) is not null,
+            JobState.DeadLettered => await store.EndRunAsync(id, token, "node-a", RunOutcome.Failed(failure, null, JobTransitionReason.AttemptsExhausted), Ct) is not null,
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
         };
         ended.Should().BeTrue();

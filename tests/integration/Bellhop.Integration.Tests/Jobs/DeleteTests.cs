@@ -270,7 +270,7 @@ public sealed class DeleteTests
             {
                 claimed!.Job.Id.Should().Be(id, $"round {round}: the delete is refused only for the claimed job");
                 store.Job(id).State.Should().Be(JobState.Processing, $"round {round}");
-                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-b", null, null, Ct)).Should().NotBeNull($"round {round}");
+                (await store.EndRunAsync(id, claimed.LeaseToken, "node-b", RunOutcome.Succeeded(), Ct)).Should().NotBeNull($"round {round}");
             }
         }
     }
@@ -294,12 +294,12 @@ public sealed class DeleteTests
         var failure = new JobFailure("System.InvalidOperationException", "it failed", "at Somewhere()");
         var ended = state switch
         {
-            JobState.Enqueued or JobState.Unroutable => await store.ReleaseJobAsync(id, token, "node-a", Ct),
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", null, null, Ct) is not null,
-            JobState.Failed => await store.MarkJobFailedAsync(id, token, "node-a", failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
-            JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "node-a", failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
+            JobState.Enqueued or JobState.Unroutable => await store.EndRunAsync(id, token, "node-a", RunOutcome.HandedBack, Ct) is not null,
+            JobState.Succeeded => await store.EndRunAsync(id, token, "node-a", RunOutcome.Succeeded(), Ct) is not null,
+            JobState.Failed => await store.EndRunAsync(id, token, "node-a", RunOutcome.Failed(failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct) is not null,
+            JobState.DeadLettered => await store.EndRunAsync(id, token, "node-a", RunOutcome.Failed(failure, null, JobTransitionReason.AttemptsExhausted), Ct) is not null,
             JobState.Cancelled => await store.CancelJobAsync(id, "operator", Ct) is not null
-                && await store.MarkJobCancelledAsync(id, token, "node-a", null, null, Ct) is not null,
+                && await store.EndRunAsync(id, token, "node-a", RunOutcome.Cancelled(), Ct) is not null,
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run leads to this state."),
         };
         ended.Should().BeTrue();

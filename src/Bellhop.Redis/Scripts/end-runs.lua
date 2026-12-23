@@ -22,7 +22,8 @@
 -- token the run holds; r+3 to r+11 the KEYS positions of the job's hash, history, the node's working list for its
 -- queue, its concurrency counter ('0' without a key), its unique key ('0' without one), its result, its log, its ready
 -- list and its queue's priorities; r+12 the queue; r+13 the priority; r+14 the middle of the transition; r+15 the
--- time of the next attempt for 'retry'; r+16 '1' when a requested cancellation refuses the end ('retry', or a timeout);
+-- time of the next attempt for 'retry'; r+16 the middle of the transition to Cancelled for an end that a requested
+-- cancellation takes precedence over ('retry', 'release', or a timeout), '' for any other;
 -- r+17 the queue's wake channel; r+18 the node holding the lease; r+19 '1' for a LongRunning job; r+20 the KEYS
 -- position of the job's entries set; r+21 and r+22 the job's numbers among the parents and the batches of the
 -- resolution block ('0' when it is no member of a stored batch); r+23 to r+25 the KEYS positions of its recurring job's
@@ -36,7 +37,7 @@
 -- (Parts/generation.lua), which runs first.
 -- Returns {the generation read, the ends' reply}. The ends' reply is 'STALE', having changed nothing but the generation
 -- marker and the reset record, when the continuations or batches the store read have changed; otherwise {moved,
--- resolved}: moved holds, for each job whose run it ended, {id} and, for 'recover', {id, fields and values}; resolved
+-- resolved}: moved holds, for each job whose run it ended, {id, its state} and, for 'recover', {id, fields and values}; resolved
 -- holds the jobs and the batches the ends resolved, each as {id, fields and values}.
 
 local now = ARGV[1]
@@ -80,13 +81,15 @@ for j = 1, count do
     'concurrency')
   local held = fields[1] == '2' and fields[2] == ARGV[r + 2]
   local cancel = fields[3] == '1'
+  local middle = ARGV[r + 14]
   if held then
-    if mode == 'retry' or mode == 'dead' then
-      held = not (cancel and ARGV[r + 16] == '1')
-    elseif mode == 'cancel' then
+    -- A requested cancellation takes precedence over an end that yields to it.
+    if cancel and ARGV[r + 16] ~= '' then
+      mode = 'cancel'
+      middle = ARGV[r + 16]
+    end
+    if mode == 'cancel' then
       held = cancel
-    elseif mode == 'release' then
-      held = not cancel
     elseif mode == 'recover' then
       held = tonumber(fields[4]) < tonumber(now)
     end
@@ -175,7 +178,7 @@ for j = 1, count do
     redis.call('HSET', KEYS[jk], 'state', target, 'changed', now)
     local tk = stateKeys[target]
     redis.call('ZADD', KEYS[tk], seq, id)
-    redis.call('RPUSH', KEYS[hk], '1:' .. target .. ARGV[r + 14] .. '~')
+    redis.call('RPUSH', KEYS[hk], '1:' .. target .. middle .. '~')
 
     -- A success, and an attempt that failed or was interrupted, counts in the recent counts; the entries set records
     -- the run, so the job's removal takes it out again.
@@ -254,7 +257,7 @@ for j = 1, count do
     if mode == 'recover' then
       moved[#moved + 1] = { id, redis.call('HGETALL', KEYS[jk]) }
     else
-      moved[#moved + 1] = { id }
+      moved[#moved + 1] = { id, target }
     end
   end
 end

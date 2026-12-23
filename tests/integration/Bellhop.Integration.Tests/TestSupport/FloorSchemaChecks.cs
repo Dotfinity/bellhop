@@ -167,7 +167,7 @@ internal static class FloorSchemaChecks
             await CapturedLog.AppendAsync(s.Store, id, claim.LeaseToken, "exported");
         }
 
-        (await s.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
+        (await s.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         return id;
     }
 
@@ -177,7 +177,7 @@ internal static class FloorSchemaChecks
         var creation = await s.Store.CreateBatchAsync(new NewBatch(name, [new NewJob("FloorMember", "{}", "members")], []), ContinuationStore.Client, Ct);
         var member = creation.Members.Should().ContainSingle().Subject.JobId;
         var claim = await s.ClaimAsync(member);
-        (await s.Store.MarkJobSucceededAsync(member, claim.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
+        (await s.Store.EndRunAsync(member, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         (await s.Store.GetBatchAsync(creation.BatchId!, Ct))!.State.Should().Be(BatchState.Succeeded);
         return (creation.BatchId!, member);
     }
@@ -201,7 +201,7 @@ internal static class FloorSchemaChecks
         var result = await s.Store.WriteRecurringJobAsync(RecurringTriggerChecks.TriggerOf(read), "runner", Ct);
         var job = result!.Occurrences.Should().ContainSingle().Subject.Job!.Id;
         var claim = await s.ClaimAsync(job);
-        (await s.Store.MarkJobSucceededAsync(job, claim.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
+        (await s.Store.EndRunAsync(job, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         return job;
     }
 

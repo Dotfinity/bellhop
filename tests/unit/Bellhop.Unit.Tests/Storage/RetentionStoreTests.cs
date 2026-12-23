@@ -425,7 +425,7 @@ public sealed class RetentionStoreTests
                         var claimed = await store.ClaimJobAsync(new JobClaim(DeadLetters.Node, [waiting.Queue], [waiting.Name], DeadLetters.Lease), Ct);
                         if (claimed is not null)
                         {
-                            await store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                            await store.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, DeadLetters.Node, RunOutcome.Failed(DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted), Ct);
                         }
 
                         break;
@@ -512,9 +512,9 @@ public sealed class RetentionStoreTests
 
         var ended = state switch
         {
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, DeadLetters.Node, null, null, Ct),
-            JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
-            JobState.Cancelled => await store.MarkJobCancelledAsync(id, token, DeadLetters.Node, null, null, Ct),
+            JobState.Succeeded => await store.EndRunAsync(id, token, DeadLetters.Node, RunOutcome.Succeeded(), Ct),
+            JobState.DeadLettered => await store.EndRunAsync(id, token, DeadLetters.Node, RunOutcome.Failed(DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted), Ct),
+            JobState.Cancelled => await store.EndRunAsync(id, token, DeadLetters.Node, RunOutcome.Cancelled(), Ct),
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Not a finished state."),
         };
         ended.Should().NotBeNull();
@@ -541,7 +541,7 @@ public sealed class RetentionStoreTests
                 return (await DeadLetters.ClaimedAsync(store, DeadLetters.Plain())).Id;
             case JobState.Failed:
                 var (failed, token) = await DeadLetters.ClaimedAsync(store, DeadLetters.Plain());
-                await store.MarkJobFailedAsync(failed, token, DeadLetters.Node, DeadLetters.Failure, TimeSpan.FromDays(5000), JobTransitionReason.Failed, null, Ct);
+                await store.EndRunAsync(failed, token, DeadLetters.Node, RunOutcome.Failed(DeadLetters.Failure, TimeSpan.FromDays(5000), JobTransitionReason.Failed), Ct);
                 return failed;
             default:
                 throw new ArgumentOutOfRangeException(nameof(state), state, "Not an unfinished state.");

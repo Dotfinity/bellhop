@@ -177,7 +177,7 @@ public sealed class ClaimLockingStoreTests(SqlServerServer server)
                             // Every other job is finished while the others claim, so claims run beside writes of claimed rows.
                             if (mine.Count % 2 == 0)
                             {
-                                (await store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, node, null, null, Ct)).Should().NotBeNull();
+                                (await store.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, node, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
                             }
                         }
 

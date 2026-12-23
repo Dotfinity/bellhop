@@ -165,11 +165,11 @@ public sealed class CancellationStoreTests
         var (store, _, id, claimed) = await ClaimedAsync();
         if (state == JobState.Succeeded)
         {
-            await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct);
+            await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct);
         }
         else
         {
-            await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, JobTransitionReason.PermanentFailure, null, Ct);
+            await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Failed(Failure(), null, JobTransitionReason.PermanentFailure), Ct);
         }
 
         var before = store.History(id).Count;
@@ -229,7 +229,7 @@ public sealed class CancellationStoreTests
         var (store, _, id, claimed) = await ClaimedAsync();
         await store.CancelJobAsync(id, "operator", Ct);
 
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
 
         (await store.GetCancellationRequestsAsync("node-a", Ct)).Should().BeEmpty();
         var job = store.Job(id);
@@ -247,7 +247,7 @@ public sealed class CancellationStoreTests
         clock.Now = ConformanceTime.Start.AddSeconds(20);
         var parameters = new Dictionary<string, string>(StringComparer.Ordinal) { ["cursor"] = "\"42\"" };
 
-        var marked = await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", Failure(), parameters, Ct);
+        var marked = (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Cancelled(Failure(), parameters), Ct))?.Continuations;
 
         marked.Should().NotBeNull();
         var job = store.Job(id);
@@ -270,7 +270,7 @@ public sealed class CancellationStoreTests
         await store.CancelJobAsync(id, "operator", Ct);
         var stored = store.Job(id).Parameters;
 
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Cancelled(), Ct)).Should().NotBeNull();
 
         store.History(id)[^1].Failure.Should().BeNull("a handler that honoured its token did not fail");
         store.Job(id).Parameters.Should().Equal(stored);
@@ -284,18 +284,18 @@ public sealed class CancellationStoreTests
         var (store, _, id, claimed) = await ClaimedAsync();
         var before = Shape(store, id);
 
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeNull("no cancellation was requested");
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Cancelled(), Ct)).Should().BeNull("no cancellation was requested");
         Shape(store, id).Should().Be(before);
 
         await store.CancelJobAsync(id, "operator", Ct);
         var requested = Shape(store, id);
-        (await store.MarkJobCancelledAsync(id, "not-the-token", "node-a", null, null, Ct)).Should().BeNull();
-        (await store.MarkJobCancelledAsync(new JobId("unknown"), claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeNull();
+        (await store.EndRunAsync(id, "not-the-token", "node-a", RunOutcome.Cancelled(), Ct)).Should().BeNull();
+        (await store.EndRunAsync(new JobId("unknown"), claimed.LeaseToken, "node-a", RunOutcome.Cancelled(), Ct)).Should().BeNull();
         Shape(store, id).Should().Be(requested);
 
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Cancelled(), Ct)).Should().NotBeNull();
         var cancelled = Shape(store, id);
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeNull("a call whose answer was lost may be repeated");
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Cancelled(), Ct)).Should().BeNull("a call whose answer was lost may be repeated");
         Shape(store, id).Should().Be(cancelled);
     }
 
@@ -306,18 +306,19 @@ public sealed class CancellationStoreTests
     [InlineData(10, JobTransitionReason.Failed)]
     [InlineData(10, JobTransitionReason.Timeout)]
     [InlineData(null, JobTransitionReason.Timeout)]
-    public async Task MarkFailed_ThatWouldRetryOrEndItForItsTimeout_IsRefused_OnceItsCancellationWasRequested(int? retrySeconds, JobTransitionReason reason)
+    public async Task AFailureThatWouldRetryOrEndItForItsTimeout_EndsItCancelled_OnceItsCancellationWasRequested(int? retrySeconds, JobTransitionReason reason)
     {
         var (store, _, id, claimed) = await ClaimedAsync();
         TimeSpan? delay = retrySeconds is { } s ? TimeSpan.FromSeconds(s) : null;
         await store.CancelJobAsync(id, "operator", Ct);
-        var before = Shape(store, id);
 
-        var marked = await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), delay, reason, null, Ct);
+        var ended = await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Failed(Failure(), delay, reason), Ct);
 
-        marked.Should().BeNull("a request is never lost to Failed, or to a dead letter for the timeout");
-        Shape(store, id).Should().Be(before);
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", Failure(), null, Ct)).Should().NotBeNull("the run cancels the job instead");
+        ended!.State.Should().Be(JobState.Cancelled, "a request is never lost to Failed, or to a dead letter for the timeout");
+        store.Job(id).State.Should().Be(JobState.Cancelled);
+        var last = (await store.GetJobHistoryAsync(id, Ct))![^1];
+        last.Reason.Should().Be(JobTransitionReason.Cancelled);
+        last.Failure.Should().BeEquivalentTo(Failure(), "the attempt's failure stays in the history");
     }
 
     [Theory]
@@ -327,12 +328,12 @@ public sealed class CancellationStoreTests
     [InlineData(10, JobTransitionReason.Failed, JobState.Failed)]
     [InlineData(10, JobTransitionReason.Timeout, JobState.Failed)]
     [InlineData(null, JobTransitionReason.Timeout, JobState.DeadLettered)]
-    public async Task MarkFailed_ThatWouldRetryOrEndItForItsTimeout_StillLands_WithoutARequest(int? retrySeconds, JobTransitionReason reason, JobState state)
+    public async Task AFailureThatWouldRetryOrEndItForItsTimeout_StillLands_WithoutARequest(int? retrySeconds, JobTransitionReason reason, JobState state)
     {
         var (store, _, id, claimed) = await ClaimedAsync();
         TimeSpan? delay = retrySeconds is { } s ? TimeSpan.FromSeconds(s) : null;
 
-        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), delay, reason, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Failed(Failure(), delay, reason), Ct)).Should().NotBeNull();
 
         store.Job(id).State.Should().Be(state);
     }
@@ -343,12 +344,12 @@ public sealed class CancellationStoreTests
     [InlineData(JobTransitionReason.AttemptsExhausted)]
     [InlineData(JobTransitionReason.RetryDeclined)]
     [InlineData(JobTransitionReason.PermanentFailure)]
-    public async Task MarkFailed_ThatDeadLettersForAnotherReason_StillLands_WhenItsCancellationWasRequested(JobTransitionReason reason)
+    public async Task AFailureThatDeadLettersForAnotherReason_StillLands_WhenItsCancellationWasRequested(JobTransitionReason reason)
     {
         var (store, _, id, claimed) = await ClaimedAsync();
         await store.CancelJobAsync(id, "operator", Ct);
 
-        var marked = await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, reason, null, Ct);
+        var marked = (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Failed(Failure(), null, reason), Ct))?.Continuations;
 
         marked.Should().NotBeNull("a request stops the next attempt, it does not rewrite how this one ended");
         var job = store.Job(id);
@@ -455,11 +456,11 @@ public sealed class CancellationStoreTests
         await FluentActions.Awaiting(() => store.GetCancellationRequestsAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.GetCancellationRequestsAsync(" ", Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.GetCancellationRequestsAsync("node-a", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.MarkJobCancelledAsync(null!, token, "node-a", null, null, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.MarkJobCancelledAsync(id, null!, "node-a", null, null, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.MarkJobCancelledAsync(id, token, null!, null, null, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.MarkJobCancelledAsync(id, token, " ", null, null, Ct)).Should().ThrowAsync<ArgumentException>();
-        await FluentActions.Awaiting(() => store.MarkJobCancelledAsync(id, token, "node-a", null, null, cancelled.Token))
+        await FluentActions.Awaiting(() => store.EndRunAsync(null!, token, "node-a", RunOutcome.Cancelled(), Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, null!, "node-a", RunOutcome.Cancelled(), Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, token, null!, RunOutcome.Cancelled(), Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, token, " ", RunOutcome.Cancelled(), Ct)).Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, token, "node-a", RunOutcome.Cancelled(), cancelled.Token))
             .Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.RecordDetachmentAsync(null!, token, AttemptDetachment.Abandoned, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.RecordDetachmentAsync(id, null!, AttemptDetachment.Abandoned, Ct)).Should().ThrowAsync<ArgumentNullException>();
@@ -591,24 +592,24 @@ public sealed class CancellationStoreTests
             switch (random.Next(5))
             {
                 case 0:
-                    await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct);
+                    await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct);
                     break;
                 case 1:
                     var reason = random.Pick(reasons);
                     TimeSpan? delay = reason is JobTransitionReason.Failed || (reason == JobTransitionReason.Timeout && random.Chance())
                         ? TimeSpan.FromSeconds(10)
                         : null;
-                    if (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), delay, reason, null, Ct) is null)
+                    if (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Failed(Failure(), delay, reason), Ct) is null)
                     {
-                        await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", Failure(), null, Ct);
+                        await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Cancelled(Failure()), Ct);
                     }
 
                     break;
                 case 2:
-                    await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct);
+                    await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Cancelled(), Ct);
                     break;
                 case 3:
-                    await store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", Ct);
+                    await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.HandedBack, Ct);
                     break;
                 default:
                     clock.Now = claimed.Job.LeaseExpiresAt!.Value.AddSeconds(1);

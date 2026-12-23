@@ -509,7 +509,7 @@ public sealed class RetentionCleanupTests
                     case 3 when ids.Where(id => !gone.Contains(id) && store.Job(id).State == JobState.Enqueued).ToList() is [var waiting, ..]:
                         var job = store.Job(waiting);
                         var claimed = (await store.ClaimJobAsync(new JobClaim(DeadLetters.Node, [job.Queue], [job.Name], DeadLetters.Lease), Ct))!;
-                        await store.MarkJobFailedAsync(waiting, claimed.LeaseToken, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                        await store.EndRunAsync(waiting, claimed.LeaseToken, DeadLetters.Node, RunOutcome.Failed(DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted), Ct);
                         break;
                     case 4 when ids.Where(id => !gone.Contains(id)).ToList() is { Count: > 0 } live:
                         var deleted = random.Pick(live);
@@ -595,12 +595,11 @@ public sealed class RetentionCleanupTests
         await CapturedLog.AppendAsync(store, id, token, "ran");
         var ended = state switch
         {
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, DeadLetters.Node, null, null, Ct),
-            JobState.DeadLettered => await store.MarkJobFailedAsync(
-                id, token, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
+            JobState.Succeeded => await store.EndRunAsync(id, token, DeadLetters.Node, RunOutcome.Succeeded(), Ct),
+            JobState.DeadLettered => await store.EndRunAsync(id, token, DeadLetters.Node, RunOutcome.Failed(DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted), Ct),
             JobState.Cancelled => await store.CancelJobAsync(id, "operator", Ct) is null
                 ? null
-                : await store.MarkJobCancelledAsync(id, token, DeadLetters.Node, null, null, Ct),
+                : await store.EndRunAsync(id, token, DeadLetters.Node, RunOutcome.Cancelled(), Ct),
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Not a finished state."),
         };
         ended.Should().NotBeNull();

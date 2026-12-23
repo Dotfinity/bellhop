@@ -361,7 +361,7 @@ public sealed class RequeueStoreTests
         var (store, clock) = NewStore();
         var (id, token) = await DeadLetters.ClaimedAsync(store, DeadLetters.Plain());
         clock.Now = JobNode.Start.AddDays(1);
-        await store.MarkJobFailedAsync(id, token, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+        await store.EndRunAsync(id, token, DeadLetters.Node, RunOutcome.Failed(DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted), Ct);
 
         (await QueryAsync(store, new DeadLetterQuery(deadLetteredBefore: JobNode.Start.AddDays(1)))).Should().BeEmpty();
         (await QueryAsync(store, new DeadLetterQuery(deadLetteredFrom: JobNode.Start.AddDays(1)))).Should().Equal(id);

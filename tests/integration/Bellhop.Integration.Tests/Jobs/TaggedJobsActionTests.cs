@@ -438,11 +438,11 @@ public sealed class TaggedJobsActionTests
                         var claim = (await test.Store.ClaimJobByIdAsync(ids[i], "worker", _lease, Ct)).Claimed;
                         if (claim is not null && i % 2 == 0)
                         {
-                            await test.Store.MarkJobSucceededAsync(ids[i], claim.LeaseToken, "worker", null, null, Ct);
+                            await test.Store.EndRunAsync(ids[i], claim.LeaseToken, "worker", RunOutcome.Succeeded(), Ct);
                         }
                         else if (claim is not null)
                         {
-                            await test.Store.MarkJobFailedAsync(ids[i], claim.LeaseToken, "worker", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                            await test.Store.EndRunAsync(ids[i], claim.LeaseToken, "worker", RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct);
                         }
 
                         // Filed under the tag only once it is in its state: the action may take it into its snapshot as
@@ -634,9 +634,9 @@ public sealed class TaggedJobsActionTests
             (await Store.CancelJobAsync(id, "operator", Ct))!.Changed.Should().BeTrue();
             var ended = state switch
             {
-                JobState.Succeeded => await Store.MarkJobSucceededAsync(id, token, "node-a", null, null, Ct) is not null,
-                JobState.DeadLettered => await Store.MarkJobFailedAsync(id, token, "node-a", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
-                JobState.Cancelled => await Store.MarkJobCancelledAsync(id, token, "node-a", null, null, Ct) is not null,
+                JobState.Succeeded => await Store.EndRunAsync(id, token, "node-a", RunOutcome.Succeeded(), Ct) is not null,
+                JobState.DeadLettered => await Store.EndRunAsync(id, token, "node-a", RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct) is not null,
+                JobState.Cancelled => await Store.EndRunAsync(id, token, "node-a", RunOutcome.Cancelled(), Ct) is not null,
                 _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
             };
             ended.Should().BeTrue();
@@ -662,7 +662,7 @@ public sealed class TaggedJobsActionTests
                     var claim = (await Store.ClaimJobByIdAsync(id, "worker", _lease, Ct)).Claimed!;
                     if (change == "succeeded")
                     {
-                        (await Store.MarkJobSucceededAsync(id, claim.LeaseToken, "worker", null, null, Ct)).Should().NotBeNull();
+                        (await Store.EndRunAsync(id, claim.LeaseToken, "worker", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
                     }
 
                     break;

@@ -116,13 +116,13 @@ public sealed class LeaseRecoveryStoreTests
         var before = Shape(store, id);
 
         (await store.RenewLeaseAsync(id, a.LeaseToken, _lease, Ct)).Should().BeNull();
-        (await store.MarkJobSucceededAsync(id, a.LeaseToken, "node-a", null, null, Ct)).Should().BeNull();
-        (await store.MarkJobFailedAsync(id, a.LeaseToken, "node-a", Failure(), TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct))
+        (await store.EndRunAsync(id, a.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().BeNull();
+        (await store.EndRunAsync(id, a.LeaseToken, "node-a", RunOutcome.Failed(Failure(), TimeSpan.FromSeconds(10), JobTransitionReason.Failed), Ct))
             .Should().BeNull();
 
         Shape(store, id).Should().Be(before, "a stale run's writes change nothing");
         (before.State, before.LeaseOwner, before.LeaseExpiresAt).Should().Be((JobState.Processing, "node-b", b.Job.LeaseExpiresAt));
-        (await store.MarkJobSucceededAsync(id, b.LeaseToken, "node-b", null, null, Ct)).Should().NotBeNull("the current run still ends the job");
+        (await store.EndRunAsync(id, b.LeaseToken, "node-b", RunOutcome.Succeeded(), Ct)).Should().NotBeNull("the current run still ends the job");
     }
 
     [Fact]
@@ -136,8 +136,8 @@ public sealed class LeaseRecoveryStoreTests
         var before = Shape(store, id);
 
         (await store.RenewLeaseAsync(id, a.LeaseToken, _lease, Ct)).Should().BeNull();
-        (await store.MarkJobSucceededAsync(id, a.LeaseToken, "node-a", null, null, Ct)).Should().BeNull();
-        (await store.MarkJobFailedAsync(id, a.LeaseToken, "node-a", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct))
+        (await store.EndRunAsync(id, a.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().BeNull();
+        (await store.EndRunAsync(id, a.LeaseToken, "node-a", RunOutcome.Failed(Failure(), null, JobTransitionReason.AttemptsExhausted), Ct))
             .Should().BeNull();
 
         Shape(store, id).Should().Be(before);
@@ -350,9 +350,8 @@ public sealed class LeaseRecoveryStoreTests
                         var answer = random.Next(3) switch
                         {
                             0 => await store.RenewLeaseAsync(id, token, _lease, Ct) is not null,
-                            1 => await store.MarkJobSucceededAsync(id, token, random.Pick(nodes), null, null, Ct) is not null,
-                            _ => await store.MarkJobFailedAsync(
-                                id, token, random.Pick(nodes), Failure(), TimeSpan.FromSeconds(random.Next(1, 30)), JobTransitionReason.Failed, null, Ct) is not null,
+                            1 => await store.EndRunAsync(id, token, random.Pick(nodes), RunOutcome.Succeeded(), Ct) is not null,
+                            _ => await store.EndRunAsync(id, token, random.Pick(nodes), RunOutcome.Failed(Failure(), TimeSpan.FromSeconds(random.Next(1, 30)), JobTransitionReason.Failed), Ct) is not null,
                         };
                         answer.Should().Be(accepted, "only the current run of a processing job may write");
                         if (!accepted)

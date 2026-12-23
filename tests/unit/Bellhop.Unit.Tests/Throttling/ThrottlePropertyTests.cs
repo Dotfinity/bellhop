@@ -201,7 +201,7 @@ public sealed class ThrottlePropertyTests
                 return;
             }
 
-            Sync(_store.MarkJobSucceededAsync(job.Id, job.Token!, job.Owner!, null, null, Ct)).Should().NotBeNull();
+            Sync(_store.EndRunAsync(job.Id, job.Token!, job.Owner!, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
             job.State = JobState.Succeeded;
             job.Owner = null;
         }
@@ -214,8 +214,7 @@ public sealed class ThrottlePropertyTests
             }
 
             var delay = TimeSpan.FromMilliseconds(_random.Next(0, 1_000));
-            Sync(_store.MarkJobFailedAsync(
-                job.Id, job.Token!, job.Owner!, new JobFailure("E", "it failed", "at Here()"), delay, JobTransitionReason.Failed, null, Ct))
+            Sync(_store.EndRunAsync(job.Id, job.Token!, job.Owner!, RunOutcome.Failed(new JobFailure("E", "it failed", "at Here()"), delay, JobTransitionReason.Failed), Ct))
                 .Should().NotBeNull();
             job.State = JobState.Failed;
             job.Owner = null;

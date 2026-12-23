@@ -14,19 +14,19 @@ internal static class ContinuationStoreChecks
     /// <summary>How a parent reaches its outcome, by each store member that can finish a job.</summary>
     public enum Outcome
     {
-        /// <summary>MarkJobSucceededAsync.</summary>
+        /// <summary>EndRunAsync with a success.</summary>
         Succeeded = 0,
 
-        /// <summary>MarkJobFailedAsync at the last attempt, without a retry.</summary>
+        /// <summary>EndRunAsync with a failure at the last attempt, without a retry.</summary>
         AttemptsExhausted = 1,
 
-        /// <summary>MarkJobFailedAsync when the retry policy declined a retry.</summary>
+        /// <summary>EndRunAsync with a failure when the retry policy declined a retry.</summary>
         RetryDeclined = 2,
 
-        /// <summary>MarkJobFailedAsync for a permanent failure.</summary>
+        /// <summary>EndRunAsync with a permanent failure.</summary>
         PermanentFailure = 3,
 
-        /// <summary>MarkJobFailedAsync for an attempt that timed out, without a retry.</summary>
+        /// <summary>EndRunAsync with a failure for an attempt that timed out, without a retry.</summary>
         Timeout = 4,
 
         /// <summary>RecoverExpiredLeasesAsync, for a lost run at the last attempt.</summary>
@@ -47,7 +47,7 @@ internal static class ContinuationStoreChecks
         /// <summary>CancelJobAsync of an unroutable parent.</summary>
         CancelledUnroutable = 10,
 
-        /// <summary>A cancellation request, then MarkJobCancelledAsync by the node running the parent.</summary>
+        /// <summary>A cancellation request, then EndRunAsync by the node running the parent.</summary>
         CancelledWhileProcessing = 11,
 
         /// <summary>A cancellation request, then RecoverExpiredLeasesAsync once the run is lost.</summary>
@@ -127,8 +127,7 @@ internal static class ContinuationStoreChecks
         var (retrying, claim) = await s.ProcessingAsync();
         var waitsForTheRetry = await s.AddAwaitingAsync(retrying, condition);
 
-        var retried = await s.Store.MarkJobFailedAsync(
-            retrying, claim.LeaseToken, "runner", ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct);
+        var retried = (await s.Store.EndRunAsync(retrying, claim.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct))?.Continuations;
 
         retried.Should().NotBeNull();
         retried!.Jobs.Should().BeEmpty("a failed attempt that will be retried is not an outcome");
@@ -142,7 +141,7 @@ internal static class ContinuationStoreChecks
 
         recovery.Select(j => (j.Id, j.State)).Should().Equal((lost, JobState.Enqueued));
         recovery.Continuations.Jobs.Should().BeEmpty("a job taken back for another attempt has no outcome yet");
-        (await s.Store.MarkJobSucceededAsync(lost, staleClaim.LeaseToken, "lost-node", null, null, Ct))
+        (await s.Store.EndRunAsync(lost, staleClaim.LeaseToken, "lost-node", RunOutcome.Succeeded(), Ct))
             .Should().BeNull("a run that lost its lease cannot complete its job");
         (await s.JobAsync(waitsForTheNextAttempt)).State.Should().Be(JobState.Awaiting);
         (await s.HistoryAsync(waitsForTheNextAttempt)).Should().ContainSingle();
@@ -170,8 +169,7 @@ internal static class ContinuationStoreChecks
     {
         var (parent, claim) = await s.ProcessingAsync(maxAttempts: 1);
         JobId? before = addedAfterTheDeadLetter ? null : await s.AddAwaitingAsync(parent, ContinuationCondition.OnSuccess);
-        var deadLettered = await s.Store.MarkJobFailedAsync(
-            parent, claim.LeaseToken, "runner", ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+        var deadLettered = (await s.Store.EndRunAsync(parent, claim.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted), Ct))?.Continuations;
         deadLettered!.Jobs.Should().BeEmpty();
         var child = before ?? await s.AddAwaitingAsync(parent, ContinuationCondition.OnSuccess);
 
@@ -183,7 +181,7 @@ internal static class ContinuationStoreChecks
         if (requeuedParentSucceeds)
         {
             var again = await s.ClaimAsync(parent);
-            resolved = (await s.Store.MarkJobSucceededAsync(parent, again.LeaseToken, "runner", null, null, Ct))!;
+            resolved = (await s.Store.EndRunAsync(parent, again.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))!.Continuations;
             node = "runner";
         }
         else
@@ -258,7 +256,7 @@ internal static class ContinuationStoreChecks
         var further = await s.AddAwaitingAsync(below, ContinuationCondition.OnCompletion);
         var onSuccess = await s.AddAwaitingAsync(parent, ContinuationCondition.OnSuccess);
 
-        var resolved = await s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, null, Ct);
+        var resolved = (await s.Store.EndRunAsync(parent, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))?.Continuations;
 
         var listed = resolved!.Jobs.Select(j => j.Id).ToList();
         listed.Should().BeEquivalentTo([onFailure, below, further, onSuccess]);
@@ -284,7 +282,7 @@ internal static class ContinuationStoreChecks
         (await LastAsync(s, child)).Should().Be((JobState.Cancelled, JobTransitionReason.Cancelled, "operator"), "an operator's cancel is no ConditionNotMet");
         (await LastAsync(s, below)).Should().Be((JobState.Cancelled, JobTransitionReason.ParentCancelled, "operator"));
 
-        var resolved = await s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, null, Ct);
+        var resolved = (await s.Store.EndRunAsync(parent, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))?.Continuations;
 
         resolved!.Jobs.Should().BeEmpty("a continuation that no longer awaits is never moved by its parent");
         (await s.JobAsync(child)).State.Should().Be(JobState.Cancelled);
@@ -311,7 +309,7 @@ internal static class ContinuationStoreChecks
             Shape(await s.HistoryAsync(later)).Should().Equal((null, JobState.Awaiting, JobTransitionReason.Created, ContinuationStore.Client));
         }
 
-        (await s.Store.MarkJobSucceededAsync(running, claim.LeaseToken, "runner", null, null, Ct))!.Jobs
+        (await s.Store.EndRunAsync(running, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))!.Continuations.Jobs
             .Should().BeEmpty("the job whose execution created the chain is the first step's parent, not a job it continues");
         (await s.JobAsync(a.Id)).State.Should().Be(JobState.Enqueued);
         (await s.Store.ClaimJobAsync(ContinuationStore.ChildClaim(), Ct))!.Job.Id.Should().Be(a.Id);
@@ -329,8 +327,7 @@ internal static class ContinuationStoreChecks
         var (import, report, archive) = (steps[0].JobId, steps[1].JobId, steps[2].JobId);
         var first = await s.ClaimAsync(import);
 
-        var deadLettered = await s.Store.MarkJobFailedAsync(
-            import, first.LeaseToken, "runner", ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+        var deadLettered = (await s.Store.EndRunAsync(import, first.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted), Ct))?.Continuations;
 
         deadLettered!.Jobs.Should().BeEmpty();
         (await s.JobAsync(report)).State.Should().Be(JobState.Awaiting, "a dead-lettered step leaves the rest of the chain awaiting");
@@ -338,13 +335,13 @@ internal static class ContinuationStoreChecks
 
         (await s.Store.RequeueJobAsync(import, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var second = await s.ClaimAsync(import);
-        var succeeded = await s.Store.MarkJobSucceededAsync(import, second.LeaseToken, "runner", null, null, Ct);
+        var succeeded = (await s.Store.EndRunAsync(import, second.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))?.Continuations;
 
         succeeded!.Jobs.Select(j => (j.Id, j.State)).Should().Equal((report, JobState.Enqueued));
         (await s.JobAsync(archive)).State.Should().Be(JobState.Awaiting, "only the next step is released");
 
         var third = await s.ClaimAsync(report);
-        (await s.Store.MarkJobSucceededAsync(report, third.LeaseToken, "runner", null, null, Ct))!.Jobs
+        (await s.Store.EndRunAsync(report, third.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))!.Continuations.Jobs
             .Select(j => (j.Id, j.State)).Should().Equal((archive, JobState.Enqueued));
     }
 
@@ -485,7 +482,7 @@ internal static class ContinuationStoreChecks
         steps[1].JobId.Should().Be(holder);
         var last = await s.JobAsync(steps[2].JobId);
         (last.ParentId, last.ContinuationCondition).Should().Be(((JobId?)holder, (ContinuationCondition?)ContinuationCondition.OnSuccess));
-        (await s.Store.MarkJobSucceededAsync(holder, claim.LeaseToken, "runner", null, null, Ct))!.Jobs
+        (await s.Store.EndRunAsync(holder, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))!.Continuations.Jobs
             .Select(j => (j.Id, j.State)).Should().Equal((last.Id, JobState.Enqueued));
 
         var withinTheChain = await s.Store.CreateChainAsync(
@@ -513,10 +510,13 @@ internal static class ContinuationStoreChecks
         history.Should().HaveCount(2);
         history.Count(t => t.To == JobState.Enqueued).Should().Be(1, "it is released once");
 
-        static Task<ResolvedContinuations?> FinishAsync(ContinuationStore s, JobId parent, ClaimedJob claim, bool deadLettered) =>
-            deadLettered
-                ? s.Store.MarkJobFailedAsync(parent, claim.LeaseToken, "runner", ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)
-                : s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, null, Ct);
+        static async Task<ResolvedContinuations?> FinishAsync(ContinuationStore s, JobId parent, ClaimedJob claim, bool deadLettered)
+        {
+            var outcome = deadLettered
+                ? RunOutcome.Failed(ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted)
+                : RunOutcome.Succeeded();
+            return (await s.Store.EndRunAsync(parent, claim.LeaseToken, "runner", outcome, Ct))?.Continuations;
+        }
     }
 
     public static async Task ARequeuedCancelledParent_LeavesItsCancelledContinuationsCancelled_AndACancelLeavesAReleasedOneAsync(ContinuationStore s)
@@ -527,14 +527,14 @@ internal static class ContinuationStoreChecks
 
         (await s.Store.RequeueJobAsync(cancelledParent, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var claim = await s.ClaimAsync(cancelledParent);
-        (await s.Store.MarkJobSucceededAsync(cancelledParent, claim.LeaseToken, "runner", null, null, Ct))!.Jobs.Should().BeEmpty();
+        (await s.Store.EndRunAsync(cancelledParent, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))!.Continuations.Jobs.Should().BeEmpty();
 
         (await s.JobAsync(cancelled)).State.Should().Be(JobState.Cancelled, "a continuation cancelled with its parent is not brought back");
         (await s.HistoryAsync(cancelled)).Should().HaveCount(2);
 
         var (released, first) = await s.ProcessingAsync();
         var enqueued = await s.AddAwaitingAsync(released, ContinuationCondition.OnSuccess);
-        await s.Store.MarkJobSucceededAsync(released, first.LeaseToken, "runner", null, null, Ct);
+        await s.Store.EndRunAsync(released, first.LeaseToken, "runner", RunOutcome.Succeeded(), Ct);
         (await s.Store.RequeueJobAsync(released, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
 
         var cancellation = await s.Store.CancelJobAsync(released, "operator", Ct);
@@ -571,7 +571,7 @@ internal static class ContinuationStoreChecks
         var kept = await s.AddAwaitingAsync(parent, ContinuationCondition.OnSuccess);
         (await s.Store.DeleteJobAsync(deleted, "operator", Ct)).Should().NotBeNull();
 
-        var resolved = await s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, null, Ct);
+        var resolved = (await s.Store.EndRunAsync(parent, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))?.Continuations;
 
         resolved!.Jobs.Select(j => j.Id).Should().Equal(kept);
         (await s.Store.GetJobAsync(deleted, Ct)).Should().BeNull();
@@ -607,7 +607,7 @@ internal static class ContinuationStoreChecks
             case Outcome.Succeeded:
             {
                 var (id, claim) = await s.ProcessingAsync();
-                return (id, async () => (await s.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, null, Ct))!.Jobs, "runner");
+                return (id, async () => (await s.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))!.Continuations.Jobs, "runner");
             }
 
             case Outcome.AttemptsExhausted or Outcome.RetryDeclined or Outcome.PermanentFailure or Outcome.Timeout:
@@ -622,7 +622,7 @@ internal static class ContinuationStoreChecks
                 };
                 return (id, async () =>
                 {
-                    var marked = await s.Store.MarkJobFailedAsync(id, claim.LeaseToken, "runner", ContinuationStore.Failure, null, reason, null, Ct);
+                    var marked = (await s.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, null, reason), Ct))?.Continuations;
                     (await s.HistoryAsync(id))[^1].Reason.Should().Be(reason);
                     return marked!.Jobs;
                 }, "runner");
@@ -649,7 +649,7 @@ internal static class ContinuationStoreChecks
             {
                 var (id, claim) = await s.ProcessingAsync();
                 (await s.Store.CancelJobAsync(id, "operator", Ct))!.Continuations.Jobs.Should().BeEmpty("a request moves nothing");
-                return (id, async () => (await s.Store.MarkJobCancelledAsync(id, claim.LeaseToken, "runner", null, null, Ct))!.Jobs, "runner");
+                return (id, async () => (await s.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Cancelled(), Ct))!.Continuations.Jobs, "runner");
             }
 
             default:

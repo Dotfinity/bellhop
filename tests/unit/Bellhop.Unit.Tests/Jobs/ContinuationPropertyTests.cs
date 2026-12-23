@@ -254,17 +254,17 @@ public sealed class ContinuationPropertyTests
             switch (random.Next(5))
             {
                 case 0 or 1:
-                    await Store.MarkJobSucceededAsync(id, token, "runner", null, null, Ct);
+                    await Store.EndRunAsync(id, token, "runner", RunOutcome.Succeeded(), Ct);
                     return "succeed";
                 case 2:
-                    await Store.MarkJobFailedAsync(id, token, "runner", _failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed, null, Ct);
+                    await Store.EndRunAsync(id, token, "runner", RunOutcome.Failed(_failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed), Ct);
                     return "fail and retry";
                 case 3:
-                    await Store.MarkJobFailedAsync(id, token, "runner", _failure, null, random.Pick(_deadLetterReasons), null, Ct);
+                    await Store.EndRunAsync(id, token, "runner", RunOutcome.Failed(_failure, null, random.Pick(_deadLetterReasons)), Ct);
                     return "dead-letter";
                 default:
                     await Store.CancelJobAsync(id, "operator", Ct);
-                    await Store.MarkJobCancelledAsync(id, token, "runner", null, null, Ct);
+                    await Store.EndRunAsync(id, token, "runner", RunOutcome.Cancelled(), Ct);
                     return "cancel a run";
             }
         }

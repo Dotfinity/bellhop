@@ -649,19 +649,15 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One round trip: the mark, which also writes a given result, the resolution of the job's continuations, and the
-    /// lock and move of its batch are four statements of one batch, so one implicit transaction. For a job with no
-    /// continuation the resolution is one probe of the index of awaiting continuations, and for a job that is no member
-    /// the batch's two statements are a probe of its row each; a member of a batch with unfinished members costs a probe
-    /// of the members' index more.
+    /// One round trip. An outcome that yields to a requested cancellation is sent with its cancellation after it: the
+    /// second finds the run still held only when a request refused the first.
     /// </remarks>
-    public async Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
+    public async Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobTransition.RequireNode(node, nameof(node));
-        var (keys, values) = SplitParameters(parameters, nameof(parameters));
+        ArgumentNullException.ThrowIfNull(outcome);
         ct.ThrowIfCancellationRequested();
         if (!SqlStoreIds.TryParse(jobId, out var id))
         {
@@ -669,26 +665,84 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         await using var batch = _dataSource.CreateBatch();
-        var mark = BatchCommand(result is null ? _sql.MarkJobSucceeded : _sql.MarkJobSucceededWithResult);
-        Add(mark.Parameters, "id", NpgsqlDbType.Bigint, id);
-        Add(mark.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
-        Add(mark.Parameters, "node", NpgsqlDbType.Text, node);
-        Add(mark.Parameters, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
-        Add(mark.Parameters, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
-        if (result is not null)
+        batch.BatchCommands.Add(EndRunCommand(id, leaseToken, node, outcome));
+        if (outcome.YieldsToCancellation)
         {
-            Add(mark.Parameters, "result", NpgsqlDbType.Text, result.Json);
-            Add(mark.Parameters, "result_size", NpgsqlDbType.Bigint, result.Size);
+            batch.BatchCommands.Add(EndRunCommand(id, leaseToken, node, outcome.AsCancelled()));
         }
 
-        batch.BatchCommands.Add(mark);
         AddResolution(batch, [id], node);
 
         await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        var marked = await reader.ReadAsync(ct).ConfigureAwait(false);
+        var ended = await reader.ReadAsync(ct).ConfigureAwait(false);
+        var fits = true;
+        if (outcome.State is JobState.Failed or JobState.DeadLettered)
+        {
+            (fits, ended) = (reader.GetBoolean(0), !reader.IsDBNull(1));
+        }
+
         await reader.NextResultAsync(ct).ConfigureAwait(false);
+        var cancelled = false;
+        if (outcome.YieldsToCancellation)
+        {
+            cancelled = await reader.ReadAsync(ct).ConfigureAwait(false);
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+        }
+
+        if (!fits && !cancelled)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(outcome), outcome.RetryDelay, "The store's time plus the retry delay is not a representable time.");
+        }
+
         var resolved = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
-        return marked ? resolved : null;
+        return cancelled ? new RunEnded(JobState.Cancelled, resolved) : ended ? new RunEnded(outcome.State, resolved) : null;
+    }
+
+    private NpgsqlBatchCommand EndRunCommand(long id, string leaseToken, string node, RunOutcome outcome)
+    {
+        var command = BatchCommand(outcome.State switch
+        {
+            JobState.Succeeded when outcome.Result is null => _sql.MarkJobSucceeded,
+            JobState.Succeeded => _sql.MarkJobSucceededWithResult,
+            JobState.Cancelled => _sql.MarkJobCancelled,
+            JobState.Enqueued => _sql.ReleaseJob,
+            _ => _sql.MarkJobFailed,
+        });
+        var p = command.Parameters;
+        Add(p, "id", NpgsqlDbType.Bigint, id);
+        Add(p, "lease_token", NpgsqlDbType.Text, leaseToken);
+        Add(p, "node", NpgsqlDbType.Text, node);
+        if (outcome.State == JobState.Enqueued)
+        {
+            AddChannel(p);
+            return command;
+        }
+
+        var (keys, values) = SplitParameters(outcome.Parameters);
+        Add(p, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
+        Add(p, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
+        if (outcome.State == JobState.Succeeded)
+        {
+            if (outcome.Result is { } result)
+            {
+                Add(p, "result", NpgsqlDbType.Text, result.Json);
+                Add(p, "result_size", NpgsqlDbType.Bigint, result.Size);
+            }
+
+            return command;
+        }
+
+        Add(p, "exception_type", NpgsqlDbType.Text, outcome.Failure?.ExceptionType);
+        Add(p, "message", NpgsqlDbType.Text, outcome.Failure?.Message);
+        Add(p, "stack_trace", NpgsqlDbType.Text, outcome.Failure?.StackTrace);
+        if (outcome.State != JobState.Cancelled)
+        {
+            Add(p, "retry_delay", NpgsqlDbType.Interval, outcome.RetryDelay);
+            Add(p, "reason", NpgsqlDbType.Integer, (int)outcome.Reason);
+        }
+
+        return command;
     }
 
     /// <inheritdoc/>
@@ -710,70 +764,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         return reader.IsDBNull(0) ? StoredResult.Dropped(reader.GetInt64(1)) : StoredResult.Of(reader.GetString(0));
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>As <see cref="MarkJobSucceededAsync"/>, one round trip; a retry resolves nothing.</remarks>
-    public async Task<ResolvedContinuations?> MarkJobFailedAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        JobFailure failure,
-        TimeSpan? retryDelay,
-        JobTransitionReason reason,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        ArgumentNullException.ThrowIfNull(failure);
-        if (retryDelay < TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(nameof(retryDelay), retryDelay, "A retry delay must not be negative.");
-        }
-
-        if (reason is not (JobTransitionReason.Failed or JobTransitionReason.AttemptsExhausted or JobTransitionReason.RetryDeclined
-            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout or JobTransitionReason.InlineFailure))
-        {
-            throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
-        }
-
-        var (keys, values) = SplitParameters(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-        if (!SqlStoreIds.TryParse(jobId, out var id))
-        {
-            return null;
-        }
-
-        await using var batch = _dataSource.CreateBatch();
-        var mark = BatchCommand(_sql.MarkJobFailed);
-        var p = mark.Parameters;
-        Add(p, "id", NpgsqlDbType.Bigint, id);
-        Add(p, "lease_token", NpgsqlDbType.Text, leaseToken);
-        Add(p, "node", NpgsqlDbType.Text, node);
-        Add(p, "retry_delay", NpgsqlDbType.Interval, retryDelay);
-        Add(p, "reason", NpgsqlDbType.Integer, (int)reason);
-        Add(p, "exception_type", NpgsqlDbType.Text, failure.ExceptionType);
-        Add(p, "message", NpgsqlDbType.Text, failure.Message);
-        Add(p, "stack_trace", NpgsqlDbType.Text, failure.StackTrace);
-        Add(p, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
-        Add(p, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
-        batch.BatchCommands.Add(mark);
-        AddResolution(batch, [id], node);
-
-        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        await reader.ReadAsync(ct).ConfigureAwait(false);
-        var (fits, marked) = (reader.GetBoolean(0), !reader.IsDBNull(1));
-        if (!fits)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(retryDelay), retryDelay, "The store's time plus the retry delay is not a representable time.");
-        }
-
-        await reader.NextResultAsync(ct).ConfigureAwait(false);
-        var resolved = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
-        return marked ? resolved : null;
     }
 
     /// <inheritdoc/>
@@ -830,26 +820,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        ct.ThrowIfCancellationRequested();
-        if (!SqlStoreIds.TryParse(jobId, out var id))
-        {
-            return false;
-        }
-
-        await using var command = Command(_sql.ReleaseJob);
-        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
-        Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
-        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
-        AddChannel(command.Parameters);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
-    }
-
-    /// <inheritdoc/>
     public async Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -873,42 +843,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = Command(_sql.GetCancellationRequests);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
         return await ReadAllAsync(command, static reader => SqlStoreIds.ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>As <see cref="MarkJobSucceededAsync"/>, one round trip.</remarks>
-    public async Task<ResolvedContinuations?> MarkJobCancelledAsync(
-        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        var (keys, values) = SplitParameters(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-        if (!SqlStoreIds.TryParse(jobId, out var id))
-        {
-            return null;
-        }
-
-        await using var batch = _dataSource.CreateBatch();
-        var mark = BatchCommand(_sql.MarkJobCancelled);
-        var p = mark.Parameters;
-        Add(p, "id", NpgsqlDbType.Bigint, id);
-        Add(p, "lease_token", NpgsqlDbType.Text, leaseToken);
-        Add(p, "node", NpgsqlDbType.Text, node);
-        Add(p, "exception_type", NpgsqlDbType.Text, failure?.ExceptionType);
-        Add(p, "message", NpgsqlDbType.Text, failure?.Message);
-        Add(p, "stack_trace", NpgsqlDbType.Text, failure?.StackTrace);
-        Add(p, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
-        Add(p, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
-        batch.BatchCommands.Add(mark);
-        AddResolution(batch, [id], node);
-
-        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        var marked = await reader.ReadAsync(ct).ConfigureAwait(false);
-        await reader.NextResultAsync(ct).ConfigureAwait(false);
-        var resolved = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
-        return marked ? resolved : null;
     }
 
     /// <inheritdoc/>
@@ -3233,15 +3167,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private static DateTimeOffset? ReadTime(NpgsqlDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<DateTimeOffset>(ordinal);
 
-    /// <summary>The parameters as keys and values in matching order, after the checks every store makes; nulls for none.</summary>
-    private static (string[]? Keys, string[]? Values) SplitParameters(IReadOnlyDictionary<string, string>? parameters, string paramName)
+    /// <summary>The parameters as keys and values in matching order; nulls for none.</summary>
+    private static (string[]? Keys, string[]? Values) SplitParameters(IReadOnlyDictionary<string, string>? parameters)
     {
         if (parameters is null)
         {
             return (null, null);
         }
 
-        StoreArguments.RequireParameters(parameters, paramName);
         var keys = new string[parameters.Count];
         var values = new string[parameters.Count];
         var i = 0;

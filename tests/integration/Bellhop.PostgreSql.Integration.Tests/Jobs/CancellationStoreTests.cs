@@ -90,7 +90,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
         (await store.GetCancellationRequestsAsync("node-b", Ct)).Should().Equal(other);
         (await store.RenewLeaseAsync(other, held.LeaseToken, _lease, Ct)).Should().NotBeNull("the run still holds the job");
 
-        (await store.MarkJobSucceededAsync(other, held.LeaseToken, "node-b", null, null, Ct)).Should().NotBeNull("a normal return still succeeds");
+        (await store.EndRunAsync(other, held.LeaseToken, "node-b", RunOutcome.Succeeded(), Ct)).Should().NotBeNull("a normal return still succeeds");
         (await store.GetCancellationRequestsAsync("node-b", Ct)).Should().BeEmpty();
         var succeeded = (await store.GetJobAsync(other, Ct))!;
         (succeeded.State, succeeded.CancellationRequested).Should().Be((JobState.Succeeded, true), "the request stays recorded");
@@ -112,11 +112,11 @@ public sealed class CancellationStoreTests(PostgresServer server)
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
         var cursor = new Dictionary<string, string>(StringComparer.Ordinal) { ["cursor"] = "\"42\"" };
 
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeNull("no cancellation was requested");
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Cancelled(), Ct)).Should().BeNull("no cancellation was requested");
         await store.CancelJobAsync(id, "operator", Ct);
-        (await store.MarkJobCancelledAsync(id, "another-token", "node-a", null, null, Ct)).Should().BeNull();
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", Failure(), cursor, Ct)).Should().NotBeNull();
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeNull("repeating it changes nothing");
+        (await store.EndRunAsync(id, "another-token", "node-a", RunOutcome.Cancelled(), Ct)).Should().BeNull();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Cancelled(Failure(), cursor), Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Cancelled(), Ct)).Should().BeNull("repeating it changes nothing");
 
         var job = (await store.GetJobAsync(id, Ct))!;
         (job.State, job.Attempt, job.LeaseOwner, job.LeaseExpiresAt).Should().Be((JobState.Cancelled, 1, (string?)null, (DateTimeOffset?)null));
@@ -128,34 +128,6 @@ public sealed class CancellationStoreTests(PostgresServer server)
         cancelled.Failure.Should().BeEquivalentTo(Failure());
         (await store.RenewLeaseAsync(id, claimed.LeaseToken, _lease, Ct)).Should().BeNull();
         (await store.ClaimJobAsync(Claim("node-b"), Ct)).Should().BeNull();
-    }
-
-    [Theory]
-    [Trait("Req", "REQ-190")]
-    [Trait("Req", "REQ-131")]
-    [Trait("Req", "TECH-37")]
-    [InlineData(10, JobTransitionReason.Failed, false)]
-    [InlineData(10, JobTransitionReason.Timeout, false)]
-    [InlineData(null, JobTransitionReason.Timeout, false)]
-    [InlineData(null, JobTransitionReason.AttemptsExhausted, true)]
-    [InlineData(null, JobTransitionReason.RetryDeclined, true)]
-    [InlineData(null, JobTransitionReason.PermanentFailure, true)]
-    public async Task MarkFailed_ForARequestedJob_IsRefusedWhenItWouldRetryOrEndForItsTimeout_AndLandsWhenItDeadLettersOtherwise(
-        int? retrySeconds, JobTransitionReason reason, bool lands)
-    {
-        await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
-        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
-        var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
-        await store.CancelJobAsync(id, "operator", Ct);
-        TimeSpan? delay = retrySeconds is { } s ? TimeSpan.FromSeconds(s) : null;
-
-        var marked = await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), delay, reason, null, Ct);
-
-        (marked is not null).Should().Be(lands);
-        var job = (await store.GetJobAsync(id, Ct))!;
-        job.State.Should().Be(lands ? JobState.DeadLettered : JobState.Processing);
-        (await store.GetJobHistoryAsync(id, Ct))!.Should().HaveCount(lands ? 3 : 2);
     }
 
     [Theory]
@@ -187,22 +159,6 @@ public sealed class CancellationStoreTests(PostgresServer server)
         var last = (await store.GetJobHistoryAsync(id, Ct))![^1];
         (last.From, last.To, last.Reason, last.Node).Should().Be((JobState.Processing, expected, JobTransitionReason.Interrupted, "node-b"));
         ((await store.ClaimJobAsync(Claim("node-b"), Ct)) is not null).Should().Be(expected == JobState.Enqueued);
-    }
-
-    [Fact]
-    [Trait("Req", "REQ-140")]
-    [Trait("Req", "TECH-37")]
-    public async Task Release_OfARequestedJob_IsRefused()
-    {
-        await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
-        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
-        var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
-        await store.CancelJobAsync(id, "operator", Ct);
-
-        (await store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", Ct)).Should().BeFalse();
-
-        (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Processing);
     }
 
     [Fact]
@@ -267,7 +223,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
                 (job.State, job.CancellationRequested, cancellation!.PreviousState, cancellation.Job.State)
                     .Should().Be((JobState.Processing, true, JobState.Processing, JobState.Processing), $"round {round}: a held job is never cancelled outright");
                 history.Should().NotContain(t => t.To == JobState.Cancelled, $"round {round}");
-                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
+                (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
             }
         }
     }
@@ -323,7 +279,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
         await FluentActions.Awaiting(() => store.CancelJobAsync(id, " ", Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.CancelJobAsync(id, "operator", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetCancellationRequestsAsync(" ", Ct)).Should().ThrowAsync<ArgumentException>();
-        await FluentActions.Awaiting(() => store.MarkJobCancelledAsync(id, claimed.LeaseToken, " ", null, null, Ct)).Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, claimed.LeaseToken, " ", RunOutcome.Cancelled(), Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.RecordDetachmentAsync(id, claimed.LeaseToken, (AttemptDetachment)7, Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>();
 
@@ -341,7 +297,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
             case JobState.Failed:
                 var failing = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
                 var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
-                await store.MarkJobFailedAsync(failing, claimed.LeaseToken, "node-a", Failure(), TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct);
+                await store.EndRunAsync(failing, claimed.LeaseToken, "node-a", RunOutcome.Failed(Failure(), TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct);
                 return failing;
             case JobState.Unroutable:
                 var unroutable = (await store.CreateJobAsync(new NewJob("NobodyHandlesThis", "{}", "default"), "client", Ct)).JobId;

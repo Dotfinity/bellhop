@@ -268,9 +268,9 @@ public sealed class ResetRecoveryPropertyTests(RedisServer server) : RedisTest(s
             var existed = await Admin.KeyExistsAsync(store.Keys.Job(run.Job));
             var ended = end switch
             {
-                0 => await store.MarkJobSucceededAsync(run.Job, run.Token, run.Node.Name, null, null, Ct),
-                1 => await store.MarkJobFailedAsync(run.Job, run.Token, run.Node.Name, _failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct),
-                _ => await store.MarkJobFailedAsync(run.Job, run.Token, run.Node.Name, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
+                0 => await store.EndRunAsync(run.Job, run.Token, run.Node.Name, RunOutcome.Succeeded(), Ct),
+                1 => await store.EndRunAsync(run.Job, run.Token, run.Node.Name, RunOutcome.Failed(_failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed), Ct),
+                _ => await store.EndRunAsync(run.Job, run.Token, run.Node.Name, RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct),
             };
             if (existed)
             {

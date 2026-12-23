@@ -217,7 +217,7 @@ internal static class ClaimByIdThrottleStoreChecks
     private static async Task<ClaimedJob> ClaimedAsync(ContinuationStore s, NewJob job) => await s.ClaimAsync(await CreateAsync(s, job));
 
     private static async Task SucceedAsync(ContinuationStore s, ClaimedJob claimed) =>
-        (await s.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, claimed.Job.LeaseOwner!, null, null, Ct)).Should().NotBeNull();
+        (await s.Store.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, claimed.Job.LeaseOwner!, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
 
     /// <summary>Claims the job by id, expecting <paramref name="refusal"/> and the job, its attempt and its history as they were.</summary>
     private static async Task RefusedAsync(ContinuationStore s, JobId id, JobClaimByIdOutcome refusal, string because)

@@ -449,15 +449,7 @@ public sealed class DashboardAccessTests
         await store.CreateJobAsync(new NewJob("sample", "{}", "default", parentId: parent), node, ct);
         var claimed = (await store.ClaimJobByIdAsync(parent, node, TimeSpan.FromMinutes(1), ct)).Claimed;
         claimed.Should().NotBeNull("the sample job is enqueued");
-        var failed = await store.MarkJobFailedAsync(
-            parent,
-            claimed!.LeaseToken,
-            node,
-            new JobFailure("System.InvalidOperationException", "sample failure", "System.InvalidOperationException: sample failure"),
-            TimeSpan.FromMinutes(1),
-            JobTransitionReason.Failed,
-            new Dictionary<string, string> { ["sample"] = "1" },
-            ct);
+        var failed = (await store.EndRunAsync(parent, claimed!.LeaseToken, node, RunOutcome.Failed(new JobFailure("System.InvalidOperationException", "sample failure", "System.InvalidOperationException: sample failure"), TimeSpan.FromMinutes(1), JobTransitionReason.Failed, new Dictionary<string, string> { ["sample"] = "1" }), ct))?.Continuations;
         failed.Should().NotBeNull("the sample job is claimed");
         return new Dictionary<string, string> { [DashboardJobs.IdParameter] = parent.Value };
     }

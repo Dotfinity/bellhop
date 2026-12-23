@@ -103,30 +103,10 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct);
     }
 
-    public virtual Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        IReadOnlyDictionary<string, string>? parameters,
-        StoredResult? result,
-        CancellationToken ct)
+    public virtual Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct)
     {
-        Called(nameof(MarkJobSucceededAsync));
-        return Inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, result, ct);
-    }
-
-    public virtual Task<ResolvedContinuations?> MarkJobFailedAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        JobFailure failure,
-        TimeSpan? retryDelay,
-        JobTransitionReason reason,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct)
-    {
-        Called(nameof(MarkJobFailedAsync));
-        return Inner.MarkJobFailedAsync(jobId, leaseToken, node, failure, retryDelay, reason, parameters, ct);
+        Called(nameof(EndRunAsync));
+        return Inner.EndRunAsync(jobId, leaseToken, node, outcome, ct);
     }
 
     public virtual Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct)
@@ -141,12 +121,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.RecoverExpiredLeasesAsync(maxCount, node, ct);
     }
 
-    public virtual Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
-    {
-        Called(nameof(ReleaseJobAsync));
-        return Inner.ReleaseJobAsync(jobId, leaseToken, node, ct);
-    }
-
     public virtual Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct)
     {
         Called(nameof(CancelJobAsync));
@@ -157,18 +131,6 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
     {
         Called(nameof(GetCancellationRequestsAsync));
         return Inner.GetCancellationRequestsAsync(node, ct);
-    }
-
-    public virtual Task<ResolvedContinuations?> MarkJobCancelledAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        JobFailure? failure,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct)
-    {
-        Called(nameof(MarkJobCancelledAsync));
-        return Inner.MarkJobCancelledAsync(jobId, leaseToken, node, failure, parameters, ct);
     }
 
     public virtual Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct)

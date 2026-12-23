@@ -621,46 +621,84 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    /// <remarks>
-    /// One write transaction: the mark, which also writes a given result, the resolution of the job's continuations, and
-    /// the move of its batch with the batch continuations that releases.
-    /// </remarks>
-    public async Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
+    /// <remarks>One write transaction.</remarks>
+    public Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobTransition.RequireNode(node, nameof(node));
-        var parametersJson = ParametersJson(parameters, nameof(parameters));
+        ArgumentNullException.ThrowIfNull(outcome);
         ct.ThrowIfCancellationRequested();
         if (!SqlStoreIds.TryParse(jobId, out var id))
         {
-            return null;
+            return Task.FromResult<RunEnded?>(null);
         }
 
-        return await WriteAsync<ResolvedContinuations?>(async scope =>
+        return WriteAsync<RunEnded?>(async scope =>
         {
-            await using (var command = scope.Command(result is null ? _sql.MarkJobSucceeded : _sql.MarkJobSucceededWithResult))
+            var end = outcome;
+            var fits = outcome.RetryDelay is not { } delay || delay <= DateTimeOffset.MaxValue - scope.Now;
+            var attempt = fits ? await EndHeldRunAsync(scope, id, leaseToken, end, ct).ConfigureAwait(false) : null;
+            if (attempt is null && outcome.YieldsToCancellation)
             {
-                Add(command.Parameters, "id", SqliteType.Integer, id);
-                Add(command.Parameters, "lease_token", SqliteType.Text, leaseToken);
-                Add(command.Parameters, "parameters", SqliteType.Text, parametersJson);
-                if (result is not null)
-                {
-                    Add(command.Parameters, "result", SqliteType.Text, result.Json);
-                    Add(command.Parameters, "result_size", SqliteType.Integer, result.Size);
-                }
-
-                if ((await ReadAllAsync(command, static r => r.GetInt64(0), ct).ConfigureAwait(false)).Count == 0)
-                {
-                    return null;
-                }
+                // Refused by a requested cancellation, unless the run is not held at all, which refuses this too.
+                end = outcome.AsCancelled();
+                attempt = await EndHeldRunAsync(scope, id, leaseToken, end, ct).ConfigureAwait(false);
             }
 
-            await RecordTransitionAsync(scope, id, JobState.Processing, JobState.Succeeded, JobTransitionReason.Succeeded, node, ct).ConfigureAwait(false);
+            if (attempt is null)
+            {
+                return fits
+                    ? null
+                    : throw new ArgumentOutOfRangeException(
+                        nameof(outcome), outcome.RetryDelay, "The store's time plus the retry delay is not a representable time.");
+            }
+
+            // The alert rules count failed attempts by the number their transition carries, so no other end carries one.
+            var failedAttempt = end.State is JobState.Failed or JobState.DeadLettered ? attempt : null;
+            await RecordTransitionAsync(
+                scope, id, JobState.Processing, end.State, end.Reason, node, ct, end.Failure, attempt: failedAttempt).ConfigureAwait(false);
             await RecordOutcomeAsync(scope, id, ct).ConfigureAwait(false);
-            return await ResolveAsync(scope, [id], node, ct).ConfigureAwait(false);
-        }, ct).ConfigureAwait(false);
+            return new RunEnded(end.State, await ResolveAsync(scope, [id], node, ct).ConfigureAwait(false));
+        }, ct);
+    }
+
+    /// <summary>Moves the job out of the run held under the token, as the outcome says; returns its attempt number, or null when refused.</summary>
+    private async Task<int?> EndHeldRunAsync(Scope scope, long id, string leaseToken, RunOutcome outcome, CancellationToken ct)
+    {
+        await using var command = scope.Command(outcome.State switch
+        {
+            JobState.Succeeded when outcome.Result is null => _sql.MarkJobSucceeded,
+            JobState.Succeeded => _sql.MarkJobSucceededWithResult,
+            JobState.Cancelled => _sql.MarkJobCancelled,
+            JobState.Enqueued => _sql.ReleaseJob,
+            _ => _sql.MarkJobFailed,
+        });
+        var p = command.Parameters;
+        Add(p, "id", SqliteType.Integer, id);
+        Add(p, "lease_token", SqliteType.Text, leaseToken);
+        if (outcome.State == JobState.Enqueued)
+        {
+            Add(p, "enqueue_order", SqliteType.Integer, await NextCounterAsync(scope, SqliteStoreSql.EnqueueOrderCounter, 1, ct).ConfigureAwait(false));
+        }
+        else
+        {
+            Add(p, "parameters", SqliteType.Text, ParametersJson(outcome.Parameters));
+        }
+
+        if (outcome.Result is { } result)
+        {
+            Add(p, "result", SqliteType.Text, result.Json);
+            Add(p, "result_size", SqliteType.Integer, result.Size);
+        }
+
+        if (outcome.State is JobState.Failed or JobState.DeadLettered)
+        {
+            AddTime(p, "retry_at", outcome.RetryDelay is { } delay ? scope.Now + delay : null);
+            Add(p, "reason", SqliteType.Integer, (int)outcome.Reason);
+        }
+
+        return await ReadFirstValueAsync(command, static r => r.GetInt32(0), ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -682,77 +720,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                 static r => r.IsDBNull(1) ? null : r.IsDBNull(0) ? StoredResult.Dropped(r.GetInt64(1)) : StoredResult.Of(r.GetString(0)),
                 ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>As <see cref="MarkJobSucceededAsync"/>, one write transaction; a retry resolves nothing.</remarks>
-    public Task<ResolvedContinuations?> MarkJobFailedAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        JobFailure failure,
-        TimeSpan? retryDelay,
-        JobTransitionReason reason,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        ArgumentNullException.ThrowIfNull(failure);
-        if (retryDelay < TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(nameof(retryDelay), retryDelay, "A retry delay must not be negative.");
-        }
-
-        if (reason is not (JobTransitionReason.Failed or JobTransitionReason.AttemptsExhausted or JobTransitionReason.RetryDeclined
-            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout or JobTransitionReason.InlineFailure))
-        {
-            throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
-        }
-
-        var parametersJson = ParametersJson(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-        if (!SqlStoreIds.TryParse(jobId, out var id))
-        {
-            return Task.FromResult<ResolvedContinuations?>(null);
-        }
-
-        return WriteAsync<ResolvedContinuations?>(async scope =>
-        {
-            DateTimeOffset? retryAt = null;
-            if (retryDelay is { } delay)
-            {
-                if (delay > DateTimeOffset.MaxValue - scope.Now)
-                {
-                    throw new ArgumentOutOfRangeException(
-                        nameof(retryDelay), retryDelay, "The store's time plus the retry delay is not a representable time.");
-                }
-
-                retryAt = scope.Now + delay;
-            }
-
-            (JobState State, int Attempt)? marked;
-            await using (var command = scope.Command(_sql.MarkJobFailed))
-            {
-                var p = command.Parameters;
-                Add(p, "id", SqliteType.Integer, id);
-                Add(p, "lease_token", SqliteType.Text, leaseToken);
-                AddTime(p, "retry_at", retryAt);
-                Add(p, "reason", SqliteType.Integer, (int)reason);
-                Add(p, "parameters", SqliteType.Text, parametersJson);
-                marked = await ReadFirstValueAsync(command, static r => ((JobState)r.GetInt32(1), r.GetInt32(2)), ct).ConfigureAwait(false);
-            }
-
-            if (marked is not { } done)
-            {
-                return null;
-            }
-
-            await RecordTransitionAsync(scope, id, JobState.Processing, done.State, reason, node, ct, failure, attempt: done.Attempt).ConfigureAwait(false);
-            await RecordOutcomeAsync(scope, id, ct).ConfigureAwait(false);
-            return await ResolveAsync(scope, [id], node, ct).ConfigureAwait(false);
-        }, ct);
     }
 
     /// <inheritdoc/>
@@ -821,39 +788,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        ct.ThrowIfCancellationRequested();
-        if (!SqlStoreIds.TryParse(jobId, out var id))
-        {
-            return Task.FromResult(false);
-        }
-
-        return WriteAsync(async scope =>
-        {
-            bool released;
-            await using (var command = scope.Command(_sql.ReleaseJob))
-            {
-                Add(command.Parameters, "id", SqliteType.Integer, id);
-                Add(command.Parameters, "lease_token", SqliteType.Text, leaseToken);
-                Add(command.Parameters, "enqueue_order", SqliteType.Integer,
-                    await NextCounterAsync(scope, SqliteStoreSql.EnqueueOrderCounter, 1, ct).ConfigureAwait(false));
-                released = (await ReadAllAsync(command, static r => r.GetInt64(0), ct).ConfigureAwait(false)).Count == 1;
-            }
-
-            if (released)
-            {
-                await RecordTransitionAsync(scope, id, JobState.Processing, JobState.Enqueued, JobTransitionReason.Shutdown, node, ct).ConfigureAwait(false);
-            }
-
-            return released;
-        }, ct);
-    }
-
-    /// <inheritdoc/>
     public Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -878,40 +812,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             Add(command.Parameters, "node", SqliteType.Text, node);
             return await ReadAllAsync(command, static r => SqlStoreIds.ToJobId(r.GetInt64(0)), ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>As <see cref="MarkJobSucceededAsync"/>, one write transaction.</remarks>
-    public Task<ResolvedContinuations?> MarkJobCancelledAsync(
-        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        var parametersJson = ParametersJson(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-        if (!SqlStoreIds.TryParse(jobId, out var id))
-        {
-            return Task.FromResult<ResolvedContinuations?>(null);
-        }
-
-        return WriteAsync<ResolvedContinuations?>(async scope =>
-        {
-            await using (var command = scope.Command(_sql.MarkJobCancelled))
-            {
-                Add(command.Parameters, "id", SqliteType.Integer, id);
-                Add(command.Parameters, "lease_token", SqliteType.Text, leaseToken);
-                Add(command.Parameters, "parameters", SqliteType.Text, parametersJson);
-                if ((await ReadAllAsync(command, static r => r.GetInt64(0), ct).ConfigureAwait(false)).Count == 0)
-                {
-                    return null;
-                }
-            }
-
-            await RecordTransitionAsync(scope, id, JobState.Processing, JobState.Cancelled, JobTransitionReason.Cancelled, node, ct, failure).ConfigureAwait(false);
-            await RecordOutcomeAsync(scope, id, ct).ConfigureAwait(false);
-            return await ResolveAsync(scope, [id], node, ct).ConfigureAwait(false);
-        }, ct);
     }
 
     /// <inheritdoc/>
@@ -4051,17 +3951,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         AddTime(parameters, "active_until", job.ActiveUntil);
     }
 
-    /// <summary>The parameters as a JSON object, after the checks every store makes; null for none.</summary>
-    private static string? ParametersJson(IReadOnlyDictionary<string, string>? parameters, string paramName)
-    {
-        if (parameters is null)
-        {
-            return null;
-        }
-
-        StoreArguments.RequireParameters(parameters, paramName);
-        return Json.Map(parameters);
-    }
+    /// <summary>The parameters as a JSON object; null for none, which keeps the stored ones.</summary>
+    private static string? ParametersJson(IReadOnlyDictionary<string, string>? parameters) => parameters is null ? null : Json.Map(parameters);
 
     /// <summary>The ends of each finished state's retention, as UTC ticks, for <see cref="SqliteStoreSql.GetExpiredJobs"/>.</summary>
     private static void AddRetentions(

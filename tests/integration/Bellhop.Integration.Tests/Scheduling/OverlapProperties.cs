@@ -235,20 +235,19 @@ public sealed class OverlapProperties
 
                     break;
                 case 5 when Pick(j => j.State == JobState.Processing) is { } running:
-                    await Store.MarkJobSucceededAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, null, null, Ct);
+                    await Store.EndRunAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, RunOutcome.Succeeded(), Ct);
                     break;
                 case 6 when Pick(j => j.State == JobState.Processing) is { } running:
-                    await Store.MarkJobFailedAsync(
-                        running.Id, _tokens[running.Id], running.LeaseOwner!, _failure, TimeSpan.FromMinutes(random.Next(1, 5)), JobTransitionReason.Failed, null, Ct);
+                    await Store.EndRunAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, RunOutcome.Failed(_failure, TimeSpan.FromMinutes(random.Next(1, 5)), JobTransitionReason.Failed), Ct);
                     break;
                 case 7 when Pick(j => j.State == JobState.Processing) is { } running:
-                    await Store.MarkJobFailedAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                    await Store.EndRunAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct);
                     break;
                 case 8 when Pick(j => j.State == JobState.Processing) is { } running:
                     // A timeout that abandons the handler: the job leaves Processing while the handler may still run.
                     await Store.RecordDetachmentAsync(running.Id, _tokens[running.Id], AttemptDetachment.Abandoned, Ct);
                     var retry = random.Chance() ? TimeSpan.FromMinutes(1) : (TimeSpan?)null;
-                    await Store.MarkJobFailedAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, _failure, retry, JobTransitionReason.Timeout, null, Ct);
+                    await Store.EndRunAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, RunOutcome.Failed(_failure, retry, JobTransitionReason.Timeout), Ct);
                     break;
                 case 9:
                     _store.Clock.Now += _lease + TimeSpan.FromSeconds(1);
@@ -258,7 +257,7 @@ public sealed class OverlapProperties
                     await Store.CancelJobAsync(cancelled.Id, "operator", Ct);
                     break;
                 case 11 when Pick(j => j is { State: JobState.Processing, CancellationRequested: true }) is { } running:
-                    await Store.MarkJobCancelledAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, null, null, Ct);
+                    await Store.EndRunAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, RunOutcome.Cancelled(), Ct);
                     break;
                 case 12:
                     _store.Clock.Now += TimeSpan.FromMinutes(2);
@@ -280,7 +279,7 @@ public sealed class OverlapProperties
                 case 15 or 16:
                     return await StartWaitingAsync(node, what);
                 case 17 when Pick(j => j.State == JobState.Processing) is { } running:
-                    await Store.ReleaseJobAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, Ct);
+                    await Store.EndRunAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, RunOutcome.HandedBack, Ct);
                     break;
                 case 18 or 19:
                     return await ChangeStateAsync(random, what);

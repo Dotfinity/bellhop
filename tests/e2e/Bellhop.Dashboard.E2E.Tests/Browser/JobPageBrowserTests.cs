@@ -284,7 +284,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
         await Expect(page.GetByTestId("job-state")).ToHaveAttributeAsync("data-state", "processing", DashboardPages.Attribute);
         await Expect(page.GetByTestId("job-attempts").Locator("li[data-outcome]").Last).ToHaveAttributeAsync("data-outcome", "running", DashboardPages.Attribute);
 
-        (await host.Store.MarkJobSucceededAsync(family.Job, claimed.LeaseToken, "node-live", null, null, Ct)).Should().NotBeNull();
+        (await host.Store.EndRunAsync(family.Job, claimed.LeaseToken, "node-live", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
 
         await Expect(DashboardPages.LastChange(page)).ToHaveAttributeAsync("data-reason", "succeeded", DashboardPages.Attribute);
         await Expect(page.GetByTestId("job-state")).ToHaveAttributeAsync("data-state", "succeeded", DashboardPages.Attribute);
@@ -401,7 +401,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
         await Expect(goneParent.Locator("a")).ToHaveCountAsync(0);
 
         var member = (await host.Store.ClaimJobByIdAsync(batch.Members[0].JobId, "node-a", TimeSpan.FromHours(1), Ct)).Claimed!;
-        (await host.Store.MarkJobSucceededAsync(member.Job.Id, member.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
+        (await host.Store.EndRunAsync(member.Job.Id, member.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         host.Clock.Jump(TimeSpan.FromSeconds(2));
         (await host.Store.RemoveExpiredBatchesAsync(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 10, "cleaner", Ct))
             .Should().ContainSingle("the batch succeeded, past its retention");
@@ -440,7 +440,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
         foreach (var member in new[] { family.Job, family.Sibling })
         {
             var run = (await host.Store.ClaimJobByIdAsync(member, "node-live", TimeSpan.FromHours(1), Ct)).Claimed!;
-            (await host.Store.MarkJobSucceededAsync(member, run.LeaseToken, "node-live", null, null, Ct)).Should().NotBeNull();
+            (await host.Store.EndRunAsync(member, run.LeaseToken, "node-live", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         }
 
         await Expect(page.GetByTestId("job-batch").Locator("[data-batch-state]")).ToHaveAttributeAsync("data-batch-state", "succeeded", DashboardPages.Attribute);
@@ -596,7 +596,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
             ["Exporting rows", "ACME's invoice was sent"], "a line that arrives while the search is typed shows when it matches");
         await Expect(page.GetByTestId("job-log-truncated")).ToBeVisibleAsync(DashboardPages.Visible);
 
-        (await host.Store.MarkJobSucceededAsync(id, run.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
+        (await host.Store.EndRunAsync(id, run.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         await Expect(page.GetByTestId("job-state")).ToHaveAttributeAsync("data-state", "succeeded", DashboardPages.Attribute);
         await Search(page).FillAsync("");
 

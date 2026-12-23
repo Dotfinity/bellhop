@@ -102,7 +102,7 @@ internal sealed class OccurrenceStore
                 (await Store.ReturnUnroutableJobsAsync(heartbeat, 100, Ct)).Should().Contain(id);
                 break;
             case JobState.Enqueued when job.State == JobState.Processing:
-                (await Store.ReleaseJobAsync(id, _tokens[id], Worker, Ct)).Should().BeTrue();
+                (await Store.EndRunAsync(id, _tokens[id], Worker, RunOutcome.HandedBack, Ct)).Should().NotBeNull();
                 break;
             case JobState.Enqueued:
                 break;
@@ -111,21 +111,21 @@ internal sealed class OccurrenceStore
                 break;
             case JobState.Succeeded:
                 await RunningAsync(id);
-                (await Store.MarkJobSucceededAsync(id, _tokens[id], Worker, null, null, Ct)).Should().NotBeNull();
+                (await Store.EndRunAsync(id, _tokens[id], Worker, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
                 break;
             case JobState.Failed:
                 await RunningAsync(id);
-                (await Store.MarkJobFailedAsync(id, _tokens[id], Worker, _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct))
+                (await Store.EndRunAsync(id, _tokens[id], Worker, RunOutcome.Failed(_failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct))
                     .Should().NotBeNull();
                 break;
             case JobState.DeadLettered:
                 await RunningAsync(id);
-                (await Store.MarkJobFailedAsync(id, _tokens[id], Worker, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+                (await Store.EndRunAsync(id, _tokens[id], Worker, RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct))
                     .Should().NotBeNull();
                 break;
             case JobState.Cancelled when job.State == JobState.Processing:
                 await Store.CancelJobAsync(id, "operator", Ct);
-                (await Store.MarkJobCancelledAsync(id, _tokens[id], Worker, null, null, Ct)).Should().NotBeNull();
+                (await Store.EndRunAsync(id, _tokens[id], Worker, RunOutcome.Cancelled(), Ct)).Should().NotBeNull();
                 break;
             case JobState.Cancelled:
                 await Store.CancelJobAsync(id, "operator", Ct);

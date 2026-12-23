@@ -182,7 +182,7 @@ public sealed class DashboardUnmaskableTextTests
         (await store.AppendJobLogAsync(id, lease, new JobLogAppend { Lines = lines, Limit = 1024 * 1024 }, Ct)).Should().Be(JobLogAppendOutcome.Appended);
         (await store.SetJobProgressAsync(id, lease, 0.25, $"key {_key} sent", Ct)).Should().BeTrue();
         var failure = new JobFailure("System.InvalidOperationException", $"refused {_key}", $"   at Billing.Pay({AccountText}, \"{_password}\")");
-        (await store.MarkJobFailedAsync(id, lease, "node-a", failure, null, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, lease, "node-a", RunOutcome.Failed(failure, null, JobTransitionReason.Failed), Ct)).Should().NotBeNull();
         return id;
     }
 

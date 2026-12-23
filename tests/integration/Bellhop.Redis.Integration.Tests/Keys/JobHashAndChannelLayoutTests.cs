@@ -127,24 +127,24 @@ public sealed class JobHashAndChannelLayoutTests(RedisServer server) : RedisTest
         (await store.AddJobTagAsync(full, run.LeaseToken, "added", Ct)).Should().BeTrue();
         (await store.RecordDetachmentAsync(full, run.LeaseToken, AttemptDetachment.Abandoned, Ct)).Should().BeTrue();
         await observe(ids);
-        (await store.MarkJobFailedAsync(full, run.LeaseToken, _node, _failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(full, run.LeaseToken, _node, RunOutcome.Failed(_failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct)).Should().NotBeNull();
         await observe(ids);
 
         await StepAsync(CreateAsync(new NewJob("PlainJob", "{}", _queue, delay: TimeSpan.FromDays(1))));
 
         var succeeded = await StepAsync(CreateAsync(Full("succeeded")));
         var succeededRun = await ClaimAsync(succeeded);
-        (await store.MarkJobSucceededAsync(succeeded, succeededRun.LeaseToken, _node, null, StoredResult.Of("{\"n\":1}"), Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(succeeded, succeededRun.LeaseToken, _node, RunOutcome.Succeeded(result: StoredResult.Of("{\"n\":1}")), Ct)).Should().NotBeNull();
         await observe(ids);
 
         var dead = await StepAsync(CreateAsync(Full("dead")));
         var deadRun = await ClaimAsync(dead);
-        (await store.MarkJobFailedAsync(dead, deadRun.LeaseToken, _node, _failure, null, JobTransitionReason.PermanentFailure, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(dead, deadRun.LeaseToken, _node, RunOutcome.Failed(_failure, null, JobTransitionReason.PermanentFailure), Ct)).Should().NotBeNull();
         await observe(ids);
         (await store.RequeueJobAsync(dead, "operator", JobState.DeadLettered, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         await observe(ids);
         var requeuedRun = await ClaimAsync(dead);
-        (await store.MarkJobFailedAsync(dead, requeuedRun.LeaseToken, _node, _failure, null, JobTransitionReason.PermanentFailure, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(dead, requeuedRun.LeaseToken, _node, RunOutcome.Failed(_failure, null, JobTransitionReason.PermanentFailure), Ct)).Should().NotBeNull();
         await observe(ids);
 
         var cancelled = await StepAsync(CreateAsync(new NewJob("PlainJob", "{}", _queue)));

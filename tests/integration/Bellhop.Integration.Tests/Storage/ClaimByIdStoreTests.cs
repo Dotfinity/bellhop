@@ -37,7 +37,7 @@ public sealed class ClaimByIdStoreTests : ClaimByIdConformance
         store.Job(given).Should().BeEquivalentTo(claimed.Job, "the store holds what the claim answered");
         store.History(given)[^1].Should().BeEquivalentTo(
             new { From = (JobState?)JobState.Enqueued, To = JobState.Processing, Node = "inline-node", Reason = JobTransitionReason.Claimed });
-        (await store.MarkJobSucceededAsync(given, claimed.LeaseToken, "inline-node", null, null, Ct)).Should().NotBeNull("the token is the claim's");
+        (await store.EndRunAsync(given, claimed.LeaseToken, "inline-node", RunOutcome.Succeeded(), Ct)).Should().NotBeNull("the token is the claim's");
 
         var next = new JobClaim("worker", ["default"], ["PlainJob"], _lease);
         (await store.ClaimJobAsync(next, Ct))!.Job.Id.Should().Be(urgent, "the jobs it passed are left waiting in their order");
@@ -56,7 +56,7 @@ public sealed class ClaimByIdStoreTests : ClaimByIdConformance
         var claimed = (await store.ClaimJobByIdAsync(processing, "node", _lease, Ct)).Claimed!;
         var succeeded = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var done = (await store.ClaimJobByIdAsync(succeeded, "node", _lease, Ct)).Claimed!;
-        await store.MarkJobSucceededAsync(succeeded, done.LeaseToken, "node", null, null, Ct);
+        await store.EndRunAsync(succeeded, done.LeaseToken, "node", RunOutcome.Succeeded(), Ct);
 
         (await store.ClaimJobByIdAsync(scheduled, "node", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a scheduled job is not due");
         (await store.ClaimJobByIdAsync(processing, "other", _lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a job has one lease owner at a time");

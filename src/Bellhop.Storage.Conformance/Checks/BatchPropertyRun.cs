@@ -322,17 +322,17 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
         switch (random.Next(6))
         {
             case 0 or 1 or 2:
-                await Store.MarkJobSucceededAsync(id, token, "runner", null, null, Ct);
+                await Store.EndRunAsync(id, token, "runner", RunOutcome.Succeeded(), Ct);
                 return "succeed";
             case 3:
-                await Store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed, null, Ct);
+                await Store.EndRunAsync(id, token, "runner", RunOutcome.Failed(ConformanceJobs.Failure, TimeSpan.FromMinutes(random.Next(1, 20)), JobTransitionReason.Failed), Ct);
                 return "fail and retry";
             case 4:
-                await Store.MarkJobFailedAsync(id, token, "runner", ConformanceJobs.Failure, null, random.Pick(_deadLetterReasons), null, Ct);
+                await Store.EndRunAsync(id, token, "runner", RunOutcome.Failed(ConformanceJobs.Failure, null, random.Pick(_deadLetterReasons)), Ct);
                 return "dead-letter";
             default:
                 await Store.CancelJobAsync(id, "operator", Ct);
-                await Store.MarkJobCancelledAsync(id, token, "runner", null, null, Ct);
+                await Store.EndRunAsync(id, token, "runner", RunOutcome.Cancelled(), Ct);
                 return "cancel a run";
         }
     }

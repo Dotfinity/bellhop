@@ -113,7 +113,7 @@ public sealed class ClaimCostTests(PostgresServer server)
         {
             var warm = await store.ClaimJobAsync(claim, Ct);
             warm.Should().NotBeNull();
-            (await store.MarkJobSucceededAsync(warm!.Job.Id, warm.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
+            (await store.EndRunAsync(warm!.Job.Id, warm.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         }
 
         var plans = new Dictionary<string, QueryPlan>(StringComparer.Ordinal);

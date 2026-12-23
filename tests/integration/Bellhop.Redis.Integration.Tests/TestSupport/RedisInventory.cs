@@ -341,8 +341,8 @@ public sealed class RedisInventory : IAsyncLifetime
             case 'S' or 'D' or 'F':
                 var claim = (await Store.ClaimJobByIdAsync(id, Node, _lease, Ct)).Claimed!;
                 var ended = kind == 'S'
-                    ? await Store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, null, Ct)
-                    : await Store.MarkJobFailedAsync(id, claim.LeaseToken, Node, _failure, kind == 'F' ? TimeSpan.FromDays(30) : null, kind == 'F' ? JobTransitionReason.Failed : JobTransitionReason.AttemptsExhausted, null, Ct);
+                    ? await Store.EndRunAsync(id, claim.LeaseToken, Node, RunOutcome.Succeeded(), Ct)
+                    : await Store.EndRunAsync(id, claim.LeaseToken, Node, RunOutcome.Failed(_failure, kind == 'F' ? TimeSpan.FromDays(30) : null, kind == 'F' ? JobTransitionReason.Failed : JobTransitionReason.AttemptsExhausted), Ct);
                 ended.Should().NotBeNull();
                 break;
             case 'C':
@@ -433,7 +433,7 @@ public sealed class RedisInventory : IAsyncLifetime
             var batch = await Store.CreateBatchAsync(new NewBatch("nightly", [new NewJob("batch-step", "{}", "batches")], []), Node, ct);
             var member = batch.Members[0].JobId!;
             var claim = (await Store.ClaimJobByIdAsync(member, Node, _lease, ct)).Claimed!;
-            (await Store.MarkJobSucceededAsync(member, claim.LeaseToken, Node, null, null, ct)).Should().NotBeNull();
+            (await Store.EndRunAsync(member, claim.LeaseToken, Node, RunOutcome.Succeeded(), ct)).Should().NotBeNull();
         });
     }
 }

@@ -42,7 +42,7 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
         var claim = (await store.GetJobHistoryAsync(given, Ct))![^1];
         (claim.From, claim.To, claim.Reason, claim.Node).Should().Be((JobState.Enqueued, JobState.Processing, JobTransitionReason.Claimed, "inline-node"));
         stored.LeaseExpiresAt.Should().Be(claim.At + _lease);
-        (await store.MarkJobSucceededAsync(given, claimed.LeaseToken, "inline-node", null, null, Ct)).Should().NotBeNull("the token is the claim's");
+        (await store.EndRunAsync(given, claimed.LeaseToken, "inline-node", RunOutcome.Succeeded(), Ct)).Should().NotBeNull("the token is the claim's");
 
         var next = new JobClaim("worker", ["default"], ["PlainJob"], _lease);
         (await store.ClaimJobAsync(next, Ct))!.Job.Id.Should().Be(urgent, "the jobs it passed are left waiting in their order");
@@ -114,10 +114,10 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
             var next = Task.Run(() => store.ClaimJobAsync(new JobClaim("worker", ["limited"], ["PlainJob"], _lease), Ct), Ct);
             var won = (await Task.WhenAll(byId, next)).Where(c => c != null).ToList();
             won.Should().ContainSingle($"round {round}: the queue's one slot is taken once");
-            await store.MarkJobSucceededAsync(won[0]!.Job.Id, won[0]!.LeaseToken, won[0]!.Job.LeaseOwner!, null, null, Ct);
+            await store.EndRunAsync(won[0]!.Job.Id, won[0]!.LeaseToken, won[0]!.Job.LeaseOwner!, RunOutcome.Succeeded(), Ct);
             var left = won[0]!.Job.Id == first ? second : first;
             var leftover = (await store.ClaimJobByIdAsync(left, "inline", _lease, Ct)).Claimed!;
-            await store.MarkJobSucceededAsync(left, leftover.LeaseToken, "inline", null, null, Ct);
+            await store.EndRunAsync(left, leftover.LeaseToken, "inline", RunOutcome.Succeeded(), Ct);
         }
     }
 
@@ -309,7 +309,7 @@ public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConfor
     /// <summary>Ends the round: the winner succeeds and the job left waiting is cancelled, so the next round starts clean.</summary>
     private static async Task EndAsync(PostgreSqlJobStore winnersStore, ClaimedJob winner, JobId waiting)
     {
-        (await winnersStore.MarkJobSucceededAsync(winner.Job.Id, winner.LeaseToken, winner.Job.LeaseOwner!, null, null, Ct)).Should().NotBeNull();
+        (await winnersStore.EndRunAsync(winner.Job.Id, winner.LeaseToken, winner.Job.LeaseOwner!, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         (await winnersStore.CancelJobAsync(waiting, "operator", Ct))!.Changed.Should().BeTrue();
     }
 }

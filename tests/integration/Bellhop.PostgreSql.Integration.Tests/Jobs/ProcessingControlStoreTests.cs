@@ -68,7 +68,7 @@ public sealed class ProcessingControlStoreTests(PostgresServer server)
         (await store.ClaimJobAsync(Claim("limited"), Ct)).Should().BeNull();
         (await store.GetProcessingControlsAsync(Ct)).Queues.Should().BeEquivalentTo([new QueueSettings { Name = "limited", ConcurrencyLimit = 1 }]);
 
-        await store.MarkJobSucceededAsync(running.Job.Id, running.LeaseToken, "runner", null, null, Ct);
+        await store.EndRunAsync(running.Job.Id, running.LeaseToken, "runner", RunOutcome.Succeeded(), Ct);
         (await store.ClaimJobAsync(Claim("limited"), Ct)).Should().NotBeNull("a slot is free again");
 
         (await store.SetQueueConcurrencyLimitAsync("limited", null, Ct)).Should().BeTrue();

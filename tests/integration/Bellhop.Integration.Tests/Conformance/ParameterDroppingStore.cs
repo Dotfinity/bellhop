@@ -18,24 +18,16 @@ internal sealed class ParameterDroppingStore(IJobStore inner) : ForwardingJobSto
     public override Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct) =>
         base.CreateChainAsync([.. steps.Select(Dropped)], node, ct);
 
-    public override Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct) =>
-        base.MarkJobSucceededAsync(jobId, leaseToken, node, null, result, ct);
+    public override Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct) =>
+        base.EndRunAsync(jobId, leaseToken, node, Dropped(outcome), ct);
 
-    public override Task<ResolvedContinuations?> MarkJobFailedAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        JobFailure failure,
-        TimeSpan? retryDelay,
-        JobTransitionReason reason,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct) =>
-        base.MarkJobFailedAsync(jobId, leaseToken, node, failure, retryDelay, reason, null, ct);
-
-    public override Task<ResolvedContinuations?> MarkJobCancelledAsync(
-        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        base.MarkJobCancelledAsync(jobId, leaseToken, node, failure, null, ct);
+    private static RunOutcome Dropped(RunOutcome outcome) => outcome.State switch
+    {
+        JobState.Succeeded => RunOutcome.Succeeded(result: outcome.Result),
+        JobState.Cancelled => RunOutcome.Cancelled(outcome.Failure),
+        JobState.Enqueued => outcome,
+        _ => RunOutcome.Failed(outcome.Failure!, outcome.RetryDelay, outcome.Reason),
+    };
 
     private static NewJob Dropped(NewJob job) => NewJobCopy.With(job, job.UniqueKey, parameters: null);
 }

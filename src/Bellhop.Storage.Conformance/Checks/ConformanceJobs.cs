@@ -31,11 +31,9 @@ internal static class ConformanceJobs
         var ended = state switch
         {
             JobState.Processing => true,
-            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, node, parameters, null, Ct) is not null,
-            JobState.Failed => await store.MarkJobFailedAsync(
-                id, token, node, Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, parameters, Ct) is not null,
-            JobState.DeadLettered => await store.MarkJobFailedAsync(
-                id, token, node, Failure, null, JobTransitionReason.AttemptsExhausted, parameters, Ct) is not null,
+            JobState.Succeeded => await store.EndRunAsync(id, token, node, RunOutcome.Succeeded(parameters), Ct) is not null,
+            JobState.Failed => await store.EndRunAsync(id, token, node, RunOutcome.Failed(Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, parameters), Ct) is not null,
+            JobState.DeadLettered => await store.EndRunAsync(id, token, node, RunOutcome.Failed(Failure, null, JobTransitionReason.AttemptsExhausted, parameters), Ct) is not null,
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
         };
         ended.Should().BeTrue("the run of job {0} is held under its lease", id);

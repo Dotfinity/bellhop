@@ -181,7 +181,7 @@ xUnit runs the classes in parallel, and each test opens its own store, with `Ope
 | `BulkCreateConformance` | `CreateJobsAsync` stores all its jobs or none, in the order of its list, each under its unique key policy. |
 | `CapabilityConformance` | What a store with transactional enqueue or push notifications does, and what a store without them does. |
 | `ClaimByIdConformance` | Claiming one job by its id under the processing controls and throttles: the refusals and their order, the concurrency keys it holds and the starts it records for rate limits. |
-| `ClaimConformance` | Claimers on several nodes never give a job two claims, recovery on several nodes takes each expired lease back once and no live one, and a token taken back no longer moves its job. |
+| `ClaimConformance` | Claimers on several nodes never give a job two claims, recovery on several nodes takes each expired lease back once and no live one, a token taken back no longer moves its job, and a requested cancellation takes precedence over a retry, a timeout and a hand-back. |
 | `ContinuationConformance` | Continuations and chains wait, resolve in the same write as their parent's outcome, cascade cancellations, and are refused where the contract forbids them. |
 | `JobCountsConformance` | The dashboard's job counts: every state is counted, zeros included, with the successes and failed attempts recorded later than the window's start by the store's time. A window that is not positive is refused, and counting changes nothing. |
 | `JobIndexConformance` | `IJobIndex` entries are added and removed once, also from several nodes at once, paged in one strict order and counted as paged. |
@@ -245,11 +245,11 @@ public sealed class MyStoreJobCountsTests : JobCountsConformance
         var ct = TestContext.Current.CancellationToken;
         await using var store = await CreateStoreAsync(ct);
         var succeeded = await ClaimedAsync(store.Store, ct);
-        await store.Store.MarkJobSucceededAsync(succeeded.Job.Id, succeeded.LeaseToken, "node-a", null, null, ct);
+        await store.Store.EndRunAsync(succeeded.Job.Id, succeeded.LeaseToken, "node-a", RunOutcome.Succeeded(), ct);
         var failed = await ClaimedAsync(store.Store, ct);
         var failure = new JobFailure("System.InvalidOperationException", "it failed", "at Somewhere()");
-        await store.Store.MarkJobFailedAsync(
-            failed.Job.Id, failed.LeaseToken, "node-a", failure, retryDelay: null, JobTransitionReason.AttemptsExhausted, null, ct);
+        var outcome = RunOutcome.Failed(failure, retryDelay: null, JobTransitionReason.AttemptsExhausted);
+        await store.Store.EndRunAsync(failed.Job.Id, failed.LeaseToken, "node-a", outcome, ct);
         await store.PassTimeAsync(TimeSpan.FromDays(20 * 365), ct);
 
         var counts = await store.Store.GetJobCountsAsync(TimeSpan.MaxValue, ct);

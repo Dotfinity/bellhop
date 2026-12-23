@@ -250,7 +250,7 @@ public sealed class NotificationTests(PostgresServer server)
             case "release":
                 id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
                 claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct))!;
-                return async () => (await store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", Ct)).Should().BeTrue();
+                return async () => (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.HandedBack, Ct)).Should().NotBeNull();
             case "lease recovery to Enqueued" or "lease recovery to DeadLettered":
                 id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: write.EndsWith("Enqueued", StringComparison.Ordinal) ? 3 : 1), "client", Ct)).JobId;
                 await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct);
@@ -288,8 +288,8 @@ public sealed class NotificationTests(PostgresServer server)
                 id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
                 claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], _lease), Ct))!;
                 return write == "success"
-                    ? () => store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)
-                    : () => store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", _failure, TimeSpan.FromMinutes(5), JobTransitionReason.Failed, null, Ct);
+                    ? () => store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)
+                    : () => store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Failed(_failure, TimeSpan.FromMinutes(5), JobTransitionReason.Failed), Ct);
             case "cancel":
                 id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
                 return () => store.CancelJobAsync(id, "operator", Ct);

@@ -396,16 +396,16 @@ internal sealed class InlineRunner(
         IJobStore store, ClaimedJob claimed, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
     {
         var job = claimed.Job;
-        var (resolved, written) = await ResultWrites.MarkSucceededAsync(store, job.Id, claimed.LeaseToken, node.Id, parameters, result)
+        var (ended, written) = await ResultWrites.EndSucceededAsync(store, job.Id, claimed.LeaseToken, node.Id, parameters, result)
             .ConfigureAwait(false);
-        if (resolved is null)
+        if (ended is null)
         {
             BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, "succeeded");
             return null;
         }
 
-        await outcomes.ReportSucceededAsync(logger, job, written, resolved, ct).ConfigureAwait(false);
-        return resolved;
+        await outcomes.ReportSucceededAsync(logger, job, written, ended.Continuations, ct).ConfigureAwait(false);
+        return ended.Continuations;
     }
 
     private async Task<ResolvedContinuations?> FailAsync(
@@ -418,22 +418,17 @@ internal sealed class InlineRunner(
         CancellationToken ct)
     {
         var job = claimed.Job;
-        var failure = JobFailure.From(exception, masker);
-        if (await store.MarkJobFailedAsync(
-            job.Id, claimed.LeaseToken, node.Id, failure, verdict.Delay, verdict.Reason, parameters, CancellationToken.None).ConfigureAwait(false)
-            is { } marked)
+        var outcome = RunOutcome.Failed(JobFailure.From(exception, masker), verdict.Delay, verdict.Reason, parameters);
+        switch (await store.EndRunAsync(job.Id, claimed.LeaseToken, node.Id, outcome, CancellationToken.None).ConfigureAwait(false))
         {
-            await outcomes.ReportFailedAsync(logger, job, exception, verdict, marked, ct).ConfigureAwait(false);
-            return marked;
-        }
-
-        // A retry is refused also when the job's cancellation was requested after it was read.
-        if (verdict.Delay is not null && await store.MarkJobCancelledAsync(
-            job.Id, claimed.LeaseToken, node.Id, failure, parameters, CancellationToken.None).ConfigureAwait(false) is { } cancelled)
-        {
-            await outcomes.ReportCancelledAsync(logger, job, exception, "ended in a failure that would have been retried", cancelled, ct)
-                .ConfigureAwait(false);
-            return cancelled;
+            case { State: JobState.Cancelled } cancelled:
+                // Its cancellation was requested after it was read.
+                await outcomes.ReportCancelledAsync(logger, job, exception, "ended in a failure that would have been retried", cancelled.Continuations, ct)
+                    .ConfigureAwait(false);
+                return cancelled.Continuations;
+            case { } ended:
+                await outcomes.ReportFailedAsync(logger, job, exception, verdict, ended.Continuations, ct).ConfigureAwait(false);
+                return ended.Continuations;
         }
 
         BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, verdict.Delay is null ? "dead-lettered" : "failed");
@@ -451,15 +446,15 @@ internal sealed class InlineRunner(
     {
         var job = claimed.Job;
         var failure = exception is null ? null : JobFailure.From(exception, masker);
-        if (await store.MarkJobCancelledAsync(job.Id, claimed.LeaseToken, node.Id, failure, parameters, CancellationToken.None).ConfigureAwait(false)
-            is not { } resolved)
+        if (await store.EndRunAsync(job.Id, claimed.LeaseToken, node.Id, RunOutcome.Cancelled(failure, parameters), CancellationToken.None).ConfigureAwait(false)
+            is not { } ended)
         {
             BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, "cancelled");
             return null;
         }
 
-        await outcomes.ReportCancelledAsync(logger, job, exception, ending, resolved, ct).ConfigureAwait(false);
-        return resolved;
+        await outcomes.ReportCancelledAsync(logger, job, exception, ending, ended.Continuations, ct).ConfigureAwait(false);
+        return ended.Continuations;
     }
 
     /// <summary>

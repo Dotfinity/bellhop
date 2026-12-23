@@ -546,8 +546,7 @@ public sealed class RetryTests
             foreach (var id in ids)
             {
                 var claimed = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["RetryJob"], TimeSpan.FromMinutes(1)), Ct))!;
-                await store.MarkJobFailedAsync(
-                    claimed.Job.Id, claimed.LeaseToken, "runner", JobFailure.From(new IOException("again")), TimeSpan.FromSeconds(random.Next(0, 60)), JobTransitionReason.Failed, null, Ct);
+                await store.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, "runner", RunOutcome.Failed(JobFailure.From(new IOException("again")), TimeSpan.FromSeconds(random.Next(0, 60)), JobTransitionReason.Failed), Ct);
             }
 
             storeClock.Now = JobNode.Start.AddMinutes(2);
@@ -727,7 +726,7 @@ public sealed class RetryTests
         var (store, storeClock) = RetryTesting.FollowingStore();
         string? token = null;
         store.OnClaim = claimed => token ??= claimed?.LeaseToken;
-        store.OnFailure = (id, _, _) => store.Inner.MarkJobSucceededAsync(id, token!, "another-node", null, null, CancellationToken.None).GetAwaiter().GetResult();
+        store.OnFailure = (id, _, _) => store.Inner.EndRunAsync(id, token!, "another-node", RunOutcome.Succeeded(), CancellationToken.None).GetAwaiter().GetResult();
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(new RetryLog()).AddObserver<FailureObserver>(events));
 
         var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;
@@ -798,7 +797,7 @@ public sealed class RetryTests
         var id = (await store.CreateJobAsync(new NewJob("RetryJob", JsonSerializer.Serialize(new RetryJob(0)), "default"), "client", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["RetryJob"], TimeSpan.FromMinutes(1)), Ct))!;
         claimed.Job.Id.Should().Be(id);
-        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "runner", JobFailure.From(new IOException("down")), retryDelay, JobTransitionReason.Failed, null, Ct))
+        (await store.EndRunAsync(id, claimed.LeaseToken, "runner", RunOutcome.Failed(JobFailure.From(new IOException("down")), retryDelay, JobTransitionReason.Failed), Ct))
             .Should().NotBeNull();
         return id;
     }

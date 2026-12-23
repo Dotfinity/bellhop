@@ -134,7 +134,7 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
         var member = (await store.CreateBatchAsync(new NewBatch("invoices", [new NewJob("PlainJob", "{}", _queue)], []), "client", Ct)).Members.Single().JobId;
         var steps = await store.CreateChainAsync([new NewJob("PlainJob", "{}", _queue), new NewJob("PlainJob", "{}", _queue)], "client", Ct);
         var first = (await store.ClaimJobByIdAsync(steps[0].JobId, _node, _lease, Ct)).Claimed!.LeaseToken;
-        (await store.MarkJobSucceededAsync(steps[0].JobId, first, _node, null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(steps[0].JobId, first, _node, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         var continuation = steps[1].JobId;
         var tokens = new Dictionary<JobId, string>();
         foreach (var job in new[] { member, continuation })
@@ -492,9 +492,7 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
                 var token = (await client.ClaimJobByIdAsync(ran, "node-2", _lease, Ct)).Claimed!.LeaseToken;
                 if (holder == "Failed")
                 {
-                    (await client.MarkJobFailedAsync(
-                        ran, token, "node-2", new JobFailure("System.InvalidOperationException", "it failed", "at Somewhere()"), TimeSpan.FromHours(1),
-                        JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+                    (await client.EndRunAsync(ran, token, "node-2", RunOutcome.Failed(new JobFailure("System.InvalidOperationException", "it failed", "at Somewhere()"), TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct)).Should().NotBeNull();
                 }
 
                 await Scope.WriteGenerationAsync(now, now, now);

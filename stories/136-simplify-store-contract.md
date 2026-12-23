@@ -1,0 +1,40 @@
+# ST-136 — Simplify the store contract
+
+**Milestone:** M2 · **Epic:** m2-1-0 · **Priority:** should · **Depends on:** ST-133 · **Kind:** refactor
+
+## Context
+
+`IJobStore` had 98 members. It gained one each time a caller needed a slightly different read or write, so many are the
+same operation: Redis already ran 25 of the 26 job writes through 13 scripts. Every store implements each duplicate, and
+some force callers into workarounds. The owner accepted breaking changes, so this lands before 1.0.0 freezes the API. It
+replaces the "keep" decision in row 2 of `simplification-backlog.md`.
+
+A merge must remove a rule, a round trip or a repeated contract. One that makes a store longer or a call harder to
+understand is dropped, and Notes say why.
+
+## Acceptance criteria
+
+- One member ends a run, creates jobs, and removes expired jobs and batches.
+- No member exists that only tests call, unless Notes say what it proves that nothing else can.
+- Two reads that differ only in a filter, order or limit are one member, or Notes say why not.
+- No feature is lost. No table, column, Redis key or JSON API field changes.
+- Every rule that moves into a store has a conformance check that runs on all five.
+
+## Notes
+
+Status: in progress
+
+### Part 1
+
+1. **`EndRunAsync` replaces `MarkJobSucceededAsync`, `MarkJobFailedAsync`, `MarkJobCancelledAsync` and `ReleaseJobAsync`.**
+   - `RunOutcome` checks its arguments once, where the stores each repeated the checks.
+   - A requested cancellation now takes precedence over a retry, a timeout and a hand-back inside the store's write.
+     Before, the store refused those and the node had to call again to cancel. Those second calls are gone from
+     `ClaimLoop` (a failed run and a shutdown) and `InlineRunner`. The answer says which state the job was left in.
+   - The SQL statements are unchanged. A store runs the outcome's statement and then the cancellation's, which finds the
+     run still held only when a request refused the first. The other order would lose a request that arrives between the two.
+     Redis has one new rule in `end-runs.lua`, whose record of an end now carries the cancelled transition.
+   - When a Redis reset erased the run's record, a retry is answered as DeadLettered, which is what the store writes.
+   - The plan suspected that a timed-out last attempt was mishandled in inline runs. It is not: inline runs never record
+     the Timeout reason.
+   - An unrepresentable retry time is now reported on the parameter `outcome`, not `retryDelay`.

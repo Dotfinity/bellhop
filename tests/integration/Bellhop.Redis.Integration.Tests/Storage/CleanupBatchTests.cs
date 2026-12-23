@@ -145,7 +145,7 @@ public sealed class CleanupBatchTests(RedisServer server) : RedisTest(server)
     private static async Task SucceedAsync(RedisJobStore store, JobId id, CancellationToken ct)
     {
         var claim = (await store.ClaimJobByIdAsync(id, _node, _lease, ct)).Claimed!;
-        (await store.MarkJobSucceededAsync(id, claim.LeaseToken, _node, null, null, ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claim.LeaseToken, _node, RunOutcome.Succeeded(), ct)).Should().NotBeNull();
     }
 
     private static ParallelOptions SixteenAtATime() => new() { MaxDegreeOfParallelism = 16, CancellationToken = Ct };

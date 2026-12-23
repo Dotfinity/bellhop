@@ -33,19 +33,19 @@ internal static class BatchStoreChecks
     /// <summary>How a member leaves the unfinished states, by each store member that can do it.</summary>
     public enum MemberEnd
     {
-        /// <summary>MarkJobSucceededAsync.</summary>
+        /// <summary>EndRunAsync with a success.</summary>
         Succeeded = 0,
 
-        /// <summary>MarkJobFailedAsync at the last attempt, without a retry.</summary>
+        /// <summary>EndRunAsync with a failure at the last attempt, without a retry.</summary>
         AttemptsExhausted = 1,
 
-        /// <summary>MarkJobFailedAsync when the retry policy declined a retry.</summary>
+        /// <summary>EndRunAsync with a failure when the retry policy declined a retry.</summary>
         RetryDeclined = 2,
 
-        /// <summary>MarkJobFailedAsync for a permanent failure.</summary>
+        /// <summary>EndRunAsync with a permanent failure.</summary>
         PermanentFailure = 3,
 
-        /// <summary>MarkJobFailedAsync for an attempt that timed out, without a retry.</summary>
+        /// <summary>EndRunAsync with a failure for an attempt that timed out, without a retry.</summary>
         Timeout = 4,
 
         /// <summary>RecoverExpiredLeasesAsync, for a lost run at the last attempt.</summary>
@@ -60,7 +60,7 @@ internal static class BatchStoreChecks
         /// <summary>CancelJobAsync of an unroutable member.</summary>
         CancelledUnroutable = 8,
 
-        /// <summary>A cancellation request, then MarkJobCancelledAsync by the node running the member.</summary>
+        /// <summary>A cancellation request, then EndRunAsync by the node running the member.</summary>
         CancelledWhileProcessing = 9,
 
         /// <summary>A cancellation request, then RecoverExpiredLeasesAsync once the run is lost.</summary>
@@ -360,7 +360,7 @@ internal static class BatchStoreChecks
         (await BatchAsync(s, b.Id)).State.Should().Be(BatchState.Open);
 
         other ??= await s.ClaimAsync(b.Members[1]);
-        var last = (await s.Store.MarkJobSucceededAsync(b.Members[1], other.LeaseToken, "runner", null, null, Ct))!;
+        var last = (await s.Store.EndRunAsync(b.Members[1], other.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))!.Continuations;
 
         var succeeded = end == MemberEnd.Succeeded;
         var batch = await BatchAsync(s, b.Id);
@@ -395,8 +395,7 @@ internal static class BatchStoreChecks
                 break;
             case JobState.Failed:
                 var claim = await s.ClaimAsync(third);
-                writes.Add((await s.Store.MarkJobFailedAsync(
-                    third, claim.LeaseToken, "runner", ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct))!);
+                writes.Add((await s.Store.EndRunAsync(third, claim.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct))!.Continuations);
                 break;
             case JobState.Unroutable:
                 await s.MakeUnroutableAsync(third);
@@ -572,7 +571,7 @@ internal static class BatchStoreChecks
         deletion.Continuations.Jobs.Select(j => (j.Id, j.State)).Should().Equal((d, JobState.Cancelled), (e, JobState.Cancelled));
         (await LastAsync(s, d)).Should().Be((JobState.Cancelled, JobTransitionReason.ParentRemoved, "deleter"));
         (await LastAsync(s, e)).Should().Be((JobState.Cancelled, JobTransitionReason.ParentCancelled, "deleter"));
-        (await s.Store.MarkJobSucceededAsync(p, claim.LeaseToken, "runner", null, null, Ct))!.Jobs.Should().BeEmpty("its continuation is gone");
+        (await s.Store.EndRunAsync(p, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))!.Continuations.Jobs.Should().BeEmpty("its continuation is gone");
     }
 
     public static async Task RemovingADeadLetteredParentByRetention_CancelsItsAwaitingContinuationsAndThoseBelow_InTheSameStepAsync(ContinuationStore s)
@@ -676,7 +675,7 @@ internal static class BatchStoreChecks
         var belowBatchContinuation = await s.AddAwaitingAsync(onSucceeded, ContinuationCondition.OnSuccess);
         var (first, second, third) = (b.Members[0], b.Members[1], b.Members[2]);
         var claim = await s.ClaimAsync(first);
-        await s.Store.MarkJobSucceededAsync(first, claim.LeaseToken, "runner", new Dictionary<string, string>(StringComparer.Ordinal) { ["cursor"] = "\"42\"" }, null, Ct);
+        await s.Store.EndRunAsync(first, claim.LeaseToken, "runner", RunOutcome.Succeeded(new Dictionary<string, string>(StringComparer.Ordinal) { ["cursor"] = "\"42\"" }), Ct);
         await s.Store.AddAsync(first, IJobIndex.TagIndex, Tag, Ct);
         await s.Store.AddAsync(second, "correlation", "order-7", Ct);
         var own = await s.AddAwaitingAsync(second, ContinuationCondition.OnSuccess);
@@ -835,7 +834,7 @@ internal static class BatchStoreChecks
         (await RemoveBatchesAsync(s)).Should().BeEmpty("the requeued member is enqueued");
         var claim = await s.ClaimAsync(requeued);
         (await RemoveBatchesAsync(s)).Should().BeEmpty("the requeued member is processing");
-        await s.Store.MarkJobFailedAsync(requeued, claim.LeaseToken, "runner", ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct);
+        await s.Store.EndRunAsync(requeued, claim.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct);
         (await RemoveBatchesAsync(s)).Should().BeEmpty("the requeued member failed and waits for its retry");
         await s.Store.CancelJobAsync(requeued, "operator", Ct);
         (await RemoveBatchesAsync(s)).Should().BeEmpty("the member finished again just now, so its retention counts from then");
@@ -966,13 +965,13 @@ internal static class BatchStoreChecks
     private static async Task<ResolvedContinuations> SucceedAsync(ContinuationStore s, JobId id)
     {
         var claim = await s.ClaimAsync(id);
-        return (await s.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, null, Ct))!;
+        return (await s.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))!.Continuations;
     }
 
     private static async Task<ResolvedContinuations> DeadLetterAsync(ContinuationStore s, JobId id)
     {
         var claim = await s.ClaimAsync(id);
-        var resolved = await s.Store.MarkJobFailedAsync(id, claim.LeaseToken, "runner", ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+        var resolved = (await s.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, null, JobTransitionReason.AttemptsExhausted), Ct))?.Continuations;
         (await s.JobAsync(id)).State.Should().Be(JobState.DeadLettered);
         return resolved!;
     }
@@ -1039,7 +1038,7 @@ internal static class BatchStoreChecks
             case MemberEnd.Succeeded:
             {
                 var claim = await s.ClaimAsync(id);
-                return (async () => (await s.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, null, Ct))!, "runner");
+                return (async () => (await s.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct))!.Continuations, "runner");
             }
 
             case MemberEnd.AttemptsExhausted or MemberEnd.RetryDeclined or MemberEnd.PermanentFailure or MemberEnd.Timeout:
@@ -1054,7 +1053,7 @@ internal static class BatchStoreChecks
                 };
                 return (async () =>
                 {
-                    var marked = await s.Store.MarkJobFailedAsync(id, claim.LeaseToken, "runner", ContinuationStore.Failure, null, reason, null, Ct);
+                    var marked = (await s.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, null, reason), Ct))?.Continuations;
                     (await s.JobAsync(id)).State.Should().Be(JobState.DeadLettered);
                     return marked!;
                 }, "runner");
@@ -1083,7 +1082,7 @@ internal static class BatchStoreChecks
             {
                 var claim = await s.ClaimAsync(id);
                 (await s.Store.CancelJobAsync(id, "operator", Ct))!.Continuations.Batches.Should().BeEmpty("a request moves nothing");
-                return (async () => (await s.Store.MarkJobCancelledAsync(id, claim.LeaseToken, "runner", null, null, Ct))!, "runner");
+                return (async () => (await s.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Cancelled(), Ct))!.Continuations, "runner");
             }
 
             case MemberEnd.CancelledEnqueued:
@@ -1117,8 +1116,7 @@ internal static class BatchStoreChecks
     private static async Task FailForRetryAsync(ContinuationStore s, JobId id)
     {
         var claim = await s.ClaimAsync(id);
-        var failed = await s.Store.MarkJobFailedAsync(
-            id, claim.LeaseToken, "runner", ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct);
+        var failed = (await s.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Failed(ContinuationStore.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed), Ct))?.Continuations;
         (failed!.Batches.Count, (await s.JobAsync(id)).State).Should().Be((0, JobState.Failed), "a failed attempt that will be retried moves no batch");
     }
 

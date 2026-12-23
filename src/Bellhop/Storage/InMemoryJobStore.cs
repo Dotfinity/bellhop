@@ -425,32 +425,51 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
+    public Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobTransition.RequireNode(node, nameof(node));
-        var stored = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
+        ArgumentNullException.ThrowIfNull(outcome);
         ct.ThrowIfCancellationRequested();
 
         lock (_shared.Gate)
         {
             if (FindHeld(jobId, leaseToken) is not { } job)
             {
-                return Task.FromResult<ResolvedContinuations?>(null);
+                return Task.FromResult<RunEnded?>(null);
+            }
+
+            var end = job.CancellationRequested && outcome.YieldsToCancellation ? outcome.AsCancelled() : outcome;
+            if (end.State == JobState.Cancelled && !job.CancellationRequested)
+            {
+                return Task.FromResult<RunEnded?>(null);
             }
 
             var now = Now();
-            job.State = JobState.Succeeded;
-            job.Parameters = stored ?? job.Parameters;
+            var retryAt = end.RetryDelay is { } delay ? Later(now, delay, "the retry delay") : (DateTimeOffset?)null;
+            job.State = end.State;
+            job.RetryAt = retryAt;
+            job.Parameters = end.Parameters ?? job.Parameters;
             // Null keeps the stored one: only a requeue lets a job succeed again, and it clears the result.
-            job.Result = result ?? job.Result;
+            job.Result = end.Result ?? job.Result;
             job.LeaseOwner = null;
             job.LeaseToken = null;
             job.LeaseExpiresAt = null;
-            job.Record(JobState.Processing, JobState.Succeeded, now, node, JobTransitionReason.Succeeded);
-            return Task.FromResult<ResolvedContinuations?>(Finished(job, now, node));
+            if (retryAt is { } due)
+            {
+                _due.Add((due, job.Id));
+            }
+
+            if (end.State == JobState.Enqueued)
+            {
+                job.Attempt--;
+                Enqueue(job, now);
+            }
+
+            job.Record(JobState.Processing, end.State, now, node, end.Reason, end.Failure);
+            return Task.FromResult<RunEnded?>(
+                new RunEnded(end.State, JobRequeue.IsFinished(end.State) ? Finished(job, now, node) : ResolvedContinuations.None));
         }
     }
 
@@ -463,63 +482,6 @@ public sealed class InMemoryJobStore : IJobStore
         lock (_shared.Gate)
         {
             return Task.FromResult(_jobs.GetValueOrDefault(jobId)?.Result);
-        }
-    }
-
-    /// <inheritdoc/>
-    public Task<ResolvedContinuations?> MarkJobFailedAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        JobFailure failure,
-        TimeSpan? retryDelay,
-        JobTransitionReason reason,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        ArgumentNullException.ThrowIfNull(failure);
-        if (retryDelay < TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(nameof(retryDelay), retryDelay, "A retry delay must not be negative.");
-        }
-
-        if (reason is not (JobTransitionReason.Failed or JobTransitionReason.AttemptsExhausted or JobTransitionReason.RetryDeclined
-            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout or JobTransitionReason.InlineFailure))
-        {
-            throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
-        }
-
-        var stored = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            if (FindHeld(jobId, leaseToken) is not { } job ||
-                (job.CancellationRequested && (retryDelay is not null || reason == JobTransitionReason.Timeout)))
-            {
-                return Task.FromResult<ResolvedContinuations?>(null);
-            }
-
-            var now = Now();
-            var retryAt = retryDelay is { } delay ? Later(now, delay, "the retry delay") : (DateTimeOffset?)null;
-            var state = retryAt is null ? JobState.DeadLettered : JobState.Failed;
-            job.State = state;
-            job.RetryAt = retryAt;
-            job.Parameters = stored ?? job.Parameters;
-            job.LeaseOwner = null;
-            job.LeaseToken = null;
-            job.LeaseExpiresAt = null;
-            if (retryAt is { } due)
-            {
-                _due.Add((due, job.Id));
-            }
-
-            job.Record(JobState.Processing, state, now, node, reason, failure);
-            return Task.FromResult<ResolvedContinuations?>(
-                state == JobState.DeadLettered ? Finished(job, now, node) : ResolvedContinuations.None);
         }
     }
 
@@ -584,33 +546,6 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            if (FindHeld(jobId, leaseToken) is not { CancellationRequested: false } job)
-            {
-                return Task.FromResult(false);
-            }
-
-            var now = Now();
-            job.State = JobState.Enqueued;
-            job.Attempt--;
-            job.LeaseOwner = null;
-            job.LeaseToken = null;
-            job.LeaseExpiresAt = null;
-            Enqueue(job, now);
-            job.Record(JobState.Processing, JobState.Enqueued, now, node, JobTransitionReason.Shutdown);
-            return Task.FromResult(true);
-        }
-    }
-
-    /// <inheritdoc/>
     public Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -640,34 +575,6 @@ public sealed class InMemoryJobStore : IJobStore
                     .Select(job => job.Id)
                     .Order(_byValue)
                     .ToList());
-        }
-    }
-
-    /// <inheritdoc/>
-    public Task<ResolvedContinuations?> MarkJobCancelledAsync(
-        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        var stored = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            if (FindHeld(jobId, leaseToken) is not { CancellationRequested: true } job)
-            {
-                return Task.FromResult<ResolvedContinuations?>(null);
-            }
-
-            var now = Now();
-            job.State = JobState.Cancelled;
-            job.Parameters = stored ?? job.Parameters;
-            job.LeaseOwner = null;
-            job.LeaseToken = null;
-            job.LeaseExpiresAt = null;
-            job.Record(JobState.Processing, JobState.Cancelled, now, node, JobTransitionReason.Cancelled, failure);
-            return Task.FromResult<ResolvedContinuations?>(Finished(job, now, node));
         }
     }
 

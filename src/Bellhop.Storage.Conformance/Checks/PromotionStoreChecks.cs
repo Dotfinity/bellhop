@@ -221,7 +221,7 @@ internal static class PromotionStoreChecks
         (await store.ClaimJobByIdAsync(processing, Runner, Lease, Ct)).Claimed.Should().NotBeNull();
         var succeeded = await RequeuedAheadAsync(store, TimeSpan.FromSeconds(28));
         var claim = (await store.ClaimJobByIdAsync(succeeded, Runner, Lease, Ct)).Claimed!;
-        (await store.MarkJobSucceededAsync(succeeded, claim.LeaseToken, Runner, null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(succeeded, claim.LeaseToken, Runner, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
 
         var (deletedScheduled, _) = await ScheduledAsync(store, TimeSpan.FromSeconds(30));
         (await store.DeleteJobAsync(deletedScheduled, Client, Ct)).Should().NotBeNull();
@@ -322,7 +322,7 @@ internal static class PromotionStoreChecks
         var id = await CreateAsync(store);
         var claim = (await store.ClaimJobByIdAsync(id, Runner, Lease, Ct)).Claimed;
         claim.Should().NotBeNull("job {0} is enqueued", id);
-        (await store.MarkJobFailedAsync(id, claim!.LeaseToken, Runner, ConformanceJobs.Failure, retryDelay, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claim!.LeaseToken, Runner, RunOutcome.Failed(ConformanceJobs.Failure, retryDelay, JobTransitionReason.Failed), Ct)).Should().NotBeNull();
         return (id, await DueAtAsync(store, id));
     }
 

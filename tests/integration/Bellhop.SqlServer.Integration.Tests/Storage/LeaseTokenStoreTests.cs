@@ -34,10 +34,9 @@ public sealed class LeaseTokenStoreTests(SqlServerServer server)
         {
             "renew" => await store.RenewLeaseAsync(id, altered, TimeSpan.FromHours(1), Ct),
             "progress" => await store.SetJobProgressAsync(id, altered, 0.5, "half", Ct) ? true : null,
-            "release" => await store.ReleaseJobAsync(id, altered, "node-a", Ct) ? true : null,
-            "succeed" => await store.MarkJobSucceededAsync(id, altered, "node-a", null, null, Ct),
-            "fail" => await store.MarkJobFailedAsync(
-                id, altered, "node-a", new JobFailure("System.Exception", "it failed", "at Somewhere()"), null, JobTransitionReason.Failed, null, Ct),
+            "release" => await store.EndRunAsync(id, altered, "node-a", RunOutcome.HandedBack, Ct) is not null ? true : null,
+            "succeed" => await store.EndRunAsync(id, altered, "node-a", RunOutcome.Succeeded(), Ct),
+            "fail" => await store.EndRunAsync(id, altered, "node-a", RunOutcome.Failed(new JobFailure("System.Exception", "it failed", "at Somewhere()"), null, JobTransitionReason.Failed), Ct),
             _ => await store.AppendJobLogAsync(id, altered, new JobLogAppend { Lines = [JobLogStoreChecks.Line("a line")], Limit = 64 * 1024 }, Ct)
                 is JobLogAppendOutcome.NotHeld ? null : true,
         };
@@ -45,7 +44,7 @@ public sealed class LeaseTokenStoreTests(SqlServerServer server)
         outcome.Should().BeNull("the token with a space after it holds no lease");
         (await store.GetJobAsync(id, Ct)).Should().BeEquivalentTo(before, "nothing was changed under the altered token");
         (await store.GetJobLogAsync(id, Ct))!.Lines.Should().BeEmpty();
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull("the real token still holds the lease");
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().NotBeNull("the real token still holds the lease");
     }
 
     [Theory]

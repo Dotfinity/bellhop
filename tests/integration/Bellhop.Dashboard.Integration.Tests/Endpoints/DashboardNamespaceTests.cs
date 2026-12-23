@@ -320,7 +320,7 @@ public sealed class DashboardNamespaceTests
         {
             var id = await CreateAsync(store, email);
             var claim = (await store.ClaimJobByIdAsync(id, "runner", TimeSpan.FromMinutes(1), Ct)).Claimed!;
-            (await store.MarkJobFailedAsync(id, claim.LeaseToken, "runner", ConformanceJobs.Failure, null, JobTransitionReason.PermanentFailure, null, Ct))
+            (await store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Failed(ConformanceJobs.Failure, null, JobTransitionReason.PermanentFailure), Ct))
                 .Should().NotBeNull();
             return id;
         }
@@ -329,7 +329,7 @@ public sealed class DashboardNamespaceTests
         {
             var id = await CreateAsync(store, email);
             var claim = (await store.ClaimJobByIdAsync(id, "runner", TimeSpan.FromMinutes(1), Ct)).Claimed!;
-            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
+            (await store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
             return id;
         }
 

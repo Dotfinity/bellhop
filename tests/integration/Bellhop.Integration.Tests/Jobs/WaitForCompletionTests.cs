@@ -83,7 +83,7 @@ public sealed class WaitForCompletionTests
         }
 
         public async Task SucceedAsync(JobId id, ClaimedJob claim) =>
-            (await Store.MarkJobSucceededAsync(id, claim.LeaseToken, "node-b", null, null, Ct)).Should().NotBeNull();
+            (await Store.EndRunAsync(id, claim.LeaseToken, "node-b", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
 
         /// <summary>Waits until the wait has started its next timer, or returned; that timer's wait, or null.</summary>
         public async Task<TimeSpan?> NextWaitAsync(Task wait)
@@ -331,7 +331,7 @@ public sealed class WaitForCompletionTests
     {
         await using var waiter = await Waiter.StartAsync();
         var (id, claim) = await waiter.ProcessingAsync();
-        (await waiter.Store.MarkJobFailedAsync(id, claim.LeaseToken, "node-b", _failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct))
+        (await waiter.Store.EndRunAsync(id, claim.LeaseToken, "node-b", RunOutcome.Failed(_failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed), Ct))
             .Should().NotBeNull();
 
         var wait = waiter.Node.Client.WaitForCompletionAsync(id, _hour, Ct);
@@ -341,7 +341,7 @@ public sealed class WaitForCompletionTests
             waiter.StoreClock.Now += TimeSpan.FromSeconds(10);
             (await waiter.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-b", Ct)).Promoted.Should().Equal(id);
             var retry = (await waiter.Store.ClaimJobByIdAsync(id, "node-b", _lease, Ct)).Claimed!;
-            (await waiter.Store.MarkJobFailedAsync(id, retry.LeaseToken, "node-b", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+            (await waiter.Store.EndRunAsync(id, retry.LeaseToken, "node-b", RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct))
                 .Should().NotBeNull();
         });
 
@@ -357,7 +357,7 @@ public sealed class WaitForCompletionTests
     {
         await using var waiter = await Waiter.StartAsync();
         var (id, claim) = await waiter.ProcessingAsync();
-        (await waiter.Store.MarkJobFailedAsync(id, claim.LeaseToken, "node-b", _failure, _hour, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await waiter.Store.EndRunAsync(id, claim.LeaseToken, "node-b", RunOutcome.Failed(_failure, _hour, JobTransitionReason.Failed), Ct)).Should().NotBeNull();
 
         var wait = waiter.Node.Client.WaitForCompletionAsync(id, TimeSpan.FromMilliseconds(1_500), Ct);
         while (await waiter.RunNextWaitAsync(wait) is not null)
@@ -386,7 +386,7 @@ public sealed class WaitForCompletionTests
         }
         else
         {
-            (await waiter.Store.MarkJobFailedAsync(id, claim.LeaseToken, "node-b", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+            (await waiter.Store.EndRunAsync(id, claim.LeaseToken, "node-b", RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct))
                 .Should().NotBeNull();
         }
 

@@ -82,9 +82,7 @@ public sealed class SchedulingLagStoreTests
         await store.CreateJobAsync(new NewJob("a", "{}", "default"), "client", Ct);
         clock.Now += TimeSpan.FromMinutes(30);
         var claimed = (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], _lease), Ct))!;
-        await store.MarkJobFailedAsync(
-            claimed.Job.Id, claimed.LeaseToken, "node", new JobFailure("System.InvalidOperationException", "it failed", "trace"),
-            TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct);
+        await store.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, "node", RunOutcome.Failed(new JobFailure("System.InvalidOperationException", "it failed", "trace"), TimeSpan.FromSeconds(10), JobTransitionReason.Failed), Ct);
         clock.Now += TimeSpan.FromSeconds(10);
         await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct);
         clock.Now += TimeSpan.FromSeconds(2);

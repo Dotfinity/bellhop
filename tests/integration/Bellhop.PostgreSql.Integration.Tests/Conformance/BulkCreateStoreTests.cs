@@ -293,7 +293,7 @@ public sealed class BulkCreateStoreTests(PostgresServer server) : BulkCreateConf
             foreach (var _ in Enumerable.Range(0, 3))
             {
                 var claimed = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], TimeSpan.FromMinutes(1)), Ct))!;
-                (await store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, "runner", null, null, Ct)).Should().NotBeNull();
+                (await store.EndRunAsync(claimed.Job.Id, claimed.LeaseToken, "runner", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
             }
 
             (await store.GetJobAsync(creations[1].JobId, Ct))!.State.Should().Be(JobState.Succeeded);

@@ -560,16 +560,15 @@ public sealed class ContinuationRaceTests(PostgresServer server)
         switch (outcome)
         {
             case "Succeeded":
-                return (parent, () => store.MarkJobSucceededAsync(parent, claim.LeaseToken, "node-a", null, null, Ct));
+                return (parent, () => store.EndRunAsync(parent, claim.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct));
             case "DeadLettered":
-                return (parent, () => store.MarkJobFailedAsync(
-                    parent, claim.LeaseToken, "node-a", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct));
+                return (parent, () => store.EndRunAsync(parent, claim.LeaseToken, "node-a", RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct));
             case "DeadLetteredByRecovery":
                 await db.MoveBackAsync(parent, "lease_expires_at", 120);
                 return (parent, () => store.RecoverExpiredLeasesAsync(10, "node-a", Ct));
             default:
                 (await store.CancelJobAsync(parent, "operator", Ct))!.Job.CancellationRequested.Should().BeTrue();
-                return (parent, () => store.MarkJobCancelledAsync(parent, claim.LeaseToken, "node-a", null, null, Ct));
+                return (parent, () => store.EndRunAsync(parent, claim.LeaseToken, "node-a", RunOutcome.Cancelled(), Ct));
         }
     }
 }

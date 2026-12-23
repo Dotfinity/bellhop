@@ -326,21 +326,21 @@ public sealed class UniqueKeyPropertyTests
 
                     break;
                 case 3 when Pick(JobState.Processing) is { } running:
-                    await _store.MarkJobSucceededAsync(running.Id, _tokens[running.Id], "node-a", null, null, Ct);
+                    await _store.EndRunAsync(running.Id, _tokens[running.Id], "node-a", RunOutcome.Succeeded(), Ct);
                     break;
                 case 4 when Pick(JobState.Processing) is { } running:
                     var retry = random.Chance() ? TimeSpan.FromMinutes(random.Next(1, 10)) : (TimeSpan?)null;
                     var reason = retry is null ? JobTransitionReason.AttemptsExhausted : JobTransitionReason.Failed;
-                    await _store.MarkJobFailedAsync(running.Id, _tokens[running.Id], "node-a", failure, retry, reason, null, Ct);
+                    await _store.EndRunAsync(running.Id, _tokens[running.Id], "node-a", RunOutcome.Failed(failure, retry, reason), Ct);
                     break;
                 case 5 when Pick(JobState.Scheduled, JobState.Enqueued, JobState.Processing, JobState.Awaiting, JobState.Failed, JobState.Unroutable) is { } cancelled:
                     await _store.CancelJobAsync(cancelled.Id, "operator", Ct);
                     break;
                 case 6 when Pick(JobState.Processing) is { CancellationRequested: true } running:
-                    await _store.MarkJobCancelledAsync(running.Id, _tokens[running.Id], "node-a", null, null, Ct);
+                    await _store.EndRunAsync(running.Id, _tokens[running.Id], "node-a", RunOutcome.Cancelled(), Ct);
                     break;
                 case 7 when Pick(JobState.Processing) is { } running:
-                    await _store.ReleaseJobAsync(running.Id, _tokens[running.Id], "node-a", Ct);
+                    await _store.EndRunAsync(running.Id, _tokens[running.Id], "node-a", RunOutcome.HandedBack, Ct);
                     break;
                 case 8:
                     _clock.Now += _lease + TimeSpan.FromSeconds(1);

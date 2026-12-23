@@ -287,13 +287,13 @@ public sealed class NamespaceRaceTests(PostgresServer server)
             switch (choice)
             {
                 case < 45:
-                    await store.MarkJobSucceededAsync(id, token, node, null, null, ct);
+                    await store.EndRunAsync(id, token, node, RunOutcome.Succeeded(), ct);
                     break;
                 case < 70:
-                    await store.MarkJobFailedAsync(id, token, node, _failure, TimeSpan.Zero, JobTransitionReason.Failed, null, ct);
+                    await store.EndRunAsync(id, token, node, RunOutcome.Failed(_failure, TimeSpan.Zero, JobTransitionReason.Failed), ct);
                     break;
                 case < 82:
-                    await store.ReleaseJobAsync(id, token, node, ct);
+                    await store.EndRunAsync(id, token, node, RunOutcome.HandedBack, ct);
                     break;
                 case < 92:
                     // The lease runs out while the handler goes on; the namespace's maintainer takes the job back, and the
@@ -302,10 +302,10 @@ public sealed class NamespaceRaceTests(PostgresServer server)
                         CultureInfo.InvariantCulture,
                         $"UPDATE bellhop.jobs SET lease_expires_at = now() - interval '1 second' WHERE id = {PostgresJobs.Number(id)} AND lease_token = '{token}'"));
                     await Task.Delay(slot.Random.Next(0, 10), ct);
-                    await store.MarkJobSucceededAsync(id, token, node, null, null, ct);
+                    await store.EndRunAsync(id, token, node, RunOutcome.Succeeded(), ct);
                     break;
                 default:
-                    await store.MarkJobFailedAsync(id, token, node, _failure, null, JobTransitionReason.AttemptsExhausted, null, ct);
+                    await store.EndRunAsync(id, token, node, RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), ct);
                     break;
             }
         }

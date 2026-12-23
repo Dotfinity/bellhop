@@ -116,7 +116,7 @@ internal static class JobCountsStoreChecks
         else
         {
             var retryDelay = reason is JobTransitionReason.Failed or JobTransitionReason.Timeout ? TimeSpan.FromHours(1) : (TimeSpan?)null;
-            (await store.Store.MarkJobFailedAsync(id, claimed.LeaseToken, QueryStore.Node, ConformanceJobs.Failure, retryDelay, reason, null, Ct))
+            (await store.Store.EndRunAsync(id, claimed.LeaseToken, QueryStore.Node, RunOutcome.Failed(ConformanceJobs.Failure, retryDelay, reason), Ct))
                 .Should().NotBeNull();
         }
 
@@ -140,10 +140,10 @@ internal static class JobCountsStoreChecks
         // Claimed, given back at shutdown, claimed again, cancelled while it ran, and requeued.
         var shutdown = await view.CreateAsync();
         var first = await ConformanceJobs.ClaimByIdAsync(store, shutdown, QueryStore.Node, QueryStore.Lease);
-        (await store.ReleaseJobAsync(shutdown, first.LeaseToken, QueryStore.Node, Ct)).Should().BeTrue();
+        (await store.EndRunAsync(shutdown, first.LeaseToken, QueryStore.Node, RunOutcome.HandedBack, Ct)).Should().NotBeNull();
         var second = await ConformanceJobs.ClaimByIdAsync(store, shutdown, QueryStore.Node, QueryStore.Lease);
         (await store.CancelJobAsync(shutdown, "operator", Ct))!.Changed.Should().BeTrue();
-        (await store.MarkJobCancelledAsync(shutdown, second.LeaseToken, QueryStore.Node, null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(shutdown, second.LeaseToken, QueryStore.Node, RunOutcome.Cancelled(), Ct)).Should().NotBeNull();
         await RequeueAsync(store, shutdown, JobState.Cancelled);
 
         // Cancelled before it ran; scheduled and promoted.

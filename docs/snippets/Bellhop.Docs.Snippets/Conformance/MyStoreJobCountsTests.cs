@@ -16,11 +16,11 @@ public sealed class MyStoreJobCountsTests : JobCountsConformance
         var ct = TestContext.Current.CancellationToken;
         await using var store = await CreateStoreAsync(ct);
         var succeeded = await ClaimedAsync(store.Store, ct);
-        await store.Store.MarkJobSucceededAsync(succeeded.Job.Id, succeeded.LeaseToken, "node-a", null, null, ct);
+        await store.Store.EndRunAsync(succeeded.Job.Id, succeeded.LeaseToken, "node-a", RunOutcome.Succeeded(), ct);
         var failed = await ClaimedAsync(store.Store, ct);
         var failure = new JobFailure("System.InvalidOperationException", "it failed", "at Somewhere()");
-        await store.Store.MarkJobFailedAsync(
-            failed.Job.Id, failed.LeaseToken, "node-a", failure, retryDelay: null, JobTransitionReason.AttemptsExhausted, null, ct);
+        var outcome = RunOutcome.Failed(failure, retryDelay: null, JobTransitionReason.AttemptsExhausted);
+        await store.Store.EndRunAsync(failed.Job.Id, failed.LeaseToken, "node-a", outcome, ct);
         await store.PassTimeAsync(TimeSpan.FromDays(20 * 365), ct);
 
         var counts = await store.Store.GetJobCountsAsync(TimeSpan.MaxValue, ct);

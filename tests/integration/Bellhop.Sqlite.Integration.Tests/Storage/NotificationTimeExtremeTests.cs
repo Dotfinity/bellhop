@@ -51,8 +51,7 @@ public sealed class NotificationTimeExtremeTests
         (await store.EvaluateNotificationRuleAsync(lease.Token, Evaluation(rule), Ct))!.Started.Should().BeTrue();
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{\"To\":\"p\",\"Count\":1}", "default", maxAttempts: 1), "client", Ct)).JobId;
         var claim = (await store.ClaimJobByIdAsync(id, "runner", TimeSpan.FromMinutes(1), Ct)).Claimed!;
-        (await store.MarkJobFailedAsync(
-            id, claim.LeaseToken, "runner", new JobFailure("System.Exception", "failed", "trace"), null, JobTransitionReason.AttemptsExhausted, null, Ct))
+        (await store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Failed(new JobFailure("System.Exception", "failed", "trace"), null, JobTransitionReason.AttemptsExhausted), Ct))
             .Should().NotBeNull();
         clock.Advance(_day - TimeSpan.FromTicks(1));
 

@@ -125,7 +125,7 @@ internal sealed class EvaluationStore(ConformanceStore conformance) : IAsyncDisp
 
     /// <summary>Fails the claimed attempt for <paramref name="reason"/>: retried after no delay, or dead-lettered.</summary>
     public static async Task EndAttemptAsync(IJobStore store, JobId id, ClaimedJob claim, JobTransitionReason reason, bool retry) =>
-        (await store.MarkJobFailedAsync(id, claim.LeaseToken, Runner, Failure, retry ? TimeSpan.Zero : null, reason, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claim.LeaseToken, Runner, RunOutcome.Failed(Failure, retry ? TimeSpan.Zero : null, reason), Ct)).Should().NotBeNull();
 
     /// <summary>Claims the enqueued job and fails the attempt, retried after no delay, which the next claim needs promoted.</summary>
     public async Task FailAndRetryAsync(IJobStore store, JobId id, JobTransitionReason reason = JobTransitionReason.Failed)
@@ -154,11 +154,11 @@ internal sealed class EvaluationStore(ConformanceStore conformance) : IAsyncDisp
     public static async Task ReleaseAsync(IJobStore store, JobId id)
     {
         var claim = await ClaimAsync(store, id);
-        (await store.ReleaseJobAsync(id, claim.LeaseToken, Runner, Ct)).Should().BeTrue();
+        (await store.EndRunAsync(id, claim.LeaseToken, Runner, RunOutcome.HandedBack, Ct)).Should().NotBeNull();
     }
 
     public static async Task SucceedAsync(IJobStore store, JobId id) =>
-        (await store.MarkJobSucceededAsync(id, (await ClaimAsync(store, id)).LeaseToken, Runner, null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, (await ClaimAsync(store, id)).LeaseToken, Runner, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
 
     public static async Task RequeueAsync(IJobStore store, JobId id) =>
         (await store.RequeueJobAsync(id, "operator", JobState.DeadLettered, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued, "job {0} is dead-lettered", id);

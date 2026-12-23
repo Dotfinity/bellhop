@@ -320,107 +320,46 @@ public interface IJobStore : IJobIndex
     Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct);
 
     /// <summary>
-    /// Marks a <see cref="JobState.Processing"/> job held under the given lease token <see cref="JobState.Succeeded"/>,
-    /// ends its lease, stores the run's parameters and result when given, and records the move with reason
-    /// <see cref="JobTransitionReason.Succeeded"/>. Reads the store's clock once. Resolves the job's awaiting
-    /// continuations in the same atomic step, as the interface's remarks say.
+    /// Ends the run of a <see cref="JobState.Processing"/> job held under the given lease token, as
+    /// <paramref name="outcome"/> says: the job moves to the outcome's state, its lease ends, and the move is recorded with
+    /// the outcome's reason and failure. Reads the store's clock once.
     /// </summary>
     /// <remarks>
-    /// <para>A call whose outcome is unknown may have marked the job; repeating it then returns null.</para>
     /// <para>
-    /// A result is stored in the same atomic step as the mark, so <see cref="GetJobResultAsync"/> can read it from the
-    /// moment the job reads as succeeded. Only a store that reports <see cref="StoreCapabilities.ResultStorage"/> is
-    /// given one.
+    /// When the job's cancellation was requested (<see cref="CancelJobAsync"/>) and the outcome yields to it
+    /// (<see cref="RunOutcome.YieldsToCancellation"/>), the job becomes <see cref="JobState.Cancelled"/> instead, as
+    /// <see cref="RunOutcome.AsCancelled"/> describes. The check and the end are one atomic step, so a request is never
+    /// lost to a retry.
     /// </para>
+    /// <para>
+    /// A retry is due at the store's time plus <see cref="RunOutcome.RetryDelay"/>, when <see cref="PromoteDueJobsAsync"/>
+    /// enqueues it. A run handed back takes its attempt number back down by one, and its job can be claimed at once. Every
+    /// other end leaves the attempt number as it is. Parameters and a result, when given, are stored in the same step, so
+    /// <see cref="GetJobResultAsync"/> can read the result from the moment the job reads as succeeded.
+    /// </para>
+    /// <para>
+    /// A job that ends succeeded, dead-lettered or cancelled resolves its awaiting continuations in the same atomic step,
+    /// as the interface's remarks say.
+    /// </para>
+    /// <para>A call whose outcome is unknown may have ended the run; repeating it then returns null.</para>
     /// </remarks>
     /// <param name="jobId">The job's id.</param>
-    /// <param name="leaseToken">The token of the claim whose run succeeded.</param>
+    /// <param name="leaseToken">The token of the claim whose run ended.</param>
     /// <param name="node">The id of the node that ran it.</param>
-    /// <param name="parameters">
-    /// The job's parameters as the run left them, which replace the stored ones in the same atomic step; null leaves the
-    /// stored ones as they are. Each key is 1 to <see cref="JobParameters.MaxKeyLength"/> characters with no control
-    /// character and no white space at either end, and each value is a JSON document that is not empty or white space.
-    /// </param>
-    /// <param name="result">
-    /// The run's result, or the mark that it was dropped for size, which replaces any the job had; null = no result.
-    /// </param>
+    /// <param name="outcome">How the run ended.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
-    /// Once the job is marked, the continuations the call resolved, possibly none; null, with nothing changed, when it is
-    /// unknown, not processing, or held under another token.
+    /// The state the job was left in and what its end resolved; null, with nothing changed, when the job is unknown, not
+    /// processing or held under another token, or the outcome is Cancelled and its cancellation was not requested.
     /// </returns>
-    /// <exception cref="ArgumentNullException">
-    /// An argument other than <paramref name="parameters"/> and <paramref name="result"/> is null.
-    /// </exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="node"/> is not a valid node id, or a parameter's key or value is not one every store can keep.
-    /// </exception>
-    /// <exception cref="NotSupportedException"><paramref name="result"/> is given and the store does not keep results.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct);
-
-    /// <summary>
-    /// Ends the failed attempt of a <see cref="JobState.Processing"/> job held under the given lease token. With a retry
-    /// delay the job becomes <see cref="JobState.Failed"/> with retryAt at the store's time plus that delay, which
-    /// <see cref="PromoteDueJobsAsync"/> later enqueues; without one it becomes <see cref="JobState.DeadLettered"/> with
-    /// no retryAt and is never claimed again. Either way its lease ends, its attempt number stays, the run's parameters
-    /// are stored when given, and the move is recorded with the reason given and the failure. Reads the store's clock once.
-    /// A job dead-lettered resolves its awaiting continuations in the same atomic step, as the interface's remarks say; a
-    /// retry resolves none.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The failure is stored on the recorded transition, so every failed attempt of a job keeps its own exception and
-    /// node, and a later attempt never overwrites an earlier one. A call whose outcome is unknown may have marked the
-    /// job; repeating it then returns null.
-    /// </para>
-    /// <para>
-    /// A job whose cancellation was requested (<see cref="CancelJobAsync"/>) is never retried or dead-lettered for its
-    /// timeout: a call with a retry delay, or with reason <see cref="JobTransitionReason.Timeout"/>, is refused for it,
-    /// and the caller marks it cancelled instead (<see cref="MarkJobCancelledAsync"/>). Dead-lettering it for any other
-    /// reason is not refused.
-    /// </para>
-    /// </remarks>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="leaseToken">The token of the claim whose attempt failed.</param>
-    /// <param name="node">The id of the node that ran the attempt.</param>
-    /// <param name="failure">The exception the attempt failed with.</param>
-    /// <param name="retryDelay">How long after the store's time the job is due again; null to dead-letter it.</param>
-    /// <param name="reason">
-    /// Why the job moved: <see cref="JobTransitionReason.Failed"/> for a retry, or the reason it was dead-lettered:
-    /// <see cref="JobTransitionReason.AttemptsExhausted"/>, <see cref="JobTransitionReason.RetryDeclined"/>,
-    /// <see cref="JobTransitionReason.PermanentFailure"/> or <see cref="JobTransitionReason.InlineFailure"/>; or
-    /// <see cref="JobTransitionReason.Timeout"/> for an attempt that timed out, whether it is retried or dead-lettered.
-    /// </param>
-    /// <param name="parameters">
-    /// The job's parameters as the run left them, which replace the stored ones in the same atomic step; null leaves the
-    /// stored ones as they are. The rules are those of <see cref="MarkJobSucceededAsync"/>.
-    /// </param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// Once the job is marked, the continuations the call resolved, none for a retry; null, with nothing changed, when it
-    /// is unknown, not processing, held under another token, or its cancellation was requested and the call would retry
-    /// it or end it for its timeout.
-    /// </returns>
-    /// <exception cref="ArgumentNullException">An argument other than <paramref name="retryDelay"/> or <paramref name="parameters"/> is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="node"/> is not a valid node id, or a parameter's key or value is not one every store can keep.
-    /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="retryDelay"/> is negative or puts retryAt past the latest representable time, or
-    /// <paramref name="reason"/> is not one that ends a failed attempt.
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The store's time plus the retry delay is not a representable time.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The outcome has a result and the store does not report <see cref="StoreCapabilities.ResultStorage"/>.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<ResolvedContinuations?> MarkJobFailedAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        JobFailure failure,
-        TimeSpan? retryDelay,
-        JobTransitionReason reason,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct);
+    Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct);
 
     /// <summary>Reads a job's history: every change of its state, oldest first. Changes nothing.</summary>
     /// <param name="jobId">The job's id.</param>
@@ -467,37 +406,6 @@ public interface IJobStore : IJobIndex
     Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct);
 
     /// <summary>
-    /// Hands back a <see cref="JobState.Processing"/> job held under the given lease token because its node is shutting
-    /// down: the job returns to <see cref="JobState.Enqueued"/>, its lease ends, its attempt number goes back down by one
-    /// so the interrupted attempt is not counted, and the move is recorded with reason
-    /// <see cref="JobTransitionReason.Shutdown"/>, the given node and no failure. Reads the store's clock once and changes
-    /// nothing else.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The job can be claimed at once, without waiting for its lease to end; it waits behind the jobs of its priority
-    /// already enqueued, as one taken back by <see cref="RecoverExpiredLeasesAsync"/> does. The run whose claim it ends is
-    /// stale from then on, so its renewals, completions and failures are refused.
-    /// </para>
-    /// <para>
-    /// A job whose cancellation was requested is not handed back, since its cancellation, not a new attempt, decides how
-    /// it ends. A call whose outcome is unknown may have released the job; repeating it then returns false.
-    /// </para>
-    /// </remarks>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="leaseToken">The token of the claim whose run is handed back.</param>
-    /// <param name="node">The id of the node that ran it and is shutting down.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// True when the job was released; false, with nothing changed, when it is unknown, not processing, held under
-    /// another token, or its cancellation was requested.
-    /// </returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct);
-
-    /// <summary>
     /// Cancels a job for an application or operator. Reads the store's clock once. A job that is
     /// <see cref="JobState.Scheduled"/>, <see cref="JobState.Enqueued"/>, <see cref="JobState.Awaiting"/>,
     /// <see cref="JobState.Failed"/> or <see cref="JobState.Unroutable"/> becomes <see cref="JobState.Cancelled"/> at once,
@@ -538,41 +446,6 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct);
-
-    /// <summary>
-    /// Marks a <see cref="JobState.Processing"/> job held under the given lease token, whose cancellation was requested,
-    /// <see cref="JobState.Cancelled"/>: its lease ends, its attempt number stays, the run's parameters are stored when
-    /// given, and the move is recorded with reason <see cref="JobTransitionReason.Cancelled"/>, the given node and the
-    /// failure, if any. Reads the store's clock once. The job's awaiting continuations are cancelled in the same atomic
-    /// step, all the way down, as the interface's remarks say.
-    /// </summary>
-    /// <remarks>
-    /// The caller is the node running the job, once its run ended without succeeding or being dead-lettered. A call
-    /// whose outcome is unknown may have marked the job; repeating it then returns null.
-    /// </remarks>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="leaseToken">The token of the claim whose run ended.</param>
-    /// <param name="node">The id of the node that ran it.</param>
-    /// <param name="failure">
-    /// The exception the attempt failed with, when it threw one other than OperationCanceledException or timed out; null
-    /// when its handler honoured the cancellation or was abandoned at shutdown.
-    /// </param>
-    /// <param name="parameters">
-    /// The job's parameters as the run left them, which replace the stored ones in the same atomic step; null leaves the
-    /// stored ones as they are. The rules are those of <see cref="MarkJobSucceededAsync"/>.
-    /// </param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// Once the job is marked, the continuations the call cancelled with it, possibly none; null, with nothing changed,
-    /// when it is unknown, not processing, held under another token, or its cancellation was not requested.
-    /// </returns>
-    /// <exception cref="ArgumentNullException">An argument other than <paramref name="failure"/> or <paramref name="parameters"/> is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="node"/> is not a valid node id, or a parameter's key or value is not one every store can keep.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<ResolvedContinuations?> MarkJobCancelledAsync(
-        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct);
 
     /// <summary>
     /// Records, in the attempt that the claim with the given lease token started, that its handler kept running after

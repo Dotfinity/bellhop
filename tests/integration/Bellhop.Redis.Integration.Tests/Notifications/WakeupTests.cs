@@ -97,9 +97,9 @@ public sealed class WakeupTests(RedisServer server) : RedisTest(server)
 
             var ids = (await store.CreateJobsAsync([new NewJob("PlainJob", "{}", "default"), new NewJob("PlainJob", "{}", "default")], "node-a", Ct)).Select(c => c.JobId).ToList();
             var first = (await store.ClaimJobAsync(claim, Ct))!;
-            (await store.MarkJobSucceededAsync(first.Job.Id, first.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
+            (await store.EndRunAsync(first.Job.Id, first.LeaseToken, "node-a", RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
             var second = (await store.ClaimJobAsync(claim, Ct))!;
-            (await store.MarkJobFailedAsync(second.Job.Id, second.LeaseToken, "node-a", failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+            (await store.EndRunAsync(second.Job.Id, second.LeaseToken, "node-a", RunOutcome.Failed(failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed), Ct)).Should().NotBeNull();
             Scope.PassTime(TimeSpan.FromSeconds(20));
             (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().Equal(second.Job.Id);
             (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(second.Job.Id);

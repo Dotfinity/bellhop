@@ -53,9 +53,8 @@ public sealed class TimeRangeStoreTests(PostgresServer server)
         var claimed = (await store.ClaimJobAsync(Claim(_lease), Ct))!;
         await FluentActions.Awaiting(() => store.RenewLeaseAsync(id, claimed.LeaseToken, TimeSpan.MaxValue, Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithParameterName("leaseDuration");
-        await FluentActions.Awaiting(() => store.MarkJobFailedAsync(
-                id, claimed.LeaseToken, "runner", new JobFailure("System.Exception", "failed", "trace"), TimeSpan.MaxValue, JobTransitionReason.Failed, null, Ct))
-            .Should().ThrowAsync<ArgumentOutOfRangeException>().WithParameterName("retryDelay");
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, claimed.LeaseToken, "runner", RunOutcome.Failed(new JobFailure("System.Exception", "failed", "trace"), TimeSpan.MaxValue, JobTransitionReason.Failed), Ct))
+            .Should().ThrowAsync<ArgumentOutOfRangeException>().WithParameterName("outcome");
 
         var job = (await store.GetJobAsync(id, Ct))!;
         (job.State, job.LeaseExpiresAt, job.Attempt).Should().Be((JobState.Processing, claimed.Job.LeaseExpiresAt, 1));

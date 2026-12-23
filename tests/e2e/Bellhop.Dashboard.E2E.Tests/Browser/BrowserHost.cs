@@ -294,7 +294,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         (await Store.AppendJobLogAsync(job, first.LeaseToken, new JobLogAppend { Lines = FamilyLog.Where(l => l.Attempt == 1).ToList(), Limit = _logLimit }, ct))
             .Should().Be(JobLogAppendOutcome.Appended);
         var parameters = new Dictionary<string, string> { ["step"] = "1" };
-        (await Store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", FamilyFailure, TimeSpan.Zero, JobTransitionReason.Failed, parameters, ct)).Should().NotBeNull();
+        (await Store.EndRunAsync(job, first.LeaseToken, "node-a", RunOutcome.Failed(FamilyFailure, TimeSpan.Zero, JobTransitionReason.Failed, parameters), ct)).Should().NotBeNull();
         (await Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", ct)).Promoted.Should().Contain(job);
         var second = (await Store.ClaimJobByIdAsync(job, "node-b", _lease, ct)).Claimed!;
         var cut = new JobLogAppend { Lines = FamilyLog.Where(l => l.Attempt == 2).ToList(), Truncated = true, Limit = _logLimit };
@@ -353,10 +353,10 @@ internal sealed class BrowserHost : IAsyncDisposable
         var succeeded = (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Job!.Id;
         var run = (await Store.ClaimJobByIdAsync(succeeded, node, _notificationLeaseDuration, ct)).Claimed!;
         Clock.Jump(TimeSpan.FromSeconds(1.5));
-        (await Store.MarkJobSucceededAsync(succeeded, run.LeaseToken, node, null, null, ct)).Should().NotBeNull();
+        (await Store.EndRunAsync(succeeded, run.LeaseToken, node, RunOutcome.Succeeded(), ct)).Should().NotBeNull();
         var dead = (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Job!.Id;
         run = (await Store.ClaimJobByIdAsync(dead, node, _notificationLeaseDuration, ct)).Claimed!;
-        (await Store.MarkJobFailedAsync(dead, run.LeaseToken, node, FamilyFailure, null, JobTransitionReason.AttemptsExhausted, null, ct)).Should().NotBeNull();
+        (await Store.EndRunAsync(dead, run.LeaseToken, node, RunOutcome.Failed(FamilyFailure, null, JobTransitionReason.AttemptsExhausted), ct)).Should().NotBeNull();
         (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
         (await Store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), node, ct)).Occurrence.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Overlap);
         return name;

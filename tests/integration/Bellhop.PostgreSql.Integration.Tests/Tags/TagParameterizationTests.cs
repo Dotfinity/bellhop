@@ -56,7 +56,7 @@ public sealed class TagParameterizationTests(PostgresServer server)
         (await store.AddJobTagAsync(handled, handledClaim.LeaseToken, tag, Ct)).Should().BeTrue();
         (await store.AddJobTagAsync(handled, handledClaim.LeaseToken, tag, Ct)).Should().BeTrue("the job carries the tag already");
         var singleClaim = (await store.ClaimJobByIdAsync(single, "runner", TimeSpan.FromHours(1), Ct)).Claimed!;
-        (await store.MarkJobFailedAsync(single, singleClaim.LeaseToken, "runner", _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+        (await store.EndRunAsync(single, singleClaim.LeaseToken, "runner", RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct))
             .Should().NotBeNull();
 
         await ShouldCarryAsync(store, single, [tag, "plain"], correlationId);

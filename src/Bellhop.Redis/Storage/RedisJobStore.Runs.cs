@@ -81,22 +81,101 @@ internal sealed partial class RedisJobStore
     }
 
     /// <inheritdoc/>
-    /// <remarks>A result is kept in the job's result hash, written by the script that marks the job succeeded.</remarks>
-    public async Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
+    /// <remarks>
+    /// Reads the job's fields that name its keys, with its awaiting continuations, then runs the end-runs script. When a
+    /// reset erased the record of a run this store claimed, the outcome is kept in a minimal record instead
+    /// (<see cref="RecordOutcomeAsync"/>), unless the store was not reset since the claim, also when the record was there at
+    /// the read and gone when the script ran. The store forgets the run once the call has a reply that ends it or shows it
+    /// is no longer this run's to end.
+    /// </remarks>
+    public async Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobTransition.RequireNode(node, nameof(node));
-        StoreArguments.RequireParameters(parameters, nameof(parameters));
+        ArgumentNullException.ThrowIfNull(outcome);
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        return await EndRunAsync(
-            database, now, jobId, leaseToken, "succeed", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Succeeded), parameters, ct, result)
-            .ConfigureAwait(false);
+        long? retryAt = null;
+        if (outcome.RetryDelay is { } delay)
+        {
+            RequireRepresentable(now, delay, nameof(outcome));
+            retryAt = RedisText.Microseconds(RedisText.Time(now) + delay);
+        }
+
+        // A hand-back at shutdown has no outcome to keep once a reset erased the record.
+        var keepsOutcome = outcome.State != JobState.Enqueued;
+        var mode = ModeOf(outcome);
+        var middle = RedisHistory.Middle(JobState.Processing, now, node, outcome.Reason, outcome.Failure);
+        for (var attempt = 1; ; attempt++)
+        {
+            // The job's awaiting continuations are read in the same round trip as its fields.
+            var plan = new ResolutionPlan(database, _keys);
+            plan.AddParent(jobId.Value);
+            var fieldsRead = database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(_runFields));
+
+            // Awaited together, so neither read is left unobserved when the other fails or the run is not this call's to end.
+            await Task.WhenAll(fieldsRead, plan.WhenReadAsync()).ConfigureAwait(false);
+            var fields = await fieldsRead.ConfigureAwait(false);
+
+            // A reset may have erased the record of a run this store claimed: its outcome is kept in a minimal record. A
+            // record there again ends the run as usual.
+            if (fields[0].IsNull && keepsOutcome && TryGetRun(jobId, leaseToken, out var run))
+            {
+                if (await RecordOutcomeAsync(database, now, outcome, node, run).ConfigureAwait(false) is not { } written)
+                {
+                    RequireAnotherRead(attempt, "end the run");
+                    continue;
+                }
+
+                _runs.Forget(leaseToken);
+                return written ? new RunEnded(KeptState(outcome), ResolvedContinuations.None) : null;
+            }
+
+            if (fields[1] != leaseToken || RunEndOf(mode, jobId.Value, fields, leaseToken, middle) is not { } end)
+            {
+                _runs.Forget(leaseToken);
+                return null;
+            }
+
+            end = end with
+            {
+                Parameters = outcome.Parameters,
+                Result = outcome.Result,
+                RetryAt = retryAt,
+                CancelledMiddle = outcome.YieldsToCancellation
+                    ? RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Cancelled, outcome.Failure)
+                    : null,
+            };
+            var reply = await EndRunsAsync(database, now, [end], node, ct, plan).ConfigureAwait(false);
+            var ended = (RedisResult[])reply[0]!;
+
+            // A reset between the read and the script erases the record the read found: read again, so the run's outcome is
+            // kept in a minimal record rather than lost with it.
+            if (ended.Length == 0 && keepsOutcome && TryGetRun(jobId, leaseToken, out _)
+                && (await database.HashGetAsync(_keys.Job(jobId), RedisJobFields.State).ConfigureAwait(false)).IsNull)
+            {
+                RequireAnotherRead(attempt, "end the run");
+                continue;
+            }
+
+            _runs.Forget(leaseToken);
+            return ended.Length == 0
+                ? null
+                : new RunEnded((JobState)(int)RedisText.ParseInteger((string)((RedisResult[])ended[0]!)[1]!), Resolved(reply[1]));
+        }
     }
+
+    private static string ModeOf(RunOutcome outcome) => outcome.State switch
+    {
+        JobState.Succeeded => "succeed",
+        JobState.Failed => "retry",
+        JobState.DeadLettered => "dead",
+        JobState.Cancelled => "cancel",
+        _ => "release",
+    };
 
     /// <inheritdoc/>
     public async Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct)
@@ -113,91 +192,6 @@ internal sealed partial class RedisJobStore
         }
 
         return fields.TryGetValue("json", out var json) ? StoredResult.Of(json) : StoredResult.Dropped(RedisText.ParseInteger(size));
-    }
-
-    /// <inheritdoc/>
-    public async Task<ResolvedContinuations?> MarkJobFailedAsync(
-        JobId jobId,
-        string leaseToken,
-        string node,
-        JobFailure failure,
-        TimeSpan? retryDelay,
-        JobTransitionReason reason,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        ArgumentNullException.ThrowIfNull(failure);
-        if (retryDelay < TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(nameof(retryDelay), retryDelay, "A retry delay must not be negative.");
-        }
-
-        if (reason is not (JobTransitionReason.Failed or JobTransitionReason.AttemptsExhausted or JobTransitionReason.RetryDeclined
-            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout or JobTransitionReason.InlineFailure))
-        {
-            throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
-        }
-
-        StoreArguments.RequireParameters(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        long? retryAt = null;
-        if (retryDelay is { } delay)
-        {
-            RequireRepresentable(now, delay, nameof(retryDelay));
-            retryAt = RedisText.Microseconds(RedisText.Time(now) + delay);
-        }
-
-        return await EndRunAsync(
-            database,
-            now,
-            jobId,
-            leaseToken,
-            retryAt is null ? "dead" : "retry",
-            node,
-            RedisHistory.Middle(JobState.Processing, now, node, reason, failure),
-            parameters,
-            ct,
-            retryAt: retryAt,
-            refusedByCancellation: retryAt is not null || reason == JobTransitionReason.Timeout,
-            failure: failure).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    public async Task<ResolvedContinuations?> MarkJobCancelledAsync(
-        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        StoreArguments.RequireParameters(parameters, nameof(parameters));
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        return await EndRunAsync(
-            database, now, jobId, leaseToken, "cancel", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Cancelled, failure), parameters, ct, failure: failure)
-            .ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    public async Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(jobId);
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        JobTransition.RequireNode(node, nameof(node));
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        return await EndRunAsync(
-            database, now, jobId, leaseToken, "release", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Shutdown), null, ct)
-            .ConfigureAwait(false) is not null;
     }
 
     /// <inheritdoc/>
@@ -293,84 +287,6 @@ internal sealed partial class RedisJobStore
         var reply = await RedisScripts.RecordDetachment.EvaluateAsync(
             database, [_keys.Job(jobId)], now, leaseToken, claim, (int)detachment).ConfigureAwait(false);
         return (long)reply == 1;
-    }
-
-    /// <summary>
-    /// Ends one run held under <paramref name="leaseToken"/>: reads the job's fields that name its keys, then runs the
-    /// end-runs script. Null, with nothing changed, when the job is unknown, not processing, held under another token,
-    /// or its cancellation decides otherwise. When a reset erased the record of a run this store claimed, the outcome is
-    /// kept in a minimal record instead (<see cref="RecordOutcomeAsync"/>), unless the store was not reset since the
-    /// claim, also when the record was there at the read and gone when the script ran. The store forgets the run once the
-    /// call has a reply that ends it or shows it is no longer this run's to end.
-    /// </summary>
-    private async Task<ResolvedContinuations?> EndRunAsync(
-        IDatabase database,
-        long now,
-        JobId jobId,
-        string leaseToken,
-        string mode,
-        string node,
-        string middle,
-        IReadOnlyDictionary<string, string>? parameters,
-        CancellationToken ct,
-        StoredResult? result = null,
-        long? retryAt = null,
-        bool refusedByCancellation = false,
-        JobFailure? failure = null)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            // The job's awaiting continuations are read in the same round trip as its fields.
-            var plan = new ResolutionPlan(database, _keys);
-            plan.AddParent(jobId.Value);
-            var fieldsRead = database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(_runFields));
-
-            // Awaited together, so neither read is left unobserved when the other fails or the run is not this call's to end.
-            await Task.WhenAll(fieldsRead, plan.WhenReadAsync()).ConfigureAwait(false);
-            var fields = await fieldsRead.ConfigureAwait(false);
-
-            // A reset may have erased the record of a run this store claimed: its outcome is kept in a minimal record. A
-            // hand-back at shutdown has no outcome to keep. A record there again ends the run as usual.
-            if (fields[0].IsNull && mode != "release" && TryGetRun(jobId, leaseToken, out var run))
-            {
-                if (await RecordOutcomeAsync(database, now, mode, node, run, failure, parameters).ConfigureAwait(false) is not { } written)
-                {
-                    RequireAnotherRead(attempt, "end the run");
-                    continue;
-                }
-
-                _runs.Forget(leaseToken);
-                return written ? ResolvedContinuations.None : null;
-            }
-
-            if (fields[1] != leaseToken || RunEndOf(mode, jobId.Value, fields, leaseToken, middle) is not { } end)
-            {
-                _runs.Forget(leaseToken);
-                return null;
-            }
-
-            var reply = await EndRunsAsync(
-                database, now, [end with { Parameters = parameters, Result = result, RetryAt = retryAt, RefusedByCancellation = refusedByCancellation }], node, ct, plan)
-                .ConfigureAwait(false);
-            var ended = ((RedisResult[])reply[0]!).Length != 0;
-
-            // A reset between the read and the script erases the record the read found: read again, so the run's outcome is
-            // kept in a minimal record rather than lost with it.
-            if (!ended && mode != "release" && TryGetRun(jobId, leaseToken, out _)
-                && (await database.HashGetAsync(_keys.Job(jobId), RedisJobFields.State).ConfigureAwait(false)).IsNull)
-            {
-                RequireAnotherRead(attempt, "end the run");
-                continue;
-            }
-
-            // A requested cancellation that refused the end leaves the run held, and its caller cancels it next.
-            if (ended || !refusedByCancellation)
-            {
-                _runs.Forget(leaseToken);
-            }
-
-            return ended ? Resolved(reply[1]) : null;
-        }
     }
 
     /// <summary>The end of a run as the script takes it, from the job's fields; null when the job is not processing.</summary>
@@ -483,7 +399,7 @@ internal sealed partial class RedisJobStore
             call.Add(end.Priority);
             call.Add(end.Middle);
             call.Add(end.RetryAt is { } at ? RedisText.Integer(at) : "");
-            call.Add(end.RefusedByCancellation ? "1" : "");
+            call.Add(end.CancelledMiddle ?? "");
             call.Add(_keys.QueueChannelName(end.Queue));
             call.Add(end.Owner);
             call.Add(end.IsLongRunning ? "1" : "");
@@ -594,6 +510,7 @@ internal sealed partial class RedisJobStore
 
         public long? RetryAt { get; init; }
 
-        public bool RefusedByCancellation { get; init; }
+        /// <summary>The middle of the transition to Cancelled, for an end that yields to a requested cancellation; null for any other.</summary>
+        public string? CancelledMiddle { get; init; }
     }
 }

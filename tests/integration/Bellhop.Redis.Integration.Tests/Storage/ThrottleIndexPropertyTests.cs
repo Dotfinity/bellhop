@@ -100,20 +100,20 @@ public sealed class ThrottleIndexPropertyTests(RedisServer server) : RedisTest(s
                 switch (random.Next(5))
                 {
                     case 0:
-                        await store.MarkJobSucceededAsync(ended, token, _runner, null, null, Ct);
+                        await store.EndRunAsync(ended, token, _runner, RunOutcome.Succeeded(), Ct);
                         return $"succeed {ended}";
                     case 1:
-                        await store.MarkJobFailedAsync(ended, token, _runner, _failure, TimeSpan.FromSeconds(20), JobTransitionReason.Failed, null, Ct);
+                        await store.EndRunAsync(ended, token, _runner, RunOutcome.Failed(_failure, TimeSpan.FromSeconds(20), JobTransitionReason.Failed), Ct);
                         return $"fail {ended} with a retry";
                     case 2:
-                        await store.MarkJobFailedAsync(ended, token, _runner, _failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);
+                        await store.EndRunAsync(ended, token, _runner, RunOutcome.Failed(_failure, null, JobTransitionReason.AttemptsExhausted), Ct);
                         return $"dead-letter {ended}";
                     case 3:
-                        await store.ReleaseJobAsync(ended, token, _runner, Ct);
+                        await store.EndRunAsync(ended, token, _runner, RunOutcome.HandedBack, Ct);
                         return $"release {ended}";
                     default:
                         await store.CancelJobAsync(ended, "operator", Ct);
-                        await store.MarkJobCancelledAsync(ended, token, _runner, null, null, Ct);
+                        await store.EndRunAsync(ended, token, _runner, RunOutcome.Cancelled(), Ct);
                         return $"cancel the run of {ended}";
                 }
 

@@ -313,13 +313,12 @@ internal static class QueryJobsChecks
         var finished = await s.CreateAsync();
         run = await ClaimAsync(s, finished);
         (await s.Store.SetJobProgressAsync(finished, run.LeaseToken, 1.0 / 3, null, Ct)).Should().BeTrue();
-        (await s.Store.MarkJobSucceededAsync(finished, run.LeaseToken, QueryStore.Node, null, null, Ct)).Should().NotBeNull();
+        (await s.Store.EndRunAsync(finished, run.LeaseToken, QueryStore.Node, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
 
         var retried = await s.CreateAsync();
         run = await ClaimAsync(s, retried);
         (await s.Store.SetJobProgressAsync(retried, run.LeaseToken, 0.9, "attempt 1", Ct)).Should().BeTrue();
-        (await s.Store.MarkJobFailedAsync(
-            retried, run.LeaseToken, QueryStore.Node, ConformanceJobs.Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await s.Store.EndRunAsync(retried, run.LeaseToken, QueryStore.Node, RunOutcome.Failed(ConformanceJobs.Failure, TimeSpan.Zero, JobTransitionReason.Failed), Ct)).Should().NotBeNull();
         await s.PassTimeAsync(TimeSpan.FromSeconds(1));
         (await s.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Contain(retried, "its retry is due once time passes");
         run = await ClaimAsync(s, retried);

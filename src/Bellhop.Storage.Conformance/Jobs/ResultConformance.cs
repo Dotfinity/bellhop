@@ -47,8 +47,8 @@ public abstract class ResultConformance : StoreConformance
     [Trait("Req", "REQ-128")]
     [Trait("Req", "REQ-127")]
     [Trait("Req", "TECH-31")]
-    public Task ParametersAndContinuations_AreResolvedAsMarkJobSucceededResolvesThem() =>
-        ContinuationCheckAsync(ResultStoreChecks.ParametersAndContinuations_AreResolvedAsMarkJobSucceededResolvesThemAsync, StoreCapabilities.ResultStorage);
+    public Task ParametersAndContinuations_AreResolvedAsASuccessWithoutAResultResolvesThem() =>
+        ContinuationCheckAsync(ResultStoreChecks.ParametersAndContinuations_AreResolvedAsASuccessWithoutAResultResolvesThemAsync, StoreCapabilities.ResultStorage);
 
     /// <summary>The arguments are checked, and a null result is accepted and stores none.</summary>
     [Fact]

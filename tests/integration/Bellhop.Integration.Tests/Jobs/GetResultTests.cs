@@ -28,7 +28,7 @@ public sealed class GetResultTests
     private static async Task<JobId> SucceededWithAsync(ContinuationStore jobs, StoredResult result)
     {
         var (id, claim) = await jobs.ProcessingAsync();
-        (await jobs.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, result, Ct)).Should().NotBeNull();
+        (await jobs.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Succeeded(result: result), Ct)).Should().NotBeNull();
         return id;
     }
 
@@ -211,7 +211,7 @@ public sealed class GetResultTests
 
         var read = node.Client.GetResultAsync<string>(id, Ct);
         await Eventually.Async(() => node.Store.JobReads == 1, "the client found no result and reads the job");
-        (await jobs.Store.MarkJobSucceededAsync(id, claim.LeaseToken, "runner", null, StoredResult.Of("\"late\""), Ct)).Should().NotBeNull();
+        (await jobs.Store.EndRunAsync(id, claim.LeaseToken, "runner", RunOutcome.Succeeded(result: StoredResult.Of("\"late\"")), Ct)).Should().NotBeNull();
         release.SetResult();
 
         (await read).Should().Be("late");

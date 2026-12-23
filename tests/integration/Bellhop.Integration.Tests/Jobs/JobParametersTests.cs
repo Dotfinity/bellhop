@@ -339,19 +339,17 @@ public sealed class JobParametersTests
         var claimed = (await store.ClaimJobAsync(claim, Ct))!;
         claimed.Job.Parameters.Should().BeEmpty();
 
-        await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(
-                id, claimed.LeaseToken, "node", new Dictionary<string, string> { [" padded"] = "1" }, null, Ct))
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, claimed.LeaseToken, "node", RunOutcome.Succeeded(new Dictionary<string, string> { [" padded"] = "1" }), Ct))
             .Should().ThrowAsync<ArgumentException>();
-        await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(
-                id, claimed.LeaseToken, "node", new Dictionary<string, string> { ["empty"] = "" }, null, Ct))
+        await FluentActions.Awaiting(() => store.EndRunAsync(id, claimed.LeaseToken, "node", RunOutcome.Succeeded(new Dictionary<string, string> { ["empty"] = "" }), Ct))
             .Should().ThrowAsync<ArgumentException>();
         store.Job(id).State.Should().Be(JobState.Processing, "a refused argument changes nothing");
-        (await store.MarkJobSucceededAsync(id, "another-token", "node", new Dictionary<string, string> { ["stale"] = "1" }, null, Ct))
+        (await store.EndRunAsync(id, "another-token", "node", RunOutcome.Succeeded(new Dictionary<string, string> { ["stale"] = "1" }), Ct))
             .Should().BeNull();
         store.Job(id).Parameters.Should().BeEmpty("a write under another token stores no parameters");
 
         var parameters = new Dictionary<string, string> { ["tenant"] = "\"acme\"" };
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node", parameters, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(id, claimed.LeaseToken, "node", RunOutcome.Succeeded(parameters), Ct)).Should().NotBeNull();
         parameters["tenant"] = "\"changed later\"";
 
         store.Job(id).Parameters.Should().BeEquivalentTo(new Dictionary<string, string> { ["tenant"] = "\"acme\"" }, "the store keeps a copy");

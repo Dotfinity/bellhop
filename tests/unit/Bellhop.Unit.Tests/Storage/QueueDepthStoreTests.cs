@@ -52,7 +52,7 @@ public sealed class QueueDepthStoreTests
         var first = (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], _lease), Ct))!;
         first.Waited.Should().Be(TimeSpan.FromSeconds(12));
 
-        (await store.ReleaseJobAsync(id, first.LeaseToken, "node", Ct)).Should().BeTrue();
+        (await store.EndRunAsync(id, first.LeaseToken, "node", RunOutcome.HandedBack, Ct)).Should().NotBeNull();
         clock.Now += TimeSpan.FromSeconds(3);
         (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["a"], _lease), Ct))!.Waited.Should().Be(
             TimeSpan.FromSeconds(3), "the wait counts from when the job was enqueued again");

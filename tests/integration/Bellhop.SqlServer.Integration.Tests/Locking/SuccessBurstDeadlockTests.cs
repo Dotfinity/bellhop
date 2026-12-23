@@ -65,7 +65,7 @@ public sealed class SuccessBurstDeadlockTests(SqlServerServer server)
                 {
                     if (c < claimed.Count)
                     {
-                        return await store.MarkJobSucceededAsync(claimed[c].Job.Id, claimed[c].LeaseToken, _node, parameters: null, null, Ct);
+                        return await store.EndRunAsync(claimed[c].Job.Id, claimed[c].LeaseToken, _node, RunOutcome.Succeeded(), Ct);
                     }
 
                     return c == claimed.Count
@@ -97,7 +97,7 @@ public sealed class SuccessBurstDeadlockTests(SqlServerServer server)
             db,
             $"UPDATE bellhop.recurring_jobs SET payload = payload WHERE name = N'{_recurring}';",
             $"SELECT COUNT(*) FROM bellhop.jobs WITH (UPDLOCK, ROWLOCK) WHERE id = {running.Job.Id.Value};",
-            () => store.MarkJobSucceededAsync(running.Job.Id, running.LeaseToken, _node, parameters: null, null, Ct));
+            () => store.EndRunAsync(running.Job.Id, running.LeaseToken, _node, RunOutcome.Succeeded(), Ct));
 
         marked.Should().NotBeNull();
         DeadlockVictim.Retried(logs).Should().BeEmpty("the success waited for the recurring job before it locked its own");
@@ -143,7 +143,7 @@ public sealed class SuccessBurstDeadlockTests(SqlServerServer server)
         var job = RecurringTriggerChecks.Hourly(_recurring, new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero), OverlapPolicy.Skip);
         (await store.AddRecurringJobAsync(job, Ct)).Should().BeTrue();
         var earlier = await StartAsync(store);
-        (await store.MarkJobSucceededAsync(earlier.Job.Id, earlier.LeaseToken, _node, parameters: null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(earlier.Job.Id, earlier.LeaseToken, _node, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         return await StartAsync(store);
     }
 

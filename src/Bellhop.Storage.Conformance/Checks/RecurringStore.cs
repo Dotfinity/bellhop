@@ -89,7 +89,7 @@ internal sealed class RecurringStore(ConformanceStore conformance)
                 (await Store.ReturnUnroutableJobsAsync(heartbeat, 100, Ct)).Should().Contain(id);
                 break;
             case JobState.Enqueued when from == JobState.Processing:
-                (await Store.ReleaseJobAsync(id, _claimed[id].LeaseToken, Worker, Ct)).Should().BeTrue();
+                (await Store.EndRunAsync(id, _claimed[id].LeaseToken, Worker, RunOutcome.HandedBack, Ct)).Should().NotBeNull();
                 break;
             case JobState.Enqueued:
                 break;
@@ -97,7 +97,7 @@ internal sealed class RecurringStore(ConformanceStore conformance)
                 await Store.CancelJobAsync(id, "operator", Ct);
                 if (from == JobState.Processing)
                 {
-                    (await Store.MarkJobCancelledAsync(id, _claimed[id].LeaseToken, Worker, null, null, Ct)).Should().NotBeNull();
+                    (await Store.EndRunAsync(id, _claimed[id].LeaseToken, Worker, RunOutcome.Cancelled(), Ct)).Should().NotBeNull();
                 }
 
                 break;

@@ -189,7 +189,7 @@ public sealed class DeadLettersPageBrowserTests(BrowserFixture browser)
         var reported = (await host.Store.CreateJobAsync(new NewJob("PlainJob", "{}", "mail", maxAttempts: 1), "client", Ct)).JobId;
         var run = (await host.Store.ClaimJobByIdAsync(reported, "node-a", TimeSpan.FromHours(1), Ct)).Claimed!;
         (await host.Store.SetJobProgressAsync(reported, run.LeaseToken, 0.4, "stopped part-way", Ct)).Should().BeTrue();
-        (await host.Store.MarkJobFailedAsync(reported, run.LeaseToken, "node-a", BrowserHost.FamilyFailure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+        (await host.Store.EndRunAsync(reported, run.LeaseToken, "node-a", RunOutcome.Failed(BrowserHost.FamilyFailure, null, JobTransitionReason.AttemptsExhausted), Ct))
             .Should().NotBeNull();
         var without = await host.InStateAsync(JobState.DeadLettered);
         await using var context = await browser.NewContextAsync();

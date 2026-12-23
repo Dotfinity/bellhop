@@ -245,19 +245,19 @@ internal static class RecurringHistoryStoreChecks
         var succeeded = await CreateAsync(store, Name, OverlapPolicy.Allow);
         var token = await ClaimAsync(store, succeeded.Job!.Id);
         await conformance.PassTimeAsync(_step, Ct);
-        (await store.MarkJobSucceededAsync(succeeded.Job.Id, token, _runner, null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(succeeded.Job.Id, token, _runner, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         made.Add(succeeded.Occurrence.Id, ("succeeded", RecurringOccurrenceState.Started, null, JobState.Succeeded, 1));
 
         var deadLettered = await CreateAsync(store, Name, OverlapPolicy.Allow);
         var deadId = deadLettered.Job!.Id;
         token = await ClaimAsync(store, deadId);
         await conformance.PassTimeAsync(_step, Ct);
-        (await store.MarkJobFailedAsync(deadId, token, _runner, ConformanceJobs.Failure, TimeSpan.FromSeconds(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(deadId, token, _runner, RunOutcome.Failed(ConformanceJobs.Failure, TimeSpan.FromSeconds(1), JobTransitionReason.Failed), Ct)).Should().NotBeNull();
         await conformance.PassTimeAsync(_step, Ct);
         (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), _node, Ct)).Promoted.Should().Contain(deadId, "its retry is due");
         token = await ClaimAsync(store, deadId);
         await conformance.PassTimeAsync(_step, Ct);
-        (await store.MarkJobFailedAsync(deadId, token, _runner, ConformanceJobs.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(deadId, token, _runner, RunOutcome.Failed(ConformanceJobs.Failure, null, JobTransitionReason.AttemptsExhausted), Ct)).Should().NotBeNull();
         made.Add(deadLettered.Occurrence.Id, ("dead-lettered after a retry", RecurringOccurrenceState.Started, null, JobState.DeadLettered, 2));
 
         var cancelledBefore = await CreateAsync(store, Name, OverlapPolicy.Allow);
@@ -268,13 +268,13 @@ internal static class RecurringHistoryStoreChecks
         token = await ClaimAsync(store, cancelledWhile.Job!.Id);
         await conformance.PassTimeAsync(_step, Ct);
         (await store.CancelJobAsync(cancelledWhile.Job.Id, _node, Ct))!.Job.State.Should().Be(JobState.Processing, "a running job's cancellation is requested");
-        (await store.MarkJobCancelledAsync(cancelledWhile.Job.Id, token, _runner, null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(cancelledWhile.Job.Id, token, _runner, RunOutcome.Cancelled(), Ct)).Should().NotBeNull();
         made.Add(cancelledWhile.Occurrence.Id, ("cancelled while it ran", RecurringOccurrenceState.Started, null, JobState.Cancelled, 1));
 
         var deleted = await CreateAsync(store, Name, OverlapPolicy.Allow);
         token = await ClaimAsync(store, deleted.Job!.Id);
         await conformance.PassTimeAsync(_step, Ct);
-        (await store.MarkJobSucceededAsync(deleted.Job.Id, token, _runner, null, null, Ct)).Should().NotBeNull();
+        (await store.EndRunAsync(deleted.Job.Id, token, _runner, RunOutcome.Succeeded(), Ct)).Should().NotBeNull();
         (await store.DeleteJobAsync(deleted.Job.Id, _node, Ct)).Should().NotBeNull();
         made.Add(deleted.Occurrence.Id, ("deleted", RecurringOccurrenceState.Started, null, null, 0));
 

@@ -76,9 +76,8 @@ public sealed class TagSummaryStoreTests(SqlServerServer server)
         var id = await EnqueuedAsync(store, maxAttempts: 1);
         var token = (await store.ClaimJobByIdAsync(id, "runner", TimeSpan.FromMinutes(5), Ct)).Claimed!.LeaseToken;
         var ended = state == JobState.Succeeded
-            ? await store.MarkJobSucceededAsync(id, token, "runner", null, null, Ct)
-            : await store.MarkJobFailedAsync(
-                id, token, "runner", new JobFailure("System.Exception", "it failed", "at Somewhere()"), null, JobTransitionReason.AttemptsExhausted, null, Ct);
+            ? await store.EndRunAsync(id, token, "runner", RunOutcome.Succeeded(), Ct)
+            : await store.EndRunAsync(id, token, "runner", RunOutcome.Failed(new JobFailure("System.Exception", "it failed", "at Somewhere()"), null, JobTransitionReason.AttemptsExhausted), Ct);
         ended.Should().NotBeNull();
         return id;
     }
