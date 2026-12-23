@@ -476,27 +476,29 @@ public sealed class NotificationDutyTests
 
     [Fact]
     [Trait("Req", "REQ-438")]
-    public async Task ATakeWhoseAnswerIsLost_IsFoundByTheNode_WhichRenewsItAtItsNextCheck_AndReleasesItWhenItStops()
+    public async Task ATakeWhoseAnswerIsLost_IsTheNodesAtItsNextCheck_AndIsReleasedWhenItStops()
     {
         var (store, _) = NewStore();
         var node = JobNode.Create(store, client: false, configure: b => Alerts(b), recordTimers: true);
-        node.Store.LoseNotificationTakeAnswers = true;
+        node.Store.LoseNotificationLeaseAnswers = true;
         await node.Host.StartAsync(Ct);
         await Eventually.Async(() => Checks(node, _interval) >= 1, "the node's first notification check was done");
         var taken = (await store.GetNotificationLeaseAsync(Ct))!;
 
         taken.Node.Should().Be(node.Id, "the store made the take whose answer was lost");
         node.Logged("NotificationCheckFailed").Should().ContainSingle();
-        node.Logged("NotificationLeaseTaken").Should().ContainSingle("the node found its own lease");
+        node.Logged("NotificationLeaseTaken").Should().BeEmpty("the node does not know yet");
         node.Logged("NotificationRulesEvaluated").Should().BeEmpty("a failed check evaluates nothing");
 
-        node.Store.LoseNotificationTakeAnswers = false;
+        node.Store.LoseNotificationLeaseAnswers = false;
         await RunChecksAsync(node, 1);
-        (await store.GetNotificationLeaseAsync(Ct))!.Token.Should().Be(taken.Token, "the node renewed the lease it found");
+        (await store.GetNotificationLeaseAsync(Ct))!.Token.Should().Be(taken.Token, "the node got the lease it had taken");
+        node.Logged("NotificationLeaseTaken").Should().ContainSingle();
+        node.Logged("NotificationLeaseLost").Should().BeEmpty();
         node.Logged("NotificationRulesEvaluated").Should().ContainSingle();
 
         await node.DisposeAsync();
-        (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull("the stopping node released the lease it found");
+        (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull("the stopping node released it");
     }
 
     [Fact]

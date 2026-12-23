@@ -471,7 +471,7 @@ public sealed class DashboardAccessTests
         await StoreSampleRecurringJobAsync(store);
         await OperateApiChecks.DeadLetterAsync(store, "sample-letter", "default");
         await store.CreateJobAsync(new NewJob("sample", "{}", "sample-queue"), "sample-node", ct);
-        var lease = await store.TakeNotificationLeaseAsync("sample-node", TimeSpan.FromMinutes(1), ct);
+        var lease = await store.HoldNotificationLeaseAsync("sample-node", TimeSpan.FromMinutes(1), ct);
         lease.Should().NotBeNull("no other node holds the notification lease");
         (await store.PublishNotificationRulesAsync(
             lease!.Token,

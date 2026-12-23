@@ -306,16 +306,10 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.QueryJobsAsync(query, page, ct);
     }
 
-    public virtual Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
+    public virtual Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
     {
-        Called(nameof(TakeNotificationLeaseAsync));
-        return Inner.TakeNotificationLeaseAsync(node, leaseDuration, ct);
-    }
-
-    public virtual Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
-    {
-        Called(nameof(RenewNotificationLeaseAsync));
-        return Inner.RenewNotificationLeaseAsync(leaseToken, leaseDuration, ct);
+        Called(nameof(HoldNotificationLeaseAsync));
+        return Inner.HoldNotificationLeaseAsync(node, leaseDuration, ct);
     }
 
     public virtual Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct)

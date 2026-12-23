@@ -1263,47 +1263,33 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct);
 
     /// <summary>
-    /// Takes the notification lease for <paramref name="node"/>, when no unexpired one is held: with a new token, until
-    /// the store's time plus <paramref name="leaseDuration"/>. Reads the store's clock once. Changes nothing else.
+    /// Holds the notification lease for <paramref name="node"/> until the store's time plus
+    /// <paramref name="leaseDuration"/>: takes it, with a new token, when no unexpired one is held, or extends the one the
+    /// node holds, under its token. Extending never shortens it. Reads the store's clock once. Changes nothing else.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The lease is held up to and including its expiry, so it can be taken once the store's time has passed it. The check
-    /// and the take are one atomic step against every other take, renewal, release and lease-checked write, so at no
-    /// instant of the store's clock do two takes hold an unexpired lease. A store never issues the same token twice, also
-    /// across job leases, so a token identifies one take.
+    /// and the write are one atomic step against every other hold, release and lease-checked write, so at no instant of
+    /// the store's clock do two takes hold an unexpired lease. A store never issues the same token twice, also across job
+    /// leases, so a token identifies one take.
     /// </para>
     /// <para>
-    /// A node that already holds the lease gets null like any other: it renews under its token instead. A call whose
-    /// outcome is unknown may have taken a lease no node uses; it then expires.
+    /// A lease that has expired is never extended, even while no other node has taken it: its node takes it again, with a
+    /// new token, so a write prepared under the old one can never land. A token other than the last one tells the node
+    /// that its hold was broken. A node whose call failed, though the store made the take, gets that lease from its next
+    /// call. Node ids are unique to each running instance, which this relies on.
     /// </para>
     /// </remarks>
-    /// <param name="node">The id of the node taking it.</param>
-    /// <param name="leaseDuration">How long the lease lasts from now without a renewal, by the store's clock.</param>
+    /// <param name="node">The id of the node that is to hold it.</param>
+    /// <param name="leaseDuration">How long the lease lasts from now, by the store's clock.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The lease taken; null, with nothing changed, while an unexpired lease is held.</returns>
+    /// <returns>The lease the node holds; null, with nothing changed, while another node holds an unexpired one.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="leaseDuration"/> is not positive.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct);
-
-    /// <summary>
-    /// Renews the notification lease held under the given token while it is unexpired: it then ends at the store's time
-    /// plus <paramref name="leaseDuration"/>, or stays where it was if that is later. Reads the store's clock once.
-    /// </summary>
-    /// <remarks>
-    /// A lease that has expired is not renewed, even while no other node has taken it: its holder takes it again, with a
-    /// new token, so a write prepared under the old one can never land.
-    /// </remarks>
-    /// <param name="leaseToken">The token of the take being renewed.</param>
-    /// <param name="leaseDuration">How long the lease lasts from now, by the store's clock.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>When the lease now ends, by the store's clock; null, with nothing changed, when it is not held unexpired under the token.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="leaseDuration"/> is not positive.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct);
+    Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct);
 
     /// <summary>
     /// Ends the notification lease held under the given token, expired or not, so another node can take it at once.

@@ -240,7 +240,7 @@ public sealed class DashboardNamespaceTests
     public async Task TheNotificationsPage_ShowsTheStoresOneLeaseAndRules_InBothDashboards()
     {
         await using var apps = await Apps.StartAsync();
-        var lease = (await apps.B.TakeNotificationLeaseAsync("alerts-b", TimeSpan.FromMinutes(5), Ct))!;
+        var lease = (await apps.B.HoldNotificationLeaseAsync("alerts-b", TimeSpan.FromMinutes(5), Ct))!;
         var rule = new PublishedNotificationRule(
             new NotificationRule { Name = "dead-letters", Trigger = NotificationTrigger.DeadLettered, Channel = "ops" }, NotificationRuleOrigin.Code, false);
         (await apps.B.PublishNotificationRulesAsync(lease.Token, [rule], Ct)).Should().BeTrue();

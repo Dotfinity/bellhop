@@ -146,7 +146,7 @@ internal static class RedisScripts
     /// <summary>Removes expired miss records.</summary>
     public static RedisScript RemoveMisses { get; } = Load("remove-misses");
 
-    /// <summary>Takes, renews or releases the store-wide notification lease.</summary>
+    /// <summary>Holds or releases the store-wide notification lease.</summary>
     public static RedisScript NotificationLease { get; } = Load("notification-lease");
 
     /// <summary>Records the notification rules the lease holder publishes.</summary>

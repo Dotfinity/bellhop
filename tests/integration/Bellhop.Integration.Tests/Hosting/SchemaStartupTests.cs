@@ -603,11 +603,8 @@ public sealed class SchemaStartupTests
         public Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<JobSummary>>([]);
 
-        public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
+        public Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
             Task.FromResult<NotificationLease?>(null);
-
-        public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
-            Task.FromResult<DateTimeOffset?>(null);
 
         public Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct) => Task.FromResult(false);
 

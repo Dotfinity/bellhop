@@ -1970,12 +1970,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
-        _alerts.TakeLeaseAsync(node, leaseDuration, ct);
-
-    /// <inheritdoc/>
-    public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
-        _alerts.RenewLeaseAsync(leaseToken, leaseDuration, ct);
+    public Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
+        _alerts.HoldLeaseAsync(node, leaseDuration, ct);
 
     /// <inheritdoc/>
     public Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct) =>

@@ -21,7 +21,7 @@ internal static class NotificationSeed
     /// <summary>Runs <paramref name="write"/> with the token of a lease taken for it.</summary>
     public static async Task<T> AsHolderAsync<T>(IJobStore store, Func<string, Task<T>> write, string node = Node)
     {
-        var lease = await store.TakeNotificationLeaseAsync(node, _leaseDuration, Ct)
+        var lease = await store.HoldNotificationLeaseAsync(node, _leaseDuration, Ct)
             ?? throw new InvalidOperationException("Another node holds the notification lease, so nothing can be seeded.");
         try
         {

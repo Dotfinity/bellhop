@@ -1437,7 +1437,7 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
+    public Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
     {
         JobTransition.RequireNode(node, nameof(node));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
@@ -1446,35 +1446,17 @@ public sealed class InMemoryJobStore : IJobStore
         lock (_shared.Gate)
         {
             var now = Now();
-            if (HeldNotificationLease(now) is not null)
+            var held = HeldNotificationLease(now);
+            if (held is not null && !string.Equals(held.Node, node, StringComparison.Ordinal))
             {
                 return Task.FromResult<NotificationLease?>(null);
             }
 
-            var token = (++_shared.LastLeaseToken).ToString("D19", CultureInfo.InvariantCulture);
-            _shared.NotificationLease = new NotificationLease(token, node, Later(now, leaseDuration));
+            var until = Later(now, leaseDuration);
+            _shared.NotificationLease = held is null
+                ? new NotificationLease((++_shared.LastLeaseToken).ToString("D19", CultureInfo.InvariantCulture), node, until)
+                : held with { ExpiresAt = until > held.ExpiresAt ? until : held.ExpiresAt };
             return Task.FromResult<NotificationLease?>(_shared.NotificationLease);
-        }
-    }
-
-    /// <inheritdoc/>
-    public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            var now = Now();
-            if (HeldNotificationLease(now, leaseToken) is not { } held)
-            {
-                return Task.FromResult<DateTimeOffset?>(null);
-            }
-
-            var renewed = Later(now, leaseDuration);
-            _shared.NotificationLease = held with { ExpiresAt = renewed > held.ExpiresAt ? renewed : held.ExpiresAt };
-            return Task.FromResult<DateTimeOffset?>(_shared.NotificationLease.ExpiresAt);
         }
     }
 

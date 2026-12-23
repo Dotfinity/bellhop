@@ -75,7 +75,7 @@ public sealed class NotificationCooldownPropertyTests
     {
         var time = new FakeTimeProvider(ConformanceTime.Start);
         var store = new InMemoryJobStore(time);
-        var lease = (await store.TakeNotificationLeaseAsync("a1", TimeSpan.FromDays(3650), Ct))!;
+        var lease = (await store.HoldNotificationLeaseAsync("a1", TimeSpan.FromDays(3650), Ct))!;
         var rules = Enumerable.Range(0, bounds.Rules).Select(r => $"rule-{r}").ToList();
         var subjects = Enumerable.Range(0, bounds.Subjects).Select(s => $"s{s}").ToList();
         (await store.PublishNotificationRulesAsync(

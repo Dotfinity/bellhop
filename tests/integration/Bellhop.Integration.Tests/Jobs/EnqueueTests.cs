@@ -859,11 +859,8 @@ public sealed class EnqueueTests
         public Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
             _inner.QueryJobsAsync(query, page, ct);
 
-        public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
-            _inner.TakeNotificationLeaseAsync(node, leaseDuration, ct);
-
-        public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
-            _inner.RenewNotificationLeaseAsync(leaseToken, leaseDuration, ct);
+        public Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
+            _inner.HoldNotificationLeaseAsync(node, leaseDuration, ct);
 
         public Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct) => _inner.ReleaseNotificationLeaseAsync(leaseToken, ct);
 

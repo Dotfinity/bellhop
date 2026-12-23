@@ -48,7 +48,7 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[4].Render("bellhop")}\nCOMMIT;");
         SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migration 5 applied again leaves the schema unchanged");
 
-        var lease = (await store.TakeNotificationLeaseAsync("a1", TimeSpan.FromMinutes(1), Ct))!;
+        var lease = (await store.HoldNotificationLeaseAsync("a1", TimeSpan.FromMinutes(1), Ct))!;
         (await RuleFirings.FireAsync(store, lease.Token, "s", "r")).State.Should().Be(NotificationDeliveryState.Pending);
     }
 

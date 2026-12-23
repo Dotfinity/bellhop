@@ -52,14 +52,13 @@ public sealed class LeaseTokenStoreTests(SqlServerServer server)
     [InlineData("   ")]
     [Trait("Req", "INV-412")]
     [Trait("Req", "TECH-40")]
-    public async Task ANotificationLeaseTokenWithTrailingSpaces_IsNotTheLeasesToken_SoNothingIsRenewedEvaluatedOrReleased(string spaces)
+    public async Task ANotificationLeaseTokenWithTrailingSpaces_IsNotTheLeasesToken_SoNothingIsEvaluatedOrReleased(string spaces)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var lease = (await store.TakeNotificationLeaseAsync("node-a", TimeSpan.FromMinutes(5), Ct))!;
+        var lease = (await store.HoldNotificationLeaseAsync("node-a", TimeSpan.FromMinutes(5), Ct))!;
         var altered = lease.Token + spaces;
 
-        (await store.RenewNotificationLeaseAsync(altered, TimeSpan.FromHours(1), Ct)).Should().BeNull("the altered token holds no lease");
         (await store.EvaluateNotificationRuleAsync(
                 altered,
                 new Notifications.NotificationEvaluation

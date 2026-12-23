@@ -87,7 +87,7 @@ public sealed class NotificationTimeExtremeTests
         var clock = new FakeTimeProvider(start);
         var store = db.CreateStore(clock: clock);
         await store.MigrateAsync(Ct);
-        var lease = await store.TakeNotificationLeaseAsync(_node, _day, Ct);
+        var lease = await store.HoldNotificationLeaseAsync(_node, _day, Ct);
         lease.Should().NotBeNull();
         return (store, clock, lease!);
     }

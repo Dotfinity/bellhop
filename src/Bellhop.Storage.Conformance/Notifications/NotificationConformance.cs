@@ -28,13 +28,16 @@ public abstract class NotificationConformance : StoreConformance
             await NotificationStoreChecks.AFreeLease_IsTakenByOneNode_UntilItExpires_ThenAnotherTakesItWithANewTokenAsync(s.Store, _lease, s.ClockStepBack, LetPass(s));
         });
 
-    /// <summary>A renewal extends the holder's lease, and is refused for any other or expired token.</summary>
+    /// <summary>
+    /// The holder's call extends its lease under the same token, also after an answer it never got; once the lease has
+    /// expired, its node takes it with a new token.
+    /// </summary>
     [Fact]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-438")]
     [Trait("Req", "TECH-31")]
-    public Task ARenewal_ExtendsTheHoldersLease_AndIsRefusedForAnyOtherOrExpiredToken() =>
-        StoreCheckAsync(s => NotificationStoreChecks.ARenewal_ExtendsTheHoldersLease_AndIsRefusedForAnyOtherOrExpiredTokenAsync(s.Store, _lease, LetPass(s)));
+    public Task AHoldersCall_ExtendsItsLeaseUnderTheSameToken_UntilItExpires_ThenTakesItWithANewOne() =>
+        StoreCheckAsync(s => NotificationStoreChecks.AHoldersCall_ExtendsItsLeaseUnderTheSameToken_UntilItExpires_ThenTakesItWithANewOneAsync(s.Store, _lease, LetPass(s)));
 
     /// <summary>A released lease is free at once, and only its holder can release it.</summary>
     [Fact]

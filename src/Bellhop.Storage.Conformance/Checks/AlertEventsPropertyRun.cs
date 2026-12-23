@@ -94,7 +94,7 @@ internal static class AlertEventsPropertyRun
                 }
 
                 case 5:
-                    if (await s.Store.TakeNotificationLeaseAsync(nodeId, _leaseDuration, Ct) is { } taken)
+                    if (await s.Store.HoldNotificationLeaseAsync(nodeId, _leaseDuration, Ct) is { } taken)
                     {
                         node.Token = taken.Token;
                         lastTaker = nodeId;

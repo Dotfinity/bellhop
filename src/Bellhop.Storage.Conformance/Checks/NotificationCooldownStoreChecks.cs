@@ -250,7 +250,7 @@ internal static class NotificationCooldownStoreChecks
         IJobStore store, Func<TimeSpan, Task> passTime)
     {
         var shortLease = TimeSpan.FromMinutes(5);
-        var a1 = (await store.TakeNotificationLeaseAsync("a1", shortLease, Ct))!;
+        var a1 = (await store.HoldNotificationLeaseAsync("a1", shortLease, Ct))!;
         var a = await FireAsync(store, a1, "a", cap: 1);
         Kind(await FireAsync(store, a1, "b", cap: 1)).Should().Be(Capped);
         await SendAsync(store, a1, a.Id);
@@ -266,7 +266,7 @@ internal static class NotificationCooldownStoreChecks
         await passTime(shortLease + TimeSpan.FromSeconds(1));
         (await RuleFirings.EvaluateAsync(store, a1.Token, evaluation)).Should().BeNull("a1's lease expired, though nobody took it yet");
         (await store.CreateNotificationDigestsAsync(a1.Token, Ct)).Should().BeNull();
-        var a2 = (await store.TakeNotificationLeaseAsync("a2", _longLease, Ct))!;
+        var a2 = (await store.HoldNotificationLeaseAsync("a2", _longLease, Ct))!;
         (await RuleFirings.EvaluateAsync(store, a1.Token, evaluation)).Should().BeNull("a2 holds the lease");
         Rows(await AllAsync(store)).Should().Equal(before, "a refused firing writes no delivery; the store's time moved, so the times are not compared");
 
@@ -561,7 +561,7 @@ internal static class NotificationCooldownStoreChecks
         IJobStore store, Func<TimeSpan, Task> passTime, bool expire)
     {
         var lease = TimeSpan.FromMinutes(2);
-        var a1 = (await store.TakeNotificationLeaseAsync("a1", lease, Ct))!;
+        var a1 = (await store.HoldNotificationLeaseAsync("a1", lease, Ct))!;
         var a = await FireAsync(store, a1, "a", cap: 2);
         await SendAsync(store, a1, a.Id);
         var b = await FireAsync(store, a1, "b", cap: 2);
@@ -576,7 +576,7 @@ internal static class NotificationCooldownStoreChecks
             (await store.ReleaseNotificationLeaseAsync(a1.Token, Ct)).Should().BeTrue();
         }
 
-        var a2 = (await store.TakeNotificationLeaseAsync("a2", _longLease, Ct))!;
+        var a2 = (await store.HoldNotificationLeaseAsync("a2", _longLease, Ct))!;
         var aAgain = await FireAsync(store, a2, "a", cap: 2);
         aAgain.Should().BeEquivalentTo(new { State = NotificationDeliveryState.Suppressed, IsCapped = false, Node = "a2" }, "a's subject cooldown, opened under a1, is still open");
         Kind(await FireAsync(store, a2, "b", cap: 2)).Should().Be(Duplicate, "b is still pending");
@@ -704,7 +704,7 @@ internal static class NotificationCooldownStoreChecks
         digest.Digest.Subjects.Should().Equal(subjects);
     }
 
-    public static async Task<NotificationLease> TakeAsync(IJobStore store) => (await store.TakeNotificationLeaseAsync("a1", _longLease, Ct))!;
+    public static async Task<NotificationLease> TakeAsync(IJobStore store) => (await store.HoldNotificationLeaseAsync("a1", _longLease, Ct))!;
 
     public static Task<NotificationDelivery> FireAsync(IJobStore store, NotificationLease lease, string subject, int cap, string rule = RuleName) =>
         RuleFirings.FireAsync(store, lease.Token, subject, rule, cap, Cooldown);

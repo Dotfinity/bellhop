@@ -153,11 +153,8 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
         inner.QueryJobsAsync(query, page, ct);
 
-    public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
-        inner.TakeNotificationLeaseAsync(node, leaseDuration, ct);
-
-    public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
-        inner.RenewNotificationLeaseAsync(leaseToken, leaseDuration, ct);
+    public Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
+        inner.HoldNotificationLeaseAsync(node, leaseDuration, ct);
 
     public Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct) => inner.ReleaseNotificationLeaseAsync(leaseToken, ct);
 

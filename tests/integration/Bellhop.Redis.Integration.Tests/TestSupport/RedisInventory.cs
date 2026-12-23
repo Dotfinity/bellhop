@@ -382,7 +382,7 @@ public sealed class RedisInventory : IAsyncLifetime
             (await Store.AddRecurringJobAsync(Bellhop.Storage.Conformance.Checks.RecurringTriggerChecks.Hourly(name, new DateTimeOffset(due.UtcTicks - (due.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero)), Ct)).Should().BeTrue();
         }
 
-        _notificationLease = (await Store.TakeNotificationLeaseAsync(Node, _lease, Ct))!.Token;
+        _notificationLease = (await Store.HoldNotificationLeaseAsync(Node, _lease, Ct))!.Token;
     }
 
     /// <summary>One half's copies of the templates and its share of the records that grow with use.</summary>

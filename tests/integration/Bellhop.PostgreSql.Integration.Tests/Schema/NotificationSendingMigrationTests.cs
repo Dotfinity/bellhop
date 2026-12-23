@@ -67,7 +67,7 @@ public sealed class NotificationSendingMigrationTests(PostgresServer server)
         due.Select(d => d.Id).Should().Equal([inserted], "an insert without a due time is due at once");
         due[0].LastError.Should().BeNull();
 
-        var lease = (await store.TakeNotificationLeaseAsync("a1", TimeSpan.FromMinutes(5), Ct))!;
+        var lease = (await store.HoldNotificationLeaseAsync("a1", TimeSpan.FromMinutes(5), Ct))!;
         var retried = (await store.UpdateNotificationDeliveryAsync(
             lease.Token,
             new() { Id = inserted, State = NotificationDeliveryState.Pending, Attempts = 2, RetryAfter = TimeSpan.FromHours(1), LastError = "The channel answered 503." },

@@ -18,7 +18,7 @@ public sealed class NamespaceRegistryTests(RedisServer server) : RedisTest(serve
         await store.MigrateAsync(Ct);
         await store.CreateJobAsync(new NewJob("PlainJob", "{}", "deep"), "client", Ct);
         await Server.AdminDatabase.SetAddAsync(Scope.Prefix + "{_shared}:namespaces", "x}:{y");
-        var lease = (await store.TakeNotificationLeaseAsync("a1", TimeSpan.FromDays(1), Ct))!;
+        var lease = (await store.HoldNotificationLeaseAsync("a1", TimeSpan.FromDays(1), Ct))!;
         var rule = new NotificationRule { Name = "depth", Trigger = NotificationTrigger.QueueDepth, Channel = "ops", Threshold = 0 };
 
         var result = await store.EvaluateNotificationRuleAsync(

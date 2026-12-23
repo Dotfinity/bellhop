@@ -31,7 +31,7 @@ public sealed class ThrottleStarvationReadTests(RedisServer server) : RedisTest(
         await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, concurrencyKey: "mutex"), "client", Ct);
         await store.CreateJobAsync(new NewJob("PlainJob", "{}", _queue, concurrencyKey: "free"), "client", Ct);
         Scope.PassTime(TimeSpan.FromMinutes(2));
-        var lease = (await store.TakeNotificationLeaseAsync("a1", TimeSpan.FromDays(1), Ct))!;
+        var lease = (await store.HoldNotificationLeaseAsync("a1", TimeSpan.FromDays(1), Ct))!;
         var evaluation = new NotificationEvaluation
         {
             Rule = new NotificationRule { Name = "throttles", Trigger = NotificationTrigger.ThrottleStarved, Channel = "ops", Tolerance = TimeSpan.FromMinutes(1) },

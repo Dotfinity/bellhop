@@ -257,7 +257,7 @@ public sealed class NotificationSenderLeaseTests
     {
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
-        var lease = (await lifecycle.Store.TakeNotificationLeaseAsync("elsewhere", TimeSpan.FromDays(1), Ct))!;
+        var lease = (await lifecycle.Store.HoldNotificationLeaseAsync("elsewhere", TimeSpan.FromDays(1), Ct))!;
         var delivery = await RuleFirings.FireAsync(lifecycle.Store, lease.Token, "job-1", _rule);
         await using var plain = await JobNode.StartAsync(
             lifecycle.Store,

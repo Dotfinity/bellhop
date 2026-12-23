@@ -81,6 +81,13 @@ Status: in progress
      key nobody had listed since its expiry always did.
    - The SQL index `api_keys_expiring` has no reader left. Removing it needs a migration, so it waits for the next one. Redis
      lost its one script that read a set without a limit; the revoke reads the expiry from `api-keys:expiring`.
+7. **`HoldNotificationLeaseAsync(node, duration)` replaces `TakeNotificationLeaseAsync` and `RenewNotificationLeaseAsync`.** It
+   extends the lease the node has, or takes it when it is free.
+   - The plan gave it the token too. It needs none: node ids are unique to each running instance, which the duty already relied
+     on to find a take whose answer was lost. The answer's token tells whether the hold was unbroken.
+   - `NotificationDuty.FindLostTakeAsync` is gone (row 11b of the backlog): the node's next pass gets that lease. A node that
+     stops before that pass leaves the lease to expire, so the next holder starts up to one LeaseDuration later.
+   - An expired lease still always gets a new token, so a write prepared under the old one cannot land.
 
 ### Stopped
 

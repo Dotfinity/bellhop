@@ -225,7 +225,7 @@ internal sealed class BrowserHost : IAsyncDisposable
     public async Task PublishRulesAsync(IReadOnlyList<PublishedNotificationRule> rules, bool holdLease)
     {
         var ct = TestContext.Current.CancellationToken;
-        _notificationLease ??= await Store.TakeNotificationLeaseAsync(NotificationExamples.Node, _notificationLeaseDuration, ct)
+        _notificationLease ??= await Store.HoldNotificationLeaseAsync(NotificationExamples.Node, _notificationLeaseDuration, ct)
             ?? throw new InvalidOperationException("Another node holds the notification lease, which only this host takes.");
         (await Store.PublishNotificationRulesAsync(_notificationLease.Token, rules, ct)).Should().BeTrue("the host holds the lease");
         if (!holdLease)

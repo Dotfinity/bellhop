@@ -40,8 +40,7 @@ internal sealed class SqlServerAlertsStore
     private const int _rulesPerInsert = 100;
 
     private readonly SqlServerJobStore _store;
-    private readonly string _takeLease;
-    private readonly string _renewLease;
+    private readonly string _holdLease;
     private readonly string _releaseLease;
     private readonly string _getLease;
     private readonly string _lockLease;
@@ -79,14 +78,20 @@ internal sealed class SqlServerAlertsStore
                 ELSE {StoreSql.FromTicks(StoreSql.MaxTicks.ToString(CultureInfo.InvariantCulture))} END
             """;
 
-        _takeLease = $"""
+        _holdLease = $"""
             DECLARE @now datetime2(7) = SYSUTCDATETIME();
-            DECLARE @found bit = 0, @held_until datetime2(7), @token_value bigint, @token nvarchar(64);
-            SELECT @found = 1, @held_until = l.expires_at
+            DECLARE @found bit = 0, @own bit, @held_until datetime2(7), @token_value bigint, @token nvarchar(64);
+            SELECT @found = 1, @held_until = l.expires_at, @own = CASE WHEN {StoreSql.Exact("l.node", "@node")} THEN 1 ELSE 0 END
             FROM {s}.notification_lease AS l WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
             WHERE l.id = 1;
             IF @found = 1 AND @held_until >= @now
+            BEGIN
+                UPDATE {s}.notification_lease
+                SET expires_at = CASE WHEN expires_at > {expires} THEN expires_at ELSE {expires} END
+                OUTPUT inserted.token, inserted.node, inserted.expires_at
+                WHERE id = 1 AND @own = 1;
                 RETURN;
+            END;
 
             SET @token_value = NEXT VALUE FOR {s}.lease_tokens;
             SET @token = {StoreSql.IdText("@token_value")};
@@ -99,14 +104,6 @@ internal sealed class SqlServerAlertsStore
                 INSERT INTO {s}.notification_lease (id, token, node, expires_at)
                 OUTPUT inserted.token, inserted.node, inserted.expires_at
                 VALUES (1, @token, @node, {expires});
-            """;
-
-        _renewLease = $"""
-            DECLARE @now datetime2(7) = SYSUTCDATETIME();
-            UPDATE {s}.notification_lease
-            SET expires_at = CASE WHEN expires_at > {expires} THEN expires_at ELSE {expires} END
-            OUTPUT inserted.expires_at
-            WHERE id = 1 AND {StoreSql.Exact("token", "@token")} AND expires_at >= @now;
             """;
 
         _releaseLease = $"DELETE FROM {s}.notification_lease WHERE id = 1 AND {StoreSql.Exact("token", "@token")}";
@@ -340,18 +337,18 @@ internal sealed class SqlServerAlertsStore
     public static string SameSubject(string alias, string subject) =>
         $"{alias}.subject_hash = CAST(HASHBYTES('SHA2_256', {subject}) AS binary(32)) AND {alias}.subject = {subject}";
 
-    public async Task<NotificationLease?> TakeLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
+    public async Task<NotificationLease?> HoldLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
     {
         JobTransition.RequireNode(node, nameof(node));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
 
         return await _store.InTransactionAsync(
-            "notification lease take",
+            "notification lease hold",
             async (connection, transaction) =>
             {
                 NotificationLease? lease;
-                await using (var command = new SqlCommand(_takeLease, connection, transaction))
+                await using (var command = new SqlCommand(_holdLease, connection, transaction))
                 {
                     Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
                     Add(command.Parameters, "lease", SqlDbType.BigInt, leaseDuration.Ticks);
@@ -360,24 +357,6 @@ internal sealed class SqlServerAlertsStore
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
                 return lease;
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    public async Task<DateTimeOffset?> RenewLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
-        ct.ThrowIfCancellationRequested();
-
-        return await _store.OnConnectionAsync(
-            "notification lease renewal",
-            async connection =>
-            {
-                await using var command = new SqlCommand(_renewLease, connection);
-                AddToken(command.Parameters, leaseToken);
-                Add(command.Parameters, "lease", SqlDbType.BigInt, leaseDuration.Ticks);
-                return await ReadOptionalAsync(command, static reader => (DateTimeOffset?)ReadTime(reader, 0), ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }

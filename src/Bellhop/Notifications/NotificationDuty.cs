@@ -16,18 +16,18 @@ namespace Bellhop.Notifications;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A pass runs at once and then every LeaseDuration / 3, the heartbeat interval of a job's lease. It applies a reload of
-/// the configured rules, then renews the lease it holds, or takes the lease when none is held unexpired; once it holds
-/// it, it publishes its rules to the store when they changed or the lease is new, and evaluates them. A pass whose
-/// renewal or take did not succeed evaluates nothing. With no rules it releases the lease it holds, after publishing
+/// A pass runs at once and then every LeaseDuration / 3, the heartbeat interval of a job's lease. It applies a reload
+/// of the configured rules, then holds the lease: the store extends the one this node has, or takes it when it is free;
+/// once it holds it, it publishes its rules to the store when they changed or the lease is new, and evaluates them. A
+/// pass that does not hold the lease evaluates nothing. With no rules it releases the lease it holds, after publishing
 /// that it has none, and takes none.
 /// </para>
 /// <para>
-/// The store checks the lease in every write made under it, so a pass that runs on after its lease expired, after a long
-/// pause, writes nothing. A renewal the store refuses ends this node's hold, which is logged, and the node takes the lease
-/// again, with a new token, once it is free. A failed pass is a warning with the failed passes in a row; passes are
-/// LeaseDuration / 3 apart, so an outage does not flood the log. Stopping releases the lease, so another alerts node can
-/// take it at once instead of after LeaseDuration.
+/// The store checks the lease in every write made under it, so a pass that runs on after its lease expired, after a
+/// long pause, writes nothing. A hold that expired is logged as lost, and the node takes the lease again, with a new
+/// token, once it is free. A take whose answer was lost is found by the next pass. A failed pass is a warning with the
+/// failed passes in a row; passes are LeaseDuration / 3 apart, so an outage does not flood the log. Stopping releases
+/// the lease, so another alerts node can take it at once instead of after LeaseDuration.
 /// </para>
 /// <para>
 /// An evaluation asks the store to evaluate each rule in turn (<see cref="IJobStore.EvaluateNotificationRuleAsync"/>),
@@ -56,8 +56,7 @@ internal sealed class NotificationDuty(
     ILogger<NotificationDuty> logger) : IDisposable
 {
     /// <summary>
-    /// The longest a release, or the read after a take whose answer was lost, may take: the lease ends by itself, so a
-    /// slow store must not hold up the node's stop.
+    /// The longest a release may take: the lease ends by itself, so a slow store must not hold up the node's stop.
     /// </summary>
     public static readonly TimeSpan StoreCallLimit = TimeSpan.FromSeconds(5);
 
@@ -159,58 +158,40 @@ internal sealed class NotificationDuty(
         {
             // Only a node with rules holds the lease: one without lets it go, after publishing that it has none. A refused
             // publication means the lease has already gone, which the release then finds too.
-            if (_lease is { } held)
+            if (_lease is { } unused)
             {
-                await store.PublishNotificationRulesAsync(held.Token, [], stopping).ConfigureAwait(false);
+                await store.PublishNotificationRulesAsync(unused.Token, [], stopping).ConfigureAwait(false);
                 await ReleaseAsync(store, "because it has no notification rules", stopping).ConfigureAwait(false);
             }
 
             return;
         }
 
-        if (_lease is { } lease)
+        var held = await store.HoldNotificationLeaseAsync(node.Id, leaseDuration, stopping).ConfigureAwait(false);
+        if (_lease is { } last && !string.Equals(last.Token, held?.Token, StringComparison.Ordinal))
         {
-            if (await store.RenewNotificationLeaseAsync(lease.Token, leaseDuration, stopping).ConfigureAwait(false) is { } expiresAt)
-            {
-                Volatile.Write(ref _lease, lease with { ExpiresAt = expiresAt });
-            }
-            else
-            {
-                Lost();
-            }
+            Lost();
+        }
+
+        if (held is null)
+        {
+            return;
         }
 
         if (_lease is null)
         {
-            NotificationLease? taken;
-            try
-            {
-                taken = await store.TakeNotificationLeaseAsync(node.Id, leaseDuration, stopping).ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                await FindLostTakeAsync(store, leaseDuration, current.Count).ConfigureAwait(false);
-                throw;
-            }
-
-            if (taken is null)
-            {
-                return;
-            }
-
-            Took(taken, leaseDuration, current.Count);
+            Took(held, leaseDuration, current.Count);
         }
-
-        if (_lease is not { } holding)
+        else
         {
-            return;
+            Volatile.Write(ref _lease, held);
         }
 
         var heldSince = time.GetTimestamp();
 
         if (!ReferenceEquals(_published, current))
         {
-            if (!await store.PublishNotificationRulesAsync(holding.Token, current, stopping).ConfigureAwait(false))
+            if (!await store.PublishNotificationRulesAsync(held.Token, current, stopping).ConfigureAwait(false))
             {
                 Lost();
                 return;
@@ -219,7 +200,7 @@ internal sealed class NotificationDuty(
             _published = current;
         }
 
-        await EvaluateAsync(store, holding.Token, current, heldSince, stopping).ConfigureAwait(false);
+        await EvaluateAsync(store, held.Token, current, heldSince, stopping).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -227,7 +208,7 @@ internal sealed class NotificationDuty(
     /// <see cref="MaxEvaluationsPerRule"/> evaluations were made, starting with the rule the last pass left first and
     /// starting none once <see cref="Interval"/> has passed since <paramref name="heldSince"/>; then creates the digests
     /// of the rule cooldowns that ended. Every call gives the lease's token, so one the lease no longer covers changes
-    /// nothing and ends the evaluation; the next pass's renewal finds the lease lost.
+    /// nothing and ends the evaluation; the next pass finds the lease lost.
     /// </summary>
     private async Task EvaluateAsync(
         IJobStore store, string token, IReadOnlyList<PublishedNotificationRule> current, long heldSince, CancellationToken stopping)
@@ -361,27 +342,6 @@ internal sealed class NotificationDuty(
         Volatile.Write(ref _lease, lease);
         _published = null;
         BellhopLog.NotificationLeaseTaken(logger, leaseDuration, Interval, ruleCount);
-    }
-
-    /// <summary>
-    /// After a take that failed or was cancelled, which the store may still have made, finds whether this node holds the
-    /// lease after all, so it renews it, or releases it when it stops, rather than leave it unused until it expires. Node
-    /// ids are unique to each instance, so a lease under this node's id is this node's.
-    /// </summary>
-    private async Task FindLostTakeAsync(IJobStore store, TimeSpan leaseDuration, int ruleCount)
-    {
-        using var limit = new CancellationTokenSource(StoreCallLimit, time);
-        try
-        {
-            if (await store.GetNotificationLeaseAsync(limit.Token).ConfigureAwait(false) is { } found && found.Node == node.Id)
-            {
-                Took(found, leaseDuration, ruleCount);
-            }
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            // The take's own failure is what the pass reports; a lease this read could not find ends by itself.
-        }
     }
 
     private void Lost()

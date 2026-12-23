@@ -36,8 +36,7 @@ namespace Bellhop.PostgreSql.Storage;
 internal sealed class PostgreSqlAlertsStore
 {
     private readonly NpgsqlDataSource _dataSource;
-    private readonly string _takeLease;
-    private readonly string _renewLease;
+    private readonly string _holdLease;
     private readonly string _releaseLease;
     private readonly string _getLease;
     private readonly string _lockLease;
@@ -69,19 +68,16 @@ internal sealed class PostgreSqlAlertsStore
             "d.is_capped, d.digest_deliveries, d.digest_subject_count, d.digest_subjects";
         var pending = (int)NotificationDeliveryState.Pending;
 
-        _takeLease = $"""
+        // An extension draws a token too and leaves it unused: tokens only have to differ.
+        _holdLease = $"""
             INSERT INTO {s}.notification_lease AS l (id, token, node, expires_at)
             VALUES (1, lpad(nextval('{s}.lease_tokens')::text, 19, '0'), @node, now() + @lease)
-            ON CONFLICT (id) DO UPDATE SET token = excluded.token, node = excluded.node, expires_at = excluded.expires_at
-            WHERE l.expires_at < now()
+            ON CONFLICT (id) DO UPDATE SET
+                token = CASE WHEN l.expires_at < now() THEN excluded.token ELSE l.token END,
+                node = excluded.node,
+                expires_at = greatest(l.expires_at, excluded.expires_at)
+            WHERE l.expires_at < now() OR l.node = @node
             RETURNING token, node, expires_at
-            """;
-
-        _renewLease = $"""
-            UPDATE {s}.notification_lease
-            SET expires_at = greatest(expires_at, now() + @lease)
-            WHERE id = 1 AND token = @token AND expires_at >= now()
-            RETURNING expires_at
             """;
 
         _releaseLease = $"DELETE FROM {s}.notification_lease WHERE id = 1 AND token = @token";
@@ -277,29 +273,16 @@ internal sealed class PostgreSqlAlertsStore
             OR EXISTS (SELECT FROM {s}.notification_deliveries AS p WHERE p.state = {(int)NotificationDeliveryState.Pending} AND p.rule_cooldown = c.id)
         """;
 
-    public async Task<NotificationLease?> TakeLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
+    public async Task<NotificationLease?> HoldLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
     {
         JobTransition.RequireNode(node, nameof(node));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_takeLease);
+        await using var command = _dataSource.CreateCommand(_holdLease);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
         Add(command.Parameters, "lease", NpgsqlDbType.Interval, leaseDuration);
         return await ReadOptionalAsync(command, StoreRows.ReadLease<PgRows>, ct).ConfigureAwait(false);
-    }
-
-    public async Task<DateTimeOffset?> RenewLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
-        ct.ThrowIfCancellationRequested();
-
-        await using var command = _dataSource.CreateCommand(_renewLease);
-        Add(command.Parameters, "token", NpgsqlDbType.Text, leaseToken);
-        Add(command.Parameters, "lease", NpgsqlDbType.Interval, leaseDuration);
-        return await ReadOptionalAsync(command, static reader => (DateTimeOffset?)reader.GetFieldValue<DateTimeOffset>(0), ct)
-            .ConfigureAwait(false);
     }
 
     public async Task<bool> ReleaseLeaseAsync(string leaseToken, CancellationToken ct)

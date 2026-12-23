@@ -25,7 +25,7 @@ public sealed class NotificationSendingStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var lease = (await store.TakeNotificationLeaseAsync("a1", TimeSpan.FromMinutes(5), Ct))!;
+        var lease = (await store.HoldNotificationLeaseAsync("a1", TimeSpan.FromMinutes(5), Ct))!;
         var ids = new List<long>();
         for (var i = 0; i < 4; i++)
         {

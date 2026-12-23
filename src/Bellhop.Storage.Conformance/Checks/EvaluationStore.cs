@@ -67,7 +67,7 @@ internal sealed class EvaluationStore(ConformanceStore conformance) : IAsyncDisp
     /// <summary>Takes the notification lease for <paramref name="node"/>; it must be free.</summary>
     public async Task<NotificationLease> LeaseAsync(string node = "a1", TimeSpan? duration = null)
     {
-        var lease = await Store.TakeNotificationLeaseAsync(node, duration ?? LongLease, Ct);
+        var lease = await Store.HoldNotificationLeaseAsync(node, duration ?? LongLease, Ct);
         lease.Should().NotBeNull("the notification lease is free for {0}", node);
         return lease!;
     }

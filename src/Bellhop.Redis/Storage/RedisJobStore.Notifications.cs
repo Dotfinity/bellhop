@@ -14,11 +14,11 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The lease is three fields of the store-wide notifications hash; the take-renew-release script checks and writes
+    /// The lease is three fields of the store-wide notifications hash; the notification-lease script checks and writes
     /// them in one step, and every write under the lease checks them in its own script. A token is the next of a counter,
     /// zero-padded to 19 digits, which no job's lease token, holding a hyphen, can equal.
     /// </remarks>
-    public async Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
+    public async Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
     {
         JobTransition.RequireNode(node, nameof(node));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
@@ -28,7 +28,7 @@ internal sealed partial class RedisJobStore
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         RequireRepresentable(now, leaseDuration, nameof(leaseDuration));
         var reply = await RedisScripts.NotificationLease.EvaluateAsync(
-            database, [_keys.Notifications], now, "take", node, now + RedisText.Microseconds(leaseDuration)).ConfigureAwait(false);
+            database, [_keys.Notifications], now, "hold", node, now + RedisText.Microseconds(leaseDuration)).ConfigureAwait(false);
         if (reply.IsNull)
         {
             return null;
@@ -36,21 +36,6 @@ internal sealed partial class RedisJobStore
 
         var lease = (RedisValue[])reply!;
         return new NotificationLease((string)lease[0]!, (string)lease[1]!, RedisText.Time(RedisText.ParseInteger((string)lease[2]!)));
-    }
-
-    /// <inheritdoc/>
-    public async Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        RequireRepresentable(now, leaseDuration, nameof(leaseDuration));
-        var reply = await RedisScripts.NotificationLease.EvaluateAsync(
-            database, [_keys.Notifications], now, "renew", leaseToken, now + RedisText.Microseconds(leaseDuration)).ConfigureAwait(false);
-        return reply.IsNull ? null : RedisText.Time(RedisText.ParseInteger((string)reply!));
     }
 
     /// <inheritdoc/>

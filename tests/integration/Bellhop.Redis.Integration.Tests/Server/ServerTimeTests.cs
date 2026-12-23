@@ -299,9 +299,9 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await db.HashSetAsync(p + "{_shared}{default}:misses:records", [new("1", "a record"), new("2", "another")]);
         }, ["{_shared}{default}:misses", "{_shared}{default}:misses:recorded", "{_shared}{default}:misses:records"], ["10", "2", "1", "2"], "1"),
         ["notification-lease, a take of the free lease"] = (RedisScripts.NotificationLease, (_, _) => Task.CompletedTask,
-            ["{_shared}:notifications"], ["take", "node1", "1796193116000000"], "3 element(s)"),
-        ["notification-lease, a renewal under another token"] = (RedisScripts.NotificationLease, HeldLease,
-            ["{_shared}:notifications"], ["renew", "another-token", "1796193116000000"], ""),
+            ["{_shared}:notifications"], ["hold", "node1", "1796193116000000"], "3 element(s)"),
+        ["notification-lease, a hold by another node"] = (RedisScripts.NotificationLease, HeldLease,
+            ["{_shared}:notifications"], ["hold", "another-node", "1796193116000000"], ""),
         ["publish-notification-rules, under the holder's token"] = (RedisScripts.PublishNotificationRules, HeldLease,
             NotificationKeys, [_leaseToken, "packed rules", "1", "dead-letters"], "1"),
         ["write-notification-delivery, a digest pass under another token"] = (RedisScripts.WriteNotificationDelivery, HeldLease,

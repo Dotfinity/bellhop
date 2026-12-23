@@ -509,12 +509,12 @@ internal static class NamespaceStoreChecks
     public static async Task TheNotificationLease_RulesAndDeliveries_AreShared_SoALeaseHeldInOneBlocksTheOtherAsync(
         IJobStore a, IJobStore b, TimeSpan clockStepBack, Func<TimeSpan, Task> passTime, CancellationToken ct)
     {
-        var aLease = await a.TakeNotificationLeaseAsync("alerts-a", TimeSpan.FromMinutes(5), ct);
+        var aLease = await a.HoldNotificationLeaseAsync("alerts-a", TimeSpan.FromMinutes(5), ct);
 
         aLease.Should().NotBeNull();
-        (await b.TakeNotificationLeaseAsync("alerts-b", TimeSpan.FromMinutes(5), ct)).Should().BeNull("one node in the whole store is on alert duty");
+        (await b.HoldNotificationLeaseAsync("alerts-b", TimeSpan.FromMinutes(5), ct)).Should().BeNull("one node in the whole store is on alert duty");
         (await b.GetNotificationLeaseAsync(ct)).Should().Be(aLease, "b reads the store's one lease");
-        (await b.RenewNotificationLeaseAsync(aLease!.Token, TimeSpan.FromMinutes(5), ct)).Should().NotBeNull("the token holds the lease in every namespace");
+        (await b.HoldNotificationLeaseAsync("alerts-a", TimeSpan.FromMinutes(5), ct))!.Token.Should().Be(aLease!.Token, "the node holds the lease in every namespace");
 
         var rule = new PublishedNotificationRule(NotificationStoreChecks.Rule("dead-letters"), NotificationRuleOrigin.Code, false);
         (await a.PublishNotificationRulesAsync(aLease.Token, [rule], ct)).Should().BeTrue();
@@ -540,8 +540,8 @@ internal static class NamespaceStoreChecks
 
         (await b.ReleaseNotificationLeaseAsync(aLease.Token, ct)).Should().BeTrue();
         (await a.GetNotificationLeaseAsync(ct)).Should().BeNull("b released the store's one lease");
-        (await b.TakeNotificationLeaseAsync("alerts-b", TimeSpan.FromMinutes(5), ct)).Should().NotBeNull();
-        (await a.TakeNotificationLeaseAsync("alerts-a", TimeSpan.FromMinutes(5), ct)).Should().BeNull("b holds it now");
+        (await b.HoldNotificationLeaseAsync("alerts-b", TimeSpan.FromMinutes(5), ct)).Should().NotBeNull();
+        (await a.HoldNotificationLeaseAsync("alerts-a", TimeSpan.FromMinutes(5), ct)).Should().BeNull("b holds it now");
     }
 
     public static async Task RecurringJobs_ArePerNamespace_InReadsDueOccurrencesOutcomesAndWrites_AndTheirOccurrencesAreJobsOfTheirNamespaceAsync(

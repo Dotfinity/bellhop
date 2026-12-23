@@ -259,11 +259,8 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
         Record<IReadOnlyList<JobSummary>>(nameof(QueryJobsAsync));
 
-    public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
-        Record<NotificationLease?>(nameof(TakeNotificationLeaseAsync));
-
-    public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
-        Record<DateTimeOffset?>(nameof(RenewNotificationLeaseAsync));
+    public Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
+        Record<NotificationLease?>(nameof(HoldNotificationLeaseAsync));
 
     public Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct) => Record<bool>(nameof(ReleaseNotificationLeaseAsync));
 

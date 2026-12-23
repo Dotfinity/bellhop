@@ -30,9 +30,7 @@ internal sealed class SqliteAlertsStore
     private readonly SqliteJobStore _store;
     private readonly SqliteRuleEvaluator _evaluator;
     private readonly string _heldLease;
-    private readonly string _leaseHeld;
-    private readonly string _takeLease;
-    private readonly string _renewLease;
+    private readonly string _holdLease;
     private readonly string _releaseLease;
     private readonly string _getLease;
     private readonly string _readCooldowns;
@@ -65,17 +63,9 @@ internal sealed class SqliteAlertsStore
 
         _heldLease = $"SELECT node FROM {lease} WHERE id = 1 AND token = @token AND expires_at >= @now";
 
-        _leaseHeld = $"SELECT EXISTS (SELECT 1 FROM {lease} WHERE id = 1 AND expires_at >= @now)";
-
-        _takeLease = $"""
+        _holdLease = $"""
             INSERT INTO {lease} (id, token, node, expires_at) VALUES (1, @token, @node, @expires_at)
             ON CONFLICT (id) DO UPDATE SET token = excluded.token, node = excluded.node, expires_at = excluded.expires_at
-            """;
-
-        _renewLease = $"""
-            UPDATE {lease} SET expires_at = max(expires_at, @expires_at)
-            WHERE id = 1 AND token = @token AND expires_at >= @now
-            RETURNING expires_at
             """;
 
         _releaseLease = $"DELETE FROM {lease} WHERE id = 1 AND token = @token";
@@ -253,7 +243,7 @@ internal sealed class SqliteAlertsStore
                 WHERE p.state = {SqliteStoreSql.Number(NotificationDeliveryState.Pending)} AND p.rule_cooldown = c.id)
         """;
 
-    public Task<NotificationLease?> TakeLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
+    public Task<NotificationLease?> HoldLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
     {
         JobTransition.RequireNode(node, nameof(node));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
@@ -261,40 +251,32 @@ internal sealed class SqliteAlertsStore
 
         return _store.WriteAsync<NotificationLease?>(async scope =>
         {
-            await using (var held = scope.Command(_leaseHeld))
+            NotificationLease? held;
+            await using (var read = scope.Command(_getLease))
             {
-                if (await ReadSingleAsync(held, static r => r.GetBoolean(0), ct).ConfigureAwait(false))
-                {
-                    return null;
-                }
+                held = await ReadFirstAsync(read, StoreRows.ReadLease<SqliteRows>, ct).ConfigureAwait(false);
+            }
+
+            if (held is not null && !string.Equals(held.Node, node, StringComparison.Ordinal))
+            {
+                return null;
             }
 
             RequireLeaseFits(scope.Now, leaseDuration, nameof(leaseDuration));
-            var token = (await _store.NextCounterAsync(scope, SqliteStoreSql.LeaseTokensCounter, 1, ct).ConfigureAwait(false))
-                .ToString("D19", CultureInfo.InvariantCulture);
+            var token = held?.Token
+                ?? (await _store.NextCounterAsync(scope, SqliteStoreSql.LeaseTokensCounter, 1, ct).ConfigureAwait(false)).ToString("D19", CultureInfo.InvariantCulture);
             var expiresAt = scope.Now + leaseDuration;
-            await using var command = scope.Command(_takeLease);
+            if (held?.ExpiresAt > expiresAt)
+            {
+                expiresAt = held.ExpiresAt;
+            }
+
+            await using var command = scope.Command(_holdLease);
             Add(command.Parameters, "token", SqliteType.Text, token);
             Add(command.Parameters, "node", SqliteType.Text, node);
             AddTime(command.Parameters, "expires_at", expiresAt);
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return new NotificationLease(token, node, expiresAt);
-        }, ct);
-    }
-
-    public Task<DateTimeOffset?> RenewLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(leaseToken);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
-        ct.ThrowIfCancellationRequested();
-
-        return _store.WriteAsync<DateTimeOffset?>(async scope =>
-        {
-            RequireLeaseFits(scope.Now, leaseDuration, nameof(leaseDuration));
-            await using var command = scope.Command(_renewLease);
-            Add(command.Parameters, "token", SqliteType.Text, leaseToken);
-            AddTime(command.Parameters, "expires_at", scope.Now + leaseDuration);
-            return await ReadFirstValueAsync(command, static r => ReadTime(r, 0), ct).ConfigureAwait(false);
         }, ct);
     }
 

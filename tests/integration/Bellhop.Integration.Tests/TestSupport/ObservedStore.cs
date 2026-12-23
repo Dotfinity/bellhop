@@ -1234,11 +1234,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>When set, every notification lease call, publication and delivery write throws it.</summary>
     public Exception? NotificationFailure { get; set; }
 
-    /// <summary>The notification lease takes and renewals that reached this store, failed ones included.</summary>
+    /// <summary>The calls to hold the notification lease that reached this store, failed ones included.</summary>
     public int NotificationLeaseCalls => Volatile.Read(ref _notificationLeaseCalls);
 
-    /// <summary>When set, a lease take reaches the inner store and then throws, as a take whose answer was lost does.</summary>
-    public bool LoseNotificationTakeAnswers { get; set; }
+    /// <summary>When set, a call to hold the lease reaches the inner store and then throws, as one whose answer was lost does.</summary>
+    public bool LoseNotificationLeaseAnswers { get; set; }
 
     /// <summary>When set, every publication of the rules throws it, before it reaches the inner store.</summary>
     public Exception? PublishFailure { get; set; }
@@ -1250,7 +1250,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task? HoldNotificationReleases { get; set; }
 
     /// <summary>
-    /// When set, every notification lease take and renewal throws it while the delivery writes still go through, as for a
+    /// When set, every call to hold the notification lease throws it while the delivery writes still go through, as for a
     /// node whose lease calls time out.
     /// </summary>
     public Exception? NotificationLeaseFailure { get; set; }
@@ -1315,7 +1315,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>How many records of a clean stop reached this store.</summary>
     public int StopRecords => Volatile.Read(ref _stopRecords);
 
-    public async Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
+    public async Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
     {
         Interlocked.Increment(ref _notificationLeaseCalls);
         if ((NotificationFailure ?? NotificationLeaseFailure) is { } failure)
@@ -1323,16 +1323,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             throw failure;
         }
 
-        var taken = await inner.TakeNotificationLeaseAsync(node, leaseDuration, ct);
-        return LoseNotificationTakeAnswers ? throw new TimeoutException("The take's answer was lost.") : taken;
-    }
-
-    public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
-    {
-        Interlocked.Increment(ref _notificationLeaseCalls);
-        return (NotificationFailure ?? NotificationLeaseFailure) is { } failure
-            ? Task.FromException<DateTimeOffset?>(failure)
-            : inner.RenewNotificationLeaseAsync(leaseToken, leaseDuration, ct);
+        var taken = await inner.HoldNotificationLeaseAsync(node, leaseDuration, ct);
+        return LoseNotificationLeaseAnswers ? throw new TimeoutException("The answer was lost.") : taken;
     }
 
     public async Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct)

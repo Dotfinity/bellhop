@@ -216,7 +216,7 @@ internal static class NotificationConditionStoreChecks
     {
         var a = await s.NamespaceAsync("a");
         var b = await s.NamespaceAsync("b");
-        var lease = (await a.TakeNotificationLeaseAsync("a1", LongLease, Ct))!;
+        var lease = (await a.HoldNotificationLeaseAsync("a1", LongLease, Ct))!;
         var rules = new[] { DeadLetters(), Failures(1), Late(TimeSpan.FromMinutes(5)), LostNodes() };
         foreach (var rule in rules)
         {

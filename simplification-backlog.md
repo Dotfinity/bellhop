@@ -24,7 +24,6 @@ approximate. "Code" means the claim was checked in the source, "audit" that it s
 | 9 | 22 `*StillFailing`/`*StillDetected` events log a failure already logged, at Debug (150-175 lines) | Documented event ids go. One event with a level parameter replaces each pair | Merge | code |
 | 10 | The same try/catch is repeated in every background duty, five times in `HeartbeatDuty` (60-80 lines) | None; do it with 9 | One helper | code |
 | 11a | Pending-tag tracking in `JobContext.AddTagAsync` (50 lines) | Two adds of one tag at once cost a second harmless write | Remove | code |
-| 11b | `NotificationDuty.FindLostTakeAsync` (28 lines) | Alerts up to one lease late, once, after a failed take | Remove | code |
 | 11c | Middleware filter cache in `JobExecutor` (17 lines) | `appliesTo` runs per execution | Remove | code |
 | 11d | Hand-written CIDR matching in `PrivateAddresses` (28 lines) | Security check: its address tests, scoped IPv6 included, must pass on `IPNetwork.Contains` | Replace | code |
 | 11e | Reload counters over `IOptionsMonitor` in `DeclaredRecurringJobs` and `NotificationRules` (20 lines) | None expected | Compare instances | audit |
