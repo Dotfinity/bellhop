@@ -231,6 +231,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Seen:** once, in ST-101's second gate on 2026-12-04 (`story/st-101`, tip 539a86d9 on main ca5e18a5). The log is `.claude/worktrees/st-101/artifacts/gate-final.log`.
 - **Failure:** "Expected store.CompletionCalls to be greater than 1 because the write is tried again, at the latest when the lease ends, but found 1" (`ClaimAndRunTests.cs:691`), after 168 ms.
 - **Known:** ST-101 changes no core execution code or this test. The class passed 28 of 28 when run again on its own. Not investigated; the 1 s lease case suggests the test read the call count before the retry it expects was due.
+- **Seen again:** ST-137's gate, on 2026-12-23, with another message: "Expected node.Logged("JobCompletionLeaseRenewed") to contain a single item, but the collection is empty". It then failed alone too: twice of two runs on `story/st-137` (net10.0 and net11.0), and in one of the two runs on its parent ae8fa6a8.
 - **If it comes back:** check what the test waits for before it reads `CompletionCalls`, and whether the retry can fall after that read under load.
 
 ### SQL Server: `DeadlockRetryStoreTests.ACallMadeADeadlocksVictimOnEveryRun_FailsWithTheDeadlock_AfterTheDeadlockRetries(call: "batch")`, a deadlock in the test database's cleanup
@@ -281,3 +282,10 @@ Reads of the Redis store that ST-075's inventory at 1M jobs found to grow with t
 - **Failure:** `SocketException` "Only one usage of each socket address ... is normally permitted" on connecting to the container: the machine had no free ephemeral port while every suite ran at once.
 - **Known:** the class passed 64 of 64 alone straight after.
 - **If it comes back:** count the connections the suites open, and pool or serialise the greediest one.
+
+### Redis tests: the harness's TECH-59 check fails when MONITOR stamps a script well before the time it carries
+
+- **Seen:** ST-137's gate, on 2026-12-23, in 16 tests of unrelated classes (`CleanupBatchTests`, `NotificationConformanceTests`, `GenerationMarkerScriptTests` and others), and again when a few of them ran alone. The parent commit ae8fa6a8 fails the same way: 2 of 20 tests.
+- **Failure:** "The test's store broke 1 rule(s) of the Redis store: TECH-59: ARGV[1] is 1797996381508444, not the reply of a TIME sent on the connection before the call (TIME at ..., 1797996381508445)". The tests' own assertions passed.
+- **Known:** the failures of a run cluster at the same few server times, and MONITOR stamps the script about 0.4 s before the time it carries. That would fit the Docker VM's clock stepping back between the TIME and its MONITOR line, but 6,000 TIME calls in a row on a container of their own showed no step. The cause is not proven.
+- **If it is taken up:** `RecordingChecks.cs:512` refuses a script whose time is later than its own MONITOR stamp by more than a few milliseconds. Find out why the stamp lags by so much more here, then widen the slack or drop that half of the check: `HasTimeNear` already requires the TIME.
