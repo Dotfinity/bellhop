@@ -98,6 +98,9 @@ Status: in progress
    `BatchCreation` always has an id and a state now. A refusal leaves the application's transaction usable, which a new
    conformance check proves on the three SQL stores.
 
+The interface went from 98 members to 84. They are now in the order of a job's life, then queues, throttles, recurring jobs,
+nodes, alerts and the dashboard; a new member goes with its kind, not at the end.
+
 ### Stopped
 
 - **`RemoveExpiredJobsAsync` and `RemoveExpiredBatchesAsync` stay two members.** In one call, a failure of the batches after the

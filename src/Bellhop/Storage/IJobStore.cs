@@ -153,6 +153,30 @@ public interface IJobStore : IJobIndex
     Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct);
 
     /// <summary>
+    /// Waits until the store learns that work may have arrived for a claim: a job entered <see cref="JobState.Enqueued"/>,
+    /// or a change of the processing controls may admit claims it refused. A store that reports
+    /// <see cref="StoreCapabilities.PushNotifications"/> completes the wait when another call, on any node, made such a
+    /// change; any other store never completes it, and the node finds work by polling. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The worker's claim loop waits on this and on its PollInterval at once while it finds no job, and claims again when
+    /// either ends, so a notification only makes a claim come sooner: missing one, or receiving one for work another node
+    /// took, costs at most one poll or one claim that finds nothing.
+    /// </para>
+    /// <para>
+    /// News that arrives while no call waits is kept for the next call, which then completes at once, so work that arrives
+    /// between a claim that found nothing and the wait after it is not missed. A store whose notifications are lost, for
+    /// example when its connection for them drops, keeps the call waiting rather than failing it, reports the loss in its
+    /// own log, and restores them itself.
+    /// </para>
+    /// </remarks>
+    /// <param name="ct">Ends the wait.</param>
+    /// <returns>A task that completes when work may have arrived.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task WaitForWorkAsync(CancellationToken ct);
+
+    /// <summary>
     /// Stores a new job and gives it a new id. Reads the store's clock once and changes nothing but the new job, whose
     /// history it starts with one transition to the state it was stored in, reason <see cref="JobTransitionReason.Created"/>.
     /// </summary>
@@ -231,1149 +255,53 @@ public interface IJobStore : IJobIndex
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<JobCreation> CreateJobAsync(NewJob job, DbTransaction? transaction, string node, CancellationToken ct);
 
-    /// <summary>Reads one job. Changes nothing.</summary>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The job, or null when the store has no job with that id.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct);
-
     /// <summary>
-    /// Moves due jobs to <see cref="JobState.Enqueued"/>: <see cref="JobState.Scheduled"/> jobs whose scheduledAt, and
-    /// <see cref="JobState.Failed"/> jobs whose retryAt, is not later than the store's current time. Reads the store's
-    /// clock once; changes only the state and retryAt of the jobs it moves, and records each move with reason
-    /// <see cref="JobTransitionReason.Promoted"/>.
+    /// Stores several new jobs as enqueued, each as <see cref="CreateJobAsync"/> stores one without a time, all in one
+    /// atomic step that reads the store's clock once: every job the call creates is stored, or none is, and no reader or
+    /// claimer ever sees some of them without the rest.
     /// </summary>
     /// <remarks>
-    /// The earliest due jobs move first. Each job moves in one atomic step that first checks it is still in the state
-    /// it was found in, so callers on any number of nodes at once move each due job exactly once and never copy it; no
-    /// caller has to be chosen to promote. A call that fails or is cancelled after it started may have moved some jobs.
     /// <para>
-    /// In the same call, against the same reading of its clock, the store reports how soon the next job falls due: the
-    /// earliest scheduledAt of a Scheduled job, or retryAt of a Failed job, of its namespace that is later than that
-    /// time and not later than that time plus <paramref name="lookAhead"/>. The caller can wait that long without
-    /// comparing its own clock with the store's. The look-ahead bounds how far the store reads: its indexes of due times
-    /// do not lead with the namespace, so an unbounded read could pass every other namespace's future jobs. The time
-    /// plus <paramref name="lookAhead"/> is capped at the latest time the store represents. It is a hint for pacing: a
-    /// job another call is writing at the same moment may be missed, and the caller's next call finds it.
+    /// Each created job is <see cref="JobState.Enqueued"/>, with the history <see cref="CreateJobAsync"/> starts, and the
+    /// jobs enter Enqueued in the list's order, so a claim takes equal-priority jobs of one call in that order.
+    /// </para>
+    /// <para>
+    /// A job whose unique key an active job holds is not created; its result is that job's id as
+    /// <see cref="JobCreationOutcome.Duplicate"/>, and the holder is left as it was, whatever the policy, since nothing is
+    /// scheduled for <see cref="DuplicatePolicy.ReplaceSchedule"/> to move. The rest of the call is stored. But when any
+    /// such job's policy is <see cref="DuplicatePolicy.Error"/>, the call stores nothing and throws
+    /// <see cref="DuplicateJobException"/> for the first such job in the list. The check of the keys and the write are
+    /// one atomic step against every other call, as in <see cref="CreateJobAsync"/>.
+    /// </para>
+    /// <para>
+    /// One call is one round-trip to the store, however many jobs it has: a store must not split it into several writes.
+    /// A store that cannot take a call of that size fails it whole, storing nothing. A call
+    /// whose outcome is unknown, such as one that timed out, may have stored all of its jobs, never only some; repeating
+    /// it can store them twice unless they have unique keys.
+    /// </para>
+    /// <para>
+    /// A store that cannot keep something a job asks for throws <see cref="NotSupportedException"/> and stores nothing.
     /// </para>
     /// </remarks>
-    /// <param name="maxCount">The most jobs to move, at least 1.</param>
-    /// <param name="lookAhead">How far past its time the store looks for the next due job; greater than zero.</param>
-    /// <param name="node">The id of the node that promotes them.</param>
+    /// <param name="jobs">The jobs to store, in order; none with a time or a delay.</param>
+    /// <param name="node">The id of the node that creates them.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
-    /// The ids of the jobs this call moved, the earliest due first; fewer than <paramref name="maxCount"/>, possibly none,
-    /// when no more were due. With them, how long after the store's time the next job falls due, or null when none falls
-    /// due within <paramref name="lookAhead"/>.
+    /// One result per job, in the list's order: the new job's id as <see cref="JobCreationOutcome.Created"/>, or the id of
+    /// the active job that holds its unique key as <see cref="JobCreationOutcome.Duplicate"/>. An empty list for an empty list.
     /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="maxCount"/> is less than 1, or <paramref name="lookAhead"/> is zero or negative.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Claims the next <see cref="JobState.Enqueued"/> job in one of the claim's queues whose name is one of the claim's
-    /// names, for the claiming node. Reads the store's clock once. The job becomes <see cref="JobState.Processing"/> with
-    /// the node as its lease owner, a new lease token, its attempt number increased by one and its lease ending at the
-    /// store's time plus <see cref="JobClaim.LeaseDuration"/>; the move is recorded with reason
-    /// <see cref="JobTransitionReason.Claimed"/>. Nothing else changes. The job returned carries everything the job
-    /// holds, its parameters included.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Nothing is claimed while the maintenance pause is on (<see cref="SetMaintenanceAsync"/>). The queues are searched in
-    /// the claim's order, skipping a queue that is paused or already has as many jobs processing, across all nodes, as its
-    /// concurrency limit (<see cref="SetQueuePausedAsync"/>, <see cref="SetQueueConcurrencyLimitAsync"/>). Within a queue
-    /// the job with the highest <see cref="JobInfo.Priority"/> is claimed first and, among equal priorities, the one that
-    /// entered <see cref="JobState.Enqueued"/> first: a job that enters it again, such as a promoted retry, goes behind
-    /// the jobs already waiting. A job whose name is not one of the claim's is skipped, so it never holds back the jobs
-    /// behind it. These conditions are read in the same atomic step as the claim.
-    /// </para>
-    /// <para>
-    /// The throttles skip a job in the same way, leaving it as it is (state, attempt and retryAt) and claiming the next
-    /// one: a job with a <see cref="JobInfo.ConcurrencyKey"/> while as many <see cref="JobState.Processing"/> jobs with
-    /// that key, on any node and in any queue, as the key's Max (<see cref="SetConcurrencyKeyMaxAsync"/>; 1 when none is
-    /// set); a job with a <see cref="JobInfo.RateLimitKey"/> that has a rate limit (<see cref="SetRateLimitAsync"/>)
-    /// while as many starts with that key as the limit lie in the current window; and a
-    /// <see cref="JobInfo.IsLongRunning"/> job, when the claim has a <see cref="JobClaim.LongRunningLimit"/>, while that
-    /// many LongRunning jobs are processing with the claiming node as their lease owner. A job whose lease has run out
-    /// still counts until lease recovery moves it. Each start is the claim of a job whose rate-limit key has a rate
-    /// limit, a retry's and a recovered job's included, recorded at the store's time of the claim in the same atomic
-    /// step. A fixed window starts at a whole multiple of its length after the Unix epoch, and a sliding one is the
-    /// window's length up to the claim, both by the store's clock. A store keeps at least each key's latest Limit starts.
-    /// </para>
-    /// <para>
-    /// The check and the claim are one atomic step, so callers on any number of nodes at once never claim the same job:
-    /// a job has one lease owner at a time. A store never issues the same lease token twice, so a token identifies one
-    /// claim. A call whose outcome is unknown may have claimed a job that no caller runs; its lease then ends without
-    /// renewals.
-    /// </para>
-    /// </remarks>
-    /// <param name="claim">What the node can run, and the lease it takes.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The claimed job with its lease token, or null when no job matches.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="claim"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct);
-
-    /// <summary>
-    /// Renews the lease of a <see cref="JobState.Processing"/> job held under the given lease token: the lease ends at
-    /// the store's time plus <paramref name="leaseDuration"/>, or stays where it was if that is later. Reads the store's
-    /// clock once, changes nothing else, and records no transition, because the state does not change.
-    /// </summary>
-    /// <remarks>
-    /// A lease that has already ended is still renewed while the job is processing under the same token: only another
-    /// claim or a change of state ends a run's hold on its job.
-    /// </remarks>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="leaseToken">The token of the claim being renewed.</param>
-    /// <param name="leaseDuration">How long the lease lasts from now, by the store's clock.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// When the lease now ends, by the store's clock; null, with nothing changed, when the job is unknown, not
-    /// processing, or held under another token.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="leaseToken"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="leaseDuration"/> is not positive.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct);
-
-    /// <summary>
-    /// Ends the run of a <see cref="JobState.Processing"/> job held under the given lease token, as
-    /// <paramref name="outcome"/> says: the job moves to the outcome's state, its lease ends, and the move is recorded with
-    /// the outcome's reason and failure. Reads the store's clock once.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// When the job's cancellation was requested (<see cref="CancelJobAsync"/>) and the outcome yields to it
-    /// (<see cref="RunOutcome.YieldsToCancellation"/>), the job becomes <see cref="JobState.Cancelled"/> instead, as
-    /// <see cref="RunOutcome.AsCancelled"/> describes. The check and the end are one atomic step, so a request is never
-    /// lost to a retry.
-    /// </para>
-    /// <para>
-    /// A retry is due at the store's time plus <see cref="RunOutcome.RetryDelay"/>, when <see cref="PromoteDueJobsAsync"/>
-    /// enqueues it. A run handed back takes its attempt number back down by one, and its job can be claimed at once. Every
-    /// other end leaves the attempt number as it is. Parameters and a result, when given, are stored in the same step, so
-    /// <see cref="GetJobResultAsync"/> can read the result from the moment the job reads as succeeded.
-    /// </para>
-    /// <para>
-    /// A job that ends succeeded, dead-lettered or cancelled resolves its awaiting continuations in the same atomic step,
-    /// as the interface's remarks say.
-    /// </para>
-    /// <para>A call whose outcome is unknown may have ended the run; repeating it then returns null.</para>
-    /// </remarks>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="leaseToken">The token of the claim whose run ended.</param>
-    /// <param name="node">The id of the node that ran it.</param>
-    /// <param name="outcome">How the run ended.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// The state the job was left in and what its end resolved; null, with nothing changed, when the job is unknown, not
-    /// processing or held under another token, or the outcome is Cancelled and its cancellation was not requested.
-    /// </returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The store's time plus the retry delay is not a representable time.</exception>
-    /// <exception cref="NotSupportedException">
-    /// The outcome has a result and the store does not report <see cref="StoreCapabilities.ResultStorage"/>.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct);
-
-    /// <summary>Reads a job's history: every change of its state, oldest first. Changes nothing.</summary>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The transitions, or null when the store has no job with that id.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct);
-
-    /// <summary>
-    /// Takes back the <see cref="JobState.Processing"/> jobs whose lease ended before the store's current time, whose
-    /// runs are taken to be lost. A job whose attempt number is below its <see cref="JobInfo.MaxAttempts"/> returns to
-    /// <see cref="JobState.Enqueued"/>, or becomes <see cref="JobState.Cancelled"/> when its cancellation was requested;
-    /// one that has reached it becomes <see cref="JobState.DeadLettered"/>. A cancelled or dead-lettered job is never
-    /// claimed again. Either way its lease ends, its attempt number stays, and the move is recorded with reason
-    /// <see cref="JobTransitionReason.Interrupted"/>, the given node and no failure. A job dead-lettered or cancelled
-    /// resolves its awaiting continuations in the step that moves it, as the interface's remarks say. Reads the store's
-    /// clock once and changes nothing else.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A lease that ends exactly at the store's current time has not passed yet, so a job is never taken back while its
-    /// lease lasts, however long it has been running. The maintenance pause and queue pauses do not stop it: they stop
-    /// claims, and a job taken back waits behind the jobs of its priority already enqueued.
-    /// </para>
-    /// <para>
-    /// The jobs whose lease ended first move first. Each job moves in one atomic step that first checks it is still
-    /// processing under the same expired lease, so callers on any number of nodes at once take each job back once, and a
-    /// claim, renewal or completion made before that step keeps the job from moving. A call that fails or is cancelled
-    /// after it started may have moved some jobs; calling again moves the rest.
-    /// </para>
-    /// </remarks>
-    /// <param name="maxCount">The most jobs to move, at least 1.</param>
-    /// <param name="node">The id of the node that takes them back.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// The jobs this call moved, as it left them, fewer than <paramref name="maxCount"/>, possibly none, when no more had
-    /// expired; and the continuations their outcomes resolved.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Cancels a job for an application or operator. Reads the store's clock once. A job that is
-    /// <see cref="JobState.Scheduled"/>, <see cref="JobState.Enqueued"/>, <see cref="JobState.Awaiting"/>,
-    /// <see cref="JobState.Failed"/> or <see cref="JobState.Unroutable"/> becomes <see cref="JobState.Cancelled"/> at once,
-    /// with no retryAt, and the move is recorded with reason <see cref="JobTransitionReason.Cancelled"/> and the given
-    /// node. A <see cref="JobState.Processing"/> job stays processing, and its cancellation request is recorded
-    /// (<see cref="JobInfo.CancellationRequested"/>) with no transition; the node running it learns of it from
-    /// <see cref="GetCancellationRequestsAsync"/>. A finished job is left as it is. A job the call cancels takes its
-    /// awaiting continuations with it, all the way down, as the interface's remarks say.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The check and the change are one atomic step against claims, promotions, returns from Unroutable and lease
-    /// recovery, so a job is either cancelled before any of them moves it, and then never claimed, or cancelled or
-    /// requested in the state they left it in. A job is never cancelled while a run holds its current lease.
-    /// </para>
-    /// <para>
-    /// Repeating the call is harmless: it changes nothing more, and reports the job as it is. A request stays recorded
-    /// on the job after it leaves processing.
-    /// </para>
-    /// </remarks>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="node">The id of the node that cancels it.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The job as the call left it and whether the call changed it; null when the store has no job with that id.</returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Reads the <see cref="JobState.Processing"/> jobs whose lease the given node holds and whose cancellation was
-    /// requested, so that node can signal their handlers' tokens. Changes nothing.
-    /// </summary>
-    /// <param name="node">The id of the node running the jobs.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The jobs' ids, ordered by id; empty when there are none.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct);
-
-    /// <summary>
-    /// Records, in the attempt that the claim with the given lease token started, that its handler kept running after
-    /// its node gave it up, and why: on that attempt's <see cref="JobTransitionReason.Claimed"/> transition
-    /// (<see cref="JobTransition.Detachment"/>). Changes nothing else, and records no transition.
-    /// </summary>
-    /// <remarks>
-    /// The attempt is found whatever the job's state, also after the job moved on. Only the first record of an attempt
-    /// is kept: repeating the call, with either reason, changes nothing more.
-    /// </remarks>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="leaseToken">The token of the claim that started the attempt.</param>
-    /// <param name="detachment">Why the handler runs on without its claim.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// True when the attempt is recorded, by this call or an earlier one; false, with nothing changed, when the store
-    /// has no such job, or no attempt of it started under that token.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="leaseToken"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="detachment"/> is not a defined value.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct);
-
-    /// <summary>
-    /// Requeues a finished job for an application or operator: a <see cref="JobState.Succeeded"/>,
-    /// <see cref="JobState.DeadLettered"/> or <see cref="JobState.Cancelled"/> job, or only one in
-    /// <paramref name="requiredState"/> when it is given, becomes <see cref="JobState.Enqueued"/> under the same id, with
-    /// its attempt number at zero, its cancellation request cleared and no retryAt, and waits behind the jobs of its
-    /// priority already enqueued. The move is recorded with reason <see cref="JobTransitionReason.Requeued"/> and the
-    /// given node, after the history the job already has. Its stored result, if any, is removed in the same step: a
-    /// requeued job has none until it succeeds again. Reads the store's clock once and changes nothing else: its payload,
-    /// parameters, max attempts and the rest stay as they are.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A job in any other state is left unchanged, as <see cref="JobRequeueOutcome.StateRefused"/>. So is a job with a
-    /// unique key that another active job holds (see <see cref="CreateJobAsync"/> for the active states), as
-    /// <see cref="JobRequeueOutcome.KeyHeld"/>: requeuing it would make a second active job with that key. A requeued job
-    /// with a unique key holds it again.
-    /// </para>
-    /// <para>
-    /// The check of the state and the key and the change are one atomic step against every other call, so of two calls
-    /// that requeue the same job, or that requeue and create jobs with one key, at most one makes a job active, and no
-    /// reader ever sees the job enqueued with its earlier attempt number or cancellation request. A call whose outcome is
-    /// unknown may have requeued the job; repeating it then finds the job enqueued and refuses it.
-    /// </para>
-    /// </remarks>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="node">The id of the node that requeues it.</param>
-    /// <param name="requiredState">
-    /// The one finished state the job may be requeued from, such as <see cref="JobState.DeadLettered"/> for a bulk requeue
-    /// of dead letters; null for any of the three.
-    /// </param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>What the call did, with the job as the call left it; null when the store has no job with that id.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="requiredState"/> is not a finished state.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct);
-
-    /// <summary>
-    /// Reads one page of the ids of the <see cref="JobState.DeadLettered"/> jobs that match the query, for a bulk
-    /// requeue. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// The page holds the ids after <see cref="JobIndexPage.After"/>, in ascending ordinal order, at most
-    /// <see cref="JobIndexPage.Size"/> of them, each read from one consistent state. A job is dead-lettered at the time
-    /// of its latest transition, the one into <see cref="JobState.DeadLettered"/>. While a caller pages through, a job
-    /// dead-lettered and matching the whole time is returned exactly once; one that changes meanwhile may or may not be.
-    /// </remarks>
-    /// <param name="query">Which dead-lettered jobs match.</param>
-    /// <param name="page">Which page to read.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The page's ids; fewer than the page size, possibly none, when no more follow.</returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct);
-
-    /// <summary>
-    /// Deletes a job for an application or operator, in any state but <see cref="JobState.Processing"/>: the job is
-    /// removed with its history, its parameters, its captured log, its progress and its entries in the secondary index
-    /// (<see cref="IJobIndex"/>), and a unique key it held is free. Records no transition for the job, since nothing of it
-    /// is left to hold one. In the same step its awaiting continuations are cancelled, with reason
-    /// <see cref="JobTransitionReason.ParentRemoved"/> and those below them with reason ParentCancelled, and, for a member,
-    /// its batch is moved as the interface's remarks say. Reads the store's clock once for those transitions and changes
-    /// nothing else.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A <see cref="JobState.Processing"/> job is left unchanged, also when its cancellation was requested: a run holds
-    /// its lease, so it must be cancelled and leave processing first.
-    /// </para>
-    /// <para>
-    /// The check and the removal are one atomic step against claims, promotions and every other call, so a job deleted
-    /// before a claim is never claimed, and one claimed first is refused. A removed job is gone from then on: it is never
-    /// promoted, claimed or returned by any read, and its id is never given to another job. Repeating the call is
-    /// harmless: it then finds no job.
-    /// </para>
-    /// </remarks>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="node">The id of the node that deletes it, recorded on the transitions of the continuations it cancels.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// The job as the call found it, which was removed unless its state is <see cref="JobState.Processing"/>, and what the
-    /// removal resolved; null when the store has no job with that id.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobDeletion?> DeleteJobAsync(JobId jobId, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Pauses or resumes a queue for every node sharing the store: no job is claimed from a paused queue. Changes nothing
-    /// else; the queue's jobs keep their state, attempt and order, and jobs still go into it.
-    /// </summary>
-    /// <remarks>A queue need not hold or have held a job: one paused before its first job holds that job back.</remarks>
-    /// <param name="queue">The queue's name.</param>
-    /// <param name="paused">True to pause it, false to resume it.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>True when the queue changed; false when it already was as asked.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="queue"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="queue"/> is not a queue name every store can keep (see <see cref="NewJob"/>).</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct);
-
-    /// <summary>
-    /// Sets or removes a queue's concurrency limit: the most jobs of the queue that may be processing at once across
-    /// every node sharing the store. A claim checks it in the same atomic step as it claims. Changes nothing else.
-    /// </summary>
-    /// <remarks>
-    /// A limit lowered below the jobs already processing stops no job: new claims from the queue wait until fewer than
-    /// the limit are processing.
-    /// </remarks>
-    /// <param name="queue">The queue's name.</param>
-    /// <param name="limit">The limit, at least 1; null to remove it.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>True when the limit changed; false when it already was as asked.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="queue"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="queue"/> is not a queue name every store can keep (see <see cref="NewJob"/>).</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="limit"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct);
-
-    /// <summary>
-    /// Turns the maintenance pause on or off for every node sharing the store: while it is on, no job is claimed from
-    /// any queue. Changes nothing else; queue pauses and limits stay as they are, and due jobs are still promoted.
-    /// </summary>
-    /// <param name="maintenanceOn">True to turn it on, false to turn it off.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>True when the pause changed; false when it already was as asked.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct);
-
-    /// <summary>Reads the maintenance pause and every queue that is paused or has a concurrency limit. Changes nothing.</summary>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The controls as they are now.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct);
-
-    /// <summary>
-    /// Records a heartbeat of a running worker node. Reads the store's clock once. The node's record gets that time as
-    /// its latest heartbeat, the heartbeat's names and the store's namespace (<see cref="NodeRecord.Namespace"/>),
-    /// replacing what the node's earlier heartbeat recorded. Nothing else changes, so the call costs the same however
-    /// many jobs the store holds.
-    /// </summary>
-    /// <remarks>
-    /// Repeating a heartbeat is harmless: it moves the latest heartbeat on. A record is kept after its node stops
-    /// sending heartbeats; whether the node counts is decided from its latest heartbeat.
-    /// </remarks>
-    /// <param name="heartbeat">The node and the names it has handlers for.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="heartbeat"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct);
-
-    /// <summary>
-    /// Returns to <see cref="JobState.Enqueued"/> up to <paramref name="maxCount"/> <see cref="JobState.Unroutable"/>
-    /// jobs whose name is one of the heartbeat's names. Reads the store's clock once; changes only the state of the jobs
-    /// it returns, records each with reason <see cref="JobTransitionReason.HandlerRegistered"/> and the heartbeat's node,
-    /// and each waits from then before it can be marked Unroutable again.
-    /// </summary>
-    /// <remarks>
-    /// Each job is returned once, however many callers on any number of nodes return at the same time. A call that fails
-    /// or is cancelled after it started may have returned some jobs; calling again returns the rest.
-    /// </remarks>
-    /// <param name="heartbeat">The node and the names it has handlers for.</param>
-    /// <param name="maxCount">The most jobs to return, at least 1.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The ids of the jobs this call returned; fewer than <paramref name="maxCount"/>, possibly none, when no more qualified.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="heartbeat"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobId>> ReturnUnroutableJobsAsync(NodeHeartbeat heartbeat, int maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Marks <see cref="JobState.Unroutable"/> the <see cref="JobState.Enqueued"/> jobs that have been enqueued for
-    /// longer than <paramref name="unroutableAfter"/> and whose name no live node's record lists, of the nodes that
-    /// belong to the store's namespace (<see cref="NodeRecord.BelongsTo"/>). Reads the store's clock
-    /// once; changes only the state of the jobs it marks, and records each with reason
-    /// <see cref="JobTransitionReason.Unroutable"/>. Attempt, payload, retryAt and lease are left as they were.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A job has been enqueued since its latest transition to <see cref="JobState.Enqueued"/>, as its history records it,
-    /// so a job promoted or returned from <see cref="JobState.Unroutable"/> waits the whole time again. A node is live
-    /// while less than <paramref name="nodeLostAfter"/> has passed since its latest heartbeat
-    /// (<see cref="NodeRecord.IsAliveAt"/>). Both are judged by the store's clock.
-    /// </para>
-    /// <para>
-    /// The jobs enqueued longest move first. Reading the records and marking each job is one atomic step against
-    /// heartbeats, claims and other callers, so a job is never marked while a live node lists its name, and callers on
-    /// any number of nodes at once mark each job once. A call that fails or is cancelled after it started may have
-    /// marked some jobs.
-    /// </para>
-    /// </remarks>
-    /// <param name="unroutableAfter">How long a job waits unclaimed before it can be marked; positive.</param>
-    /// <param name="nodeLostAfter">How long a node may go without a heartbeat before its names no longer count; positive.</param>
-    /// <param name="maxCount">The most jobs to mark, at least 1.</param>
-    /// <param name="node">The id of the node that marks them.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The jobs this call marked, as it left them; fewer than <paramref name="maxCount"/>, possibly none, when no more qualified.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">
-    /// A duration is not positive, or <paramref name="maxCount"/> is less than 1.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(
-        TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Reads every node record of the store's namespace, live or lost, and every record that names no namespace, ordered
-    /// by node id. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// A record with no namespace is a node of an earlier release, which sees every namespace's jobs; it is returned in
-    /// every namespace so a node can find it, and it counts as the default namespace's (<see cref="NodeRecord.BelongsTo"/>).
-    /// </remarks>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The records; empty when no such worker node has sent a heartbeat to this store.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct);
-
-    /// <summary>
-    /// Reads the latest heartbeat among the node records <see cref="GetNodesAsync(CancellationToken)"/> reads that count
-    /// as the store namespace's (<see cref="NodeRecord.BelongsTo"/>), stopped nodes' included: whether a worker runs, and
-    /// when one was last seen. Changes nothing.
-    /// </summary>
-    /// <remarks>The read costs one seek however many nodes the store has records of, through what it keeps them by.</remarks>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The latest <see cref="NodeRecord.LastHeartbeatAt"/>; null when no such record is kept.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct);
-
-    /// <summary>
-    /// Reads one page of the nodes of the store's namespace seen since a time: those whose record, counting as the
-    /// namespace's (<see cref="NodeRecord.BelongsTo"/>), holds a heartbeat at or after <paramref name="heartbeatSince"/>,
-    /// and those with a metrics sample of the namespace taken at or after <paramref name="sampleSince"/>, each once, whose
-    /// node id follows <paramref name="after"/>, ascending by node id, at most <paramref name="maxCount"/> of them, each
-    /// with its record when it has one. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Node ids are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
-    /// point; the two orders differ only where, at the first position two ids differ, one holds a character from U+E000
-    /// to U+FFFF and the other one beyond U+FFFF. Every page is read in the same order, and <paramref name="after"/> is
-    /// compared in it.
-    /// </para>
-    /// <para>
-    /// The read never reads the samples themselves: it costs about one probe per node whose samples the store keeps, from
-    /// <paramref name="after"/> to the page's last node, however many samples each holds, and one per node whose
-    /// heartbeat is at or after <paramref name="heartbeatSince"/>. A store that reads otherwise says so in its
-    /// documentation. While a caller pages through, passing the last node id of each page as
-    /// <paramref name="after"/>, a node seen within both times the whole time is returned exactly once; one first seen,
-    /// or no longer seen, meanwhile may or may not be.
-    /// </para>
-    /// </remarks>
-    /// <param name="heartbeatSince">The earliest heartbeat that makes a node seen, by the store's clock, as heartbeats are stamped.</param>
-    /// <param name="sampleSince">
-    /// The earliest sample that makes a node seen, judged against the time each node gave its samples; null to judge
-    /// nodes by their heartbeats alone.
-    /// </param>
-    /// <param name="after">The node id the page starts after, or null for the first page. It need not be a node's.</param>
-    /// <param name="maxCount">The most nodes to read, 1 to 1000.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The nodes; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
-    /// <exception cref="ArgumentException"><paramref name="after"/> is not a node id every store can keep. The message never quotes it.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(
-        DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Reads how long the job that has waited longest to be claimed has waited: the store's current time minus when it
-    /// last entered <see cref="JobState.Enqueued"/>, as its history records it, over the enqueued jobs in queues that
-    /// are not paused. Reads the store's clock once. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// Jobs held back by a queue's concurrency limit count; jobs in a paused queue do not, and while the maintenance
-    /// pause is on nothing does, since an operator stopped those claims on purpose. Scheduled, failed and unroutable
-    /// jobs do not count until they are enqueued.
-    /// </remarks>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The longest wait; <see cref="TimeSpan.Zero"/> when no job counts.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct);
-
-    /// <summary>
-    /// Reads the store namespace's recurring jobs, of every origin and state, ascending by name: all of them, or one page.
-    /// Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Names are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
-    /// point; the two orders differ only where, at the first position two names differ, one holds a character from U+E000
-    /// to U+FFFF and the other one beyond U+FFFF. Every read uses the same order, and <paramref name="after"/> is
-    /// compared in it.
-    /// </para>
-    /// <para>
-    /// A page costs the same however many recurring jobs the store holds. While a caller pages through, passing the last
-    /// name of each page as <paramref name="after"/>, a recurring job stored the whole time is returned exactly once, in
-    /// the version current when its page was read; one added or removed meanwhile may or may not be.
-    /// </para>
-    /// <para>
-    /// A starting node reads every job before it migrates, to check their names, so a read with no
-    /// <paramref name="maxCount"/> must work at every schema version the node accepts or migrates from: each job's name
-    /// and origin are kept by every version. A store with no Bellhop schema yet returns an empty list. A page needs the
-    /// store's current schema.
-    /// </para>
-    /// </remarks>
-    /// <param name="after">Name the read starts after; null = from the first. It need not be a stored job's.</param>
-    /// <param name="maxCount">Max jobs to read, 1 to 1000; null = every job that follows.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The recurring jobs, each with its current version; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
-    /// <exception cref="ArgumentException"><paramref name="after"/> is not a recurring job name every store can keep. The message never quotes it.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Reads the recurring job of the store's namespace named <paramref name="name"/>, of any origin and state, in its
-    /// current version, by its name alone: a read whose cost does not grow with the recurring jobs stored. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// It reads the job as <see cref="GetRecurringJobsAsync"/> reads it.
-    /// </remarks>
-    /// <param name="name">The recurring job's name.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The recurring job; null when the namespace holds none with that name.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is not a recurring job name every store can keep. The message never quotes it.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct);
-
-    /// <summary>
-    /// Creates an occurrence of a recurring job and decides it by the request's overlap policy, against the earlier
-    /// occurrences of the recurring job with that name, in one atomic step. Reads the store's clock once.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// An earlier occurrence is in the way while it is <see cref="RecurringOccurrenceState.Waiting"/>, or
-    /// <see cref="RecurringOccurrenceState.Started"/> with a job that is unfinished: stored, and not
-    /// <see cref="JobState.Succeeded"/>, <see cref="JobState.DeadLettered"/>, <see cref="JobState.Cancelled"/> or
-    /// <see cref="JobState.Unroutable"/>. A job that left one of those states again, such as an Unroutable job returned
-    /// to Enqueued, is unfinished again. With nothing in the way the occurrence starts, whatever the policy. Otherwise
-    /// <see cref="OverlapPolicy.Skip"/> skips it with <see cref="RecurringOccurrenceSkipReason.Overlap"/>;
-    /// <see cref="OverlapPolicy.Queue"/> records it waiting while fewer than <see cref="NewOccurrence.MaxQueuedOccurrences"/>
-    /// occurrences of the recurring job wait, and skips it with <see cref="RecurringOccurrenceSkipReason.QueueFull"/>
-    /// when that many do; <see cref="OverlapPolicy.Allow"/> starts it; <see cref="OverlapPolicy.CancelPrevious"/> starts
-    /// it and cancels every earlier occurrence's unfinished job as <see cref="CancelJobAsync"/> does, with reason
-    /// <see cref="JobTransitionReason.Cancelled"/>: at once when it is not processing, and by recording its cancellation
-    /// request when it is.
-    /// </para>
-    /// <para>
-    /// An occurrence that starts gets the request's job, created as <see cref="CreateJobAsync"/> creates a job without a
-    /// time and recorded with reason <see cref="JobTransitionReason.Created"/>, and every earlier occurrence's
-    /// <see cref="JobState.Unroutable"/> job is cancelled with reason <see cref="JobTransitionReason.Superseded"/>. A
-    /// skipped or waiting occurrence changes no job. The decision, the occurrence, its job and every cancellation are one
-    /// write: concurrent calls for one recurring job, from any number of threads or nodes, decide one after another, so
-    /// two of them never both find nothing in the way.
-    /// </para>
-    /// <para>
-    /// The decision never fails because of what is in the way. The recurring job's definition is not read or changed,
-    /// so the call works whatever its state, and whether it is stored; an occurrence of a name that is not stored which
-    /// waits is later skipped instead of started (<see cref="StartWaitingOccurrencesAsync"/>). A store that cannot keep occurrences throws
-    /// <see cref="NotSupportedException"/> and changes nothing.
-    /// </para>
-    /// </remarks>
-    /// <param name="occurrence">The occurrence, its policy and its job.</param>
-    /// <param name="node">The id of the node that creates it, recorded with every job transition the call makes.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The occurrence as stored, the job it enqueued, and the earlier jobs the call cancelled or requested to cancel.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="occurrence"/> or <paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="NotSupportedException">The store cannot keep occurrences; nothing was changed.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Starts waiting occurrences whose turn has come: for each recurring job with a waiting occurrence, the earliest one
-    /// once none of the occurrences created before it is in the way, as <see cref="CreateOccurrenceAsync"/> judges it.
-    /// Reads the store's clock once.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Each start is one atomic step that checks the occurrences again: the occurrence's job, the one it was created
-    /// with, is created as <see cref="CreateOccurrenceAsync"/> creates it, the occurrence is recorded
-    /// <see cref="RecurringOccurrenceState.Started"/> with that job, and every earlier occurrence's
-    /// <see cref="JobState.Unroutable"/> job is cancelled with reason <see cref="JobTransitionReason.Superseded"/>. Since
-    /// the started job is then unfinished, the occurrences behind it keep waiting, so a recurring job's waiting
-    /// occurrences start one at a time in the order they were created.
-    /// </para>
-    /// <para>
-    /// A waiting occurrence whose name has no stored recurring job, which a trigger now that lands just after the
-    /// removal leaves, is skipped with <see cref="RecurringOccurrenceSkipReason.Removed"/> instead, whatever is in its way,
-    /// and recorded as the last outcome (<see cref="GetLastOutcomesAsync"/>): nothing starts for a removed job.
-    /// </para>
-    /// <para>
-    /// Callers on any number of nodes at once start each waiting occurrence once, with one job. A call that fails or is
-    /// cancelled after it started may have started some occurrences; calling again starts the rest. A store that keeps
-    /// no occurrences starts none.
-    /// </para>
-    /// </remarks>
-    /// <param name="maxCount">The most occurrences to start or skip, at least 1.</param>
-    /// <param name="node">The id of the node that starts them.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// What each start or skip did; fewer than <paramref name="maxCount"/>, possibly none, when no more could start or be
-    /// skipped.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Reads the latest occurrences of the recurring job with the given name, newest first by id, each with its job's
-    /// state and the start and end of the job's latest attempt (<see cref="RecurringOccurrenceRun"/>). Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// Only occurrences of the name in the store's namespace are read; another name's never appear. A started occurrence whose job retention or a delete removed has no job state and no
-    /// attempt times.
-    /// </remarks>
-    /// <param name="recurringJobName">The recurring job's name; it need not be stored any more.</param>
-    /// <param name="maxCount">The most occurrences to read, at least 1.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// The newest <paramref name="maxCount"/> occurrences, or fewer; empty when there are none, also from a store that
-    /// keeps none.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="recurringJobName"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Removes up to <paramref name="maxCount"/> finished jobs whose state's retention has passed: a
-    /// <see cref="JobState.Succeeded"/>, <see cref="JobState.Cancelled"/> or <see cref="JobState.DeadLettered"/> job that
-    /// has been in that state for longer than the retention given for it. Each is removed as <see cref="DeleteJobAsync"/>
-    /// removes a job, with its history, its parameters, its captured log, its progress and its entries in the secondary index, and no
-    /// transition is recorded for it; in the same step its awaiting continuations are cancelled, with reason
-    /// <see cref="JobTransitionReason.ParentRemoved"/> and those below them with reason ParentCancelled. Reads the store's
-    /// clock once and changes nothing else.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A job has been in its state since its latest transition, as its history records it, so a job requeued and
-    /// finished again counts from when it finished last; both times are the store's. A member of a batch that is
-    /// <see cref="BatchState.Open"/> or <see cref="BatchState.Completed"/> is never removed here, so the batch can still
-    /// complete or succeed; <see cref="RemoveExpiredBatchesAsync"/> removes it with its batch. A batch continuation is no
-    /// member, and a job whose batch is no longer stored is a member of nothing. A job in any other state is never removed,
-    /// however old it is.
-    /// </para>
-    /// <para>
-    /// Each job's check and removal are one atomic step against every other call, so a job that a requeue or a claim has
-    /// moved first is left, and callers on any number of nodes at once remove each expired job exactly once; no caller
-    /// has to be chosen to clean up. A call that fails or is cancelled after it started may have removed some jobs, and
-    /// calling again removes the rest. Which expired jobs a call removes first is the store's choice.
-    /// </para>
-    /// </remarks>
-    /// <param name="succeededRetention">How long a succeeded job is kept; positive.</param>
-    /// <param name="cancelledRetention">How long a cancelled job is kept; positive.</param>
-    /// <param name="deadLetteredRetention">How long a dead-lettered job is kept; positive.</param>
-    /// <param name="maxCount">The most jobs to remove, at least 1.</param>
-    /// <param name="node">The id of the node that removes them, recorded on the transitions of the continuations it cancels.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// The jobs this call removed, as it found them, fewer than <paramref name="maxCount"/>, possibly none, when no more
-    /// had expired; and the continuations their removal cancelled.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">
-    /// A retention is not positive, or <paramref name="maxCount"/> is less than 1.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobRemoval> RemoveExpiredJobsAsync(
-        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Reads the outcome last recorded for each of the recurring jobs named, in one read whose cost follows the number of
-    /// names, not the number stored. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// <para>A name given more than once is read once. The outcomes need not be read from one consistent state.</para>
-    /// <para>
-    /// The store records an outcome in the same atomic step as what caused it, by the store's clock, replacing the one
-    /// before: when an occurrence's job reaches <see cref="JobState.Succeeded"/>, <see cref="JobState.DeadLettered"/> or
-    /// <see cref="JobState.Cancelled"/>, by whichever call moves it there, and when an occurrence is skipped, for any
-    /// reason. Nothing else changes it: a job that fails and waits for its retry, becomes Unroutable, is requeued or is
-    /// deleted leaves it as it was, and a requeued job that ends again records its new outcome.
-    /// </para>
-    /// <para>
-    /// The outcome belongs to the name, as occurrences do, so a removed job's last outcome is still read for one created
-    /// again with its name until the new one records its own.
-    /// </para>
-    /// </remarks>
-    /// <param name="recurringJobNames">The recurring jobs' names, at most 1000; they need not be stored any more.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// The last outcome of each name that has one recorded, by name, compared ordinally; a name with none, always on a
-    /// store that keeps no occurrences, has no entry.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="recurringJobNames"/> is null.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="jobs"/> or <paramref name="node"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="recurringJobNames"/> holds more than 1000 names, a null, or a name no store can keep. The message
-    /// never quotes it.
+    /// <paramref name="node"/> is not a valid node id, or a job is null, has a time or a delay, or has the same unique key
+    /// (compared ordinally) as another job of the list; nothing was stored.
     /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct);
-
-    /// <summary>
-    /// Reads the <see cref="RecurringJobState.Active"/> recurring jobs whose NextRunAt is not later than the store's
-    /// current time: the ones a scheduled trigger finds due. Reads the store's clock once and changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// The jobs come from the NextRunAt index, earliest NextRunAt first, so a poll costs the same however many recurring
-    /// jobs are stored. The maintenance pause is not read: the trigger's write checks it. A store that keeps no
-    /// occurrences finds nothing due, so no node triggers on it.
-    /// </remarks>
-    /// <param name="maxCount">The most jobs to read, at least 1.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The due jobs as they are now, each with its current version; fewer than <paramref name="maxCount"/>, possibly none, when no more are due.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Adds, replaces or removes a recurring job, in one atomic compare-and-set. An add
-    /// (<see cref="RecurringJobWrite.Add"/>) lands only when no recurring job of any origin has its name, so the store
-    /// keeps one per name however many nodes add it at once. Any other write lands only when the stored job with the read job's
-    /// name, in the store's namespace, still has the read job's version, so its state, NextRunAt and definition are all
-    /// still what the writer read, and a write of a name another namespace holds loses as one of a name never stored;
-    /// only while the store's clock is earlier than <see cref="RecurringJobWrite.LandsBefore"/>, when it is given; and,
-    /// for a trigger, only while the maintenance pause is off and the job's NextRunAt has come by the store's clock, so a
-    /// clock gone back since the read triggers nothing early. Reads the store's clock once. The job stored gets a new
-    /// version; the store ignores the one it is given.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Every write that changes a recurring job's state, NextRunAt or definition, or removes it, goes through this call.
-    /// A write that loses changes nothing, and never brings back a job removed after it was read; the writer reads again
-    /// and decides anew. Of two writes prepared from the same read, at most one lands. Since the condition includes the
-    /// time from which the writer's decision would change, what the write decided from its read still holds by the
-    /// store's clock at the write.
-    /// </para>
-    /// <para>
-    /// A write that lands and stops the job also skips every occurrence of its name still waiting, in the same atomic
-    /// step: with <see cref="RecurringOccurrenceSkipReason.Paused"/> when it moves an
-    /// <see cref="RecurringJobState.Active"/> job to <see cref="RecurringJobState.Paused"/>,
-    /// <see cref="RecurringOccurrenceSkipReason.Orphaned"/> when it moves a job that is not orphaned to
-    /// <see cref="RecurringJobState.Orphaned"/>, and <see cref="RecurringOccurrenceSkipReason.Removed"/> when it removes
-    /// the job. An add that lands skips them as Removed too: a trigger now that landed after the name's removal can leave
-    /// one. Each skip is recorded as the job's last outcome (<see cref="GetLastOutcomesAsync"/>), by the store's clock.
-    /// Any other write, such as an edit, a resume or a restore, skips nothing, and no write changes an occurrence that
-    /// started or its job.
-    /// </para>
-    /// <para>
-    /// A trigger's write then creates its occurrences in order, each created and decided as
-    /// <see cref="CreateOccurrenceAsync"/> creates and decides one, against the earlier occurrences, those of the same
-    /// write included, with every job transition recorded with <paramref name="node"/>. So the next run's move and the
-    /// occurrences are one write: however many nodes trigger the job, each due instant gets at most one occurrence.
-    /// </para>
-    /// <para>
-    /// A write with <see cref="RecurringJobWrite.Missed"/> stores a <see cref="RecurringMiss"/> of them in the same atomic
-    /// step, with a new id, the store's time, and the occurrences the write created for them as it decided them. A write
-    /// that loses records nothing. A store that cannot keep occurrences throws <see cref="NotSupportedException"/> for a
-    /// write that creates any, and changes nothing; one that cannot keep miss records writes the job without one.
-    /// </para>
-    /// </remarks>
-    /// <param name="write">The job as read, what to store instead, and the write's conditions.</param>
-    /// <param name="node">The id of the node that writes, recorded with every job transition a trigger makes.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>What the write did; null, with nothing changed, when it lost.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="write"/> or <paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="node"/> is not a valid node id, or the replacement is not one every store can keep.
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds the unique key of a job whose policy is <see cref="DuplicatePolicy.Error"/>; nothing was stored
+    /// or changed.
     /// </exception>
-    /// <exception cref="InvalidOperationException">
-    /// Another namespace holds a recurring job with the name to add, since names are unique across the store; nothing was
-    /// stored. The message does not name that namespace.
-    /// </exception>
-    /// <exception cref="NotSupportedException">
-    /// The store cannot keep something the replacement asks for, or the occurrences of a trigger; nothing was changed.
-    /// </exception>
+    /// <exception cref="NotSupportedException">The store cannot keep something a job asks for; nothing was stored.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Reads the recorded misses of every recurring job with an id greater than <paramref name="after"/>, in ascending id
-    /// order, which is the order they were recorded in. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// Paging with the last id read as <paramref name="after"/> returns each record once. A record is kept after its job
-    /// is removed, until <see cref="RemoveExpiredRecurringMissesAsync"/> removes it.
-    /// </remarks>
-    /// <param name="after">The id after which to read; 0 for the first.</param>
-    /// <param name="maxCount">The most records to read, at least 1.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The records; fewer than <paramref name="maxCount"/>, possibly none, when no more follow, and none from a store that keeps none.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="after"/> is negative, or <paramref name="maxCount"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Removes up to <paramref name="maxCount"/> recorded misses written longer than <paramref name="retention"/> ago, by
-    /// the store's clock, whether or not their recurring job is still stored. Reads the store's clock once and changes
-    /// nothing else.
-    /// </summary>
-    /// <remarks>
-    /// Each record's check and removal are one atomic step, so callers on any number of nodes at once remove each one
-    /// once. A call that fails or is cancelled after it started may have removed some; calling again removes the rest.
-    /// </remarks>
-    /// <param name="retention">How long a record is kept; positive.</param>
-    /// <param name="maxCount">The most records to remove, at least 1.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>How many records the call removed; fewer than <paramref name="maxCount"/> when no more had expired.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="retention"/> is not positive, or <paramref name="maxCount"/> is less than 1.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Claims one given job, as <see cref="ClaimJobAsync"/> claims the next one, for the node that runs a job in the call
-    /// that created it (Inline execution). Reads the store's clock once. When the job is <see cref="JobState.Enqueued"/>,
-    /// it becomes <see cref="JobState.Processing"/> with <paramref name="node"/> as its lease owner, a new lease token,
-    /// its attempt number increased by one and its lease ending at the store's time plus
-    /// <paramref name="leaseDuration"/>; the move is recorded with reason <see cref="JobTransitionReason.Claimed"/>, and
-    /// a start is recorded for its rate-limit key while the key has a rate limit. Nothing else changes.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The job is claimed only under the conditions <see cref="ClaimJobAsync"/> reads for it: not while the maintenance
-    /// pause is on, nor while its queue is paused or already has as many jobs processing, across all nodes, as its
-    /// concurrency limit; not while as many <see cref="JobState.Processing"/> jobs with its
-    /// <see cref="JobInfo.ConcurrencyKey"/>, on any node and in any queue, as the key's Max
-    /// (<see cref="SetConcurrencyKeyMaxAsync"/>; 1 when none is set); and not while its <see cref="JobInfo.RateLimitKey"/>
-    /// has a rate limit (<see cref="SetRateLimitAsync"/>) and as many starts with that key as the limit lie in the current
-    /// window. Its <see cref="JobInfo.IsLongRunning"/> flag is not judged: the LongRunning limit is a worker's, and a
-    /// node claims a job by id outside any worker. Its name and queue are not checked against anything else. The start is
-    /// recorded as <see cref="ClaimJobAsync"/> records one, at the store's time of the claim.
-    /// </para>
-    /// <para>
-    /// A job the call refuses is left as it is, and no start is recorded. When several refusals hold, the call answers the
-    /// first of <see cref="JobClaimByIdOutcome.NotEnqueued"/>, <see cref="JobClaimByIdOutcome.ProcessingControls"/>,
-    /// <see cref="JobClaimByIdOutcome.ConcurrencyKeyHeld"/> and <see cref="JobClaimByIdOutcome.RateLimitReached"/>. The
-    /// check, the claim and the start are one atomic step against every other claim, so a job is never claimed twice and
-    /// two claims never both count the same slot, key or rate free.
-    /// </para>
-    /// </remarks>
-    /// <param name="jobId">The job to claim.</param>
-    /// <param name="node">The id of the claiming node, recorded as the job's lease owner.</param>
-    /// <param name="leaseDuration">How long the claim lasts without a renewal.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// The claimed job with its lease token, as <see cref="JobClaimByIdOutcome.Claimed"/>; otherwise why nothing was
-    /// claimed, with nothing changed.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="leaseDuration"/> is not positive, or the store's time plus it is not a representable time.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct);
-
-    /// <summary>
-    /// Counts the <see cref="JobState.Enqueued"/> jobs of each queue that has any, waiting to be claimed: those in a
-    /// paused queue and those a queue's concurrency limit holds back included; scheduled, failed and unroutable jobs not.
-    /// Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// The queue-depth gauge reads it while metrics are collected, at most once per PollInterval on each node, so it must
-    /// be one cheap query. The counts need not be one consistent snapshot across queues.
-    /// </remarks>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>Each queue with at least one enqueued job, and how many it has; empty when no job is enqueued.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct);
-
-    /// <summary>
-    /// Reads one page of the queues: every queue in which a job of the store namespace is
-    /// <see cref="JobState.Enqueued"/>, and every queue that is paused or has a concurrency limit, whose name follows
-    /// <paramref name="after"/>, ascending by name, at most <paramref name="maxCount"/> of them, each with its enqueued
-    /// jobs and its settings. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A queue's depth counts its jobs as <see cref="GetQueueDepthsAsync"/> does; its settings are shared by every
-    /// namespace, as <see cref="GetProcessingControlsAsync"/> reads them, so a queue with a setting is listed in every
-    /// namespace, also with no job. A queue that only held jobs, none of them enqueued now, is not listed.
-    /// </para>
-    /// <para>
-    /// Names are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
-    /// point; the two orders differ only where, at the first position two names differ, one holds a character from U+E000
-    /// to U+FFFF and the other one beyond U+FFFF. Every page is read in the same order, and <paramref name="after"/> is
-    /// compared in it.
-    /// </para>
-    /// <para>
-    /// Finding the page's queues costs one page however many jobs wait; each listed queue's depth may cost that queue's
-    /// enqueued jobs. The depths and settings need not be one consistent snapshot across queues. While a caller pages
-    /// through, passing the last name of each page as <paramref name="after"/>, a queue listed the whole time is returned
-    /// exactly once; one that comes or goes meanwhile may or may not be.
-    /// </para>
-    /// </remarks>
-    /// <param name="after">The name the page starts after, or null for the first page. It need not be a listed queue's.</param>
-    /// <param name="maxCount">The most queues to read, 1 to 1000.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The queues; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
-    /// <exception cref="ArgumentException"><paramref name="after"/> is not a queue name every store can keep (see <see cref="NewJob"/>). The message never quotes it.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Waits until the store learns that work may have arrived for a claim: a job entered <see cref="JobState.Enqueued"/>,
-    /// or a change of the processing controls may admit claims it refused. A store that reports
-    /// <see cref="StoreCapabilities.PushNotifications"/> completes the wait when another call, on any node, made such a
-    /// change; any other store never completes it, and the node finds work by polling. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The worker's claim loop waits on this and on its PollInterval at once while it finds no job, and claims again when
-    /// either ends, so a notification only makes a claim come sooner: missing one, or receiving one for work another node
-    /// took, costs at most one poll or one claim that finds nothing.
-    /// </para>
-    /// <para>
-    /// News that arrives while no call waits is kept for the next call, which then completes at once, so work that arrives
-    /// between a claim that found nothing and the wait after it is not missed. A store whose notifications are lost, for
-    /// example when its connection for them drops, keeps the call waiting rather than failing it, reports the loss in its
-    /// own log, and restores them itself.
-    /// </para>
-    /// </remarks>
-    /// <param name="ct">Ends the wait.</param>
-    /// <returns>A task that completes when work may have arrived.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task WaitForWorkAsync(CancellationToken ct);
-
-    /// <summary>
-    /// Counts every stored job by its state, and, from the history of the <paramref name="window"/> before the store's
-    /// time, the transitions into <see cref="JobState.Succeeded"/> and those that ended a failed attempt (see
-    /// <see cref="JobCounts.FailedAttempts"/>). Reads the store's clock once and changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The counts are one consistent snapshot: every job is counted once, in the state it was in at one moment, and the
-    /// window's transitions are those recorded by that moment. A transition is in the window when it was recorded later
-    /// than the store's time minus <paramref name="window"/> and not later than the store's time; one exactly at the
-    /// window's start is out.
-    /// </para>
-    /// <para>
-    /// The dashboard reads it while someone views the overview, at most once per PollInterval on each dashboard, so it
-    /// must be one query, one round trip. Jobs removed by retention, with their history, no longer count, so once
-    /// retention removes jobs inside the window the recent counts are a lower bound.
-    /// </para>
-    /// </remarks>
-    /// <param name="window">How far back from the store's time the recent counts reach; positive.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The counts, with the store's time they were read at.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="window"/> is not positive.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct);
-
-    /// <summary>
-    /// Reads one page of the jobs that match the query, each as a summary, without its payload or parameters; read
-    /// <see cref="GetJobAsync"/> for those. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A job matches when it is in <see cref="JobQuery.State"/>; has one of <see cref="JobQuery.Names"/> and the
-    /// <see cref="JobQuery.Queue"/>, compared ordinally; is filed under <see cref="JobQuery.Tag"/> in the
-    /// <see cref="IJobIndex.TagIndex"/> index and under <see cref="JobQuery.CorrelationId"/> in the
-    /// <see cref="IJobIndex.CorrelationIdIndex"/> index of this store; has <see cref="JobQuery.ParentId"/> as its
-    /// <see cref="JobInfo.ParentId"/>; and was created from <see cref="JobQuery.CreatedFrom"/>, inclusive, to
-    /// <see cref="JobQuery.CreatedBefore"/>, exclusive: each criterion the query gives. An index entry whose job does not
-    /// exist matches nothing.
-    /// </para>
-    /// <para>
-    /// The page holds the jobs whose ids come after <see cref="JobIndexPage.After"/> in descending ordinal order of their
-    /// values, at most <see cref="JobIndexPage.Size"/> of them, read from one consistent state. Both built-in stores give
-    /// ids whose ordinal order is the order the jobs were created in, so a page holds the newest jobs first. While a
-    /// caller pages through, a job that matches the whole time is returned exactly once; one that changes meanwhile may or
-    /// may not be.
-    /// </para>
-    /// </remarks>
-    /// <param name="query">Which jobs match.</param>
-    /// <param name="page">Which page to read.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The page's jobs, each summary as the job was when it was read; fewer than the page size, possibly none, when no more follow.</returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct);
-
-    /// <summary>
-    /// Holds the notification lease for <paramref name="node"/> until the store's time plus
-    /// <paramref name="leaseDuration"/>: takes it, with a new token, when no unexpired one is held, or extends the one the
-    /// node holds, under its token. Extending never shortens it. Reads the store's clock once. Changes nothing else.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The lease is held up to and including its expiry, so it can be taken once the store's time has passed it. The check
-    /// and the write are one atomic step against every other hold, release and lease-checked write, so at no instant of
-    /// the store's clock do two takes hold an unexpired lease. A store never issues the same token twice, also across job
-    /// leases, so a token identifies one take.
-    /// </para>
-    /// <para>
-    /// A lease that has expired is never extended, even while no other node has taken it: its node takes it again, with a
-    /// new token, so a write prepared under the old one can never land. A token other than the last one tells the node
-    /// that its hold was broken. A node whose call failed, though the store made the take, gets that lease from its next
-    /// call. Node ids are unique to each running instance, which this relies on.
-    /// </para>
-    /// </remarks>
-    /// <param name="node">The id of the node that is to hold it.</param>
-    /// <param name="leaseDuration">How long the lease lasts from now, by the store's clock.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The lease the node holds; null, with nothing changed, while another node holds an unexpired one.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="leaseDuration"/> is not positive.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct);
-
-    /// <summary>
-    /// Ends the notification lease held under the given token, expired or not, so another node can take it at once.
-    /// Changes nothing else.
-    /// </summary>
-    /// <param name="leaseToken">The token of the take being released.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>True when the lease was released; false, with nothing changed, when it is not held under the token.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct);
-
-    /// <summary>Reads the notification lease while it is unexpired, by the store's clock. Changes nothing.</summary>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The lease; null when none is held, or the one held has expired.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<NotificationLease?> GetNotificationLeaseAsync(CancellationToken ct);
-
-    /// <summary>
-    /// Records <paramref name="rules"/> as the notification rules published by the node that holds the notification
-    /// lease under the given token, at the store's time, in place of every rule published before. Checks the lease in
-    /// the same atomic step as the write: while the lease is not held unexpired under the token, nothing changes.
-    /// </summary>
-    /// <param name="leaseToken">The token of the lease the publishing node holds.</param>
-    /// <param name="rules">The rules it evaluates; none when it evaluates none.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>True when the rules were recorded; false, with nothing changed, when the lease is not held under the token.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/>, <paramref name="rules"/> or one of them is null.</exception>
-    /// <exception cref="ArgumentException">A rule is not valid, or two share a name, ignoring case.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> PublishNotificationRulesAsync(string leaseToken, IReadOnlyList<PublishedNotificationRule> rules, CancellationToken ct);
-
-    /// <summary>Reads the notification rules last published, from one consistent state. Changes nothing.</summary>
-    /// <remarks>They stay recorded when their node's lease ends, until a node that takes it publishes its own.</remarks>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The rules, with the node that published them and when; null when no rules were ever published.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct);
-
-    /// <summary>
-    /// Writes the state and attempts of a <see cref="NotificationDeliveryState.Pending"/> delivery, at the store's time,
-    /// as written by the node that holds the notification lease under the given token. Checks the lease and that the
-    /// delivery is still pending in the same atomic step as the write: otherwise nothing changes.
-    /// </summary>
-    /// <remarks>
-    /// A delivery that stays pending holds the cooldowns it was created in open. A delivery a rule's firing created
-    /// Pending that is marked <see cref="NotificationDeliveryState.Failed"/> closes its subject's cooldown at once, so the
-    /// next firing for the subject is not suppressed as its duplicate; it still counts towards its rule cooldown's cap.
-    /// </remarks>
-    /// <param name="leaseToken">The token of the lease the writing node holds.</param>
-    /// <param name="update">The change.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// The delivery as written; null, with nothing changed, when the lease is not held under the token, or the delivery is
-    /// unknown or no longer pending.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="update"/> or <paramref name="leaseToken"/> is null.</exception>
-    /// <exception cref="ArgumentException">The new state is suppressed or not defined, or the attempts are negative.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct);
+    Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct);
 
     /// <summary>
     /// Stores a new job as a continuation of the job <see cref="NewJob.ParentId"/> names, with the condition given, and
@@ -1484,111 +412,6 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct);
 
     /// <summary>
-    /// Sets or removes a concurrency key's Max for every node sharing the store: the most jobs with the key that a claim
-    /// lets be <see cref="JobState.Processing"/> at once (see <see cref="ClaimJobAsync"/>). Changes nothing else.
-    /// </summary>
-    /// <remarks>
-    /// A key need not be held by any job. A Max lowered below the jobs already processing with the key stops no job: new
-    /// claims with the key wait until fewer than the Max are processing. A key without a Max admits one at a time.
-    /// </remarks>
-    /// <param name="key">The concurrency key, compared ordinally.</param>
-    /// <param name="max">The Max, at least 1; null to remove it.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>True when the Max changed; false when it already was as asked.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="key"/> is not a key every store can keep (see <see cref="NewJob"/>).</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="max"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct);
-
-    /// <summary>
-    /// Sets, replaces or removes a rate-limit key's rate limit for every node sharing the store: the most starts with
-    /// the key in one window (see <see cref="ClaimJobAsync"/>). Changes nothing else.
-    /// </summary>
-    /// <remarks>
-    /// Starts are recorded only while the key has a rate limit: one set where none was counts the starts from then on,
-    /// one replaced judges the following claims against the new limit, counting the starts already recorded, and removing
-    /// one forgets the key's starts. No job already processing is stopped.
-    /// </remarks>
-    /// <param name="key">The rate-limit key, compared ordinally.</param>
-    /// <param name="limit">The rate limit; null to remove it.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>True when the rate limit changed; false when it already was as asked.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="key"/> is not a key every store can keep (see <see cref="NewJob"/>).</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct);
-
-    /// <summary>
-    /// Reads every key that has a concurrency Max or a rate limit, ordered by key (ordinal), from one consistent state.
-    /// Changes nothing.
-    /// </summary>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The settings as they are now.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct);
-
-    /// <summary>
-    /// Stores several new jobs as enqueued, each as <see cref="CreateJobAsync"/> stores one without a time, all in one
-    /// atomic step that reads the store's clock once: every job the call creates is stored, or none is, and no reader or
-    /// claimer ever sees some of them without the rest.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Each created job is <see cref="JobState.Enqueued"/>, with the history <see cref="CreateJobAsync"/> starts, and the
-    /// jobs enter Enqueued in the list's order, so a claim takes equal-priority jobs of one call in that order.
-    /// </para>
-    /// <para>
-    /// A job whose unique key an active job holds is not created; its result is that job's id as
-    /// <see cref="JobCreationOutcome.Duplicate"/>, and the holder is left as it was, whatever the policy, since nothing is
-    /// scheduled for <see cref="DuplicatePolicy.ReplaceSchedule"/> to move. The rest of the call is stored. But when any
-    /// such job's policy is <see cref="DuplicatePolicy.Error"/>, the call stores nothing and throws
-    /// <see cref="DuplicateJobException"/> for the first such job in the list. The check of the keys and the write are
-    /// one atomic step against every other call, as in <see cref="CreateJobAsync"/>.
-    /// </para>
-    /// <para>
-    /// One call is one round-trip to the store, however many jobs it has: a store must not split it into several writes.
-    /// A store that cannot take a call of that size fails it whole, storing nothing. A call
-    /// whose outcome is unknown, such as one that timed out, may have stored all of its jobs, never only some; repeating
-    /// it can store them twice unless they have unique keys.
-    /// </para>
-    /// <para>
-    /// A store that cannot keep something a job asks for throws <see cref="NotSupportedException"/> and stores nothing.
-    /// </para>
-    /// </remarks>
-    /// <param name="jobs">The jobs to store, in order; none with a time or a delay.</param>
-    /// <param name="node">The id of the node that creates them.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// One result per job, in the list's order: the new job's id as <see cref="JobCreationOutcome.Created"/>, or the id of
-    /// the active job that holds its unique key as <see cref="JobCreationOutcome.Duplicate"/>. An empty list for an empty list.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="jobs"/> or <paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="node"/> is not a valid node id, or a job is null, has a time or a delay, or has the same unique key
-    /// (compared ordinally) as another job of the list; nothing was stored.
-    /// </exception>
-    /// <exception cref="DuplicateJobException">
-    /// An active job holds the unique key of a job whose policy is <see cref="DuplicatePolicy.Error"/>; nothing was stored
-    /// or changed.
-    /// </exception>
-    /// <exception cref="NotSupportedException">The store cannot keep something a job asks for; nothing was stored.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Reads what the job's last success stored: its result, or the mark that it was dropped for size. Changes nothing.
-    /// A result is part of its job: it goes when the job is deleted or removed by retention, a requeue clears it, and the
-    /// next success replaces it.
-    /// </summary>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The stored result or mark; null when no job has that id or it has none.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct);
-
-    /// <summary>
     /// Stores a batch in one atomic step: the batch with a new id, its member jobs <see cref="JobState.Enqueued"/> with the
     /// batch's id, and its batch continuations <see cref="JobState.Awaiting"/> with the batch's id, the condition given and
     /// no parent id. Either all of it is stored or none of it. Reads the store's clock once and changes nothing but the new
@@ -1643,13 +466,559 @@ public interface IJobStore : IJobIndex
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<BatchCreation> CreateBatchAsync(NewBatch batch, string node, CancellationToken ct);
 
-    /// <summary>Reads a batch. Changes nothing.</summary>
-    /// <param name="batchId">The batch's id.</param>
+    /// <summary>
+    /// Moves due jobs to <see cref="JobState.Enqueued"/>: <see cref="JobState.Scheduled"/> jobs whose scheduledAt, and
+    /// <see cref="JobState.Failed"/> jobs whose retryAt, is not later than the store's current time. Reads the store's
+    /// clock once; changes only the state and retryAt of the jobs it moves, and records each move with reason
+    /// <see cref="JobTransitionReason.Promoted"/>.
+    /// </summary>
+    /// <remarks>
+    /// The earliest due jobs move first. Each job moves in one atomic step that first checks it is still in the state
+    /// it was found in, so callers on any number of nodes at once move each due job exactly once and never copy it; no
+    /// caller has to be chosen to promote. A call that fails or is cancelled after it started may have moved some jobs.
+    /// <para>
+    /// In the same call, against the same reading of its clock, the store reports how soon the next job falls due: the
+    /// earliest scheduledAt of a Scheduled job, or retryAt of a Failed job, of its namespace that is later than that
+    /// time and not later than that time plus <paramref name="lookAhead"/>. The caller can wait that long without
+    /// comparing its own clock with the store's. The look-ahead bounds how far the store reads: its indexes of due times
+    /// do not lead with the namespace, so an unbounded read could pass every other namespace's future jobs. The time
+    /// plus <paramref name="lookAhead"/> is capped at the latest time the store represents. It is a hint for pacing: a
+    /// job another call is writing at the same moment may be missed, and the caller's next call finds it.
+    /// </para>
+    /// </remarks>
+    /// <param name="maxCount">The most jobs to move, at least 1.</param>
+    /// <param name="lookAhead">How far past its time the store looks for the next due job; greater than zero.</param>
+    /// <param name="node">The id of the node that promotes them.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The batch as it is now; null when the store has no batch with that id, also once it was removed.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="batchId"/> is null.</exception>
+    /// <returns>
+    /// The ids of the jobs this call moved, the earliest due first; fewer than <paramref name="maxCount"/>, possibly none,
+    /// when no more were due. With them, how long after the store's time the next job falls due, or null when none falls
+    /// due within <paramref name="lookAhead"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="maxCount"/> is less than 1, or <paramref name="lookAhead"/> is zero or negative.
+    /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct);
+    Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Claims the next <see cref="JobState.Enqueued"/> job in one of the claim's queues whose name is one of the claim's
+    /// names, for the claiming node. Reads the store's clock once. The job becomes <see cref="JobState.Processing"/> with
+    /// the node as its lease owner, a new lease token, its attempt number increased by one and its lease ending at the
+    /// store's time plus <see cref="JobClaim.LeaseDuration"/>; the move is recorded with reason
+    /// <see cref="JobTransitionReason.Claimed"/>. Nothing else changes. The job returned carries everything the job
+    /// holds, its parameters included.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Nothing is claimed while the maintenance pause is on (<see cref="SetMaintenanceAsync"/>). The queues are searched in
+    /// the claim's order, skipping a queue that is paused or already has as many jobs processing, across all nodes, as its
+    /// concurrency limit (<see cref="SetQueuePausedAsync"/>, <see cref="SetQueueConcurrencyLimitAsync"/>). Within a queue
+    /// the job with the highest <see cref="JobInfo.Priority"/> is claimed first and, among equal priorities, the one that
+    /// entered <see cref="JobState.Enqueued"/> first: a job that enters it again, such as a promoted retry, goes behind
+    /// the jobs already waiting. A job whose name is not one of the claim's is skipped, so it never holds back the jobs
+    /// behind it. These conditions are read in the same atomic step as the claim.
+    /// </para>
+    /// <para>
+    /// The throttles skip a job in the same way, leaving it as it is (state, attempt and retryAt) and claiming the next
+    /// one: a job with a <see cref="JobInfo.ConcurrencyKey"/> while as many <see cref="JobState.Processing"/> jobs with
+    /// that key, on any node and in any queue, as the key's Max (<see cref="SetConcurrencyKeyMaxAsync"/>; 1 when none is
+    /// set); a job with a <see cref="JobInfo.RateLimitKey"/> that has a rate limit (<see cref="SetRateLimitAsync"/>)
+    /// while as many starts with that key as the limit lie in the current window; and a
+    /// <see cref="JobInfo.IsLongRunning"/> job, when the claim has a <see cref="JobClaim.LongRunningLimit"/>, while that
+    /// many LongRunning jobs are processing with the claiming node as their lease owner. A job whose lease has run out
+    /// still counts until lease recovery moves it. Each start is the claim of a job whose rate-limit key has a rate
+    /// limit, a retry's and a recovered job's included, recorded at the store's time of the claim in the same atomic
+    /// step. A fixed window starts at a whole multiple of its length after the Unix epoch, and a sliding one is the
+    /// window's length up to the claim, both by the store's clock. A store keeps at least each key's latest Limit starts.
+    /// </para>
+    /// <para>
+    /// The check and the claim are one atomic step, so callers on any number of nodes at once never claim the same job:
+    /// a job has one lease owner at a time. A store never issues the same lease token twice, so a token identifies one
+    /// claim. A call whose outcome is unknown may have claimed a job that no caller runs; its lease then ends without
+    /// renewals.
+    /// </para>
+    /// </remarks>
+    /// <param name="claim">What the node can run, and the lease it takes.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The claimed job with its lease token, or null when no job matches.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="claim"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct);
+
+    /// <summary>
+    /// Claims one given job, as <see cref="ClaimJobAsync"/> claims the next one, for the node that runs a job in the call
+    /// that created it (Inline execution). Reads the store's clock once. When the job is <see cref="JobState.Enqueued"/>,
+    /// it becomes <see cref="JobState.Processing"/> with <paramref name="node"/> as its lease owner, a new lease token,
+    /// its attempt number increased by one and its lease ending at the store's time plus
+    /// <paramref name="leaseDuration"/>; the move is recorded with reason <see cref="JobTransitionReason.Claimed"/>, and
+    /// a start is recorded for its rate-limit key while the key has a rate limit. Nothing else changes.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The job is claimed only under the conditions <see cref="ClaimJobAsync"/> reads for it: not while the maintenance
+    /// pause is on, nor while its queue is paused or already has as many jobs processing, across all nodes, as its
+    /// concurrency limit; not while as many <see cref="JobState.Processing"/> jobs with its
+    /// <see cref="JobInfo.ConcurrencyKey"/>, on any node and in any queue, as the key's Max
+    /// (<see cref="SetConcurrencyKeyMaxAsync"/>; 1 when none is set); and not while its <see cref="JobInfo.RateLimitKey"/>
+    /// has a rate limit (<see cref="SetRateLimitAsync"/>) and as many starts with that key as the limit lie in the current
+    /// window. Its <see cref="JobInfo.IsLongRunning"/> flag is not judged: the LongRunning limit is a worker's, and a
+    /// node claims a job by id outside any worker. Its name and queue are not checked against anything else. The start is
+    /// recorded as <see cref="ClaimJobAsync"/> records one, at the store's time of the claim.
+    /// </para>
+    /// <para>
+    /// A job the call refuses is left as it is, and no start is recorded. When several refusals hold, the call answers the
+    /// first of <see cref="JobClaimByIdOutcome.NotEnqueued"/>, <see cref="JobClaimByIdOutcome.ProcessingControls"/>,
+    /// <see cref="JobClaimByIdOutcome.ConcurrencyKeyHeld"/> and <see cref="JobClaimByIdOutcome.RateLimitReached"/>. The
+    /// check, the claim and the start are one atomic step against every other claim, so a job is never claimed twice and
+    /// two claims never both count the same slot, key or rate free.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job to claim.</param>
+    /// <param name="node">The id of the claiming node, recorded as the job's lease owner.</param>
+    /// <param name="leaseDuration">How long the claim lasts without a renewal.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The claimed job with its lease token, as <see cref="JobClaimByIdOutcome.Claimed"/>; otherwise why nothing was
+    /// claimed, with nothing changed.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="leaseDuration"/> is not positive, or the store's time plus it is not a representable time.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct);
+
+    /// <summary>
+    /// Renews the lease of a <see cref="JobState.Processing"/> job held under the given lease token: the lease ends at
+    /// the store's time plus <paramref name="leaseDuration"/>, or stays where it was if that is later. Reads the store's
+    /// clock once, changes nothing else, and records no transition, because the state does not change.
+    /// </summary>
+    /// <remarks>
+    /// A lease that has already ended is still renewed while the job is processing under the same token: only another
+    /// claim or a change of state ends a run's hold on its job.
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim being renewed.</param>
+    /// <param name="leaseDuration">How long the lease lasts from now, by the store's clock.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// When the lease now ends, by the store's clock; null, with nothing changed, when the job is unknown, not
+    /// processing, or held under another token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="leaseDuration"/> is not positive.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct);
+
+    /// <summary>
+    /// Stores a job's progress, for <see cref="JobContext.ReportProgressAsync"/>: while the job is
+    /// <see cref="JobState.Processing"/> under <paramref name="leaseToken"/>, replaces its <see cref="JobInfo.Progress"/>
+    /// with the fraction, the message, the job's current attempt and the store's time, in one atomic step. A report
+    /// replaces the whole progress, so one without a message leaves none. Records no transition and changes nothing else.
+    /// </summary>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim whose run reports the progress.</param>
+    /// <param name="fraction">How much of the work is done, from 0 to 1.</param>
+    /// <param name="message">What the handler is doing, at most <see cref="JobProgress.MaxMessageLength"/> characters; possibly empty; null for none.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True once the progress is stored; false, with nothing changed, when the job is unknown, not processing, or held under another token.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="fraction"/> is NaN, infinite or outside 0 to 1.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="message"/> is longer than <see cref="JobProgress.MaxMessageLength"/>, or holds a NUL character or an
+    /// unpaired surrogate. The message never quotes it.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct);
+
+    /// <summary>
+    /// Adds lines its handler logged to a job's captured log: while the job is <see cref="JobState.Processing"/> under
+    /// <paramref name="leaseToken"/>, stores the lines in order, after the log's earlier ones, as long as each fits under
+    /// <see cref="JobLogAppend.Limit"/>. Records no transition, reads no clock and changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A line fits while the log's stored size plus its <see cref="JobLogLine.Size"/> is at most the limit. The first line
+    /// that does not fit, and every line after it, is dropped, and the log is marked truncated; with
+    /// <see cref="JobLogAppend.Truncated"/> it is marked after the lines that were stored, also when none was given. Once
+    /// marked, the log stores no further line, so its lines are always an unbroken run from the first one written, with
+    /// the mark at the cut.
+    /// </para>
+    /// <para>
+    /// The log is the job's across every attempt: the limit counts the lines of all of them, and a requeue keeps them. The
+    /// check of the job's state and lease and the write are one atomic step against every other call, so appends from
+    /// several writers at once never take the log past the limit.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim whose run wrote the lines.</param>
+    /// <param name="append">The lines, whether the writer dropped any after them, and the log's limit.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// <see cref="JobLogAppendOutcome.Appended"/> when every line is stored and the log is not marked truncated;
+    /// <see cref="JobLogAppendOutcome.Truncated"/> when the log is now marked truncated, whether this call marked it or it
+    /// already was; <see cref="JobLogAppendOutcome.NotHeld"/>, with nothing changed, when the job is unknown, not
+    /// processing, or held under another token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The lines are null, or a line is null or not one every store can keep (<see cref="JobLogLine"/> states the rules);
+    /// nothing was stored. The message never quotes a line's text.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="JobLogAppend.Limit"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct);
+
+    /// <summary>
+    /// Adds a tag to a job its handler is running, for <see cref="JobContext.AddTagAsync"/>: while the job is
+    /// <see cref="JobState.Processing"/> under <paramref name="leaseToken"/>, stores the tag on it, after its other tags,
+    /// and files the job under it in <see cref="IJobIndex.TagIndex"/>, in one atomic step. A tag the job already carries
+    /// changes nothing. Records no transition, reads no clock and changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The tag stays whatever the attempt's outcome: a later failure, retry, dead-letter or requeue keeps it, and it goes
+    /// only with the job, when it is deleted or removed by retention. The check of the job's state, lease and tag count
+    /// and the write are one atomic step against every other call, so a job never carries more than
+    /// <see cref="NewJob.MaxTagCount"/> tags, and repeating a call whose outcome is unknown is harmless.
+    /// </para>
+    /// <para>
+    /// The tag is checked as <see cref="NewJob.Tags"/> are: <c>key</c> or <c>key:value</c>, 1 to
+    /// <see cref="NewJob.MaxTagLength"/> characters with at most one ':', a key and a value that are not empty, no control
+    /// character, and no white space at either end or next to the ':'.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim whose run adds the tag.</param>
+    /// <param name="tag">The tag.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// True once the job carries the tag, also when it already did; false, with nothing changed, when the job is unknown,
+    /// not processing, or held under another token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="tag"/> is not a valid tag, or the job is held under <paramref name="leaseToken"/>, already carries
+    /// <see cref="NewJob.MaxTagCount"/> tags and the tag is new; nothing was changed. The message never quotes the tag.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the <see cref="JobState.Processing"/> jobs whose lease the given node holds and whose cancellation was
+    /// requested, so that node can signal their handlers' tokens. Changes nothing.
+    /// </summary>
+    /// <param name="node">The id of the node running the jobs.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The jobs' ids, ordered by id; empty when there are none.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct);
+
+    /// <summary>
+    /// Records, in the attempt that the claim with the given lease token started, that its handler kept running after
+    /// its node gave it up, and why: on that attempt's <see cref="JobTransitionReason.Claimed"/> transition
+    /// (<see cref="JobTransition.Detachment"/>). Changes nothing else, and records no transition.
+    /// </summary>
+    /// <remarks>
+    /// The attempt is found whatever the job's state, also after the job moved on. Only the first record of an attempt
+    /// is kept: repeating the call, with either reason, changes nothing more.
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim that started the attempt.</param>
+    /// <param name="detachment">Why the handler runs on without its claim.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// True when the attempt is recorded, by this call or an earlier one; false, with nothing changed, when the store
+    /// has no such job, or no attempt of it started under that token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="detachment"/> is not a defined value.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct);
+
+    /// <summary>
+    /// Ends the run of a <see cref="JobState.Processing"/> job held under the given lease token, as
+    /// <paramref name="outcome"/> says: the job moves to the outcome's state, its lease ends, and the move is recorded with
+    /// the outcome's reason and failure. Reads the store's clock once.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// When the job's cancellation was requested (<see cref="CancelJobAsync"/>) and the outcome yields to it
+    /// (<see cref="RunOutcome.YieldsToCancellation"/>), the job becomes <see cref="JobState.Cancelled"/> instead, as
+    /// <see cref="RunOutcome.AsCancelled"/> describes. The check and the end are one atomic step, so a request is never
+    /// lost to a retry.
+    /// </para>
+    /// <para>
+    /// A retry is due at the store's time plus <see cref="RunOutcome.RetryDelay"/>, when <see cref="PromoteDueJobsAsync"/>
+    /// enqueues it. A run handed back takes its attempt number back down by one, and its job can be claimed at once. Every
+    /// other end leaves the attempt number as it is. Parameters and a result, when given, are stored in the same step, so
+    /// <see cref="GetJobResultAsync"/> can read the result from the moment the job reads as succeeded.
+    /// </para>
+    /// <para>
+    /// A job that ends succeeded, dead-lettered or cancelled resolves its awaiting continuations in the same atomic step,
+    /// as the interface's remarks say.
+    /// </para>
+    /// <para>A call whose outcome is unknown may have ended the run; repeating it then returns null.</para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim whose run ended.</param>
+    /// <param name="node">The id of the node that ran it.</param>
+    /// <param name="outcome">How the run ended.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The state the job was left in and what its end resolved; null, with nothing changed, when the job is unknown, not
+    /// processing or held under another token, or the outcome is Cancelled and its cancellation was not requested.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The store's time plus the retry delay is not a representable time.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The outcome has a result and the store does not report <see cref="StoreCapabilities.ResultStorage"/>.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<RunEnded?> EndRunAsync(JobId jobId, string leaseToken, string node, RunOutcome outcome, CancellationToken ct);
+
+    /// <summary>
+    /// Takes back the <see cref="JobState.Processing"/> jobs whose lease ended before the store's current time, whose
+    /// runs are taken to be lost. A job whose attempt number is below its <see cref="JobInfo.MaxAttempts"/> returns to
+    /// <see cref="JobState.Enqueued"/>, or becomes <see cref="JobState.Cancelled"/> when its cancellation was requested;
+    /// one that has reached it becomes <see cref="JobState.DeadLettered"/>. A cancelled or dead-lettered job is never
+    /// claimed again. Either way its lease ends, its attempt number stays, and the move is recorded with reason
+    /// <see cref="JobTransitionReason.Interrupted"/>, the given node and no failure. A job dead-lettered or cancelled
+    /// resolves its awaiting continuations in the step that moves it, as the interface's remarks say. Reads the store's
+    /// clock once and changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A lease that ends exactly at the store's current time has not passed yet, so a job is never taken back while its
+    /// lease lasts, however long it has been running. The maintenance pause and queue pauses do not stop it: they stop
+    /// claims, and a job taken back waits behind the jobs of its priority already enqueued.
+    /// </para>
+    /// <para>
+    /// The jobs whose lease ended first move first. Each job moves in one atomic step that first checks it is still
+    /// processing under the same expired lease, so callers on any number of nodes at once take each job back once, and a
+    /// claim, renewal or completion made before that step keeps the job from moving. A call that fails or is cancelled
+    /// after it started may have moved some jobs; calling again moves the rest.
+    /// </para>
+    /// </remarks>
+    /// <param name="maxCount">The most jobs to move, at least 1.</param>
+    /// <param name="node">The id of the node that takes them back.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The jobs this call moved, as it left them, fewer than <paramref name="maxCount"/>, possibly none, when no more had
+    /// expired; and the continuations their outcomes resolved.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Marks <see cref="JobState.Unroutable"/> the <see cref="JobState.Enqueued"/> jobs that have been enqueued for
+    /// longer than <paramref name="unroutableAfter"/> and whose name no live node's record lists, of the nodes that
+    /// belong to the store's namespace (<see cref="NodeRecord.BelongsTo"/>). Reads the store's clock
+    /// once; changes only the state of the jobs it marks, and records each with reason
+    /// <see cref="JobTransitionReason.Unroutable"/>. Attempt, payload, retryAt and lease are left as they were.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A job has been enqueued since its latest transition to <see cref="JobState.Enqueued"/>, as its history records it,
+    /// so a job promoted or returned from <see cref="JobState.Unroutable"/> waits the whole time again. A node is live
+    /// while less than <paramref name="nodeLostAfter"/> has passed since its latest heartbeat
+    /// (<see cref="NodeRecord.IsAliveAt"/>). Both are judged by the store's clock.
+    /// </para>
+    /// <para>
+    /// The jobs enqueued longest move first. Reading the records and marking each job is one atomic step against
+    /// heartbeats, claims and other callers, so a job is never marked while a live node lists its name, and callers on
+    /// any number of nodes at once mark each job once. A call that fails or is cancelled after it started may have
+    /// marked some jobs.
+    /// </para>
+    /// </remarks>
+    /// <param name="unroutableAfter">How long a job waits unclaimed before it can be marked; positive.</param>
+    /// <param name="nodeLostAfter">How long a node may go without a heartbeat before its names no longer count; positive.</param>
+    /// <param name="maxCount">The most jobs to mark, at least 1.</param>
+    /// <param name="node">The id of the node that marks them.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The jobs this call marked, as it left them; fewer than <paramref name="maxCount"/>, possibly none, when no more qualified.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A duration is not positive, or <paramref name="maxCount"/> is less than 1.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(
+        TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Returns to <see cref="JobState.Enqueued"/> up to <paramref name="maxCount"/> <see cref="JobState.Unroutable"/>
+    /// jobs whose name is one of the heartbeat's names. Reads the store's clock once; changes only the state of the jobs
+    /// it returns, records each with reason <see cref="JobTransitionReason.HandlerRegistered"/> and the heartbeat's node,
+    /// and each waits from then before it can be marked Unroutable again.
+    /// </summary>
+    /// <remarks>
+    /// Each job is returned once, however many callers on any number of nodes return at the same time. A call that fails
+    /// or is cancelled after it started may have returned some jobs; calling again returns the rest.
+    /// </remarks>
+    /// <param name="heartbeat">The node and the names it has handlers for.</param>
+    /// <param name="maxCount">The most jobs to return, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The ids of the jobs this call returned; fewer than <paramref name="maxCount"/>, possibly none, when no more qualified.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="heartbeat"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobId>> ReturnUnroutableJobsAsync(NodeHeartbeat heartbeat, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Cancels a job for an application or operator. Reads the store's clock once. A job that is
+    /// <see cref="JobState.Scheduled"/>, <see cref="JobState.Enqueued"/>, <see cref="JobState.Awaiting"/>,
+    /// <see cref="JobState.Failed"/> or <see cref="JobState.Unroutable"/> becomes <see cref="JobState.Cancelled"/> at once,
+    /// with no retryAt, and the move is recorded with reason <see cref="JobTransitionReason.Cancelled"/> and the given
+    /// node. A <see cref="JobState.Processing"/> job stays processing, and its cancellation request is recorded
+    /// (<see cref="JobInfo.CancellationRequested"/>) with no transition; the node running it learns of it from
+    /// <see cref="GetCancellationRequestsAsync"/>. A finished job is left as it is. A job the call cancels takes its
+    /// awaiting continuations with it, all the way down, as the interface's remarks say.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The check and the change are one atomic step against claims, promotions, returns from Unroutable and lease
+    /// recovery, so a job is either cancelled before any of them moves it, and then never claimed, or cancelled or
+    /// requested in the state they left it in. A job is never cancelled while a run holds its current lease.
+    /// </para>
+    /// <para>
+    /// Repeating the call is harmless: it changes nothing more, and reports the job as it is. A request stays recorded
+    /// on the job after it leaves processing.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="node">The id of the node that cancels it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The job as the call left it and whether the call changed it; null when the store has no job with that id.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Requeues a finished job for an application or operator: a <see cref="JobState.Succeeded"/>,
+    /// <see cref="JobState.DeadLettered"/> or <see cref="JobState.Cancelled"/> job, or only one in
+    /// <paramref name="requiredState"/> when it is given, becomes <see cref="JobState.Enqueued"/> under the same id, with
+    /// its attempt number at zero, its cancellation request cleared and no retryAt, and waits behind the jobs of its
+    /// priority already enqueued. The move is recorded with reason <see cref="JobTransitionReason.Requeued"/> and the
+    /// given node, after the history the job already has. Its stored result, if any, is removed in the same step: a
+    /// requeued job has none until it succeeds again. Reads the store's clock once and changes nothing else: its payload,
+    /// parameters, max attempts and the rest stay as they are.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A job in any other state is left unchanged, as <see cref="JobRequeueOutcome.StateRefused"/>. So is a job with a
+    /// unique key that another active job holds (see <see cref="CreateJobAsync"/> for the active states), as
+    /// <see cref="JobRequeueOutcome.KeyHeld"/>: requeuing it would make a second active job with that key. A requeued job
+    /// with a unique key holds it again.
+    /// </para>
+    /// <para>
+    /// The check of the state and the key and the change are one atomic step against every other call, so of two calls
+    /// that requeue the same job, or that requeue and create jobs with one key, at most one makes a job active, and no
+    /// reader ever sees the job enqueued with its earlier attempt number or cancellation request. A call whose outcome is
+    /// unknown may have requeued the job; repeating it then finds the job enqueued and refuses it.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="node">The id of the node that requeues it.</param>
+    /// <param name="requiredState">
+    /// The one finished state the job may be requeued from, such as <see cref="JobState.DeadLettered"/> for a bulk requeue
+    /// of dead letters; null for any of the three.
+    /// </param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>What the call did, with the job as the call left it; null when the store has no job with that id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="requiredState"/> is not a finished state.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct);
+
+    /// <summary>
+    /// Deletes a job for an application or operator, in any state but <see cref="JobState.Processing"/>: the job is
+    /// removed with its history, its parameters, its captured log, its progress and its entries in the secondary index
+    /// (<see cref="IJobIndex"/>), and a unique key it held is free. Records no transition for the job, since nothing of it
+    /// is left to hold one. In the same step its awaiting continuations are cancelled, with reason
+    /// <see cref="JobTransitionReason.ParentRemoved"/> and those below them with reason ParentCancelled, and, for a member,
+    /// its batch is moved as the interface's remarks say. Reads the store's clock once for those transitions and changes
+    /// nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A <see cref="JobState.Processing"/> job is left unchanged, also when its cancellation was requested: a run holds
+    /// its lease, so it must be cancelled and leave processing first.
+    /// </para>
+    /// <para>
+    /// The check and the removal are one atomic step against claims, promotions and every other call, so a job deleted
+    /// before a claim is never claimed, and one claimed first is refused. A removed job is gone from then on: it is never
+    /// promoted, claimed or returned by any read, and its id is never given to another job. Repeating the call is
+    /// harmless: it then finds no job.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="node">The id of the node that deletes it, recorded on the transitions of the continuations it cancels.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The job as the call found it, which was removed unless its state is <see cref="JobState.Processing"/>, and what the
+    /// removal resolved; null when the store has no job with that id.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobDeletion?> DeleteJobAsync(JobId jobId, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Removes up to <paramref name="maxCount"/> finished jobs whose state's retention has passed: a
+    /// <see cref="JobState.Succeeded"/>, <see cref="JobState.Cancelled"/> or <see cref="JobState.DeadLettered"/> job that
+    /// has been in that state for longer than the retention given for it. Each is removed as <see cref="DeleteJobAsync"/>
+    /// removes a job, with its history, its parameters, its captured log, its progress and its entries in the secondary index, and no
+    /// transition is recorded for it; in the same step its awaiting continuations are cancelled, with reason
+    /// <see cref="JobTransitionReason.ParentRemoved"/> and those below them with reason ParentCancelled. Reads the store's
+    /// clock once and changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A job has been in its state since its latest transition, as its history records it, so a job requeued and
+    /// finished again counts from when it finished last; both times are the store's. A member of a batch that is
+    /// <see cref="BatchState.Open"/> or <see cref="BatchState.Completed"/> is never removed here, so the batch can still
+    /// complete or succeed; <see cref="RemoveExpiredBatchesAsync"/> removes it with its batch. A batch continuation is no
+    /// member, and a job whose batch is no longer stored is a member of nothing. A job in any other state is never removed,
+    /// however old it is.
+    /// </para>
+    /// <para>
+    /// Each job's check and removal are one atomic step against every other call, so a job that a requeue or a claim has
+    /// moved first is left, and callers on any number of nodes at once remove each expired job exactly once; no caller
+    /// has to be chosen to clean up. A call that fails or is cancelled after it started may have removed some jobs, and
+    /// calling again removes the rest. Which expired jobs a call removes first is the store's choice.
+    /// </para>
+    /// </remarks>
+    /// <param name="succeededRetention">How long a succeeded job is kept; positive.</param>
+    /// <param name="cancelledRetention">How long a cancelled job is kept; positive.</param>
+    /// <param name="deadLetteredRetention">How long a dead-lettered job is kept; positive.</param>
+    /// <param name="maxCount">The most jobs to remove, at least 1.</param>
+    /// <param name="node">The id of the node that removes them, recorded on the transitions of the continuations it cancels.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The jobs this call removed, as it found them, fewer than <paramref name="maxCount"/>, possibly none, when no more
+    /// had expired; and the continuations their removal cancelled.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A retention is not positive, or <paramref name="maxCount"/> is less than 1.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobRemoval> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct);
 
     /// <summary>
     /// Removes finished batches with their stored members: a <see cref="BatchState.Completed"/> or
@@ -1695,139 +1064,33 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<BatchRemoval>> RemoveExpiredBatchesAsync(
         TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct);
 
-    /// <summary>
-    /// Reads the <see cref="NotificationDeliveryState.Pending"/> deliveries that are due, whose
-    /// <see cref="NotificationDelivery.NextAttemptAt"/> is at or before the store's time, earliest due first and then by
-    /// id. Reads the store's clock once and changes nothing.
-    /// </summary>
-    /// <param name="maxCount">The most deliveries to read, at least 1.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The due deliveries; possibly none.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Creates a pending test delivery for the published notification rule named <paramref name="rule"/>, due at once,
-    /// with subject <c>test</c> and no attempts, at the store's time, unless a pending test delivery for that rule exists:
-    /// then it changes nothing and returns that one. Needs no notification lease, so any node's dashboard can request a
-    /// test; the lease holder sends it. Two calls at once for one rule create at most one delivery. A test delivery is
-    /// outside every cooldown: it opens, holds and counts towards none.
-    /// </summary>
-    /// <param name="rule">The rule's name, exactly as published.</param>
-    /// <param name="node">The id of the requesting node, recorded as the delivery's node.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The pending test delivery, created or found; null, with nothing changed, when no published rule has that name.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="rule"/> or <paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<NotificationDelivery?> RequestNotificationTestAsync(string rule, string node, CancellationToken ct);
-
-    /// <summary>
-    /// Reads the latest notification deliveries, newest first by id, of every state or only of <paramref name="state"/>.
-    /// Changes nothing.
-    /// </summary>
-    /// <param name="state">The state to read; null for every state.</param>
-    /// <param name="maxCount">The most deliveries to read, at least 1.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The deliveries; possibly none.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Adds a tag to a job its handler is running, for <see cref="JobContext.AddTagAsync"/>: while the job is
-    /// <see cref="JobState.Processing"/> under <paramref name="leaseToken"/>, stores the tag on it, after its other tags,
-    /// and files the job under it in <see cref="IJobIndex.TagIndex"/>, in one atomic step. A tag the job already carries
-    /// changes nothing. Records no transition, reads no clock and changes nothing else.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The tag stays whatever the attempt's outcome: a later failure, retry, dead-letter or requeue keeps it, and it goes
-    /// only with the job, when it is deleted or removed by retention. The check of the job's state, lease and tag count
-    /// and the write are one atomic step against every other call, so a job never carries more than
-    /// <see cref="NewJob.MaxTagCount"/> tags, and repeating a call whose outcome is unknown is harmless.
-    /// </para>
-    /// <para>
-    /// The tag is checked as <see cref="NewJob.Tags"/> are: <c>key</c> or <c>key:value</c>, 1 to
-    /// <see cref="NewJob.MaxTagLength"/> characters with at most one ':', a key and a value that are not empty, no control
-    /// character, and no white space at either end or next to the ':'.
-    /// </para>
-    /// </remarks>
+    /// <summary>Reads one job. Changes nothing.</summary>
     /// <param name="jobId">The job's id.</param>
-    /// <param name="leaseToken">The token of the claim whose run adds the tag.</param>
-    /// <param name="tag">The tag.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// True once the job carries the tag, also when it already did; false, with nothing changed, when the job is unknown,
-    /// not processing, or held under another token.
-    /// </returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="tag"/> is not a valid tag, or the job is held under <paramref name="leaseToken"/>, already carries
-    /// <see cref="NewJob.MaxTagCount"/> tags and the tag is new; nothing was changed. The message never quotes the tag.
-    /// </exception>
+    /// <returns>The job, or null when the store has no job with that id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct);
+    Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct);
 
-    /// <summary>
-    /// Ends every rule cooldown that has ended: its end is at or before the store's time and no delivery created Pending
-    /// in it is still pending. For each one in which the cap suppressed deliveries it creates one pending digest for the
-    /// rule, due at once, with no attempts and subject <see cref="NotificationDelivery.DigestSubject"/>, saying how many
-    /// the cap suppressed and for which subjects; one in which nothing was capped ends without a digest. Reads the store's
-    /// clock once, and covers every rule, store-wide.
-    /// </summary>
-    /// <remarks>
-    /// The lease check, the ends and the digests are one atomic step against every other lease-checked write, so a rule
-    /// cooldown gets at most one digest. A digest is outside every cooldown: it is never suppressed and never counted.
-    /// </remarks>
-    /// <param name="leaseToken">The token of the lease the writing node holds.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// The digests created, in the order their rule cooldowns were opened; possibly none. Null, with nothing changed, when
-    /// the lease is not held under the token.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct);
-
-    /// <summary>
-    /// Adds lines its handler logged to a job's captured log: while the job is <see cref="JobState.Processing"/> under
-    /// <paramref name="leaseToken"/>, stores the lines in order, after the log's earlier ones, as long as each fits under
-    /// <see cref="JobLogAppend.Limit"/>. Records no transition, reads no clock and changes nothing else.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A line fits while the log's stored size plus its <see cref="JobLogLine.Size"/> is at most the limit. The first line
-    /// that does not fit, and every line after it, is dropped, and the log is marked truncated; with
-    /// <see cref="JobLogAppend.Truncated"/> it is marked after the lines that were stored, also when none was given. Once
-    /// marked, the log stores no further line, so its lines are always an unbroken run from the first one written, with
-    /// the mark at the cut.
-    /// </para>
-    /// <para>
-    /// The log is the job's across every attempt: the limit counts the lines of all of them, and a requeue keeps them. The
-    /// check of the job's state and lease and the write are one atomic step against every other call, so appends from
-    /// several writers at once never take the log past the limit.
-    /// </para>
-    /// </remarks>
+    /// <summary>Reads a job's history: every change of its state, oldest first. Changes nothing.</summary>
     /// <param name="jobId">The job's id.</param>
-    /// <param name="leaseToken">The token of the claim whose run wrote the lines.</param>
-    /// <param name="append">The lines, whether the writer dropped any after them, and the log's limit.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// <see cref="JobLogAppendOutcome.Appended"/> when every line is stored and the log is not marked truncated;
-    /// <see cref="JobLogAppendOutcome.Truncated"/> when the log is now marked truncated, whether this call marked it or it
-    /// already was; <see cref="JobLogAppendOutcome.NotHeld"/>, with nothing changed, when the job is unknown, not
-    /// processing, or held under another token.
-    /// </returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// The lines are null, or a line is null or not one every store can keep (<see cref="JobLogLine"/> states the rules);
-    /// nothing was stored. The message never quotes a line's text.
-    /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException"><see cref="JobLogAppend.Limit"/> is less than 1.</exception>
+    /// <returns>The transitions, or null when the store has no job with that id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct);
+    Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct);
+
+    /// <summary>
+    /// Reads what the job's last success stored: its result, or the mark that it was dropped for size. Changes nothing.
+    /// A result is part of its job: it goes when the job is deleted or removed by retention, a requeue clears it, and the
+    /// next success replaces it.
+    /// </summary>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The stored result or mark; null when no job has that id or it has none.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct);
 
     /// <summary>
     /// Reads a job's captured log, from every attempt, in the order its lines were written. Changes nothing.
@@ -1839,26 +1102,810 @@ public interface IJobStore : IJobIndex
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct);
 
-    /// <summary>
-    /// Stores a job's progress, for <see cref="JobContext.ReportProgressAsync"/>: while the job is
-    /// <see cref="JobState.Processing"/> under <paramref name="leaseToken"/>, replaces its <see cref="JobInfo.Progress"/>
-    /// with the fraction, the message, the job's current attempt and the store's time, in one atomic step. A report
-    /// replaces the whole progress, so one without a message leaves none. Records no transition and changes nothing else.
-    /// </summary>
-    /// <param name="jobId">The job's id.</param>
-    /// <param name="leaseToken">The token of the claim whose run reports the progress.</param>
-    /// <param name="fraction">How much of the work is done, from 0 to 1.</param>
-    /// <param name="message">What the handler is doing, at most <see cref="JobProgress.MaxMessageLength"/> characters; possibly empty; null for none.</param>
+    /// <summary>Reads a batch. Changes nothing.</summary>
+    /// <param name="batchId">The batch's id.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>True once the progress is stored; false, with nothing changed, when the job is unknown, not processing, or held under another token.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="leaseToken"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="fraction"/> is NaN, infinite or outside 0 to 1.</exception>
+    /// <returns>The batch as it is now; null when the store has no batch with that id, also once it was removed.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="batchId"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct);
+
+    /// <summary>
+    /// Reads one page of the jobs that match the query, each as a summary, without its payload or parameters; read
+    /// <see cref="GetJobAsync"/> for those. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A job matches when it is in <see cref="JobQuery.State"/>; has one of <see cref="JobQuery.Names"/> and the
+    /// <see cref="JobQuery.Queue"/>, compared ordinally; is filed under <see cref="JobQuery.Tag"/> in the
+    /// <see cref="IJobIndex.TagIndex"/> index and under <see cref="JobQuery.CorrelationId"/> in the
+    /// <see cref="IJobIndex.CorrelationIdIndex"/> index of this store; has <see cref="JobQuery.ParentId"/> as its
+    /// <see cref="JobInfo.ParentId"/>; and was created from <see cref="JobQuery.CreatedFrom"/>, inclusive, to
+    /// <see cref="JobQuery.CreatedBefore"/>, exclusive: each criterion the query gives. An index entry whose job does not
+    /// exist matches nothing.
+    /// </para>
+    /// <para>
+    /// The page holds the jobs whose ids come after <see cref="JobIndexPage.After"/> in descending ordinal order of their
+    /// values, at most <see cref="JobIndexPage.Size"/> of them, read from one consistent state. Both built-in stores give
+    /// ids whose ordinal order is the order the jobs were created in, so a page holds the newest jobs first. While a
+    /// caller pages through, a job that matches the whole time is returned exactly once; one that changes meanwhile may or
+    /// may not be.
+    /// </para>
+    /// </remarks>
+    /// <param name="query">Which jobs match.</param>
+    /// <param name="page">Which page to read.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The page's jobs, each summary as the job was when it was read; fewer than the page size, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct);
+
+    /// <summary>
+    /// Reads one page of the ids of the <see cref="JobState.DeadLettered"/> jobs that match the query, for a bulk
+    /// requeue. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// The page holds the ids after <see cref="JobIndexPage.After"/>, in ascending ordinal order, at most
+    /// <see cref="JobIndexPage.Size"/> of them, each read from one consistent state. A job is dead-lettered at the time
+    /// of its latest transition, the one into <see cref="JobState.DeadLettered"/>. While a caller pages through, a job
+    /// dead-lettered and matching the whole time is returned exactly once; one that changes meanwhile may or may not be.
+    /// </remarks>
+    /// <param name="query">Which dead-lettered jobs match.</param>
+    /// <param name="page">Which page to read.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The page's ids; fewer than the page size, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct);
+
+    /// <summary>
+    /// Counts every stored job by its state, and, from the history of the <paramref name="window"/> before the store's
+    /// time, the transitions into <see cref="JobState.Succeeded"/> and those that ended a failed attempt (see
+    /// <see cref="JobCounts.FailedAttempts"/>). Reads the store's clock once and changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The counts are one consistent snapshot: every job is counted once, in the state it was in at one moment, and the
+    /// window's transitions are those recorded by that moment. A transition is in the window when it was recorded later
+    /// than the store's time minus <paramref name="window"/> and not later than the store's time; one exactly at the
+    /// window's start is out.
+    /// </para>
+    /// <para>
+    /// The dashboard reads it while someone views the overview, at most once per PollInterval on each dashboard, so it
+    /// must be one query, one round trip. Jobs removed by retention, with their history, no longer count, so once
+    /// retention removes jobs inside the window the recent counts are a lower bound.
+    /// </para>
+    /// </remarks>
+    /// <param name="window">How far back from the store's time the recent counts reach; positive.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The counts, with the store's time they were read at.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="window"/> is not positive.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct);
+
+    /// <summary>
+    /// Reads one page of the tags in use in the store's namespace, each with how many jobs carry it and how many of those
+    /// succeeded and how many were dead-lettered. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A tag is in use while it has at least one entry in the secondary index under <see cref="IJobIndex.TagIndex"/>, and
+    /// its <see cref="TagSummary.Jobs"/> is that number of entries, the number <see cref="IJobIndex.CountAsync"/> gives.
+    /// The counts are read when the call is made, over the jobs still stored, so deletion and retention lower them; a
+    /// "key:value" tag is listed as the one tag it is.
+    /// </para>
+    /// <para>
+    /// The page holds the tags after <see cref="TagSummaryPage.After"/>, at most <see cref="TagSummaryPage.Size"/> of them,
+    /// in the store's own order, the same for every page and strict, so no two tags compare equal in it; stores need not
+    /// agree with each other, as for <see cref="IJobIndex.QueryAsync"/>. A store reads each tag's counts from one
+    /// consistent state where it can; one that reads them in several steps, so a job that changes state meanwhile may be
+    /// counted by its state before or after, says so in its documentation. While a caller pages through, a tag in use the
+    /// whole time is returned exactly once; one that comes into or goes out of use meanwhile may or may not be.
+    /// </para>
+    /// </remarks>
+    /// <param name="page">Which page to read: the first, or the one after the <see cref="TagSummaryList.Next"/> of the page before.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The page's tags, and the cursor of the next page, null when no tag follows; no tags when none follows the cursor.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="page"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="message"/> is longer than <see cref="JobProgress.MaxMessageLength"/>, or holds a NUL character or an
-    /// unpaired surrogate. The message never quotes it.
+    /// The page's <see cref="TagSummaryPage.After"/> is not a cursor the store gives. The message never quotes it.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct);
+    Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct);
+
+    /// <summary>Reads the maintenance pause and every queue that is paused or has a concurrency limit. Changes nothing.</summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The controls as they are now.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Turns the maintenance pause on or off for every node sharing the store: while it is on, no job is claimed from
+    /// any queue. Changes nothing else; queue pauses and limits stay as they are, and due jobs are still promoted.
+    /// </summary>
+    /// <param name="maintenanceOn">True to turn it on, false to turn it off.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the pause changed; false when it already was as asked.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct);
+
+    /// <summary>
+    /// Pauses or resumes a queue for every node sharing the store: no job is claimed from a paused queue. Changes nothing
+    /// else; the queue's jobs keep their state, attempt and order, and jobs still go into it.
+    /// </summary>
+    /// <remarks>A queue need not hold or have held a job: one paused before its first job holds that job back.</remarks>
+    /// <param name="queue">The queue's name.</param>
+    /// <param name="paused">True to pause it, false to resume it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the queue changed; false when it already was as asked.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="queue"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="queue"/> is not a queue name every store can keep (see <see cref="NewJob"/>).</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct);
+
+    /// <summary>
+    /// Sets or removes a queue's concurrency limit: the most jobs of the queue that may be processing at once across
+    /// every node sharing the store. A claim checks it in the same atomic step as it claims. Changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// A limit lowered below the jobs already processing stops no job: new claims from the queue wait until fewer than
+    /// the limit are processing.
+    /// </remarks>
+    /// <param name="queue">The queue's name.</param>
+    /// <param name="limit">The limit, at least 1; null to remove it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the limit changed; false when it already was as asked.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="queue"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="queue"/> is not a queue name every store can keep (see <see cref="NewJob"/>).</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="limit"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct);
+
+    /// <summary>
+    /// Reads one page of the queues: every queue in which a job of the store namespace is
+    /// <see cref="JobState.Enqueued"/>, and every queue that is paused or has a concurrency limit, whose name follows
+    /// <paramref name="after"/>, ascending by name, at most <paramref name="maxCount"/> of them, each with its enqueued
+    /// jobs and its settings. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A queue's depth counts its jobs as <see cref="GetQueueDepthsAsync"/> does; its settings are shared by every
+    /// namespace, as <see cref="GetProcessingControlsAsync"/> reads them, so a queue with a setting is listed in every
+    /// namespace, also with no job. A queue that only held jobs, none of them enqueued now, is not listed.
+    /// </para>
+    /// <para>
+    /// Names are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
+    /// point; the two orders differ only where, at the first position two names differ, one holds a character from U+E000
+    /// to U+FFFF and the other one beyond U+FFFF. Every page is read in the same order, and <paramref name="after"/> is
+    /// compared in it.
+    /// </para>
+    /// <para>
+    /// Finding the page's queues costs one page however many jobs wait; each listed queue's depth may cost that queue's
+    /// enqueued jobs. The depths and settings need not be one consistent snapshot across queues. While a caller pages
+    /// through, passing the last name of each page as <paramref name="after"/>, a queue listed the whole time is returned
+    /// exactly once; one that comes or goes meanwhile may or may not be.
+    /// </para>
+    /// </remarks>
+    /// <param name="after">The name the page starts after, or null for the first page. It need not be a listed queue's.</param>
+    /// <param name="maxCount">The most queues to read, 1 to 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The queues; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentException"><paramref name="after"/> is not a queue name every store can keep (see <see cref="NewJob"/>). The message never quotes it.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<QueueSummary>> GetQueuesAsync(string? after, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Counts the <see cref="JobState.Enqueued"/> jobs of each queue that has any, waiting to be claimed: those in a
+    /// paused queue and those a queue's concurrency limit holds back included; scheduled, failed and unroutable jobs not.
+    /// Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// The queue-depth gauge reads it while metrics are collected, at most once per PollInterval on each node, so it must
+    /// be one cheap query. The counts need not be one consistent snapshot across queues.
+    /// </remarks>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>Each queue with at least one enqueued job, and how many it has; empty when no job is enqueued.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Reads how long the job that has waited longest to be claimed has waited: the store's current time minus when it
+    /// last entered <see cref="JobState.Enqueued"/>, as its history records it, over the enqueued jobs in queues that
+    /// are not paused. Reads the store's clock once. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Jobs held back by a queue's concurrency limit count; jobs in a paused queue do not, and while the maintenance
+    /// pause is on nothing does, since an operator stopped those claims on purpose. Scheduled, failed and unroutable
+    /// jobs do not count until they are enqueued.
+    /// </remarks>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The longest wait; <see cref="TimeSpan.Zero"/> when no job counts.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Sets or removes a concurrency key's Max for every node sharing the store: the most jobs with the key that a claim
+    /// lets be <see cref="JobState.Processing"/> at once (see <see cref="ClaimJobAsync"/>). Changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// A key need not be held by any job. A Max lowered below the jobs already processing with the key stops no job: new
+    /// claims with the key wait until fewer than the Max are processing. A key without a Max admits one at a time.
+    /// </remarks>
+    /// <param name="key">The concurrency key, compared ordinally.</param>
+    /// <param name="max">The Max, at least 1; null to remove it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the Max changed; false when it already was as asked.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="key"/> is not a key every store can keep (see <see cref="NewJob"/>).</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="max"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct);
+
+    /// <summary>
+    /// Sets, replaces or removes a rate-limit key's rate limit for every node sharing the store: the most starts with
+    /// the key in one window (see <see cref="ClaimJobAsync"/>). Changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// Starts are recorded only while the key has a rate limit: one set where none was counts the starts from then on,
+    /// one replaced judges the following claims against the new limit, counting the starts already recorded, and removing
+    /// one forgets the key's starts. No job already processing is stopped.
+    /// </remarks>
+    /// <param name="key">The rate-limit key, compared ordinally.</param>
+    /// <param name="limit">The rate limit; null to remove it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the rate limit changed; false when it already was as asked.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="key"/> is not a key every store can keep (see <see cref="NewJob"/>).</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct);
+
+    /// <summary>
+    /// Reads every key that has a concurrency Max or a rate limit, ordered by key (ordinal), from one consistent state.
+    /// Changes nothing.
+    /// </summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The settings as they are now.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Reads the throttle keys after <paramref name="after"/>, ascending by key (ordinal), each with its settings, the
+    /// jobs holding it and the jobs waiting for it. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The keys listed are every key with a concurrency Max or a rate limit, as <see cref="GetThrottlesAsync"/> reads
+    /// them, and every concurrency key that a <see cref="JobState.Processing"/> job of any namespace holds. Settings and
+    /// <see cref="ThrottleKeyState.Running"/> are shared by every namespace, as throttles are;
+    /// <see cref="ThrottleKeyState.Holders"/>, <see cref="ThrottleKeyState.Waiting"/> and
+    /// <see cref="ThrottleKeyState.WaitingSince"/> are the store namespace's. A concurrency key with neither a setting nor
+    /// a holder is not listed, however many jobs wait for it.
+    /// </para>
+    /// <para>
+    /// A store reads each key from one consistent state where it can; one that reads it in several steps says so in its
+    /// documentation. A store that passes over the jobs other sessions lock at that moment, so that a key held only by
+    /// such a job can be missing from one read and <see cref="ThrottleKeyState.Running"/> can count fewer jobs than hold
+    /// the key, says so in its documentation. While a caller pages through, passing the last key of each page as
+    /// <paramref name="after"/>, a key listed the whole time is returned exactly once; one that comes or goes meanwhile
+    /// may or may not be. A store may count <see cref="ThrottleKeyState.Waiting"/> and find
+    /// <see cref="ThrottleKeyState.WaitingSince"/> among only the namespace's 10,000 longest-waiting enqueued jobs; one
+    /// that does says so in its documentation.
+    /// </para>
+    /// </remarks>
+    /// <param name="after">The key the page starts after, or null for the first page. It need not be listed.</param>
+    /// <param name="maxCount">The most keys to read, 1 to 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The keys; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentException"><paramref name="after"/> is not a key every store can keep (see <see cref="NewJob"/>).</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Adds, replaces or removes a recurring job, in one atomic compare-and-set. An add
+    /// (<see cref="RecurringJobWrite.Add"/>) lands only when no recurring job of any origin has its name, so the store
+    /// keeps one per name however many nodes add it at once. Any other write lands only when the stored job with the read job's
+    /// name, in the store's namespace, still has the read job's version, so its state, NextRunAt and definition are all
+    /// still what the writer read, and a write of a name another namespace holds loses as one of a name never stored;
+    /// only while the store's clock is earlier than <see cref="RecurringJobWrite.LandsBefore"/>, when it is given; and,
+    /// for a trigger, only while the maintenance pause is off and the job's NextRunAt has come by the store's clock, so a
+    /// clock gone back since the read triggers nothing early. Reads the store's clock once. The job stored gets a new
+    /// version; the store ignores the one it is given.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Every write that changes a recurring job's state, NextRunAt or definition, or removes it, goes through this call.
+    /// A write that loses changes nothing, and never brings back a job removed after it was read; the writer reads again
+    /// and decides anew. Of two writes prepared from the same read, at most one lands. Since the condition includes the
+    /// time from which the writer's decision would change, what the write decided from its read still holds by the
+    /// store's clock at the write.
+    /// </para>
+    /// <para>
+    /// A write that lands and stops the job also skips every occurrence of its name still waiting, in the same atomic
+    /// step: with <see cref="RecurringOccurrenceSkipReason.Paused"/> when it moves an
+    /// <see cref="RecurringJobState.Active"/> job to <see cref="RecurringJobState.Paused"/>,
+    /// <see cref="RecurringOccurrenceSkipReason.Orphaned"/> when it moves a job that is not orphaned to
+    /// <see cref="RecurringJobState.Orphaned"/>, and <see cref="RecurringOccurrenceSkipReason.Removed"/> when it removes
+    /// the job. An add that lands skips them as Removed too: a trigger now that landed after the name's removal can leave
+    /// one. Each skip is recorded as the job's last outcome (<see cref="GetLastOutcomesAsync"/>), by the store's clock.
+    /// Any other write, such as an edit, a resume or a restore, skips nothing, and no write changes an occurrence that
+    /// started or its job.
+    /// </para>
+    /// <para>
+    /// A trigger's write then creates its occurrences in order, each created and decided as
+    /// <see cref="CreateOccurrenceAsync"/> creates and decides one, against the earlier occurrences, those of the same
+    /// write included, with every job transition recorded with <paramref name="node"/>. So the next run's move and the
+    /// occurrences are one write: however many nodes trigger the job, each due instant gets at most one occurrence.
+    /// </para>
+    /// <para>
+    /// A write with <see cref="RecurringJobWrite.Missed"/> stores a <see cref="RecurringMiss"/> of them in the same atomic
+    /// step, with a new id, the store's time, and the occurrences the write created for them as it decided them. A write
+    /// that loses records nothing. A store that cannot keep occurrences throws <see cref="NotSupportedException"/> for a
+    /// write that creates any, and changes nothing; one that cannot keep miss records writes the job without one.
+    /// </para>
+    /// </remarks>
+    /// <param name="write">The job as read, what to store instead, and the write's conditions.</param>
+    /// <param name="node">The id of the node that writes, recorded with every job transition a trigger makes.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>What the write did; null, with nothing changed, when it lost.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="write"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="node"/> is not a valid node id, or the replacement is not one every store can keep.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Another namespace holds a recurring job with the name to add, since names are unique across the store; nothing was
+    /// stored. The message does not name that namespace.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// The store cannot keep something the replacement asks for, or the occurrences of a trigger; nothing was changed.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the store namespace's recurring jobs, of every origin and state, ascending by name: all of them, or one page.
+    /// Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Names are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
+    /// point; the two orders differ only where, at the first position two names differ, one holds a character from U+E000
+    /// to U+FFFF and the other one beyond U+FFFF. Every read uses the same order, and <paramref name="after"/> is
+    /// compared in it.
+    /// </para>
+    /// <para>
+    /// A page costs the same however many recurring jobs the store holds. While a caller pages through, passing the last
+    /// name of each page as <paramref name="after"/>, a recurring job stored the whole time is returned exactly once, in
+    /// the version current when its page was read; one added or removed meanwhile may or may not be.
+    /// </para>
+    /// <para>
+    /// A starting node reads every job before it migrates, to check their names, so a read with no
+    /// <paramref name="maxCount"/> must work at every schema version the node accepts or migrates from: each job's name
+    /// and origin are kept by every version. A store with no Bellhop schema yet returns an empty list. A page needs the
+    /// store's current schema.
+    /// </para>
+    /// </remarks>
+    /// <param name="after">Name the read starts after; null = from the first. It need not be a stored job's.</param>
+    /// <param name="maxCount">Max jobs to read, 1 to 1000; null = every job that follows.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The recurring jobs, each with its current version; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentException"><paramref name="after"/> is not a recurring job name every store can keep. The message never quotes it.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(string? after, int? maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the recurring job of the store's namespace named <paramref name="name"/>, of any origin and state, in its
+    /// current version, by its name alone: a read whose cost does not grow with the recurring jobs stored. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// It reads the job as <see cref="GetRecurringJobsAsync"/> reads it.
+    /// </remarks>
+    /// <param name="name">The recurring job's name.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The recurring job; null when the namespace holds none with that name.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is not a recurring job name every store can keep. The message never quotes it.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<RecurringJobRecord?> GetRecurringJobAsync(string name, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the <see cref="RecurringJobState.Active"/> recurring jobs whose NextRunAt is not later than the store's
+    /// current time: the ones a scheduled trigger finds due. Reads the store's clock once and changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// The jobs come from the NextRunAt index, earliest NextRunAt first, so a poll costs the same however many recurring
+    /// jobs are stored. The maintenance pause is not read: the trigger's write checks it. A store that keeps no
+    /// occurrences finds nothing due, so no node triggers on it.
+    /// </remarks>
+    /// <param name="maxCount">The most jobs to read, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The due jobs as they are now, each with its current version; fewer than <paramref name="maxCount"/>, possibly none, when no more are due.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Creates an occurrence of a recurring job and decides it by the request's overlap policy, against the earlier
+    /// occurrences of the recurring job with that name, in one atomic step. Reads the store's clock once.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An earlier occurrence is in the way while it is <see cref="RecurringOccurrenceState.Waiting"/>, or
+    /// <see cref="RecurringOccurrenceState.Started"/> with a job that is unfinished: stored, and not
+    /// <see cref="JobState.Succeeded"/>, <see cref="JobState.DeadLettered"/>, <see cref="JobState.Cancelled"/> or
+    /// <see cref="JobState.Unroutable"/>. A job that left one of those states again, such as an Unroutable job returned
+    /// to Enqueued, is unfinished again. With nothing in the way the occurrence starts, whatever the policy. Otherwise
+    /// <see cref="OverlapPolicy.Skip"/> skips it with <see cref="RecurringOccurrenceSkipReason.Overlap"/>;
+    /// <see cref="OverlapPolicy.Queue"/> records it waiting while fewer than <see cref="NewOccurrence.MaxQueuedOccurrences"/>
+    /// occurrences of the recurring job wait, and skips it with <see cref="RecurringOccurrenceSkipReason.QueueFull"/>
+    /// when that many do; <see cref="OverlapPolicy.Allow"/> starts it; <see cref="OverlapPolicy.CancelPrevious"/> starts
+    /// it and cancels every earlier occurrence's unfinished job as <see cref="CancelJobAsync"/> does, with reason
+    /// <see cref="JobTransitionReason.Cancelled"/>: at once when it is not processing, and by recording its cancellation
+    /// request when it is.
+    /// </para>
+    /// <para>
+    /// An occurrence that starts gets the request's job, created as <see cref="CreateJobAsync"/> creates a job without a
+    /// time and recorded with reason <see cref="JobTransitionReason.Created"/>, and every earlier occurrence's
+    /// <see cref="JobState.Unroutable"/> job is cancelled with reason <see cref="JobTransitionReason.Superseded"/>. A
+    /// skipped or waiting occurrence changes no job. The decision, the occurrence, its job and every cancellation are one
+    /// write: concurrent calls for one recurring job, from any number of threads or nodes, decide one after another, so
+    /// two of them never both find nothing in the way.
+    /// </para>
+    /// <para>
+    /// The decision never fails because of what is in the way. The recurring job's definition is not read or changed,
+    /// so the call works whatever its state, and whether it is stored; an occurrence of a name that is not stored which
+    /// waits is later skipped instead of started (<see cref="StartWaitingOccurrencesAsync"/>). A store that cannot keep occurrences throws
+    /// <see cref="NotSupportedException"/> and changes nothing.
+    /// </para>
+    /// </remarks>
+    /// <param name="occurrence">The occurrence, its policy and its job.</param>
+    /// <param name="node">The id of the node that creates it, recorded with every job transition the call makes.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The occurrence as stored, the job it enqueued, and the earlier jobs the call cancelled or requested to cancel.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="occurrence"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="NotSupportedException">The store cannot keep occurrences; nothing was changed.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Starts waiting occurrences whose turn has come: for each recurring job with a waiting occurrence, the earliest one
+    /// once none of the occurrences created before it is in the way, as <see cref="CreateOccurrenceAsync"/> judges it.
+    /// Reads the store's clock once.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Each start is one atomic step that checks the occurrences again: the occurrence's job, the one it was created
+    /// with, is created as <see cref="CreateOccurrenceAsync"/> creates it, the occurrence is recorded
+    /// <see cref="RecurringOccurrenceState.Started"/> with that job, and every earlier occurrence's
+    /// <see cref="JobState.Unroutable"/> job is cancelled with reason <see cref="JobTransitionReason.Superseded"/>. Since
+    /// the started job is then unfinished, the occurrences behind it keep waiting, so a recurring job's waiting
+    /// occurrences start one at a time in the order they were created.
+    /// </para>
+    /// <para>
+    /// A waiting occurrence whose name has no stored recurring job, which a trigger now that lands just after the
+    /// removal leaves, is skipped with <see cref="RecurringOccurrenceSkipReason.Removed"/> instead, whatever is in its way,
+    /// and recorded as the last outcome (<see cref="GetLastOutcomesAsync"/>): nothing starts for a removed job.
+    /// </para>
+    /// <para>
+    /// Callers on any number of nodes at once start each waiting occurrence once, with one job. A call that fails or is
+    /// cancelled after it started may have started some occurrences; calling again starts the rest. A store that keeps
+    /// no occurrences starts none.
+    /// </para>
+    /// </remarks>
+    /// <param name="maxCount">The most occurrences to start or skip, at least 1.</param>
+    /// <param name="node">The id of the node that starts them.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// What each start or skip did; fewer than <paramref name="maxCount"/>, possibly none, when no more could start or be
+    /// skipped.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the latest occurrences of the recurring job with the given name, newest first by id, each with its job's
+    /// state and the start and end of the job's latest attempt (<see cref="RecurringOccurrenceRun"/>). Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Only occurrences of the name in the store's namespace are read; another name's never appear. A started occurrence whose job retention or a delete removed has no job state and no
+    /// attempt times.
+    /// </remarks>
+    /// <param name="recurringJobName">The recurring job's name; it need not be stored any more.</param>
+    /// <param name="maxCount">The most occurrences to read, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The newest <paramref name="maxCount"/> occurrences, or fewer; empty when there are none, also from a store that
+    /// keeps none.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="recurringJobName"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<RecurringOccurrenceRun>> GetOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the outcome last recorded for each of the recurring jobs named, in one read whose cost follows the number of
+    /// names, not the number stored. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>A name given more than once is read once. The outcomes need not be read from one consistent state.</para>
+    /// <para>
+    /// The store records an outcome in the same atomic step as what caused it, by the store's clock, replacing the one
+    /// before: when an occurrence's job reaches <see cref="JobState.Succeeded"/>, <see cref="JobState.DeadLettered"/> or
+    /// <see cref="JobState.Cancelled"/>, by whichever call moves it there, and when an occurrence is skipped, for any
+    /// reason. Nothing else changes it: a job that fails and waits for its retry, becomes Unroutable, is requeued or is
+    /// deleted leaves it as it was, and a requeued job that ends again records its new outcome.
+    /// </para>
+    /// <para>
+    /// The outcome belongs to the name, as occurrences do, so a removed job's last outcome is still read for one created
+    /// again with its name until the new one records its own.
+    /// </para>
+    /// </remarks>
+    /// <param name="recurringJobNames">The recurring jobs' names, at most 1000; they need not be stored any more.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The last outcome of each name that has one recorded, by name, compared ordinally; a name with none, always on a
+    /// store that keeps no occurrences, has no entry.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="recurringJobNames"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="recurringJobNames"/> holds more than 1000 names, a null, or a name no store can keep. The message
+    /// never quotes it.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyDictionary<string, RecurringJobOutcome>> GetLastOutcomesAsync(IReadOnlyCollection<string> recurringJobNames, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the recorded misses of every recurring job with an id greater than <paramref name="after"/>, in ascending id
+    /// order, which is the order they were recorded in. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Paging with the last id read as <paramref name="after"/> returns each record once. A record is kept after its job
+    /// is removed, until <see cref="RemoveExpiredRecurringMissesAsync"/> removes it.
+    /// </remarks>
+    /// <param name="after">The id after which to read; 0 for the first.</param>
+    /// <param name="maxCount">The most records to read, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The records; fewer than <paramref name="maxCount"/>, possibly none, when no more follow, and none from a store that keeps none.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="after"/> is negative, or <paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Removes up to <paramref name="maxCount"/> recorded misses written longer than <paramref name="retention"/> ago, by
+    /// the store's clock, whether or not their recurring job is still stored. Reads the store's clock once and changes
+    /// nothing else.
+    /// </summary>
+    /// <remarks>
+    /// Each record's check and removal are one atomic step, so callers on any number of nodes at once remove each one
+    /// once. A call that fails or is cancelled after it started may have removed some; calling again removes the rest.
+    /// </remarks>
+    /// <param name="retention">How long a record is kept; positive.</param>
+    /// <param name="maxCount">The most records to remove, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>How many records the call removed; fewer than <paramref name="maxCount"/> when no more had expired.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="retention"/> is not positive, or <paramref name="maxCount"/> is less than 1.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Records a heartbeat of a running worker node. Reads the store's clock once. The node's record gets that time as
+    /// its latest heartbeat, the heartbeat's names and the store's namespace (<see cref="NodeRecord.Namespace"/>),
+    /// replacing what the node's earlier heartbeat recorded. Nothing else changes, so the call costs the same however
+    /// many jobs the store holds.
+    /// </summary>
+    /// <remarks>
+    /// Repeating a heartbeat is harmless: it moves the latest heartbeat on. A record is kept after its node stops
+    /// sending heartbeats; whether the node counts is decided from its latest heartbeat.
+    /// </remarks>
+    /// <param name="heartbeat">The node and the names it has handlers for.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="heartbeat"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct);
+
+    /// <summary>
+    /// Records, by the store's clock, that the node stopped cleanly, so a rule that watches nodes does not report it lost;
+    /// its next heartbeat (<see cref="RecordHeartbeatAsync"/>) clears the record. Does nothing for a node the store has no
+    /// record of.
+    /// </summary>
+    /// <param name="node">The id of the node that stopped.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a node id every store can keep.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task RecordNodeStoppedAsync(string node, CancellationToken ct);
+
+    /// <summary>
+    /// Reads every node record of the store's namespace, live or lost, and every record that names no namespace, ordered
+    /// by node id. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// A record with no namespace is a node of an earlier release, which sees every namespace's jobs; it is returned in
+    /// every namespace so a node can find it, and it counts as the default namespace's (<see cref="NodeRecord.BelongsTo"/>).
+    /// </remarks>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The records; empty when no such worker node has sent a heartbeat to this store.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Reads the latest heartbeat among the node records <see cref="GetNodesAsync(CancellationToken)"/> reads that count
+    /// as the store namespace's (<see cref="NodeRecord.BelongsTo"/>), stopped nodes' included: whether a worker runs, and
+    /// when one was last seen. Changes nothing.
+    /// </summary>
+    /// <remarks>The read costs one seek however many nodes the store has records of, through what it keeps them by.</remarks>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The latest <see cref="NodeRecord.LastHeartbeatAt"/>; null when no such record is kept.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<DateTimeOffset?> GetLatestHeartbeatAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Reads one page of the nodes of the store's namespace seen since a time: those whose record, counting as the
+    /// namespace's (<see cref="NodeRecord.BelongsTo"/>), holds a heartbeat at or after <paramref name="heartbeatSince"/>,
+    /// and those with a metrics sample of the namespace taken at or after <paramref name="sampleSince"/>, each once, whose
+    /// node id follows <paramref name="after"/>, ascending by node id, at most <paramref name="maxCount"/> of them, each
+    /// with its record when it has one. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Node ids are compared ordinally, by UTF-16 code unit, or, by a store whose documentation says so, by Unicode code
+    /// point; the two orders differ only where, at the first position two ids differ, one holds a character from U+E000
+    /// to U+FFFF and the other one beyond U+FFFF. Every page is read in the same order, and <paramref name="after"/> is
+    /// compared in it.
+    /// </para>
+    /// <para>
+    /// The read never reads the samples themselves: it costs about one probe per node whose samples the store keeps, from
+    /// <paramref name="after"/> to the page's last node, however many samples each holds, and one per node whose
+    /// heartbeat is at or after <paramref name="heartbeatSince"/>. A store that reads otherwise says so in its
+    /// documentation. While a caller pages through, passing the last node id of each page as
+    /// <paramref name="after"/>, a node seen within both times the whole time is returned exactly once; one first seen,
+    /// or no longer seen, meanwhile may or may not be.
+    /// </para>
+    /// </remarks>
+    /// <param name="heartbeatSince">The earliest heartbeat that makes a node seen, by the store's clock, as heartbeats are stamped.</param>
+    /// <param name="sampleSince">
+    /// The earliest sample that makes a node seen, judged against the time each node gave its samples; null to judge
+    /// nodes by their heartbeats alone.
+    /// </param>
+    /// <param name="after">The node id the page starts after, or null for the first page. It need not be a node's.</param>
+    /// <param name="maxCount">The most nodes to read, 1 to 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The nodes; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentException"><paramref name="after"/> is not a node id every store can keep. The message never quotes it.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<SeenNode>> GetSeenNodePageAsync(
+        DateTimeOffset heartbeatSince, DateTimeOffset? sampleSince, string? after, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Stores a node's metrics sample in the store's namespace, exactly as given, as one write. A sample with the node and
+    /// <see cref="NodeSample.TakenAt"/>, at the store's time resolution, of one already stored changes nothing, so a
+    /// write that is retried never stores a sample twice. Nothing else changes, so the call costs the same however many
+    /// jobs and samples the store holds.
+    /// </summary>
+    /// <param name="sample">The sample.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="sample"/> or its node is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The node id is not one every store can keep, or only one of the worker's figures is given (<see cref="NodeSample"/>).
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">A figure is out of its range (<see cref="NodeSample"/>).</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the metrics samples of the nodes named taken at or after <paramref name="since"/>, ordered by node id, compared
+    /// ordinally, and then by <see cref="NodeSample.TakenAt"/>. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// A node given more than once is read once; one with no sample adds none. A store reads each node's samples through
+    /// what it keeps them by, so the read costs those nodes' samples since <paramref name="since"/>, not every node's; one
+    /// that reads the window of every node and keeps the named nodes' says so in its documentation.
+    /// </remarks>
+    /// <param name="since">The earliest time a sample returned was taken, judged against the time each node gave it.</param>
+    /// <param name="nodes">The ids of the nodes whose samples to read, at most 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The samples, each as written, its time at the store's resolution; empty when there are none.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="nodes"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="nodes"/> holds more than 1000 ids, a null, or an id no store can keep. The message never quotes it.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct);
+
+    /// <summary>
+    /// Removes up to <paramref name="maxCount"/> metrics samples of the store's namespace taken before
+    /// <paramref name="before"/>, and changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// Callers on any number of nodes at once remove each such sample once, and never one taken at or after
+    /// <paramref name="before"/>. A call that fails or is cancelled after it started may have removed some samples;
+    /// calling again removes the rest. Which old samples a call removes first is the store's choice.
+    /// </remarks>
+    /// <param name="before">The time the samples removed were taken before, judged against the time each node gave it.</param>
+    /// <param name="maxCount">The most samples to remove, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>How many samples the call removed; fewer than <paramref name="maxCount"/>, possibly none, when no more were that old.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Holds the notification lease for <paramref name="node"/> until the store's time plus
+    /// <paramref name="leaseDuration"/>: takes it, with a new token, when no unexpired one is held, or extends the one the
+    /// node holds, under its token. Extending never shortens it. Reads the store's clock once. Changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The lease is held up to and including its expiry, so it can be taken once the store's time has passed it. The check
+    /// and the write are one atomic step against every other hold, release and lease-checked write, so at no instant of
+    /// the store's clock do two takes hold an unexpired lease. A store never issues the same token twice, also across job
+    /// leases, so a token identifies one take.
+    /// </para>
+    /// <para>
+    /// A lease that has expired is never extended, even while no other node has taken it: its node takes it again, with a
+    /// new token, so a write prepared under the old one can never land. A token other than the last one tells the node
+    /// that its hold was broken. A node whose call failed, though the store made the take, gets that lease from its next
+    /// call. Node ids are unique to each running instance, which this relies on.
+    /// </para>
+    /// </remarks>
+    /// <param name="node">The id of the node that is to hold it.</param>
+    /// <param name="leaseDuration">How long the lease lasts from now, by the store's clock.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The lease the node holds; null, with nothing changed, while another node holds an unexpired one.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="leaseDuration"/> is not positive.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationLease?> HoldNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct);
+
+    /// <summary>
+    /// Ends the notification lease held under the given token, expired or not, so another node can take it at once.
+    /// Changes nothing else.
+    /// </summary>
+    /// <param name="leaseToken">The token of the take being released.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the lease was released; false, with nothing changed, when it is not held under the token.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct);
+
+    /// <summary>Reads the notification lease while it is unexpired, by the store's clock. Changes nothing.</summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The lease; null when none is held, or the one held has expired.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationLease?> GetNotificationLeaseAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Records <paramref name="rules"/> as the notification rules published by the node that holds the notification
+    /// lease under the given token, at the store's time, in place of every rule published before. Checks the lease in
+    /// the same atomic step as the write: while the lease is not held unexpired under the token, nothing changes.
+    /// </summary>
+    /// <param name="leaseToken">The token of the lease the publishing node holds.</param>
+    /// <param name="rules">The rules it evaluates; none when it evaluates none.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the rules were recorded; false, with nothing changed, when the lease is not held under the token.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/>, <paramref name="rules"/> or one of them is null.</exception>
+    /// <exception cref="ArgumentException">A rule is not valid, or two share a name, ignoring case.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> PublishNotificationRulesAsync(string leaseToken, IReadOnlyList<PublishedNotificationRule> rules, CancellationToken ct);
+
+    /// <summary>Reads the notification rules last published, from one consistent state. Changes nothing.</summary>
+    /// <remarks>They stay recorded when their node's lease ends, until a node that takes it publishes its own.</remarks>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The rules, with the node that published them and when; null when no rules were ever published.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct);
 
     /// <summary>
     /// Evaluates a rule for the node that holds the notification lease under the given token: finds what the rule fires
@@ -1953,16 +2000,87 @@ public interface IJobStore : IJobIndex
     Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct);
 
     /// <summary>
-    /// Records, by the store's clock, that the node stopped cleanly, so a rule that watches nodes does not report it lost;
-    /// its next heartbeat (<see cref="RecordHeartbeatAsync"/>) clears the record. Does nothing for a node the store has no
-    /// record of.
+    /// Ends every rule cooldown that has ended: its end is at or before the store's time and no delivery created Pending
+    /// in it is still pending. For each one in which the cap suppressed deliveries it creates one pending digest for the
+    /// rule, due at once, with no attempts and subject <see cref="NotificationDelivery.DigestSubject"/>, saying how many
+    /// the cap suppressed and for which subjects; one in which nothing was capped ends without a digest. Reads the store's
+    /// clock once, and covers every rule, store-wide.
     /// </summary>
-    /// <param name="node">The id of the node that stopped.</param>
+    /// <remarks>
+    /// The lease check, the ends and the digests are one atomic step against every other lease-checked write, so a rule
+    /// cooldown gets at most one digest. A digest is outside every cooldown: it is never suppressed and never counted.
+    /// </remarks>
+    /// <param name="leaseToken">The token of the lease the writing node holds.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a node id every store can keep.</exception>
+    /// <returns>
+    /// The digests created, in the order their rule cooldowns were opened; possibly none. Null, with nothing changed, when
+    /// the lease is not held under the token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task RecordNodeStoppedAsync(string node, CancellationToken ct);
+    Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct);
+
+    /// <summary>
+    /// Creates a pending test delivery for the published notification rule named <paramref name="rule"/>, due at once,
+    /// with subject <c>test</c> and no attempts, at the store's time, unless a pending test delivery for that rule exists:
+    /// then it changes nothing and returns that one. Needs no notification lease, so any node's dashboard can request a
+    /// test; the lease holder sends it. Two calls at once for one rule create at most one delivery. A test delivery is
+    /// outside every cooldown: it opens, holds and counts towards none.
+    /// </summary>
+    /// <param name="rule">The rule's name, exactly as published.</param>
+    /// <param name="node">The id of the requesting node, recorded as the delivery's node.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The pending test delivery, created or found; null, with nothing changed, when no published rule has that name.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="rule"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationDelivery?> RequestNotificationTestAsync(string rule, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the <see cref="NotificationDeliveryState.Pending"/> deliveries that are due, whose
+    /// <see cref="NotificationDelivery.NextAttemptAt"/> is at or before the store's time, earliest due first and then by
+    /// id. Reads the store's clock once and changes nothing.
+    /// </summary>
+    /// <param name="maxCount">The most deliveries to read, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The due deliveries; possibly none.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Writes the state and attempts of a <see cref="NotificationDeliveryState.Pending"/> delivery, at the store's time,
+    /// as written by the node that holds the notification lease under the given token. Checks the lease and that the
+    /// delivery is still pending in the same atomic step as the write: otherwise nothing changes.
+    /// </summary>
+    /// <remarks>
+    /// A delivery that stays pending holds the cooldowns it was created in open. A delivery a rule's firing created
+    /// Pending that is marked <see cref="NotificationDeliveryState.Failed"/> closes its subject's cooldown at once, so the
+    /// next firing for the subject is not suppressed as its duplicate; it still counts towards its rule cooldown's cap.
+    /// </remarks>
+    /// <param name="leaseToken">The token of the lease the writing node holds.</param>
+    /// <param name="update">The change.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The delivery as written; null, with nothing changed, when the lease is not held under the token, or the delivery is
+    /// unknown or no longer pending.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="update"/> or <paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="ArgumentException">The new state is suppressed or not defined, or the attempts are negative.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the latest notification deliveries, newest first by id, of every state or only of <paramref name="state"/>.
+    /// Changes nothing.
+    /// </summary>
+    /// <param name="state">The state to read; null for every state.</param>
+    /// <param name="maxCount">The most deliveries to read, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The deliveries; possibly none.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct);
 
     /// <summary>
     /// Stores a dashboard API key's record, <see cref="ApiKeyState.Active"/>, in the store's namespace: its name, scope,
@@ -2000,6 +2118,18 @@ public interface IJobStore : IJobIndex
     Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct);
 
     /// <summary>
+    /// Reads the dashboard API key of the store's namespace named <paramref name="name"/>, in any state, by its name
+    /// alone: a read whose cost does not grow with the keys stored. Changes nothing.
+    /// </summary>
+    /// <param name="name">The key's name.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The key's record; null when the namespace holds no key with that name.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is not a key name (<see cref="NewApiKey.Name"/>); the message never quotes it.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct);
+
+    /// <summary>
     /// Reads one page of the dashboard API keys of the store's namespace created on one dashboard, in every state: those
     /// whose <see cref="ApiKeyInfo.Dashboard"/> is <paramref name="dashboard"/> exactly and whose name follows
     /// <paramref name="after"/>, ascending by name, compared ordinally, at most <paramref name="maxCount"/> of them.
@@ -2026,18 +2156,6 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<ApiKeyInfo>> GetApiKeyPageAsync(string dashboard, string? after, int maxCount, CancellationToken ct);
 
     /// <summary>
-    /// Reads the dashboard API key of the store's namespace named <paramref name="name"/>, in any state, by its name
-    /// alone: a read whose cost does not grow with the keys stored. Changes nothing.
-    /// </summary>
-    /// <param name="name">The key's name.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The key's record; null when the namespace holds no key with that name.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is not a key name (<see cref="NewApiKey.Name"/>); the message never quotes it.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<ApiKeyInfo?> FindApiKeyByNameAsync(string name, CancellationToken ct);
-
-    /// <summary>
     /// Ends the dashboard API key named <paramref name="name"/> in the store's namespace when it is
     /// <see cref="ApiKeyState.Active"/>, and changes nothing else: it becomes <see cref="ApiKeyState.Revoked"/>, or
     /// <see cref="ApiKeyState.Expired"/> when its expiry is at or before <paramref name="now"/>. Either way the key stays
@@ -2052,59 +2170,6 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentException"><paramref name="name"/> is not a key name (<see cref="NewApiKey.Name"/>); the message never quotes it.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct);
-
-    /// <summary>
-    /// Stores a node's metrics sample in the store's namespace, exactly as given, as one write. A sample with the node and
-    /// <see cref="NodeSample.TakenAt"/>, at the store's time resolution, of one already stored changes nothing, so a
-    /// write that is retried never stores a sample twice. Nothing else changes, so the call costs the same however many
-    /// jobs and samples the store holds.
-    /// </summary>
-    /// <param name="sample">The sample.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="sample"/> or its node is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// The node id is not one every store can keep, or only one of the worker's figures is given (<see cref="NodeSample"/>).
-    /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException">A figure is out of its range (<see cref="NodeSample"/>).</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct);
-
-    /// <summary>
-    /// Reads the metrics samples of the nodes named taken at or after <paramref name="since"/>, ordered by node id, compared
-    /// ordinally, and then by <see cref="NodeSample.TakenAt"/>. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// A node given more than once is read once; one with no sample adds none. A store reads each node's samples through
-    /// what it keeps them by, so the read costs those nodes' samples since <paramref name="since"/>, not every node's; one
-    /// that reads the window of every node and keeps the named nodes' says so in its documentation.
-    /// </remarks>
-    /// <param name="since">The earliest time a sample returned was taken, judged against the time each node gave it.</param>
-    /// <param name="nodes">The ids of the nodes whose samples to read, at most 1000.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The samples, each as written, its time at the store's resolution; empty when there are none.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="nodes"/> is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="nodes"/> holds more than 1000 ids, a null, or an id no store can keep. The message never quotes it.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct);
-
-    /// <summary>
-    /// Removes up to <paramref name="maxCount"/> metrics samples of the store's namespace taken before
-    /// <paramref name="before"/>, and changes nothing else.
-    /// </summary>
-    /// <remarks>
-    /// Callers on any number of nodes at once remove each such sample once, and never one taken at or after
-    /// <paramref name="before"/>. A call that fails or is cancelled after it started may have removed some samples;
-    /// calling again removes the rest. Which old samples a call removes first is the store's choice.
-    /// </remarks>
-    /// <param name="before">The time the samples removed were taken before, judged against the time each node gave it.</param>
-    /// <param name="maxCount">The most samples to remove, at least 1.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>How many samples the call removed; fewer than <paramref name="maxCount"/>, possibly none, when no more were that old.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct);
 
     /// <summary>
     /// Records a dashboard launch in the store's namespace, its fields exactly as given, under a new id greater than the
@@ -2144,69 +2209,4 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct);
-
-    /// <summary>
-    /// Reads one page of the tags in use in the store's namespace, each with how many jobs carry it and how many of those
-    /// succeeded and how many were dead-lettered. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A tag is in use while it has at least one entry in the secondary index under <see cref="IJobIndex.TagIndex"/>, and
-    /// its <see cref="TagSummary.Jobs"/> is that number of entries, the number <see cref="IJobIndex.CountAsync"/> gives.
-    /// The counts are read when the call is made, over the jobs still stored, so deletion and retention lower them; a
-    /// "key:value" tag is listed as the one tag it is.
-    /// </para>
-    /// <para>
-    /// The page holds the tags after <see cref="TagSummaryPage.After"/>, at most <see cref="TagSummaryPage.Size"/> of them,
-    /// in the store's own order, the same for every page and strict, so no two tags compare equal in it; stores need not
-    /// agree with each other, as for <see cref="IJobIndex.QueryAsync"/>. A store reads each tag's counts from one
-    /// consistent state where it can; one that reads them in several steps, so a job that changes state meanwhile may be
-    /// counted by its state before or after, says so in its documentation. While a caller pages through, a tag in use the
-    /// whole time is returned exactly once; one that comes into or goes out of use meanwhile may or may not be.
-    /// </para>
-    /// </remarks>
-    /// <param name="page">Which page to read: the first, or the one after the <see cref="TagSummaryList.Next"/> of the page before.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>
-    /// The page's tags, and the cursor of the next page, null when no tag follows; no tags when none follows the cursor.
-    /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="page"/> is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// The page's <see cref="TagSummaryPage.After"/> is not a cursor the store gives. The message never quotes it.
-    /// </exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct);
-
-    /// <summary>
-    /// Reads the throttle keys after <paramref name="after"/>, ascending by key (ordinal), each with its settings, the
-    /// jobs holding it and the jobs waiting for it. Changes nothing.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The keys listed are every key with a concurrency Max or a rate limit, as <see cref="GetThrottlesAsync"/> reads
-    /// them, and every concurrency key that a <see cref="JobState.Processing"/> job of any namespace holds. Settings and
-    /// <see cref="ThrottleKeyState.Running"/> are shared by every namespace, as throttles are;
-    /// <see cref="ThrottleKeyState.Holders"/>, <see cref="ThrottleKeyState.Waiting"/> and
-    /// <see cref="ThrottleKeyState.WaitingSince"/> are the store namespace's. A concurrency key with neither a setting nor
-    /// a holder is not listed, however many jobs wait for it.
-    /// </para>
-    /// <para>
-    /// A store reads each key from one consistent state where it can; one that reads it in several steps says so in its
-    /// documentation. A store that passes over the jobs other sessions lock at that moment, so that a key held only by
-    /// such a job can be missing from one read and <see cref="ThrottleKeyState.Running"/> can count fewer jobs than hold
-    /// the key, says so in its documentation. While a caller pages through, passing the last key of each page as
-    /// <paramref name="after"/>, a key listed the whole time is returned exactly once; one that comes or goes meanwhile
-    /// may or may not be. A store may count <see cref="ThrottleKeyState.Waiting"/> and find
-    /// <see cref="ThrottleKeyState.WaitingSince"/> among only the namespace's 10,000 longest-waiting enqueued jobs; one
-    /// that does says so in its documentation.
-    /// </para>
-    /// </remarks>
-    /// <param name="after">The key the page starts after, or null for the first page. It need not be listed.</param>
-    /// <param name="maxCount">The most keys to read, 1 to 1000.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The keys; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
-    /// <exception cref="ArgumentException"><paramref name="after"/> is not a key every store can keep (see <see cref="NewJob"/>).</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct);
 }
