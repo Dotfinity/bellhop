@@ -5,17 +5,17 @@ namespace Bellhop.Tests.Conformance;
 
 /// <summary>
 /// A store whose revoke ignores the state, as an update by name alone does: it marks the named key revoked whatever state
-/// it is in, an expired one included, and answers revoked whenever the key exists, so a second revocation, or one that
-/// races the mark of an expiry, answers revoked too.
+/// it is in, an expired one included, and answers revoked whenever the key exists, so a second revocation answers
+/// revoked too.
 /// </summary>
 internal sealed class StatelessRevokeStore(IJobStore inner) : ForwardingJobStore(inner)
 {
     // The keys the inner store kept revoked or expired that this store overwrote: their reads show them revoked.
     private readonly ConcurrentDictionary<string, bool> _overwritten = new(StringComparer.Ordinal);
 
-    public override async Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    public override async Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct)
     {
-        var outcome = await base.RevokeApiKeyAsync(name, ct);
+        var outcome = await base.RevokeApiKeyAsync(name, now, ct);
         if (outcome != ApiKeyRevocationOutcome.NotActive)
         {
             return outcome;

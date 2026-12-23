@@ -211,7 +211,7 @@ internal static class InventoryCases
             MaxSteps = 1_600,
         },
 
-        // The API keys page, its revoke action, a request with a key, and the keys' expiry.
+        // The API keys page, its revoke action and a request with a key.
         new("keys page", _ => Statement(Sql.GetApiKeyPage, ("dashboard", "/jobs"), ("after", null), ("max_count", 101))) { Returns = 101, MaxSteps = 2_000 },
         new("keys page, later", _ => Statement(Sql.GetApiKeyPage, ("dashboard", "/jobs"), ("after", "key-0300"), ("max_count", 101))) { Returns = 101, MaxSteps = 2_000 },
         new("key by name", _ => Statement(Sql.FindApiKeyByName, ("name", "key-0302"))) { Returns = 1, MaxSteps = 200 },
@@ -221,15 +221,6 @@ internal static class InventoryCases
                 "SELECT key_hash FROM \"bellhop_api_keys\" WHERE namespace = 'default' AND name = 'key-0302' AND dashboard = '/jobs'")))[0];
             return new InventoryStatement(Sql.FindApiKey, Values(("key_hash", hash)));
         }) { Returns = 1, MaxSteps = 200 },
-
-        // The seed's active keys already due, which the dashboard's keys page expires for good when another test reads it:
-        // made active again in the case's transaction.
-        new("key expiry", async scope =>
-        {
-            await scope.ExecuteAsync(new InventoryStatement(
-                "UPDATE \"bellhop_api_keys\" SET state = 0 WHERE namespace = 'default' AND name IN ('key-0002', 'key-0152', 'key-0302', 'key-0452', 'key-0002-other', 'key-0152-other', 'key-0302-other', 'key-0452-other')"));
-            return new InventoryStatement(Sql.ExpireApiKeys, Values(("expire_until", scope.Anchor.UtcTicks)));
-        }) { Returns = 8, MaxSteps = 400 },
     ];
 
     /// <summary>A job id as the store presents it: its identity value as 19 digits.</summary>

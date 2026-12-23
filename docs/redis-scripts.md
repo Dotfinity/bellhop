@@ -10,7 +10,7 @@ ARGV[1] is the time of the store call, read with one TIME from the server that r
 
 The exceptions are times the store contract has a node give:
 
-- The dashboard API keys' times come from the calling node, as that node's clock decides whether a key authenticates. `create-api-key` stores the creation and expiry it is given, and `expire-api-keys` judges the expiries by the time it is given in ARGV[2], each still with the call's time in ARGV[1].
+- The dashboard API keys' times come from the calling node, as that node's clock decides whether a key authenticates. `create-api-key` stores the creation and expiry it is given, and `revoke-api-key` judges the expiry by the time it is given in ARGV[3], each still with the call's time in ARGV[1].
 - The node samples carry the times their nodes took them. `write-node-sample` stores the time it is given as its score, and `remove-node-samples` judges the samples by the time it is given in ARGV[2].
 - `record-launch` stores the launch time it is given, inside a record it never reads.
 
@@ -276,7 +276,6 @@ Some loops are bounded by what one job, one batch or one call holds instead, as 
 - An evaluation of an alert rule fires at most MaxFirings (up to 1,000) events or lost nodes of each kind it reads and the condition's subjects the store read.
 - A digest pass removes the capped subjects of each rule cooldown it ends.
 - `mark-unroutable` compares every live node of the namespace the store read, which the deployment's nodes bound.
-- `expire-api-keys` marks every Active dashboard API key of the namespace whose expiry has come. It reads them with ZRANGEBYSCORE without LIMIT, as the contract makes the marking one step. The keys operators created bound the read.
 - `page-names` searches a set of names in as many steps as the count of its members has bits, each comparing the cursor with one name byte by byte.
 - `record-launch` finds the launches past the newest it keeps with one ZRANGE whose LIMIT offset is the number it keeps, at most 10,000, and removes them with one ZREMRANGEBYSCORE. That is one launch when every call keeps the same number, and at most the 10,000 a call may keep when a call keeps fewer than the one before.
 

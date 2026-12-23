@@ -30,7 +30,6 @@ internal sealed record InventoryCommands(IReadOnlyList<MonitorLine> Lines, IRead
         (KeyOf(@"\{_shared\}:store"), "the store hash, one field"),
         (KeyOf(@"\{_shared\}\{[^}]+\}:(generation|reset)"), "the namespace's generation marker and reset record, a few fields"),
         (KeyOf(@"\{_shared\}\{[^}]+\}:job:[^:]+(:entries|:history|:log|:continuations)?"), "one job's hash, index entries, transitions, captured log (CapturedLogLimit) or waiting continuations"),
-        (KeyOf(@"\{_shared\}\{[^}]+\}:api-keys:expiring"), "the dashboard API keys past their expiry, which the read marks Expired and takes out: of the keys operators created"),
         (KeyOf(@"\{_shared\}\{[^}]+\}:batch:[^:]+(:members|:continuations)?"), "one batch, its members and continuations, which its removal takes as one step"),
         (KeyOf(@"\{_shared\}\{[^}]+\}:node:.+"), "one node's record"),
         (KeyOf(@"\{_shared\}\{[^}]+\}:recurring:[^:]+(:outcome)?"), "one recurring job's definition or last outcome"),

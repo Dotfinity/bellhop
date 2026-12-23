@@ -898,9 +898,7 @@ public sealed class EnqueueTests
 
         public Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct) => _inner.FindApiKeyAsync(keyHash, ct);
 
-        public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) => _inner.RevokeApiKeyAsync(name, ct);
-
-        public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => _inner.ExpireApiKeysAsync(now, ct);
+        public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct) => _inner.RevokeApiKeyAsync(name, now, ct);
 
         public Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct) => _inner.WriteNodeSampleAsync(sample, ct);
 

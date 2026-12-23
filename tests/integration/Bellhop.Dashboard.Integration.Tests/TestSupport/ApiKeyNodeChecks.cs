@@ -56,9 +56,8 @@ internal static class ApiKeyNodeChecks
         (await AccessAsync(a, fromB)).Status.Should().Be(HttpStatusCode.Unauthorized, "a key revoked on B is refused on A");
 
         clock.Advance(expiry - clock.GetUtcNow());
-        (await AccessAsync(b, hourly)).Status.Should().Be(HttpStatusCode.Unauthorized, "a key past its expiry is refused on B before any node marked it");
-        (await ListAsync(a)).Should().Contain(("hourly", "expired"), "A marks it when its list is read");
-        (await AccessAsync(b, hourly)).Status.Should().Be(HttpStatusCode.Unauthorized, "and once A marked it");
+        (await AccessAsync(b, hourly)).Status.Should().Be(HttpStatusCode.Unauthorized, "a key past its expiry is refused on B");
+        (await ListAsync(a)).Should().Contain(("hourly", "expired"), "A lists it as expired");
         (await ListAsync(b)).Should().Equal(("ci", "active"), ("from-b", "revoked"), ("hourly", "expired"), ("leaving", "revoked"), ("reports", "active"));
 
         (await AccessAsync(a, reports)).Status.Should().Be(HttpStatusCode.OK, "the other keys still authenticate on both");

@@ -299,9 +299,7 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct) => Task.FromResult<ApiKeyInfo?>(null);
 
-    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) => Task.FromResult(ApiKeyRevocationOutcome.NotFound);
-
-    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => Task.FromResult(0);
+    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct) => Task.FromResult(ApiKeyRevocationOutcome.NotFound);
 
     public Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct) => Task.CompletedTask;
 

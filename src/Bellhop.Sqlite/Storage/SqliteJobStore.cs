@@ -1805,7 +1805,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// One write transaction: an update of the key only while it is active, then, when it changed no row, a read of
     /// whether the key exists, which no other write can change in between.
     /// </remarks>
-    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct)
     {
         NewApiKey.RequireName(name, nameof(name));
         ct.ThrowIfCancellationRequested();
@@ -1814,6 +1814,9 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             await using (var revoke = scope.Command(_sql.RevokeApiKey))
             {
                 Add(revoke.Parameters, "name", SqliteType.Text, name);
+
+                // The statement's own @now is the store's clock; the expiry is judged by the caller's.
+                AddTime(revoke.Parameters, "revoked_at", now);
                 if (await revoke.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1)
                 {
                     return ApiKeyRevocationOutcome.Revoked;
@@ -1825,20 +1828,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             return await ReadSingleAsync(exists, static r => r.GetBoolean(0), ct).ConfigureAwait(false)
                 ? ApiKeyRevocationOutcome.NotActive
                 : ApiKeyRevocationOutcome.NotFound;
-        }, ct);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>One update in a write transaction.</remarks>
-    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        return WriteAsync(async scope =>
-        {
-            // The statement's own @now is the store's clock; the expiries are judged by the caller's.
-            await using var command = scope.Command(_sql.ExpireApiKeys);
-            AddTime(command.Parameters, "expire_until", now);
-            return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }, ct);
     }
 

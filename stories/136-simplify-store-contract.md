@@ -70,3 +70,12 @@ Status: in progress
    through one script, and each SQL store repeated the transaction, the lock and the skips. The add now answers the job as
    stored, with its version. The message for a name another namespace holds is written once, not five times. An add of an
    invalid job names the parameter `write`.
+6. **`ExpireApiKeysAsync` is gone: a key is expired once its date has passed (`ApiKeyInfo.StateAt`).** Requests already decided so;
+   the mark only fed the key list, and reading the list wrote to the store.
+   - `RevokeApiKeyAsync` takes the calling node's time, so a key past its expiry is still never recorded as revoked. One atomic
+     step decides, where the dashboard made two calls.
+   - A key an earlier release marked Expired still reads as expired. An earlier release running beside this one still marks.
+   - Expiry is no longer final when a node's clock is set back: the list then shows the key active again, as requests with a
+     key nobody had listed since its expiry always did.
+   - The SQL index `api_keys_expiring` has no reader left. Removing it needs a migration, so it waits for the next one. Redis
+     lost its one script that read a set without a limit; the revoke reads the expiry from `api-keys:expiring`.

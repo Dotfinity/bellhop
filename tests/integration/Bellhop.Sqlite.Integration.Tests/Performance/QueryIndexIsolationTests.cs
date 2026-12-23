@@ -35,7 +35,6 @@ public sealed partial class QueryIndexIsolationTests
         nameof(SqliteStoreSql.GetLatestHeartbeat),
         nameof(SqliteStoreSql.GetRecurringJobs),
         nameof(SqliteStoreSql.GetApiKeyPage),
-        nameof(SqliteStoreSql.ExpireApiKeys),
     ];
 
     private static readonly string[] _statementWords = ["SELECT", "INSERT", "UPDATE", "DELETE", "WITH"];

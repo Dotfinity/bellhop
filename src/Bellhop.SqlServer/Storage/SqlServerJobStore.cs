@@ -2131,7 +2131,7 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// One conditional update decides, so of concurrent revocations exactly one changes the key; when it changed nothing,
     /// a read in the same round trip tells a key that is not active from one that is not there.
     /// </remarks>
-    public async Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    public async Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct)
     {
         NewApiKey.RequireName(name, nameof(name));
         ct.ThrowIfCancellationRequested();
@@ -2142,29 +2142,10 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 await using var command = Command(_sql.RevokeApiKey, connection);
                 Add(command.Parameters, "name", SqlDbType.NVarChar, name, NewApiKey.MaxNameLength);
+                AddTime(command.Parameters, "now", now);
                 return await command.ExecuteScalarOrCancelAsync(ct).ConfigureAwait(false) is int outcome
                     ? (ApiKeyRevocationOutcome)outcome
                     : throw NoRow();
-            },
-            ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
-    /// One update: the due keys are found through the index of active keys by expiry, and each is marked by its primary
-    /// key while it is active, so concurrent calls and revocations change each key once.
-    /// </remarks>
-    public async Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        return await OnConnectionAsync(
-            "API key expiry",
-            async connection =>
-            {
-                await using var command = Command(_sql.ExpireApiKeys, connection);
-                AddTime(command.Parameters, "now", now);
-                return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }

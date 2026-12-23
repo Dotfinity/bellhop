@@ -206,9 +206,7 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
 
     public Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct) => inner.FindApiKeyAsync(keyHash, ct);
 
-    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) => inner.RevokeApiKeyAsync(name, ct);
-
-    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => inner.ExpireApiKeysAsync(now, ct);
+    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct) => inner.RevokeApiKeyAsync(name, now, ct);
 
     public Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct) => inner.WriteNodeSampleAsync(sample, ct);
 

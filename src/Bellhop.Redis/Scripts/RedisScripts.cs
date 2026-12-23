@@ -166,9 +166,6 @@ internal static class RedisScripts
     /// <summary>Marks an Active dashboard API key Revoked.</summary>
     public static RedisScript RevokeApiKey { get; } = Load("revoke-api-key");
 
-    /// <summary>Marks Expired every Active dashboard API key whose expiry has come.</summary>
-    public static RedisScript ExpireApiKeys { get; } = Load("expire-api-keys");
-
     /// <summary>Stores a node sample's record unless the namespace holds one of its node and time.</summary>
     public static RedisScript WriteNodeSample { get; } = Load("write-node-sample");
 
@@ -187,7 +184,7 @@ internal static class RedisScripts
         MigrateLayout, ReleaseMigrationLock, RestoreLayout, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
         SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses, NotificationLease, PublishNotificationRules,
-        WriteNotificationDelivery, EvaluateNotificationRule, Generation, ResetRecord, RecreateRun, CreateApiKey, RevokeApiKey, ExpireApiKeys,
+        WriteNotificationDelivery, EvaluateNotificationRule, Generation, ResetRecord, RecreateRun, CreateApiKey, RevokeApiKey,
         WriteNodeSample, RemoveNodeSamples, RecordLaunch, PageNames,
     ];
 

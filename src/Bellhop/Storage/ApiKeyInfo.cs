@@ -27,6 +27,11 @@ public sealed class ApiKeyInfo
     /// <summary>Gets when the key stops authenticating, at the store's time resolution; null for a key that never expires.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 
-    /// <summary>Gets where the key is in its life, as the store last recorded it. An active key past its expiry does not authenticate.</summary>
+    /// <summary>Gets the state the store keeps. It does not change when the expiry passes; <see cref="StateAt"/> tells.</summary>
     public required ApiKeyState State { get; init; }
+
+    /// <summary>The key's state at <paramref name="now"/>: <see cref="ApiKeyState.Expired"/> for an active key from its expiry on.</summary>
+    /// <param name="now">The time to judge the expiry by.</param>
+    /// <returns>The state.</returns>
+    public ApiKeyState StateAt(DateTimeOffset now) => State == ApiKeyState.Active && ExpiresAt <= now ? ApiKeyState.Expired : State;
 }

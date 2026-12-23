@@ -66,11 +66,6 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
 
         await reads.ServeAsync(context, async (store, ct) =>
         {
-            // Marked by whichever node serves the list, so a deployment without a worker lists them too. Whether a key
-            // authenticates is decided from its expiry on every request, never from this mark.
-            var now = time.GetUtcNow();
-            await reads.ReadAsync(c => store.ExpireApiKeysAsync(now, c), ct).ConfigureAwait(false);
-
             // One more than the page holds, which says whether another page follows. The store reads this dashboard's
             // keys alone, and they are filtered again here, as a third party's store may not: one that ignored the
             // dashboard ends the list early, but neither the page nor its next names another dashboard's key.
@@ -80,6 +75,7 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
                 ct).ConfigureAwait(false);
             var keys = read.Where(IsThisDashboards).ToList();
             var page = keys.Take(PageSize).ToList();
+            var now = time.GetUtcNow();
             await reads.RespondAsync(context, writer =>
             {
                 writer.WriteStartObject();
@@ -88,7 +84,7 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
                 foreach (var key in page)
                 {
                     writer.WriteStartObject();
-                    WriteRecord(writer, key.Name, key.Scope, key.State, key.CreatedBy, key.CreatedAt, key.ExpiresAt);
+                    WriteRecord(writer, key.Name, key.Scope, key.StateAt(now), key.CreatedBy, key.CreatedAt, key.ExpiresAt);
                     writer.WriteEndObject();
                 }
 
@@ -149,9 +145,7 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
                             throw new DashboardActionRefusedException(StatusCodes.Status404NotFound, "NotFound", UnknownKey);
                         }
 
-                        // Marked first, so a key already past its expiry is recorded as expired, not as revoked.
-                        await store.ExpireApiKeysAsync(time.GetUtcNow(), ct).ConfigureAwait(false);
-                        var changed = await store.RevokeApiKeyAsync(name, ct).ConfigureAwait(false) switch
+                        var changed = await store.RevokeApiKeyAsync(name, time.GetUtcNow(), ct).ConfigureAwait(false) switch
                         {
                             ApiKeyRevocationOutcome.Revoked => true,
                             ApiKeyRevocationOutcome.NotActive => false,

@@ -8,14 +8,14 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// <summary>
 /// Dashboard API key records checked the same way on every store: each store's tests call these with a store of its own,
 /// empty and with its schema in place. A name and a hash are each held by one key of the namespace, whatever its state;
-/// revoke and expire move only an active key, each in one atomic step; a revoked or expired key stays so; a record reads
+/// revoke moves only an active key, in one atomic step; a revoked or expired key stays so; a record reads
 /// back exactly as created, its times at the store's resolution; and the dashboard a key was created on is kept exactly
 /// and is no part of either uniqueness.
 /// </summary>
 /// <remarks>
 /// The times a check gives are whole seconds, or whole steps of the store's time resolution, after
-/// <see cref="ConformanceTime.Start"/>, unless it checks how a time is kept. The store's own clock plays no part: the
-/// expiries are judged by the time each expire call is given.
+/// <see cref="ConformanceTime.Start"/>, unless it checks how a time is kept. The store's own clock plays no part: an
+/// expiry is judged by the time the revoke is given.
 /// </remarks>
 internal static class ApiKeyStoreChecks
 {
@@ -31,8 +31,8 @@ internal static class ApiKeyStoreChecks
     /// <summary>The moves of the random run, each of which it must make often enough to test it.</summary>
     public static readonly IReadOnlyList<string> Moves =
     [
-        "create stored", "create refused", "revoke revoked", "revoke not active", "revoke not found", "expire marked",
-        "expire marked none", "find found", "find nothing",
+        "create stored", "create refused", "revoke revoked", "revoke not active", "revoke expired", "revoke not found",
+        "time moved", "find found", "find nothing",
     ];
 
     /// <summary>The dashboards the random run creates keys on.</summary>
@@ -121,18 +121,12 @@ internal static class ApiKeyStoreChecks
 
         foreach (var name in new[] { "a_b", "b" })
         {
-            (await store.RevokeApiKeyAsync(name, Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked, name);
+            (await store.RevokeApiKeyAsync(name, _at, Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked, name);
             expected[name] = Stored(created.Single(k => k.Name == name), ApiKeyState.Revoked);
         }
 
-        (await store.ExpireApiKeysAsync(_at.AddHours(1), Ct)).Should().Be(3, "ab, a0 and a-b are active and expire then");
-        foreach (var name in new[] { "ab", "a0", "a-b" })
-        {
-            expected[name] = Stored(created.Single(k => k.Name == name), ApiKeyState.Expired);
-        }
-
         var listed = await store.AllApiKeysAsync(Ct);
-        listed.Select(k => k.Name).Should().Equal(["a-b", "a.b", "a0", "a_b", "ab", "b", "z"], "every key is listed, active, revoked or expired, ordered by name ordinally");
+        listed.Select(k => k.Name).Should().Equal(["a-b", "a.b", "a0", "a_b", "ab", "b", "z"], "every key is listed, active or revoked, ordered by name ordinally");
         ShouldMatchAll(listed, [.. expected.Values], resolution, "the keys in every state");
     }
 
@@ -146,9 +140,8 @@ internal static class ApiKeyStoreChecks
             (await store.CreateApiKeyAsync(key, Ct)).Should().BeTrue(key.Name);
         }
 
-        (await store.RevokeApiKeyAsync(revoked.Name, Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
-        (await store.ExpireApiKeysAsync(_at.AddHours(1), Ct)).Should().Be(1, "only the key named expired is active and expires then");
-        ApiKeyInfo[] expected = [Stored(active), Stored(expired, ApiKeyState.Expired), Stored(revoked, ApiKeyState.Revoked)];
+        (await store.RevokeApiKeyAsync(revoked.Name, _at, Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
+        ApiKeyInfo[] expected = [Stored(active), Stored(expired), Stored(revoked, ApiKeyState.Revoked)];
 
         var later = _at.AddDays(2);
         foreach (var holder in new[] { active, revoked, expired })
@@ -197,7 +190,7 @@ internal static class ApiKeyStoreChecks
 
         foreach (var (kind, name, thrown) in InvalidNames())
         {
-            var exception = (await FluentActions.Awaiting(() => store.RevokeApiKeyAsync(name!, Ct)).Should().ThrowAsync<ArgumentException>("a revoke of {0} is refused", kind)).Which;
+            var exception = (await FluentActions.Awaiting(() => store.RevokeApiKeyAsync(name!, _at, Ct)).Should().ThrowAsync<ArgumentException>("a revoke of {0} is refused", kind)).Which;
             exception.Should().BeOfType(thrown, "a revoke of {0} is refused with the documented exception", kind);
             exception.ParamName.Should().Be("name", kind);
             NotQuoted(exception, Marker, kind);
@@ -209,22 +202,22 @@ internal static class ApiKeyStoreChecks
         await FluentActions.Awaiting(() => store.CreateApiKeyAsync(fresh, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.FindApiKeyAsync(valid.KeyHash, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.AllApiKeysAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.RevokeApiKeyAsync(valid.Name, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.ExpireApiKeysAsync(_at.AddDays(2), cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.RevokeApiKeyAsync(valid.Name, _at, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         ShouldMatchAll(await store.AllApiKeysAsync(Ct), [Stored(valid)], resolution, "the one valid key, after every refused or cancelled call");
         (await store.FindApiKeyAsync(fresh.KeyHash, Ct)).Should().BeNull("a cancelled create stores nothing");
     }
 
-    public static async Task Revoke_MakesOnlyAnActiveKeyRevoked_WhateverItsExpiry_AndARevokedExpiredOrUnknownKeyStaysAsItWasAsync(IJobStore store, TimeSpan resolution)
+    public static async Task Revoke_MakesOnlyAKeyActiveThenRevoked_AndARevokedExpiredOrUnknownKeyStaysAsItWasAsync(IJobStore store, TimeSpan resolution)
     {
-        // Lapsed expired before any store's clock, and is not marked yet: an active key, which revoke takes whatever its expiry.
+        var now = _at.AddHours(1);
         NewApiKey[] keys =
         [
             Key("never", scope: ApiKeyScope.Operate),
             Key("later", expiresAt: _at.AddDays(30)),
-            Key("due", scope: ApiKeyScope.Operate, expiresAt: _at.AddHours(1)),
-            Key("lapsed", createdAt: _at.AddDays(-2), expiresAt: _at.AddDays(-1)),
+            Key("past", scope: ApiKeyScope.Operate, expiresAt: now - resolution),
+            Key("exact", expiresAt: now),
+            Key("after", expiresAt: now + resolution),
         ];
         var expected = new Dictionary<string, ApiKeyInfo>(StringComparer.Ordinal);
         foreach (var key in keys)
@@ -233,9 +226,9 @@ internal static class ApiKeyStoreChecks
             expected[key.Name] = Stored(key);
         }
 
-        async Task RevokeAsync(string name, ApiKeyRevocationOutcome outcome, string because)
+        async Task RevokeAsync(string name, DateTimeOffset at, ApiKeyRevocationOutcome outcome, string because)
         {
-            (await store.RevokeApiKeyAsync(name, Ct)).Should().Be(outcome, because);
+            (await store.RevokeApiKeyAsync(name, at, Ct)).Should().Be(outcome, because);
             if (outcome == ApiKeyRevocationOutcome.Revoked)
             {
                 expected[name] = Stored(keys.Single(k => k.Name == name), ApiKeyState.Revoked);
@@ -244,60 +237,18 @@ internal static class ApiKeyStoreChecks
             ShouldMatchAll(await store.AllApiKeysAsync(Ct), [.. expected.Values], resolution, $"the keys after: {because}");
         }
 
-        await RevokeAsync("later", ApiKeyRevocationOutcome.Revoked, "an active key is revoked, and no other key changes");
-        await RevokeAsync("later", ApiKeyRevocationOutcome.NotActive, "a revoked key is not active, and stays revoked");
-        await RevokeAsync("missing", ApiKeyRevocationOutcome.NotFound, "no key has the name");
-        await RevokeAsync("lapsed", ApiKeyRevocationOutcome.Revoked, "an active key is revoked whatever its expiry");
-
-        (await store.ExpireApiKeysAsync(_at.AddHours(1), Ct)).Should().Be(1, "of the active keys only due has expired then; lapsed and later are revoked");
-        expected["due"] = Stored(keys.Single(k => k.Name == "due"), ApiKeyState.Expired);
-        await RevokeAsync("due", ApiKeyRevocationOutcome.NotActive, "an expired key is not active, and stays expired");
-
-        (await store.ExpireApiKeysAsync(_at.AddYears(100), Ct)).Should().Be(0, "a revoked key is never marked expired, and never has no expiry to pass");
-        ShouldMatchAll(await store.AllApiKeysAsync(Ct), [.. expected.Values], resolution, "the keys once every expiry has passed");
-        await RevokeAsync("never", ApiKeyRevocationOutcome.Revoked, "an active key that never expires is revoked");
-    }
-
-    public static async Task Expire_MarksExactlyTheActiveKeysExpiredByThen_NeverOneThatNeverExpiresOrIsRevoked_AndCountsThemAsync(IJobStore store, TimeSpan resolution)
-    {
-        var expiry = _at.AddHours(2);
-        NewApiKey[] keys =
-        [
-            Key("past", expiresAt: _at.AddHours(1)),
-            Key("exact", scope: ApiKeyScope.Operate, expiresAt: expiry),
-            Key("after", expiresAt: expiry + resolution),
-            Key("later", expiresAt: _at.AddDays(1)),
-            Key("never", scope: ApiKeyScope.Operate),
-            Key("revoked", expiresAt: _at.AddHours(1)),
-        ];
-        var expected = new Dictionary<string, ApiKeyInfo>(StringComparer.Ordinal);
-        foreach (var key in keys)
-        {
-            (await store.CreateApiKeyAsync(key, Ct)).Should().BeTrue(key.Name);
-            expected[key.Name] = Stored(key);
-        }
-
-        async Task ExpireAsync(DateTimeOffset now, int count, string because, params string[] marked)
-        {
-            (await store.ExpireApiKeysAsync(now, Ct)).Should().Be(count, because);
-            foreach (var name in marked)
-            {
-                expected[name] = Stored(keys.Single(k => k.Name == name), ApiKeyState.Expired);
-            }
-
-            ShouldMatchAll(await store.AllApiKeysAsync(Ct), [.. expected.Values], resolution, $"the keys after: {because}");
-        }
-
-        await ExpireAsync(_at, 0, "no key has expired at its creation");
-        (await store.RevokeApiKeyAsync("revoked", Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
-        expected["revoked"] = Stored(keys.Single(k => k.Name == "revoked"), ApiKeyState.Revoked);
+        await RevokeAsync("later", now, ApiKeyRevocationOutcome.Revoked, "an active key is revoked, and no other key changes");
+        await RevokeAsync("later", now, ApiKeyRevocationOutcome.NotActive, "a revoked key is not active, and stays revoked");
+        await RevokeAsync("later", now.AddYears(100), ApiKeyRevocationOutcome.NotActive, "a revoked key stays revoked once its expiry has passed");
+        await RevokeAsync("missing", now, ApiKeyRevocationOutcome.NotFound, "no key has the name");
+        await RevokeAsync("past", now, ApiKeyRevocationOutcome.NotActive, "a key past its expiry has expired, and is not recorded as revoked");
 
         // The same instant in another offset: expiries are compared as instants.
-        await ExpireAsync(expiry.ToOffset(TimeSpan.FromHours(3)), 2, "past has expired, and exact expires at that very instant; the revoked key is not marked", "past", "exact");
-        await ExpireAsync(expiry, 0, "a second run with the same time finds no active key expired since");
-        await ExpireAsync(expiry + resolution, 1, "one resolution step later, after has expired too", "after");
-        await ExpireAsync(_at.AddYears(100), 1, "later expires too, while never never does and revoked stays revoked", "later");
-        await ExpireAsync(_at.AddYears(100), 0, "every key that can expire is marked already");
+        await RevokeAsync("exact", now.ToOffset(TimeSpan.FromHours(3)), ApiKeyRevocationOutcome.NotActive, "a key expires at the very instant of its expiry");
+        await RevokeAsync("after", now, ApiKeyRevocationOutcome.Revoked, "a key is active until one resolution step before its expiry");
+        await RevokeAsync("never", now.AddYears(100), ApiKeyRevocationOutcome.Revoked, "a key that never expires is active however late");
+        (await store.AllApiKeysAsync(Ct)).Select(k => (k.Name, k.StateAt(now))).Should().Equal(
+            ("after", ApiKeyState.Revoked), ("exact", ApiKeyState.Expired), ("later", ApiKeyState.Revoked), ("never", ApiKeyState.Revoked), ("past", ApiKeyState.Expired));
     }
 
     public static async Task CreatesAtOnceWithOneNameOrOneHash_StoreExactlyOneKeyAsync(IReadOnlyList<IJobStore> nodes, int callers, int rounds)
@@ -338,7 +289,7 @@ internal static class ApiKeyStoreChecks
             var key = Key($"revoked-{round}", expiresAt: _at.AddDays(1));
             (await store.CreateApiKeyAsync(key, Ct)).Should().BeTrue();
 
-            var answers = await RaceGate.RunAsync(callers, c => nodes[c % nodes.Count].RevokeApiKeyAsync(key.Name, Ct));
+            var answers = await RaceGate.RunAsync(callers, c => nodes[c % nodes.Count].RevokeApiKeyAsync(key.Name, _at, Ct));
 
             answers.Where(a => a == ApiKeyRevocationOutcome.Revoked).Should().ContainSingle("round {0}: exactly one revocation finds the key active", round);
             answers.Where(a => a != ApiKeyRevocationOutcome.Revoked).Should()
@@ -347,49 +298,14 @@ internal static class ApiKeyStoreChecks
         }
     }
 
-    public static async Task RevokesRacingAnExpire_LeaveTheKeyRevokedOrExpired_AsExactlyOneCallAnsweredAsync(IReadOnlyList<IJobStore> nodes, int callers, int rounds)
-    {
-        var store = nodes[0];
-        var now = _at.AddHours(2);
-        var ends = new Dictionary<ApiKeyState, int>();
-        for (var round = 0; round < rounds; round++)
-        {
-            // Every earlier round's key is revoked or expired already, so a mark counts only this round's.
-            var key = Key($"lapsing-{round}", expiresAt: _at.AddHours(1));
-            (await store.CreateApiKeyAsync(key, Ct)).Should().BeTrue();
-
-            var answers = await RaceGate.RunAsync(
-                callers,
-                async c =>
-                {
-                    var on = nodes[c % nodes.Count];
-                    return c % 2 == 0
-                        ? (Revoke: (ApiKeyRevocationOutcome?)await on.RevokeApiKeyAsync(key.Name, Ct), Marked: 0)
-                        : (Revoke: null, Marked: await on.ExpireApiKeysAsync(now, Ct));
-                });
-
-            var revoked = answers.Count(a => a.Revoke == ApiKeyRevocationOutcome.Revoked);
-            var marked = answers.Sum(a => a.Marked);
-            (revoked + marked).Should().Be(1, "round {0}: exactly one call moves the active key, a revocation or a mark ({1} revoked, {2} marked)", round, revoked, marked);
-            answers.Where(a => a.Revoke is { } outcome && outcome != ApiKeyRevocationOutcome.Revoked).Should()
-                .OnlyContain(a => a.Revoke == ApiKeyRevocationOutcome.NotActive, "round {0}: every other revocation finds the key revoked or expired", round);
-            var state = (await store.FindApiKeyAsync(key.KeyHash, Ct))!.State;
-            state.Should().Be(revoked == 1 ? ApiKeyState.Revoked : ApiKeyState.Expired, "round {0}: the key ends as the call that moved it answered", round);
-            ends[state] = ends.GetValueOrDefault(state) + 1;
-        }
-
-        TestContext.Current.SendDiagnosticMessage($"Revokes racing an expire ended {string.Join(", ", ends.Select(e => $"{e.Key} {e.Value} times"))}.");
-    }
-
-    public static async Task AKeyOfA_IsNotFoundListedRevocableOrExpiredFromB_AndBMayHoldItsNameAndHashAsync(IJobStore a, IJobStore b, TimeSpan resolution)
+    public static async Task AKeyOfA_IsNotFoundListedOrRevocableFromB_AndBMayHoldItsNameAndHashAsync(IJobStore a, IJobStore b, TimeSpan resolution)
     {
         var ofA = Key("deploy", scope: ApiKeyScope.Operate, expiresAt: _at.AddHours(1));
         (await a.CreateApiKeyAsync(ofA, Ct)).Should().BeTrue();
 
         (await b.FindApiKeyAsync(ofA.KeyHash, Ct)).Should().BeNull("B holds no key of A");
         (await b.AllApiKeysAsync(Ct)).Should().BeEmpty("B lists no key of A");
-        (await b.RevokeApiKeyAsync(ofA.Name, Ct)).Should().Be(ApiKeyRevocationOutcome.NotFound, "B has no key with A's key's name");
-        (await b.ExpireApiKeysAsync(_at.AddHours(2), Ct)).Should().Be(0, "B's marking finds no key of A");
+        (await b.RevokeApiKeyAsync(ofA.Name, _at, Ct)).Should().Be(ApiKeyRevocationOutcome.NotFound, "B has no key with A's key's name");
         ShouldMatchAll(await a.AllApiKeysAsync(Ct), [Stored(ofA)], resolution, "A's key, untouched by B");
 
         var sameName = Key(ofA.Name, Hash("deploy of b"), expiresAt: _at.AddHours(1), createdBy: "operator:b");
@@ -397,20 +313,18 @@ internal static class ApiKeyStoreChecks
         (await b.CreateApiKeyAsync(sameName, Ct)).Should().BeTrue("names are held per namespace");
         (await b.CreateApiKeyAsync(sameHash, Ct)).Should().BeTrue("hashes are held per namespace");
         (await a.FindApiKeyAsync(sameName.KeyHash, Ct)).Should().BeNull("A holds no key of B");
-        (await a.RevokeApiKeyAsync(sameHash.Name, Ct)).Should().Be(ApiKeyRevocationOutcome.NotFound, "A has no key with B's key's name");
+        (await a.RevokeApiKeyAsync(sameHash.Name, _at, Ct)).Should().Be(ApiKeyRevocationOutcome.NotFound, "A has no key with B's key's name");
         ShouldMatch(await a.FindApiKeyAsync(ofA.KeyHash, Ct), Stored(ofA), resolution, "A's key, found in A by the hash B's key also has");
         ShouldMatch(await b.FindApiKeyAsync(ofA.KeyHash, Ct), Stored(sameHash), resolution, "B's key, found in B by the hash A's key also has");
 
-        (await a.ExpireApiKeysAsync(_at.AddHours(2), Ct)).Should().Be(1, "A's marking marks A's key alone");
-        ShouldMatchAll(await b.AllApiKeysAsync(Ct), [Stored(sameName), Stored(sameHash)], resolution, "B's keys, after A's marking");
-        (await b.RevokeApiKeyAsync(ofA.Name, Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked, "B's own key of that name is active");
-        ShouldMatchAll(await a.AllApiKeysAsync(Ct), [Stored(ofA, ApiKeyState.Expired)], resolution, "A's key, after B revoked its own of that name");
+        (await b.RevokeApiKeyAsync(ofA.Name, _at, Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked, "B's own key of that name is active");
+        ShouldMatchAll(await a.AllApiKeysAsync(Ct), [Stored(ofA)], resolution, "A's key, after B revoked its own of that name");
         ShouldMatchAll(await b.AllApiKeysAsync(Ct), [Stored(sameName, ApiKeyState.Revoked), Stored(sameHash)], resolution, "B's keys");
     }
 
     /// <summary>
-    /// A seeded run of creates with fresh and held names and hashes, revocations of held and unknown names, marks with the
-    /// time moving forward or standing still, and finds, each checked against a model of the records and followed by a
+    /// A seeded run of creates with fresh and held names and hashes, revocations of held and unknown names, the time
+    /// moving forward, and finds, each checked against a model of the records and followed by a
     /// read of every key; <paramref name="seen"/> counts each of <see cref="Moves"/>.
     /// </summary>
     public static async Task RandomRunAsync(IJobStore store, TimeSpan resolution, Random random, int steps, IDictionary<string, int> seen)
@@ -452,9 +366,9 @@ internal static class ApiKeyStoreChecks
                 {
                     var name = random.Pick(revocable);
                     var outcome = !model.TryGetValue(name, out var held) ? ApiKeyRevocationOutcome.NotFound
-                        : held.State == ApiKeyState.Active ? ApiKeyRevocationOutcome.Revoked
+                        : held.StateAt(now) == ApiKeyState.Active ? ApiKeyRevocationOutcome.Revoked
                         : ApiKeyRevocationOutcome.NotActive;
-                    (await store.RevokeApiKeyAsync(name, Ct)).Should().Be(outcome, "step {0}: a revoke of {1}", step, name);
+                    (await store.RevokeApiKeyAsync(name, now, Ct)).Should().Be(outcome, "step {0}: a revoke of {1}", step, name);
                     if (outcome == ApiKeyRevocationOutcome.Revoked)
                     {
                         model[name] = WithState(held!, ApiKeyState.Revoked);
@@ -463,7 +377,7 @@ internal static class ApiKeyStoreChecks
                     Saw(outcome switch
                     {
                         ApiKeyRevocationOutcome.Revoked => "revoke revoked",
-                        ApiKeyRevocationOutcome.NotActive => "revoke not active",
+                        ApiKeyRevocationOutcome.NotActive => held!.State == ApiKeyState.Active ? "revoke expired" : "revoke not active",
                         _ => "revoke not found",
                     });
                     break;
@@ -471,15 +385,8 @@ internal static class ApiKeyStoreChecks
 
                 case < 8:
                 {
-                    now = now.AddMinutes(random.Next(4) == 0 ? 0 : random.Next(1, 240));
-                    var due = model.Values.Where(k => k.State == ApiKeyState.Active && k.ExpiresAt <= now).ToList();
-                    (await store.ExpireApiKeysAsync(now, Ct)).Should().Be(due.Count, "step {0}: the active keys expired by {1:O} are {2}", step, now, string.Join(", ", due.Select(k => k.Name)));
-                    foreach (var key in due)
-                    {
-                        model[key.Name] = WithState(key, ApiKeyState.Expired);
-                    }
-
-                    Saw(due.Count > 0 ? "expire marked" : "expire marked none");
+                    now = now.AddMinutes(random.Next(1, 240));
+                    Saw("time moved");
                     break;
                 }
 

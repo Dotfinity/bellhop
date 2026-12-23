@@ -205,9 +205,8 @@ internal static class InventoryCases
             Add(p, "max_count", SqlDbType.Int, 50);
         })) { Returns = 50, MaxRows = 1000 },
 
-        // The API keys page, its revoke action, a request with a key, and the keys' expiry. A page reads its dashboard's
-        // keys alone, from api_keys_by_dashboard, which holds the page's columns; the expiry reads the due keys from
-        // api_keys_expiring and probes each by its key. Neither grows with the jobs.
+        // The API keys page, its revoke action and a request with a key. A page reads its dashboard's keys alone, from
+        // api_keys_by_dashboard, which holds the page's columns, and does not grow with the jobs.
         new("keys page", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, null))) { Returns = 101, MaxRows = 160 },
         new("keys page, later", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, "key-0300"))) { Returns = 101, MaxRows = 160 },
         new("key by name", _ => Statement(Sql.FindApiKeyByName, p => Add(p, "name", SqlDbType.NVarChar, "key-0302", NewApiKey.MaxNameLength))) { Returns = 1, MaxRows = 50 },
@@ -217,15 +216,6 @@ internal static class InventoryCases
                 "SELECT key_hash FROM bellhop.api_keys WHERE namespace = N'default' AND name = N'key-0302'", _ => { })))[0];
             return new InventoryStatement(Sql.FindApiKey, p => Add(p, "key_hash", SqlDbType.NVarChar, hash, NewApiKey.KeyHashLength));
         }) { Returns = 1, MaxRows = 50 },
-
-        // The seed's active keys already due, which the dashboard's keys page expires for good when another test reads it:
-        // made active again in the case's transaction.
-        new("key expiry", async scope =>
-        {
-            await scope.ExecuteAsync(new InventoryStatement(
-                "UPDATE bellhop.api_keys SET state = 0 WHERE namespace = N'default' AND name IN (N'key-0002', N'key-0152', N'key-0302', N'key-0452', N'key-0002-other', N'key-0152-other', N'key-0302-other', N'key-0452-other')", _ => { }));
-            return new InventoryStatement(Sql.ExpireApiKeys, p => SqlServerJobStore.AddTime(p, "now", scope.Anchor));
-        }) { Returns = 8, MaxRows = 50 },
     ];
 
     /// <summary>A job id as the store presents it: its identity value as 19 digits.</summary>

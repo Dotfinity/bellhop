@@ -46,35 +46,17 @@ public sealed class ApiKeyRecordTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "REQ-339")]
     [Trait("Req", "REQ-338")]
     [Trait("Req", "TECH-56")]
-    public async Task ExpiryPass_ReadsOnlyTheActiveKeysThatExpire_UpToTheGivenTime_AndTakesTheMarkedOnesOut()
+    public async Task AKeyAnEarlierReleaseMarkedExpired_ReadsExpired_AndIsNotRevoked()
     {
         var store = Scope.CreateStore();
-        var now = _createdAt.AddDays(2);
-        for (var i = 1; i <= 3; i++)
-        {
-            (await store.CreateApiKeyAsync(Key($"forever-{i}", i, expiresAt: null), Ct)).Should().BeTrue();
-        }
+        (await store.CreateApiKeyAsync(Key("marked", 1, _createdAt.AddDays(1)), Ct)).Should().BeTrue();
+        var admin = Server.AdminDatabase;
+        var record = (string)(await admin.HashGetAsync(store.Keys.ApiKeys, Hash(1)))!;
+        await admin.HashSetAsync(store.Keys.ApiKeys, Hash(1), "2" + record[1..]);
+        await admin.SortedSetRemoveAsync(store.Keys.ExpiringApiKeys, Hash(1));
 
-        (await store.CreateApiKeyAsync(Key("revoked", 4, _createdAt.AddDays(1)), Ct)).Should().BeTrue();
-        (await store.CreateApiKeyAsync(Key("due", 5, now), Ct)).Should().BeTrue();
-        (await store.CreateApiKeyAsync(Key("later", 6, now.AddTicks(10)), Ct)).Should().BeTrue();
-        (await store.RevokeApiKeyAsync("revoked", Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
-        (await Server.AdminDatabase.SortedSetRangeByRankAsync(store.Keys.ExpiringApiKeys)).Select(m => (string?)m)
-            .Should().BeEquivalentTo([Hash(5), Hash(6)], "only the Active keys that expire are in the set");
-
-        var marked = 0;
-        var lines = await CallRecording.RecordAsync(Scope, async () => marked = await store.ExpireApiKeysAsync(now, Ct));
-
-        marked.Should().Be(1);
-        CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().Equal(["expire-api-keys"]);
-        var ran = lines.Where(l => l.Line.IsLua).Select(l => l.Line).ToList();
-        ran.Should().ContainSingle(l => l.Command == "ZRANGEBYSCORE").Which.Arguments[1].Should().Be(store.Keys.ExpiringApiKeys.ToString());
-        ran.Where(l => l.Command == "HGET").Select(l => l.Arguments[2]).Should().Equal([Hash(5)], "only the due key's record is read");
-        (await Server.AdminDatabase.SortedSetRangeByRankAsync(store.Keys.ExpiringApiKeys)).Select(m => (string?)m)
-            .Should().Equal([Hash(6)], "the marked key leaves the set; a key a microsecond later waits");
-        (await store.AllApiKeysAsync(Ct)).Select(k => (k.Name, k.State)).Should().Equal(
-            ("due", ApiKeyState.Expired), ("forever-1", ApiKeyState.Active), ("forever-2", ApiKeyState.Active),
-            ("forever-3", ApiKeyState.Active), ("later", ApiKeyState.Active), ("revoked", ApiKeyState.Revoked));
+        (await store.RevokeApiKeyAsync("marked", _createdAt, Ct)).Should().Be(ApiKeyRevocationOutcome.NotActive);
+        (await store.FindApiKeyAsync(Hash(1), Ct))!.State.Should().Be(ApiKeyState.Expired);
     }
 
     [Fact]

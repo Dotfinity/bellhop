@@ -508,16 +508,10 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.FindApiKeyAsync(keyHash, ct);
     }
 
-    public virtual Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    public virtual Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct)
     {
         Called(nameof(RevokeApiKeyAsync));
-        return Inner.RevokeApiKeyAsync(name, ct);
-    }
-
-    public virtual Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
-    {
-        Called(nameof(ExpireApiKeysAsync));
-        return Inner.ExpireApiKeysAsync(now, ct);
+        return Inner.RevokeApiKeyAsync(name, now, ct);
     }
 
     public virtual Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct)

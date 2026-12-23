@@ -6,8 +6,8 @@ namespace Bellhop.Storage.Conformance.Operations;
 
 /// <summary>
 /// Dashboard API key records: each name and each hash held by one key of its namespace whatever its state, a record read
-/// back exactly as created, revoke and expire moving only an active key in one atomic step, and a revoked or expired key
-/// staying so, races across nodes included.
+/// back exactly as created, revoke moving only an active key in one atomic step, and a revoked or expired key staying so,
+/// races across nodes included.
 /// </summary>
 public abstract class ApiKeyConformance : StoreConformance
 {
@@ -23,7 +23,7 @@ public abstract class ApiKeyConformance : StoreConformance
     public Task ACreatedKey_IsStoredExactly_AndFoundByItsExactHashAlone() =>
         StoreCheckAsync(s => ACreatedKey_IsStoredExactly_AndFoundByItsExactHashAloneAsync(s.Store, s.TimeResolution));
 
-    /// <summary>Every key, active, revoked or expired, is listed, ordered by name ordinally.</summary>
+    /// <summary>Every key, active or revoked, is listed, ordered by name ordinally.</summary>
     [Fact]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-337")]
@@ -55,30 +55,19 @@ public abstract class ApiKeyConformance : StoreConformance
         StoreCheckAsync(s => InvalidArguments_AreRefusedWithTheDocumentedException_WithoutQuotingThem_AndNothingIsStoredAsync(s.Store, s.TimeResolution));
 
     /// <summary>
-    /// Revoke makes an active key revoked whatever its expiry, and no other key changes; a revoked or expired key answers
-    /// not active and stays as it was, and an unknown name answers not found.
+    /// Revoke makes a key that is active at the time given revoked, and no other key changes; a key is expired from the
+    /// instant of its expiry, a revoked or expired one answers not active and stays as it was, and an unknown name answers
+    /// not found.
     /// </summary>
     [Fact]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-338")]
-    [Trait("Req", "INV-308")]
-    [Trait("Req", "TECH-31")]
-    public Task Revoke_MakesOnlyAnActiveKeyRevoked_WhateverItsExpiry_AndARevokedExpiredOrUnknownKeyStaysAsItWas() =>
-        StoreCheckAsync(s => Revoke_MakesOnlyAnActiveKeyRevoked_WhateverItsExpiry_AndARevokedExpiredOrUnknownKeyStaysAsItWasAsync(s.Store, s.TimeResolution));
-
-    /// <summary>
-    /// Expire marks exactly the active keys whose expiry is at or before the time given, one expiring at that very instant
-    /// included and one a resolution step later not, never a key that never expires or a revoked one, and counts them; a
-    /// second run with the same time marks none.
-    /// </summary>
-    [Fact]
-    [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-339")]
     [Trait("Req", "REQ-340")]
     [Trait("Req", "INV-308")]
     [Trait("Req", "TECH-31")]
-    public Task Expire_MarksExactlyTheActiveKeysExpiredByThen_NeverOneThatNeverExpiresOrIsRevoked_AndCountsThem() =>
-        StoreCheckAsync(s => Expire_MarksExactlyTheActiveKeysExpiredByThen_NeverOneThatNeverExpiresOrIsRevoked_AndCountsThemAsync(s.Store, s.TimeResolution));
+    public Task Revoke_MakesOnlyAKeyActiveThenRevoked_AndARevokedExpiredOrUnknownKeyStaysAsItWas() =>
+        StoreCheckAsync(s => Revoke_MakesOnlyAKeyActiveThenRevoked_AndARevokedExpiredOrUnknownKeyStaysAsItWasAsync(s.Store, s.TimeResolution));
 
     /// <summary>
     /// Creates with one name, or with one hash, from several nodes at once store exactly one key, the one whose create
@@ -100,20 +89,7 @@ public abstract class ApiKeyConformance : StoreConformance
         StoreCheckAsync(async s => await RevokesAtOnceOfOneKey_RevokeItExactlyOnceAsync(await NodesAsync(s, 4), callers: 8, RaceRoundCount));
 
     /// <summary>
-    /// Revocations racing marks of a key past its expiry, from several nodes at once, leave it revoked or expired, never
-    /// both: exactly one call moves it, and the key ends as that call answered.
-    /// </summary>
-    [Fact]
-    [Trait("Req", "TECH-105")]
-    [Trait("Req", "REQ-338")]
-    [Trait("Req", "REQ-339")]
-    [Trait("Req", "INV-308")]
-    [Trait("Req", "TECH-31")]
-    public Task RevokesRacingAnExpire_LeaveTheKeyRevokedOrExpired_AsExactlyOneCallAnswered() =>
-        StoreCheckAsync(async s => await RevokesRacingAnExpire_LeaveTheKeyRevokedOrExpired_AsExactlyOneCallAnsweredAsync(await NodesAsync(s, 4), callers: 8, RaceRoundCount));
-
-    /// <summary>
-    /// A key of namespace A is not found, listed, revoked or marked from B, and B may hold a key with its name and one with
+    /// A key of namespace A is not found, listed or revoked from B, and B may hold a key with its name and one with
     /// its hash, each of which A in turn does not see.
     /// </summary>
     [Theory]
@@ -122,15 +98,15 @@ public abstract class ApiKeyConformance : StoreConformance
     [Trait("Req", "REQ-338")]
     [Trait("Req", "TECH-31")]
     [MemberData(nameof(NamespaceConformance.Pairs), MemberType = typeof(NamespaceConformance))]
-    public Task AKeyOfA_IsNotFoundListedRevocableOrExpiredFromB_AndBMayHoldItsNameAndHash(string a, string b) =>
+    public Task AKeyOfA_IsNotFoundListedOrRevocableFromB_AndBMayHoldItsNameAndHash(string a, string b) =>
         StoreCheckAsync(
-            async s => await AKeyOfA_IsNotFoundListedRevocableOrExpiredFromB_AndBMayHoldItsNameAndHashAsync(
+            async s => await AKeyOfA_IsNotFoundListedOrRevocableFromB_AndBMayHoldItsNameAndHashAsync(
                 await s.ForNamespaceAsync(a, Ct), await s.ForNamespaceAsync(b, Ct), s.TimeResolution),
             StoreCapabilities.Namespaces);
 
     /// <summary>
-    /// After every step of a seeded random run of creates with fresh and held names and hashes, revocations, marks with the
-    /// time moving forward and finds, the keys are exactly those the rules make; a failure names its seed.
+    /// After every step of a seeded random run of creates with fresh and held names and hashes, revocations, finds and
+    /// the time moving forward, the keys are exactly those the rules make; a failure names its seed.
     /// </summary>
     [Fact]
     [Trait("Req", "TECH-105")]

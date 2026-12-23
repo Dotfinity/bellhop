@@ -6,8 +6,8 @@ using Bellhop.Storage;
 namespace Bellhop.Dashboard.Tests.Security;
 
 /// <summary>
-/// A key past its expiry: refused from that instant, whether or not it is marked yet, then marked and listed as expired
-/// when the list is read; a revoked key stays revoked, and a key that never expires is never marked.
+/// A key past its expiry is refused and listed as expired from that instant; a revoked key stays revoked, and a key that
+/// never expires is never listed as expired.
 /// </summary>
 public sealed class DashboardApiKeyExpiryTests
 {
@@ -16,7 +16,7 @@ public sealed class DashboardApiKeyExpiryTests
     [Fact]
     [Trait("Req", "REQ-339")]
     [Trait("Req", "INV-308")]
-    public async Task PastItsExpiry_AKeyIs401AtOnce_BeforeItIsMarked_ThenTheListShowsItExpired()
+    public async Task PastItsExpiry_AKeyIs401AtOnce_AndTheListShowsItExpired_WithoutWritingIt()
     {
         await using var app = await ApiKeyApp.StartAsync();
         var key = await app.CreateKeyAsync("hourly", "operate", ApiKeyApp.Text(_start.AddHours(1)));
@@ -27,9 +27,8 @@ public sealed class DashboardApiKeyExpiryTests
 
         (await app.PostAsync(Probes.OperateRoute, "{}", key: key)).Status.Should().Be(HttpStatusCode.Unauthorized);
         (await app.GetAsync("/api/overview", key: key)).Status.Should().Be(HttpStatusCode.Unauthorized);
-        (await app.StoredAsync()).Single().State.Should().Be(ApiKeyState.Active, "refused before anything marked it");
         (await app.ListedStateAsync("hourly")).Should().Be("expired");
-        (await app.StoredAsync()).Single().State.Should().Be(ApiKeyState.Expired, "reading the list marked it");
+        (await app.StoredAsync()).Single().State.Should().Be(ApiKeyState.Active, "reading the list writes nothing");
         (await app.GetAsync("/api/overview", key: key)).Status.Should().Be(HttpStatusCode.Unauthorized);
         (await app.App.WrittenAsync()).Should().Be(1);
     }
@@ -46,7 +45,6 @@ public sealed class DashboardApiKeyExpiryTests
         app.Clock.Advance(TimeSpan.FromDays(2));
 
         (await app.ListedStateAsync("short")).Should().Be("revoked");
-        (await app.Memory.ExpireApiKeysAsync(app.Clock.GetUtcNow(), TestContext.Current.CancellationToken)).Should().Be(0);
         (await app.StoredAsync()).Single().State.Should().Be(ApiKeyState.Revoked);
         (await app.GetAsync("/api/access", key: key)).Status.Should().Be(HttpStatusCode.Unauthorized);
     }
@@ -65,12 +63,11 @@ public sealed class DashboardApiKeyExpiryTests
 
         (status, ApiKeyApp.Detail(body)).Should().Be((HttpStatusCode.Unauthorized, MappedDashboard.ApiKeyNotValid));
         (await app.ListedStateAsync("olga-cli")).Should().Be("expired");
-        (await app.GetAsync("/api/jobs", key: k)).Status.Should().Be(HttpStatusCode.Unauthorized, "and once it is marked");
     }
 
     [Fact]
     [Trait("Req", "REQ-339")]
-    public async Task TheList_MarksOnlyActiveKeysPastTheirExpiry_AtTheInstantTheyExpire()
+    public async Task TheList_ShowsOnlyActiveKeysPastTheirExpiryAsExpired_FromTheInstantTheyExpire()
     {
         await using var app = await ApiKeyApp.StartAsync();
         await app.CreateKeyAsync("at-noon", "view", ApiKeyApp.Text(_start.AddHours(3)));

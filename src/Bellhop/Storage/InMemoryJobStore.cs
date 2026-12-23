@@ -1858,7 +1858,7 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct)
     {
         NewApiKey.RequireName(name, nameof(name));
         ct.ThrowIfCancellationRequested();
@@ -1870,30 +1870,13 @@ public sealed class InMemoryJobStore : IJobStore
                 return Task.FromResult(ApiKeyRevocationOutcome.NotFound);
             }
 
-            if (key.State != ApiKeyState.Active)
+            if (key.StateAt(now) != ApiKeyState.Active)
             {
                 return Task.FromResult(ApiKeyRevocationOutcome.NotActive);
             }
 
             _apiKeys[name] = WithState(key, ApiKeyState.Revoked);
             return Task.FromResult(ApiKeyRevocationOutcome.Revoked);
-        }
-    }
-
-    /// <inheritdoc/>
-    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        lock (_shared.Gate)
-        {
-            var expired = _apiKeys.Values.Where(k => k.State == ApiKeyState.Active && k.ExpiresAt <= now).ToList();
-            foreach (var key in expired)
-            {
-                _apiKeys[key.Name] = WithState(key, ApiKeyState.Expired);
-            }
-
-            return Task.FromResult(expired.Count);
         }
     }
 

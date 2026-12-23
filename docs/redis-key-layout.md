@@ -140,10 +140,10 @@ The table follows these conventions:
 | `<prefix>{_shared}{<namespace>}:unique:<key>` | string | the id of the job that holds the unique key; written only with SET NX PX, with an expiry of 100 years: the key lives as long as its job holds it, and the script that takes the job out of the active states deletes it | job lifecycle scripts |
 | `<prefix>{_shared}{<namespace>}:generation` | hash | the generation marker, which reveals a flush or a rollback: fields `marker` (a forward-only value from the server's clock, or 0, the lowest, for the first marker of a server that had none), `reconciling` (equal to `marker` while that value is being reconciled, absent otherwise) and `last-reset` (the time a node last replaced the marker or wrote the first one); one in every namespace the claim scripts use. Only a worker node writes it | the scripts that begin with `Parts/generation.lua` |
 | `<prefix>{_shared}{<namespace>}:reset` | hash | the unacknowledged-reset record: the last reset a worker node detected in the namespace, with fields `state` (`unacknowledged` or `acknowledged`), `reset` (the marker value the replacement wrote, in microseconds by the server's clock) and `acknowledged-at` (the call's time of the acknowledgement, present only once acknowledged); one per namespace, which a later reset overwrites as unacknowledged. Never written for a first marker or a join | the scripts that begin with `Parts/generation.lua`, in the same step as a marker's replacement; `reset-record` |
-| `<prefix>{_shared}{<namespace>}:api-keys` | hash | the namespace's dashboard API keys, in every state, never removed: field a key's hash (64 lowercase hexadecimal digits, as given), value its record, as "Dashboard API keys" below lays it out | the create-api-key, revoke-api-key and expire-api-keys scripts |
+| `<prefix>{_shared}{<namespace>}:api-keys` | hash | the namespace's dashboard API keys, in every state, never removed: field a key's hash (64 lowercase hexadecimal digits, as given), value its record, as "Dashboard API keys" below lays it out | the create-api-key and revoke-api-key scripts |
 | `<prefix>{_shared}{<namespace>}:api-key-names` | hash | the names of the namespace's dashboard API keys, in every state, never removed: field a key's name, as it is; value its key hash | the create-api-key script |
 | `<prefix>{_shared}{<namespace>}:api-keys:by-dashboard:<dashboard>` | sorted set | members: the names of the keys created on the dashboard with the path, each scored 0, in byte order, never removed; the API keys page reads it by rank, so it reads no other dashboard's key | the create-api-key script |
-| `<prefix>{_shared}{<namespace>}:api-keys:expiring` | sorted set | the namespace's Active dashboard API keys that have an expiry; members: their key hashes; score: the expiry. A key leaves it when it is revoked or marked expired | the create-api-key, revoke-api-key and expire-api-keys scripts |
+| `<prefix>{_shared}{<namespace>}:api-keys:expiring` | sorted set | the namespace's Active dashboard API keys that have an expiry; members: their key hashes; score: the expiry. A key leaves it when it is revoked | the create-api-key and revoke-api-key scripts |
 | `<prefix>{_shared}{<namespace>}:node-samples` | hash | the namespace's node metrics samples, kept until a worker node removes them: field a sample's name, its time and its node (`<time>:<node>`, the node as it is), value its record, as "Node samples" below lays it out | the write-node-sample and remove-node-samples scripts |
 | `<prefix>{_shared}{<namespace>}:node-samples:by-time` | sorted set | the names of the namespace's node samples; score: when each was taken | the write-node-sample and remove-node-samples scripts |
 | `<prefix>{_shared}{<namespace>}:node-samples:by-node` | sorted set | members: the ids of the nodes with samples; score: when the node's latest sample was taken; the nodes page reads the nodes seen in its window from it | the write-node-sample and remove-node-samples scripts |
@@ -625,8 +625,7 @@ The times are the calling node's, as the store contract gives them, not the serv
 Each write is one step:
 
 - `create-api-key` checks the names hash and the records hash and writes both, with the key's place in `api-keys:expiring` when it has an expiry. So of two creates with one name or one hash, only one stores its key.
-- `revoke-api-key` reads the name's hash and its record, and replaces the record's state, Active to Revoked.
-- `expire-api-keys` reads the members of `api-keys:expiring` scored up to the time the calling node gives, marks each Active one Expired and takes them out. The set holds only Active keys that expire, so the call reads neither a key that never expires nor a revoked or expired one.
+- `revoke-api-key` reads the name's hash, its record and its expiry in `api-keys:expiring`, and replaces the record's state, Active to Revoked, unless the expiry is at or before the time the calling node gives.
 
 A lookup by hash is one HGET of the records hash. No read takes every key: the API keys page reads its own dashboard's.
 
@@ -738,7 +737,7 @@ The store sends no command outside this list, directly or inside its scripts, an
 | Strings | SET with NX and PX only, GET, DEL, INCR, DECR, EXPIRE, PTTL |
 | Hashes | HSET, HGET, HMGET, HGETALL, HINCRBY, HDEL, and EXPIRE of a whole hash |
 | Lists | LPUSH, RPUSH, RPOP, LMOVE, BLMOVE, LREM, LRANGE, LLEN |
-| Sorted sets | ZADD, ZREM, ZSCORE, ZCARD, ZRANGEBYSCORE with LIMIT (without it only in `expire-api-keys`, under [Bounded work](redis-scripts.md#bounded-work)), ZRANGE by rank, and with BYSCORE, REV and LIMIT, ZREMRANGEBYSCORE, ZPOPMIN, ZRANK |
+| Sorted sets | ZADD, ZREM, ZSCORE, ZCARD, ZRANGEBYSCORE with LIMIT, ZRANGE by rank, and with BYSCORE, REV and LIMIT, ZREMRANGEBYSCORE, ZPOPMIN, ZRANK |
 | Sets | SADD, SREM, SMEMBERS, SISMEMBER |
 | Pub/sub | PUBLISH, SUBSCRIBE, UNSUBSCRIBE |
 | Scripts and transactions | EVAL, EVALSHA, SCRIPT LOAD, MULTI and EXEC with no EVAL or EVALSHA between them |

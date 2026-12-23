@@ -1943,13 +1943,13 @@ internal sealed class StoreSql
             WHERE namespace = @namespace AND name = @name
             """;
 
-        // One row: the outcome. The update waits for a concurrent revoke or expiry of the key and then judges its state
+        // One row: the outcome. The update waits for a concurrent revoke of the key and then judges its state
         // again, so only one of them changes an active key. Both parts read one snapshot, so a key the update could not
         // see is not found either.
         RevokeApiKey = $"""
             WITH revoked AS (
                 UPDATE {s}.api_keys SET state = {Number(ApiKeyState.Revoked)}
-                WHERE namespace = @namespace AND name = @name AND state = {activeKey}
+                WHERE namespace = @namespace AND name = @name AND state = {activeKey} AND (expires_at IS NULL OR expires_at > @now)
                 RETURNING 1
             )
             SELECT CASE
@@ -1957,11 +1957,6 @@ internal sealed class StoreSql
                 WHEN EXISTS (SELECT 1 FROM {s}.api_keys WHERE namespace = @namespace AND name = @name)
                     THEN {Number(ApiKeyRevocationOutcome.NotActive)}
                 ELSE {Number(ApiKeyRevocationOutcome.NotFound)} END
-            """;
-
-        ExpireApiKeys = $"""
-            UPDATE {s}.api_keys SET state = {Number(ApiKeyState.Expired)}
-            WHERE namespace = @namespace AND state = {activeKey} AND expires_at <= @now
             """;
 
         // The primary key is the only constraint, so the insert gives way to a stored sample of the node and time alone.
@@ -2360,9 +2355,6 @@ internal sealed class StoreSql
 
     /// <summary>Revokes the API key <c>@name</c> when it is active; one row with the <see cref="ApiKeyRevocationOutcome"/> as a number.</summary>
     public string RevokeApiKey { get; }
-
-    /// <summary>Marks the namespace's active API keys whose expiry is at or before <c>@now</c> expired; the rows affected count them.</summary>
-    public string ExpireApiKeys { get; }
 
     /// <summary>Stores a node sample unless the namespace holds one of its node and time; nothing else changes.</summary>
     public string WriteNodeSample { get; }

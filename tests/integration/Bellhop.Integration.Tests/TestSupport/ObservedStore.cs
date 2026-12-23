@@ -1489,11 +1489,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return found is not null && ChangeApiKey is { } change ? change(found) : found;
     }
 
-    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) =>
-        ApiKeyFailure is { } failure ? Task.FromException<ApiKeyRevocationOutcome>(failure) : CallAsync(() => inner.RevokeApiKeyAsync(name, ct), null);
-
-    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) =>
-        ApiKeyFailure is { } failure ? Task.FromException<int>(failure) : CallAsync(() => inner.ExpireApiKeysAsync(now, ct), null);
+    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct) =>
+        ApiKeyFailure is { } failure ? Task.FromException<ApiKeyRevocationOutcome>(failure) : CallAsync(() => inner.RevokeApiKeyAsync(name, now, ct), null);
 
     /// <summary>The WriteNodeSampleAsync calls that reached this store, failed ones included.</summary>
     public int SampleWrites => Volatile.Read(ref _sampleWrites);

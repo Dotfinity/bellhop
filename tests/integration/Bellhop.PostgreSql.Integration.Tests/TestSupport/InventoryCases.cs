@@ -216,7 +216,7 @@ internal static class InventoryCases
             Add(p, "max_count", NpgsqlDbType.Integer, 50);
         })) { Returns = 50, MaxRows = 1000 },
 
-        // The API keys page, its revoke action, a request with a key, and the keys' expiry.
+        // The API keys page, its revoke action and a request with a key.
         new("keys page", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, null))) { Returns = 101, MaxRows = 160 },
         new("keys page, later", _ => Statement(Sql.GetApiKeyPage, p => KeyPage(p, "key-0300"))) { Returns = 101, MaxRows = 260 },
         new("key by name", _ => Statement(Sql.FindApiKeyByName, p => Add(p, "name", NpgsqlDbType.Text, "key-0302"))) { Returns = 1, MaxRows = 50 },
@@ -226,15 +226,6 @@ internal static class InventoryCases
                 "SELECT key_hash FROM bellhop.api_keys WHERE namespace = @namespace AND name = 'key-0302'", _ => { })))[0];
             return new InventoryStatement(Sql.FindApiKey, p => Add(p, "key_hash", NpgsqlDbType.Text, hash));
         }) { Returns = 1, MaxRows = 50 },
-
-        // The seed's active keys already due, which the dashboard's keys page expires for good when another test reads it:
-        // made active again in the case's transaction.
-        new("key expiry", async scope =>
-        {
-            await scope.ExecuteAsync(new InventoryStatement(
-                "UPDATE bellhop.api_keys SET state = 0 WHERE namespace = 'default' AND name IN ('key-0002', 'key-0152', 'key-0302', 'key-0452', 'key-0002-other', 'key-0152-other', 'key-0302-other', 'key-0452-other')", _ => { }));
-            return new InventoryStatement(Sql.ExpireApiKeys, p => Add(p, "now", NpgsqlDbType.TimestampTz, scope.Anchor));
-        }) { Returns = 8, MaxRows = 50 },
     ];
 
     /// <summary>A job id as the store presents it: its identity value as 19 digits.</summary>

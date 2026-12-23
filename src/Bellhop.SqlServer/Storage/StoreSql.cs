@@ -2034,27 +2034,15 @@ internal sealed class StoreSql
         // have been created after the update, when it was not there yet.
         RevokeApiKey = $"""
             UPDATE {s}.api_keys SET state = {Number(ApiKeyState.Revoked)}
-            WHERE namespace = @namespace AND name = @name AND state = {activeKey};
+            WHERE namespace = @namespace AND name = @name AND state = {activeKey} AND (expires_at IS NULL OR expires_at > @now);
             IF @@ROWCOUNT = 1
                 SELECT {Number(ApiKeyRevocationOutcome.Revoked)};
             ELSE
                 SELECT CASE
-                    WHEN EXISTS (SELECT 1 FROM {s}.api_keys WHERE namespace = @namespace AND name = @name AND state <> {activeKey})
+                    WHEN EXISTS (SELECT 1 FROM {s}.api_keys WHERE namespace = @namespace AND name = @name AND (state <> {activeKey} OR expires_at <= @now))
                         THEN {Number(ApiKeyRevocationOutcome.NotActive)}
                     ELSE {Number(ApiKeyRevocationOutcome.NotFound)}
                 END;
-            """;
-
-        // The due keys' names come from api_keys_expiring, which repeats its filter, and each key is then updated by its
-        // primary key, while it is still active. Written as one update with the filter on the table, the optimizer read
-        // every key of the namespace through the primary key instead; LOOP JOIN keeps the names a probe each. On a schema
-        // without the index, the names come from the primary key, as they did.
-        ExpireApiKeys = $"""
-            UPDATE k SET state = {Number(ApiKeyState.Expired)}
-            FROM {s}.api_keys AS k
-            WHERE k.namespace = @namespace AND k.state = {activeKey} AND k.name IN (
-                SELECT e.name FROM {s}.api_keys AS e WHERE e.namespace = @namespace AND e.state = {activeKey} AND e.expires_at <= @now)
-            OPTION (LOOP JOIN)
             """;
 
         var nodeSampleColumns = "node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation";
@@ -3015,9 +3003,6 @@ internal sealed class StoreSql
 
     /// <summary>Revokes an active API key; one row, the <see cref="ApiKeyRevocationOutcome"/>.</summary>
     public string RevokeApiKey { get; }
-
-    /// <summary>Marks the namespace's active API keys whose expiry is at or before <c>@now</c> expired, in one statement.</summary>
-    public string ExpireApiKeys { get; }
 
     /// <summary>Stores a node sample unless the namespace holds one of its node and time; nothing else changes.</summary>
     public string WriteNodeSample { get; }

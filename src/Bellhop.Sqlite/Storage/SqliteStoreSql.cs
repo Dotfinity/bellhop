@@ -1189,16 +1189,10 @@ internal sealed class SqliteStoreSql
 
         RevokeApiKey = $"""
             UPDATE {ApiKeys} SET state = {Number(ApiKeyState.Revoked)}
-            WHERE namespace = @namespace AND name = @name AND state = {keyActive}
+            WHERE namespace = @namespace AND name = @name AND state = {keyActive} AND (expires_at IS NULL OR expires_at > @revoked_at)
             """;
 
         ApiKeyExists = $"SELECT EXISTS (SELECT 1 FROM {ApiKeys} WHERE namespace = @namespace AND name = @name)";
-
-        // A null expiry compares as unknown, so a key that never expires is never marked.
-        ExpireApiKeys = $"""
-            UPDATE {ApiKeys} SET state = {Number(ApiKeyState.Expired)}
-            WHERE namespace = @namespace AND state = {keyActive} AND expires_at <= @expire_until
-            """;
 
         // The primary key (namespace, node, taken_at) is the table's only constraint, so a sample is not inserted only
         // when its node and time are held. A NOT NULL failure still fails the statement.
@@ -1635,9 +1629,6 @@ internal sealed class SqliteStoreSql
     public string RevokeApiKey { get; }
 
     public string ApiKeyExists { get; }
-
-    /// <summary>Marks every active key of the namespace whose expiry is at or before <c>@expire_until</c> expired.</summary>
-    public string ExpireApiKeys { get; }
 
     public string InsertNodeSample { get; }
 

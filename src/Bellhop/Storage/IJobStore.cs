@@ -2017,7 +2017,7 @@ public interface IJobStore : IJobIndex
 
     /// <summary>
     /// Reads the dashboard API key of the store's namespace whose key hash is <paramref name="keyHash"/>, compared
-    /// ordinally, in any state. Changes nothing, so a call made after a revocation or a mark returned reads it.
+    /// ordinally, in any state. Changes nothing, so a call made after a revocation returned reads it.
     /// </summary>
     /// <param name="keyHash">The SHA-256 hash of the key's text, as <see cref="NewApiKey.KeyHash"/> describes it.</param>
     /// <param name="ct">Cancels the call.</param>
@@ -2067,30 +2067,18 @@ public interface IJobStore : IJobIndex
 
     /// <summary>
     /// Marks the dashboard API key named <paramref name="name"/> in the store's namespace <see cref="ApiKeyState.Revoked"/>
-    /// when it is <see cref="ApiKeyState.Active"/>, whatever its expiry, and changes nothing else. A revoked or expired key
-    /// stays as it was. The read and the write are one atomic step, so of several revocations of one key exactly one
-    /// answers <see cref="ApiKeyRevocationOutcome.Revoked"/>, and a key marked expired at once is either revoked or expired,
-    /// never both.
+    /// when it is <see cref="ApiKeyState.Active"/> at <paramref name="now"/> (<see cref="ApiKeyInfo.StateAt"/>), and changes
+    /// nothing else. A revoked or expired key stays as it was. The read and the write are one atomic step, so of several
+    /// revocations of one key exactly one answers <see cref="ApiKeyRevocationOutcome.Revoked"/>.
     /// </summary>
     /// <param name="name">The key's name.</param>
+    /// <param name="now">Time to judge the expiry by: the calling node's clock, which also decides whether a key authenticates.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>What the call did.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="name"/> is not a key name (<see cref="NewApiKey.Name"/>); the message never quotes it.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct);
-
-    /// <summary>
-    /// Marks every <see cref="ApiKeyState.Active"/> dashboard API key of the store's namespace whose expiry is at or
-    /// before <paramref name="now"/> <see cref="ApiKeyState.Expired"/>, in one atomic step, and changes nothing else. A
-    /// key that never expires is never marked, and neither is a revoked one. Running it again, from any node, marks only
-    /// keys that expired since.
-    /// </summary>
-    /// <param name="now">The time to judge the expiries by: the calling node's clock, which also decides whether a key authenticates.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>How many keys the call marked.</returns>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct);
+    Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct);
 
     /// <summary>
     /// Stores a node's metrics sample in the store's namespace, exactly as given, as one write. A sample with the node and

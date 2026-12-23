@@ -112,24 +112,18 @@ public sealed class DashboardApiKeyRevokeTests
         await using var app = await ApiKeyApp.StartAsync();
         await app.CreateKeyAsync("revoked", "view");
         (await app.RevokeAsync("revoked")).Should().BeTrue();
-        await app.CreateKeyAsync("expired-marked", "view", ApiKeyApp.Text(OverviewApp.Start.AddHours(1)));
-        await app.CreateKeyAsync("expired-unmarked", "view", ApiKeyApp.Text(OverviewApp.Start.AddHours(3)));
+        await app.CreateKeyAsync("expired", "view", ApiKeyApp.Text(OverviewApp.Start.AddHours(1)));
         app.Clock.Advance(TimeSpan.FromHours(1));
-        (await app.ListedStateAsync("expired-marked")).Should().Be("expired");
-        app.Clock.Advance(TimeSpan.FromHours(2));
-        (await app.StoredAsync()).Single(k => k.Name == "expired-unmarked").State.Should().Be(ApiKeyState.Active, "past its expiry, not marked yet");
 
-        foreach (var name in new[] { "revoked", "expired-marked", "expired-unmarked", "revoked" })
+        foreach (var name in new[] { "revoked", "expired", "revoked" })
         {
             (await app.RevokeAsync(name)).Should().BeFalse(name);
         }
 
-        (await app.StoredAsync()).Select(k => (k.Name, k.State)).Should().Equal(
-            ("expired-marked", ApiKeyState.Expired),
-            ("expired-unmarked", ApiKeyState.Expired),
-            ("revoked", ApiKeyState.Revoked));
+        (await app.ListedStateAsync("expired")).Should().Be("expired", "it is not recorded as revoked");
+        (await app.ListedStateAsync("revoked")).Should().Be("revoked");
         app.App.Logged("DashboardActionPerformed").Where(e => Equals(e.Value("Action"), "revoke API key")).Skip(1)
-            .Should().HaveCount(4).And.OnlyContain(e => Equals(e.Value("Result"), "already revoked or expired"));
+            .Should().HaveCount(3).And.OnlyContain(e => Equals(e.Value("Result"), "already revoked or expired"));
     }
 
     [Fact]

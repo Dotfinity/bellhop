@@ -1834,30 +1834,19 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One statement changes the key only while it is active and answers the outcome; a concurrent revocation or expiry
-    /// of the key is waited for and then judged on the state it left.
+    /// One statement changes the key only while it is active and answers the outcome; a concurrent revocation of the key
+    /// is waited for and then judged on the state it left. <paramref name="now"/> is compared at microseconds, truncated,
+    /// as the expiries are kept.
     /// </remarks>
-    public async Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    public async Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct)
     {
         NewApiKey.RequireName(name, nameof(name));
         ct.ThrowIfCancellationRequested();
 
         await using var command = Command(_sql.RevokeApiKey);
         Add(command.Parameters, "name", NpgsqlDbType.Text, name);
-        return await ReadSingleAsync(command, static reader => (ApiKeyRevocationOutcome)reader.GetInt32(0), ct).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
-    /// One update marks the keys, each only while it is active, so concurrent calls and revocations change each key once.
-    /// <paramref name="now"/> is compared at microseconds, truncated, as the expiries are kept.
-    /// </remarks>
-    public async Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        await using var command = Command(_sql.ExpireApiKeys);
         Add(command.Parameters, "now", NpgsqlDbType.TimestampTz, now.ToUniversalTime());
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        return await ReadSingleAsync(command, static reader => (ApiKeyRevocationOutcome)reader.GetInt32(0), ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>

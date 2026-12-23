@@ -147,8 +147,8 @@ internal static class FloorSchemaChecks
         (await store.CreateApiKeyAsync(ApiKeyStoreChecks.Key("floor-a", expiresAt: mark.AddHours(1)), Ct)).Should().BeTrue();
         (await store.CreateApiKeyAsync(ApiKeyStoreChecks.Key("floor-b", expiresAt: mark.AddDays(1)), Ct)).Should().BeTrue();
         (await store.CreateApiKeyAsync(ApiKeyStoreChecks.Key("floor-c"), Ct)).Should().BeTrue();
-        (await store.ExpireApiKeysAsync(mark.AddHours(2), Ct)).Should().Be(1, "floor-a alone is due by then");
-        (await store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, null, 2, Ct)).Select(k => (k.Name, k.State))
+        (await store.RevokeApiKeyAsync("floor-a", mark.AddHours(2), Ct)).Should().Be(ApiKeyRevocationOutcome.NotActive, "it has expired by then");
+        (await store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, null, 2, Ct)).Select(k => (k.Name, k.StateAt(mark.AddHours(2))))
             .Should().Equal(("floor-a", ApiKeyState.Expired), ("floor-b", ApiKeyState.Active));
         (await store.GetApiKeyPageAsync(ApiKeyStoreChecks.Dashboard, "floor-b", 10, Ct)).Select(k => k.Name).Should().Equal("floor-c");
         (await store.FindApiKeyByNameAsync("floor-b", Ct))!.State.Should().Be(ApiKeyState.Active);

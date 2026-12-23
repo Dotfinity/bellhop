@@ -106,15 +106,15 @@ internal sealed partial class RedisJobStore
     }
 
     /// <inheritdoc/>
-    public async Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    public async Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, DateTimeOffset now, CancellationToken ct)
     {
         NewApiKey.RequireName(name, nameof(name));
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
+        var time = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var reply = await RedisScripts.RevokeApiKey.EvaluateAsync(
-            database, [_keys.ApiKeys, _keys.ApiKeyNames, _keys.ExpiringApiKeys], now, name).ConfigureAwait(false);
+            database, [_keys.ApiKeys, _keys.ApiKeyNames, _keys.ExpiringApiKeys], time, name, RedisText.Integer(RedisText.Microseconds(now))).ConfigureAwait(false);
         return (string?)reply switch
         {
             "revoked" => ApiKeyRevocationOutcome.Revoked,
@@ -122,22 +122,6 @@ internal sealed partial class RedisJobStore
             "not-found" => ApiKeyRevocationOutcome.NotFound,
             var other => throw new InvalidOperationException($"The revoke-api-key script answered \"{other}\", which is no revocation's outcome."),
         };
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
-    /// One script reads the expiring keys up to <paramref name="now"/>, kept as whole microseconds, from the sorted set
-    /// of Active keys that expire, so it never reads a key that never expires or was revoked.
-    /// </remarks>
-    public async Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var time = await ReadServerTimeAsync(ct).ConfigureAwait(false);
-        var reply = await RedisScripts.ExpireApiKeys.EvaluateAsync(
-            database, [_keys.ApiKeys, _keys.ExpiringApiKeys], time, RedisText.Integer(RedisText.Microseconds(now))).ConfigureAwait(false);
-        return (int)(long)reply;
     }
 
     /// <summary>A key's record as the records hash holds it, under its key hash.</summary>

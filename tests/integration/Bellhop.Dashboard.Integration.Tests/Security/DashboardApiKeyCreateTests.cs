@@ -142,8 +142,7 @@ public sealed class DashboardApiKeyCreateTests
         {
             app.Clock.Advance(_start.AddDays(days) - app.Clock.GetUtcNow());
             (await app.AccessAsync(key)).GetProperty("principal").GetString().Should().Be("apikey:forever", "{0} days on", days);
-            (await app.ListedStateAsync("forever")).Should().Be("active", "reading the list marks expired keys, never this one");
-            (await app.Memory.ExpireApiKeysAsync(app.Clock.GetUtcNow(), Ct)).Should().Be(0);
+            (await app.ListedStateAsync("forever")).Should().Be("active", "a key that never expires is never listed as expired");
         }
 
         (await app.StoredAsync()).Single().State.Should().Be(ApiKeyState.Active);

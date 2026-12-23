@@ -148,8 +148,7 @@ internal static class PagedReadStoreChecks
             (await store.CreateApiKeyAsync(ApiKeyStoreChecks.Key(name, expiresAt: ConformanceTime.Start.AddDays(1)), Ct)).Should().BeTrue();
         }
 
-        (await store.RevokeApiKeyAsync("a.b", Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
-        await store.ExpireApiKeysAsync(ConformanceTime.Start.AddDays(2), Ct);
+        (await store.RevokeApiKeyAsync("a.b", ConformanceTime.Start, Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
 
         // Key names are ASCII, so ordinal order is the only order.
         var byName = await ByNameAsync(store, names);
@@ -160,7 +159,7 @@ internal static class PagedReadStoreChecks
             "a-c",
             (key, what) => key.Should().BeEquivalentTo(byName[key.Name], "{0} reads as it does by its name, in every state", what));
         read.Should().Equal(names.Order(StringComparer.Ordinal), "key names are compared ordinally");
-        (byName["a.b"].State, byName["a"].State).Should().Be((ApiKeyState.Revoked, ApiKeyState.Expired));
+        (byName["a.b"].State, byName["a"].State).Should().Be((ApiKeyState.Revoked, ApiKeyState.Active));
         (await store.FindApiKeyByNameAsync("never-created", Ct)).Should().BeNull("no key has the name");
     }
 

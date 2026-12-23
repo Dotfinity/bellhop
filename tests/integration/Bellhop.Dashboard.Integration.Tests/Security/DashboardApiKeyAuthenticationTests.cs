@@ -284,7 +284,7 @@ public sealed class DashboardApiKeyAuthenticationTests
 
     public static TheoryData<string> RefusedKeys =>
     [
-        "revoked", "marked expired", "past its expiry, not marked", "never stored", "random, of the key's form",
+        "revoked", "past its expiry", "never stored", "random, of the key's form",
         "a stored key in capitals", "a stored key with a digit more", "a stored key in two header values", "a stored key and another in one value",
         "a bearer token", "not ASCII",
     ];
@@ -298,9 +298,6 @@ public sealed class DashboardApiKeyAuthenticationTests
         await using var app = await ApiKeyApp.StartAsync();
         var revoked = await app.CreateKeyAsync("revoked", "operate");
         (await app.RevokeAsync("revoked")).Should().BeTrue();
-        var marked = await app.CreateKeyAsync("marked", "operate", ApiKeyApp.Text(OverviewApp.Start.AddMinutes(1)));
-        app.Clock.Advance(TimeSpan.FromMinutes(1));
-        (await app.ListedStateAsync("marked")).Should().Be("expired");
         var past = await app.CreateKeyAsync("past", "operate", ApiKeyApp.Text(app.Clock.GetUtcNow().AddMinutes(1)));
         var valid = await app.CreateKeyAsync("valid", "operate", DashboardApiKeys.NeverExpires);
         app.Clock.Advance(TimeSpan.FromMinutes(1));
@@ -309,8 +306,7 @@ public sealed class DashboardApiKeyAuthenticationTests
         string[] values = refused switch
         {
             "revoked" => [revoked],
-            "marked expired" => [marked],
-            "past its expiry, not marked" => [past],
+            "past its expiry" => [past],
             "never stored" => [ApiKeyText.Generate()],
             "random, of the key's form" => ["bellhop_" + Convert.ToHexStringLower(randomBytes)],
             "a stored key in capitals" => [valid.ToUpperInvariant()],
@@ -320,7 +316,7 @@ public sealed class DashboardApiKeyAuthenticationTests
             "a bearer token" => ["Bearer " + valid],
             _ => [valid[..^1] + (char)0x00E9],
         };
-        var checksStore = refused is "revoked" or "marked expired" or "past its expiry, not marked" or "never stored" or "random, of the key's form";
+        var checksStore = refused is "revoked" or "past its expiry" or "never stored" or "random, of the key's form";
         var lookups = app.Store.ApiKeyLookups;
         var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
 
@@ -362,13 +358,10 @@ public sealed class DashboardApiKeyAuthenticationTests
         await app.RevokeAsync("revoked");
         var expired = await app.CreateKeyAsync("expired", "view", ApiKeyApp.Text(OverviewApp.Start.AddMinutes(1)));
         app.Clock.Advance(TimeSpan.FromMinutes(1));
-        var past = await app.CreateKeyAsync("past", "view", ApiKeyApp.Text(app.Clock.GetUtcNow().AddMinutes(1)));
-        await app.ListAsync();
-        app.Clock.Advance(TimeSpan.FromMinutes(1));
         var unknown = ApiKeyText.Generate();
 
         var answers = new List<string>();
-        foreach (var key in new[] { revoked, expired, past, unknown })
+        foreach (var key in new[] { revoked, expired, unknown })
         {
             var (status, body) = await app.GetAsync("/api/access", key: key);
             status.Should().Be(HttpStatusCode.Unauthorized);
@@ -380,9 +373,8 @@ public sealed class DashboardApiKeyAuthenticationTests
         refusals.Select(e => (e.Level, e.Value("StatusCode"), e.Value("Reason"))).Should().Equal(
             (LogLevel.Debug, (object?)401, (object?)"the API key \"revoked\" is revoked"),
             (LogLevel.Debug, 401, "the API key \"expired\" is expired"),
-            (LogLevel.Debug, 401, "the API key \"past\" is past its expiry"),
             (LogLevel.Debug, 401, "the API key is unknown"));
-        foreach (var key in new[] { revoked, expired, past, unknown })
+        foreach (var key in new[] { revoked, expired, unknown })
         {
             app.App.Logs.Entries.Should().NotContain(e => ApiKeySecrets.Text(e).Contains(key, StringComparison.Ordinal))
                 .And.NotContain(e => ApiKeySecrets.Text(e).Contains(ApiKeySecrets.Hash(key), StringComparison.Ordinal));
@@ -537,7 +529,7 @@ public sealed class DashboardApiKeyAuthenticationTests
         }
 
         app.Store.ApiKeyLookups.Should().Be(lookups + 5);
-        (await app.Memory.RevokeApiKeyAsync("ci", Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
+        (await app.Memory.RevokeApiKeyAsync("ci", app.Clock.GetUtcNow(), Ct)).Should().Be(ApiKeyRevocationOutcome.Revoked);
         (await app.GetAsync("/api/access", key: key)).Status.Should().Be(HttpStatusCode.Unauthorized, "a revoke made past the dashboard holds at once");
     }
 }

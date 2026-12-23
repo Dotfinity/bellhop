@@ -654,15 +654,9 @@ internal sealed class MappedDashboard : IMappedDashboard
             return $"the API key {name} was created on another dashboard";
         }
 
-        if (record.State != ApiKeyState.Active)
+        if (record.StateAt(now) is var state and not ApiKeyState.Active)
         {
-            return $"the API key {name} is {(record.State == ApiKeyState.Revoked ? "revoked" : "expired")}";
-        }
-
-        // Decided here from the expiry, so a key stops at that instant whether or not it was marked expired yet.
-        if (record.ExpiresAt is { } expiresAt && now >= expiresAt)
-        {
-            return $"the API key {name} is past its expiry";
+            return $"the API key {name} is {(state == ApiKeyState.Revoked ? "revoked" : "expired")}";
         }
 
         permission = record.Scope switch

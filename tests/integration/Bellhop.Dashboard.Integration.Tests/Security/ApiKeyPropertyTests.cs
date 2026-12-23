@@ -104,8 +104,6 @@ public sealed class ApiKeyPropertyTests
                     because += $": the operator revokes {name}";
                     var (status, body) = await app.PostAsync("/api/keys/revoke", OperateApiChecks.Body(("name", name)), ApiKeyApp.Operator);
 
-                    // A revoke marks the keys past their expiry first, so a key past it is recorded as expired, not revoked.
-                    Mark(model, now);
                     var target = model.SingleOrDefault(k => k.Name == name);
                     if (target is null)
                     {
@@ -115,8 +113,8 @@ public sealed class ApiKeyPropertyTests
 
                     status.Should().Be(HttpStatusCode.OK, "{0}: {1}", because, body);
                     using var answer = JsonDocument.Parse(body);
-                    answer.RootElement.GetProperty("changed").GetBoolean().Should().Be(target.State == ApiKeyState.Active, because);
-                    if (target.State == ApiKeyState.Active)
+                    answer.RootElement.GetProperty("changed").GetBoolean().Should().Be(target.StateAt(now) == ApiKeyState.Active, because);
+                    if (target.StateAt(now) == ApiKeyState.Active)
                     {
                         target.State = ApiKeyState.Revoked;
                     }
@@ -158,7 +156,6 @@ public sealed class ApiKeyPropertyTests
                         : new[] { TimeSpan.FromSeconds(1), TimeSpan.FromHours(1), TimeSpan.FromDays(1), TimeSpan.FromDays(30) }[random.Next(4)];
                     app.Clock.Advance(by);
 
-                    // Every key at once, so a key past its expiry is presented before anything marks it.
                     because += $": the clock moves on by {by}, and every key reads and acts";
                     await EveryKeyActsAsync(because, app.Clock.GetUtcNow());
                     break;
@@ -169,11 +166,10 @@ public sealed class ApiKeyPropertyTests
                     var by = random.Next(2) == 0 ? ApiKeyApp.Operator : ApiKeyApp.Viewer;
                     because += $": {by} reads the list";
                     var listed = await app.ListAsync(by);
-                    Mark(model, now);
                     listed.Select(k => (k.GetProperty("name").GetString(), k.GetProperty("scope").GetString(), k.GetProperty("state").GetString(), k.GetProperty("createdBy").GetString(),
                             k.GetProperty("createdAt").GetDateTimeOffset(), k.GetProperty("expiresAt").ValueKind == JsonValueKind.Null ? (DateTimeOffset?)null : k.GetProperty("expiresAt").GetDateTimeOffset()))
                         .Should().Equal(
-                            model.OrderBy(k => k.Name, StringComparer.Ordinal).Select(k => ((string?)k.Name, (string?)Text(k.Scope), (string?)Text(k.State), (string?)k.CreatedBy, k.CreatedAt, k.ExpiresAt)),
+                            model.OrderBy(k => k.Name, StringComparer.Ordinal).Select(k => ((string?)k.Name, (string?)Text(k.Scope), (string?)Text(k.StateAt(now)), (string?)k.CreatedBy, k.CreatedAt, k.ExpiresAt)),
                             because);
                     break;
                 }
@@ -194,7 +190,7 @@ public sealed class ApiKeyPropertyTests
 
         // The run reached what it is for, so a change to the action mix cannot leave it vacuous.
         seen.Should().Contain(apiKeys ? ["created", "authenticated", "refused: unknown"] : ["refused: RequireApiKey() off"], "seed {0}", seed);
-        seen.Should().Contain(o => o.StartsWith("refused: past", StringComparison.Ordinal) || o == "refused: revoked" || o == "refused: marked expired" || !apiKeys, "seed {0}", seed);
+        seen.Should().Contain(o => o == "refused: expired" || o == "refused: revoked" || !apiKeys, "seed {0}", seed);
 
         static (string?, DateTimeOffset?, bool) Given(DateTimeOffset at) => (ApiKeyApp.Text(at), at, true);
 
@@ -274,15 +270,14 @@ public sealed class ApiKeyPropertyTests
     }
 
     private static bool Authenticates(ModelKey? holder, bool apiKeys, DateTimeOffset now) =>
-        apiKeys && holder is { State: ApiKeyState.Active } && (holder.ExpiresAt is not { } expiresAt || now < expiresAt);
+        apiKeys && holder?.StateAt(now) == ApiKeyState.Active;
 
     private static string Outcome(ModelKey? holder, bool apiKeys, DateTimeOffset now) =>
         holder is null ? "refused: unknown"
         : !apiKeys ? "refused: RequireApiKey() off"
         : holder.State == ApiKeyState.Revoked ? "refused: revoked"
-        : holder.State == ApiKeyState.Expired ? "refused: marked expired"
         : Authenticates(holder, apiKeys, now) ? "authenticated"
-        : "refused: past its expiry, not marked";
+        : "refused: expired";
 
     private static (string Key, ModelKey? Holder) AnyKey(Random random, List<ModelKey> model)
     {
@@ -293,15 +288,6 @@ public sealed class ApiKeyPropertyTests
 
         var holder = model[random.Next(model.Count)];
         return (holder.Key, holder);
-    }
-
-    // The expiry mark, as the list and a revoke make it: every active key whose expiry is at or before now.
-    private static void Mark(List<ModelKey> model, DateTimeOffset now)
-    {
-        foreach (var key in model.Where(k => k.State == ApiKeyState.Active && k.ExpiresAt <= now))
-        {
-            key.State = ApiKeyState.Expired;
-        }
     }
 
     private static string Text(ApiKeyScope scope) => scope == ApiKeyScope.View ? "view" : "operate";
@@ -327,6 +313,8 @@ public sealed class ApiKeyPropertyTests
         public DateTimeOffset CreatedAt { get; } = createdAt;
 
         public DateTimeOffset? ExpiresAt { get; } = expiresAt;
+
+        public ApiKeyState StateAt(DateTimeOffset now) => State == ApiKeyState.Active && now >= ExpiresAt ? ApiKeyState.Expired : State;
 
         public ApiKeyState State { get; set; } = ApiKeyState.Active;
     }

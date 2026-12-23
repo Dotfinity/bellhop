@@ -197,18 +197,17 @@ public sealed class QueryPlanInspectionTests(InventoryDatabase inventory) : ICla
     }
 
     /// <summary>
-    /// The API keys page reads its dashboard's keys from api_keys_by_dashboard alone, which holds every column it reads,
-    /// and the expiry finds the due keys in api_keys_expiring and probes each by its key: neither statement can name the
-    /// index, as the store also runs on a schema without it, so the optimizer must pick each unhinted.
+    /// The API keys page reads its dashboard's keys from api_keys_by_dashboard alone, which holds every column it reads.
+    /// The statement cannot name the index, as the store also runs on a schema without it, so the optimizer must pick it
+    /// unhinted.
     /// </summary>
     [Theory]
     [InlineData("keys page", "api_keys_by_dashboard")]
     [InlineData("keys page, later", "api_keys_by_dashboard")]
-    [InlineData("key expiry", "api_keys_expiring")]
     [Trait("Req", "NFR-16")]
     [Trait("Req", "REQ-337")]
     [Trait("Req", "TECH-40")]
-    public async Task TheKeysPageAndTheKeysExpiry_ReadTheirKeysThroughTheirOwnIndex(string name, string index)
+    public async Task TheKeysPage_ReadsItsKeysThroughItsOwnIndex(string name, string index)
     {
         var plan = await InventoryCases.Dashboard.Single(c => c.Name == name).MeasureAsync(inventory.Db, inventory.Anchor);
 
