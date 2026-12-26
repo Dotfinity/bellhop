@@ -11,7 +11,7 @@
     <!-- Build-time analyzers for every project; none travels with a package. Microsoft.VisualStudio.Threading.Analyzers
          and Meziantou.Analyzer are MIT, Roslynator.Analyzers Apache-2.0. -->
     <PackageVersion Include="Microsoft.VisualStudio.Threading.Analyzers" Version="18.13.4" />
-    <PackageVersion Include="Meziantou.Analyzer" Version="3.0.359" />
+    <PackageVersion Include="Meziantou.Analyzer" Version="3.0.362" />
     <PackageVersion Include="Roslynator.Analyzers" Version="5.1.0" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="8.0.0" />
